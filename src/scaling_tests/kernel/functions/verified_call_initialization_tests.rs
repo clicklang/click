@@ -157,7 +157,7 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
         memory.may_read_uninitialized_object(&pointer, 4)
     });
     let (meets, after) = crate::instrumentation::measure_deterministic_work(|| {
-        super::read_may_meet_unwritten_object(&memory, &pointer, 4, &assumptions)
+        super::read_may_meet_unwritten_object(&memory, &pointer, 4, false.into(), &assumptions)
     });
     assert!(!spelled && !meets);
     [before, after]
@@ -238,5 +238,71 @@ fn a_struct_copy_check_is_linear_in_its_members() {
         }
         let beside = [1, 8, 64, 512].map(|objects| struct_copy_work(8, objects, written));
         assert!(beside.iter().all(|work| *work == beside[0]), "{beside:?}");
+    }
+}
+
+/// Work of `reads` reads of `p[0]` beside `objects` unwritten cells under
+/// other pointers. The cells are apart because all are owned together, or by
+/// one stated separation each. `by_clause` also gives the entry that permits
+/// the read, so that entry decides.
+fn separated_read_work(objects: u32, reads: u32, stated: bool, by_clause: bool) -> usize {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = |variable: u64| {
+        MemoryRange::new_with_element_width(
+            parameter_address(variable),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(4),
+            1,
+        )
+    };
+    let read = cell(990_000);
+    let mut memory = SymbolicMemory::new();
+    let mut held = ResourceContext::new().unchecked_with_fact(if stated {
+        ResourceFact::view_memory(read.clone())
+    } else {
+        ResourceFact::own_memory(read.clone())
+    });
+    let mut assumptions = PureFactContext::new();
+    for index in 0..objects {
+        let object = cell(1_000_000 + u64::from(index));
+        memory = memory.with_uninitialized_object(object.base().clone(), 4);
+        held = held.unchecked_with_fact(ResourceFact::own_memory(object.clone()));
+        if stated {
+            assumptions = assumptions.assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(object)),
+                right: Box::new(Resource::Memory(read.clone())),
+            });
+        }
+    }
+    if !stated && !by_clause {
+        assumptions =
+            assumptions.assume_proposition(Proposition::ResourceComposition(held.clone()));
+    }
+    let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
+        (0..reads).any(|_| {
+            let authority = if by_clause {
+                held.designated_memory_read(read.base(), None, 4, &assumptions)
+            } else {
+                false.into()
+            };
+            super::read_may_meet_unwritten_object(&memory, read.base(), 4, authority, &assumptions)
+        })
+    });
+    assert!(!meets, "{objects} objects, stated: {stated}, by clause: {by_clause}");
+    work
+}
+
+#[test]
+fn reads_beside_separate_unwritten_objects_are_linear_in_both() {
+    for (stated, by_clause) in [(false, false), (true, false), (false, true), (true, true)] {
+        let work = |objects, reads| separated_read_work(objects, reads, stated, by_clause);
+        let beside = [16, 32, 64, 128].map(|objects| work(objects, 4));
+        let reads = [4, 8, 16, 32].map(|reads| work(16, reads));
+        eprintln!("stated: {stated}, by clause: {by_clause}: {beside:?}, {reads:?}");
+        for work in [beside, reads] {
+            for sizes in work.windows(2) {
+                assert!(sizes[1] <= 2 * sizes[0] + 64, "{stated}, {by_clause}: {work:?}");
+            }
+        }
     }
 }

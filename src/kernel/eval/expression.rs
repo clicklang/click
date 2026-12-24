@@ -3878,6 +3878,7 @@ pub(super) fn prepare_indexed_entry_value(
         state.memory(),
         &address,
         width,
+        false.into(),
         assumptions,
     ) || effective_type_refusal(state.memory(), &address, &lvalue).is_some()
     {
@@ -4261,25 +4262,34 @@ fn read_retained_lvalue_paths_without_ranges(
                 // A value of an abstract type is read whole: its object.
                 let abstract_object = matches!(lvalue.value_type,
                     ProgramType::Parameter(parameter) if parameter.has_abstract_size());
-                let has_read_resource = (is_external || require_owned)
-                    && (returned_aggregate
-                        || (!require_owned && assumptions.should_allow_symbolic_contract_loads())
-                        || crate::kernel::api::with_extended_dag_bridging(|| {
-                            if abstract_object {
-                                state.resources().permits_object_access(
+                let read_authority: ReadAuthority = if !(is_external || require_owned) {
+                    false.into()
+                } else if returned_aggregate
+                    || (!require_owned && assumptions.should_allow_symbolic_contract_loads())
+                {
+                    true.into()
+                } else {
+                    crate::kernel::api::with_extended_dag_bridging(|| {
+                        if abstract_object {
+                            state
+                                .resources()
+                                .permits_object_access(
                                     &MemoryRange::access(pointer.clone(), lvalue.value_type),
                                     false,
                                     &effective_assumptions,
                                 )
-                            } else {
-                                state.resources().permits_designated_memory_read(
-                                    pointer,
-                                    lvalue.access_provenance(),
-                                    lvalue.value_type.byte_width(),
-                                    &effective_assumptions,
-                                )
-                            }
-                        }));
+                                .into()
+                        } else {
+                            state.resources().designated_memory_read(
+                                pointer,
+                                lvalue.access_provenance(),
+                                lvalue.value_type.byte_width(),
+                                &effective_assumptions,
+                            )
+                        }
+                    })
+                };
+                let has_read_resource = read_authority.held;
                 if (is_external || require_owned) && !has_read_resource && abstract_object {
                     return Ok(vec![ExecutionValuePath {
                         outcome: ExpressionOutcome::RuntimeError(RuntimeError::MissingResource {
@@ -4432,7 +4442,11 @@ fn read_retained_lvalue_paths_without_ranges(
                         facts,
                         obligations,
                         assumptions,
-                        is_external && has_read_resource,
+                        if is_external {
+                            read_authority
+                        } else {
+                            false.into()
+                        },
                         lvalue.is_volatile() && !SpecificationAccessScope::is_active(),
                         source,
                         budget.program_byte_order(),
