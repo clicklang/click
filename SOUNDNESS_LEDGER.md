@@ -427,6 +427,7 @@ local libc++ copy, which is not included.
 | 321 | 22 | the memory behind any two pointers to a struct that is only declared (`struct s;`) is taken as the same bytes, so a write through `a` passes with only `b` owned, and `ensures false` verifies; C++ forward-declared classes and layout-free `std::vector` references too | on master; no body for the struct | OPEN, lane 22 fixing |
 | 322 | 16 | memory moved into an abstract token with `moves_in` keeps its old value across another call that owns the token, takes the value out, changes it and puts it back; Click proves both 5 and 7 | from #7905 (merged 21:51 today); needs `moves_in`/`moves_out`; real Rust Vec being tested | OPEN, lane 16 drafting |
 | 323 | 11 | a function returns `q[0..2]` as written though the cell at `r == q + i` with `i == 1` was never written; the caller reads it | fully verified, no `extern`; on master and on #7902 (listed there as still open) | OPEN, lane 5 checks whether the variable-length follow-up covers it |
+| 324 | 24 | a string literal or file-scope `const` object can be passed to a function that views past its end; the callee reads out of bounds, all verified | on master (2411003d, 1c5aa7f8); locals are refused correctly | OPEN, lane 24 fixes on #7903's branch |
 
 ## Large findings
 
@@ -2167,3 +2168,4 @@ generated in resource bodies. Speed not measured.
 - 22:42 (real): row 322 consequence B: a moved-in allocation stays live after a helper frees it (q == p proved false; UB hidden). #7899: ~40 false claims all refused, no hole. Lane 16 does 4 untested areas.
 - 22:42 (real): #7710 option A: do not record contains facts for hiding resources (19aec8c924, +39/-3, total ~1,703; 3 test edits in raise_lower_audit.rs; no verdict differs in 1,086 mdtests). User question AFTER gate/audits. Allowing contains = unsound. Row 320 exact size +147/-72 = standing approval.
 - 22:42 (real): #7903 HOLD: returned literal cannot be PASSED to a function that views it (master accepts with produces). Lane 24 repairs in the PR, plus two-level follow-up (+62/-4). Slot 113 back to #7752. #7752: 70 gate rust_import ok; big suite after #7902s.
+- 22:44 (real): row 324 NEW (out-of-bounds view of read-only storage). Literal lending repair ~30 lines.
