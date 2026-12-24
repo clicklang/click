@@ -9071,10 +9071,7 @@ fn describe_expression_in_context(
         }
         SyntaxTerm::Call { name, arguments } => {
             let suffix = arguments.type_suffix();
-            let arguments = arguments
-                .iter()
-                .map(describe_contract_expression)
-                .collect::<Vec<_>>();
+            let arguments = arguments.spellings().collect::<Vec<_>>();
             let name = lambdas::callback_source_name(name).unwrap_or(name);
             if !suffix.is_empty() {
                 return format!("{name}{suffix}({})", arguments.join(", "));
