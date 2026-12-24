@@ -2583,6 +2583,79 @@ fn capture_selects_sources_and_reuses_them_across_proof_layouts() {
     click(&["verify", "proofs/first.click"]);
 }
 
+/// Two units of one project can each have a `static` `k`, or read one header
+/// with different macros. The contract `a.click` proves is used for the other
+/// unit's `k` only when the captures show the same function.
+#[test]
+fn an_imported_contract_is_compared_between_two_units_of_a_project() {
+    let verify = |a: &str, b: &str, b_args: &[&str], header: &str| -> Result<(), String> {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let sources =
+            "\"compiler\":\"/usr/bin/gcc\",\"env\":{\"PATH\":\"/usr/bin:/bin\",\"LC_ALL\":\"C\"}";
+        fs::write(
+            root.join(click::project::FILE_NAME),
+            format!(
+                "{{\"units\":{{\"a\":{{\"language\":\"c\",{sources},\"sources\":{{\"a.c\":{{}}}}}},\
+                 \"b\":{{\"language\":\"c\",{sources},\"args\":{b_args:?},\"sources\":{{\"b.c\":{{}}}}}}}}}}"
+            ),
+        )
+        .unwrap();
+        fs::write(root.join("k.h"), header).unwrap();
+        fs::write(root.join("a.c"), a).unwrap();
+        fs::write(root.join("b.c"), b).unwrap();
+        fs::write(
+            root.join("a.click"),
+            "verifying \"a.c\";\nint32 k() { ensures result == 1; }\n",
+        )
+        .unwrap();
+        let entry =
+            "import \"a.click\";\nverifying \"b.c\";\nint32 go() { ensures result == 1; }\n";
+        let path = root.join("b.click");
+        fs::write(&path, entry).unwrap();
+        click::project::Project::load(&root.join(click::project::FILE_NAME))?.lock()?;
+        let project = click::cli::read_click_project(&path, entry)?;
+        let inputs = click::cli::read_verification_inputs_for_project(&path, entry, &project)?;
+        click::surface::verify_project_with_summary(&project, &inputs.program_inputs())
+            .and_then(|(_, result)| result)
+            .map(|_| ())
+            .map_err(|error| error.message().to_string())
+    };
+    let header = "static inline int k(void) { return W; }\n";
+    let include = "#include \"k.h\"\n";
+    let go = "int go(void) { return k(); }\n";
+    let own = |w: i32| format!("static int k(void) {{ return {w}; }}\n");
+    for (a, b, b_args, refused) in [
+        (own(1), own(1), vec![], None),
+        (own(1), own(2), vec![], Some("defines `k` the same way")),
+        (
+            format!("#define W 1\n{include}"),
+            include.to_string(),
+            vec!["-DW=1"],
+            None,
+        ),
+        (
+            format!("#define W 1\n{include}"),
+            include.to_string(),
+            vec!["-DW=2"],
+            Some("defines `k` the same way"),
+        ),
+        (
+            format!("struct s {{ int x; }};\n{}", own(1)),
+            format!("struct s {{ int x, y; }};\n{}", own(1)),
+            vec![],
+            Some("declare `s` differently"),
+        ),
+    ] {
+        let result = verify(&a, &format!("{b}{go}"), &b_args, header);
+        match (result, refused) {
+            (Ok(()), None) => {}
+            (Err(error), Some(expected)) if error.contains(expected) => {}
+            (result, _) => panic!("{a}{b}{b_args:?}: {result:?}"),
+        }
+    }
+}
+
 #[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: live capture and verification with source and header edits"]

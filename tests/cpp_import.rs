@@ -22787,6 +22787,107 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
     }
 }
 
+/// An `inline` function of a shared header has the contract another sidecar
+/// proves of it, unless this program's captures show another function.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports eight C++ sources"]
+fn an_imported_cpp_contract_is_compared_with_this_programs_function() {
+    let exporter = PathBuf::from(
+        std::env::var_os("CLICK_CPP_EXPORTER")
+            .expect("scripts/check.sh supplies the pinned C++ exporter"),
+    );
+    for (theirs, ours, refused) in [
+        ("#define W 1\n", "#define W 1\n", None),
+        (
+            "#define W 1\n",
+            "#define W 2\n",
+            Some("define `h` differently"),
+        ),
+        (
+            "#define W 1\nstruct S { int x; };\n",
+            "#define W 1\nstruct S { int x; };\n",
+            None,
+        ),
+        (
+            "#define W 1\nstruct S { int x; };\n",
+            "#define W 1\nstruct S { int x; int y; };\n",
+            Some("declare `S` differently"),
+        ),
+    ] {
+        let project = scratch_copy("imported-contract");
+        let entry =
+            "import \"a.click\";\nverifying \"b.cpp\";\nint32 go() { ensures result == 1; }\n";
+        for (file, text) in [
+            (
+                "k.h",
+                "inline int h() noexcept { return W; }\ninline int k() noexcept { return h(); }\n"
+                    .to_string(),
+            ),
+            (
+                "a.cpp",
+                format!("{theirs}#include \"k.h\"\nint use() noexcept {{ return k(); }}\n{}", if theirs.contains("struct") { "int size(S& s) noexcept { return s.x; }\n" } else { "" }),
+            ),
+            (
+                "b.cpp",
+                format!("{ours}#include \"k.h\"\nint go() noexcept {{ return k(); }}\n{}", if ours.contains("struct") { "int size2(S& s) noexcept { return s.x; }\n" } else { "" }),
+            ),
+            (
+                "a.click",
+                "verifying \"a.cpp\";\nint32 h() { ensures result == 1; }\nint32 k() { ensures result == 1; }\n"
+                    .to_string(),
+            ),
+            ("b.click", entry.to_string()),
+        ] {
+            fs::write(project.join(file), text).unwrap();
+        }
+        let functions = |function: &str, extra: &str, source: &str| {
+            let mut functions = vec![function.to_string()];
+            if source.contains("struct") {
+                functions.push(extra.to_string());
+            }
+            functions
+        };
+        let unit = |source: &str, functions: Vec<String>| {
+            serde_json::json!({
+                "language": "c++",
+                "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                "sources": {source: {"functions": functions}},
+            })
+        };
+        let project_file = project.join(click::project::FILE_NAME);
+        fs::write(
+            &project_file,
+            serde_json::json!({"units": {
+                "a": unit("a.cpp", functions("use", "size", theirs)),
+                "b": unit("b.cpp", functions("go", "size2", ours)),
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        click::project::Project::load(&project_file)
+            .and_then(|unit| unit.lock_with_cpp_exporter(Some(&exporter)))
+            .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(["verify", "--locked", "b.click"])
+            .current_dir(&project)
+            .env_remove("CLICK_CPP_EXPORTER")
+            .output()
+            .unwrap();
+        let _ = fs::remove_dir_all(project);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.success(),
+            refused.is_none(),
+            "{ours}: {errors}"
+        );
+        assert!(
+            errors.contains(refused.unwrap_or_default()),
+            "{ours}: {errors}"
+        );
+    }
+}
+
 /// The importer refuses recursion within one translation unit. A cycle of a
 /// virtual call and its override across two linked sources never returns
 /// either, and would prove `0 == 1`.

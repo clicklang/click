@@ -2,6 +2,7 @@
 //! declares a contract proved it for a definition in the sources it verifies.
 //! Another definition of the same name can do something else.
 
+mod c_definitions;
 mod programs;
 
 use super::*;
@@ -13,6 +14,18 @@ use crate::surface::modules::{ContractOrigin, project_relative_source};
 
 /// The source text's address, its path, and the path it is parsed as.
 pub(super) type UnitKey = (Option<usize>, String, String);
+
+/// Counts one step of comparing an imported sidecar's sources with this one's.
+fn record_step() {
+    crate::instrumentation::record_deterministic_work(1);
+    #[cfg(test)]
+    COMPARISON_WORK.set(COMPARISON_WORK.get() + 1);
+}
+
+#[cfg(test)]
+thread_local! {
+    static COMPARISON_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Refuses an imported contract, or an `extern` one this sidecar writes, that
 /// would be used for a definition it was not proved for.
@@ -28,7 +41,8 @@ pub(super) fn check(
     }
     let comparison = Comparison::new(file, c_sources);
     check_declarations(&comparison)?;
-    let mut compared = programs::Compared::default();
+    let mut programs = programs::Compared::default();
+    let mut definitions = c_definitions::Compared::default();
     let mut blocks = BTreeMap::<&str, Vec<&FunctionBlock>>::new();
     for block in file.function_blocks() {
         blocks
@@ -73,14 +87,14 @@ pub(super) fn check(
         let same = if let ProgramSource::Program { execution, .. } = &c_sources.source {
             comparison.captured(origin).and_then(|theirs| match theirs {
                 UnitSelection::Program(theirs) => {
-                    compared.same_function(execution, &origin.module, theirs, function)
+                    programs.same_function(execution, &origin.module, theirs, function)
                 }
                 UnitSelection::C(_) => {
                     Err("Click does not compare definitions in two languages".into())
                 }
             })
         } else {
-            same_definition(&comparison, block, origin, source, name)
+            definitions.same_definition(&comparison, block, origin, source, name)
         };
         if let Err(reason) = same {
             return Err(ClickError::new(format!(
@@ -205,9 +219,12 @@ impl<'a> Comparison<'a> {
         let interfaces = &self.c_sources.interface_candidates;
         let variadic_types = crate::surface::validation::variadic_types;
         let unit = match capture {
-            Some(import) => {
-                syntax::parse_import_for_comparison(import, logical_path, interfaces, variadic_types)
-            }
+            Some(import) => syntax::parse_import_for_comparison(
+                import,
+                logical_path,
+                interfaces,
+                variadic_types,
+            ),
             None => {
                 let target = self.file.selected_c_target();
                 let expanded = crate::languages::c::source::expand_includes_for_target(
@@ -278,7 +295,12 @@ fn declares_alike(comparison: &Comparison<'_>, origin: &ContractOrigin) -> Resul
             Some(UnitSelection::Program(program)) => {
                 programs::declare_alike(import, execution, program)
             }
-            _ => mixed_languages(import, execution, |path| comparison.their_unit(path, path), origin),
+            _ => mixed_languages(
+                import,
+                execution,
+                |path| comparison.their_unit(path, path),
+                origin,
+            ),
         };
     }
     if let Some(UnitSelection::Program(program)) = theirs {
@@ -338,164 +360,6 @@ fn no_shared_record(
     }
 }
 
-/// Shows that `name` in this sidecar's `source` is the definition that
-/// `origin` proved its contract for: the same body, reaching the same
-/// functions, with every declaration a body or contract could name the same.
-fn same_definition(
-    comparison: &Comparison<'_>,
-    block: &FunctionBlock,
-    origin: &ContractOrigin,
-    source: &str,
-    name: &str,
-) -> Result<(), String> {
-    let file = comparison.file;
-    if comparison.ours.has_captures()
-        && let UnitSelection::Program(_) = comparison.captured(origin)?
-    {
-        return Err("Click does not compare definitions in two languages".into());
-    }
-    let our_unit = |path: &str| comparison.our_unit(path);
-    let their_unit = |path: &str, ours: &str| comparison.their_unit(path, ours);
-
-    let selected = (block.signature().c_source.as_deref())
-        .map(|path| project_relative_source(&origin.module, path));
-    let mut proved_in = Vec::new();
-    for path in &origin.sources {
-        if selected.as_ref().is_none_or(|selected| selected == path)
-            && (their_unit(path, source)?.functions.iter())
-                .any(|function| function.source_name() == name)
-        {
-            proved_in.push(path);
-        }
-    }
-    let [proved_in] = proved_in[..] else {
-        return Err(format!(
-            "`{}` verifies no single definition of it",
-            origin.module
-        ));
-    };
-    let here = our_unit(source)?;
-    let there = their_unit(proved_in, source)?;
-
-    let entry = file.entry_module.as_deref().unwrap_or_default();
-    for ours in &file.verifying_sources {
-        let same_as = project_relative_source(entry, ours);
-        for theirs in &origin.sources {
-            let left = our_unit(ours)?;
-            let right = their_unit(theirs, ours)?;
-            // `source` has its own copy of each `static` object `proved_in`
-            // has. No other file may know the object by the same name, since
-            // a function there would change one copy and not the other.
-            let copies = if ours == source && theirs == proved_in {
-                None
-            } else if same_as != *theirs {
-                shared_static_object(&left, &right).map(|name| (theirs, ours.as_str(), name))
-            } else if theirs == proved_in {
-                shared_static_object(&here, &there).map(|name| (proved_in, source, name))
-            } else {
-                None
-            };
-            if let Some((theirs, ours, name)) = copies {
-                return Err(format!(
-                    "`{theirs}` and `{ours}` each have their own `static` object `{name}`"
-                ));
-            }
-        }
-    }
-
-    // Each function reached, with the pair of files that reached it: a name
-    // local to its file means that file's function.
-    let mut pending = (here.functions.iter())
-        .filter(|function| function.source_name() == name)
-        .map(|function| function.name().to_owned())
-        // A body can call a function through an object that both files
-        // initialize with its address.
-        .chain(
-            initializer_functions(&here)
-                .intersection(&initializer_functions(&there))
-                .cloned(),
-        )
-        .map(|key| (key, source, proved_in.as_str()))
-        .collect::<Vec<_>>();
-    let mut reached = BTreeSet::new();
-    while let Some((key, ours, theirs)) = pending.pop() {
-        if !reached.insert(key.clone()) {
-            continue;
-        }
-        let local = crate::languages::c::function_names::source_spelling(&key) != key;
-        let definition = |unit: Arc<syntax::CTranslationUnit>| {
-            (unit.functions.iter())
-                .find(|function| function.name() == key)
-                .cloned()
-        };
-        let mut left = None;
-        for path in &file.verifying_sources {
-            if left.is_none() && (!local || path == ours) {
-                left = definition(our_unit(path)?).map(|function| (path.as_str(), function));
-            }
-        }
-        let logical = left.as_ref().map_or(source, |(path, _)| path);
-        let mut right = None;
-        for path in &origin.sources {
-            if right.is_none() && (!local || path == theirs) {
-                right = definition(their_unit(path, logical)?)
-                    .map(|function| (path.as_str(), function));
-            }
-        }
-        match (left, right) {
-            (Some((ours, left)), Some((theirs, right))) if left.same_c_definition(&right) => {
-                pending.extend(
-                    c_statement_calls(&left)
-                        .into_iter()
-                        .map(|key| (key, ours, theirs)),
-                );
-            }
-            // The linker gives one external symbol one definition.
-            (None, None) if !local => {}
-            (Some(_), None) | (None, Some(_)) if !local && key != name => {}
-            _ => {
-                let key = crate::languages::c::function_names::source_spelling(&key);
-                return Err(format!(
-                    "Click cannot show that `{proved_in}` defines `{key}` the same way"
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// The functions whose address some static object of `unit` starts with.
-fn initializer_functions(unit: &syntax::CTranslationUnit) -> BTreeSet<String> {
-    let aggregates = (unit.global_aggregates.values())
-        .filter_map(|object| object.initializer())
-        .chain((unit.global_aggregate_arrays.values()).filter_map(|object| object.initializer()))
-        .chain(unit.functions.iter().flat_map(|function| {
-            (function
-                .static_aggregates()
-                .values()
-                .map(|object| object.initializer()))
-            .chain((function.static_aggregate_arrays().values()).map(|object| object.initializer()))
-        }))
-        .flatten()
-        .map(|field| field.value());
-    let arrays = (unit.global_arrays.values())
-        .filter_map(|object| object.initializer())
-        .chain(unit.functions.iter().flat_map(|function| {
-            (function.static_arrays().values()).map(|object| object.initializer())
-        }))
-        .flat_map(|array| array.values());
-    let scalars = (unit.globals.values())
-        .filter_map(|object| object.initializer())
-        .chain(unit.functions.iter().flat_map(|function| {
-            (function.static_locals().values()).map(|object| object.initializer())
-        }));
-    let mut names = BTreeSet::new();
-    for value in aggregates.chain(arrays).chain(scalars) {
-        collect_function_addresses(value, &mut names);
-    }
-    names
-}
-
 /// A name both units declare with different meanings. Two declarations with
 /// external linkage name one object, whose constant value must agree.
 fn differing_declaration(
@@ -529,20 +393,7 @@ fn differing_declaration(
     None
 }
 
-/// A `static` object of both units that code can change.
-fn shared_static_object(
-    left: &syntax::CTranslationUnit,
-    right: &syntax::CTranslationUnit,
-) -> Option<String> {
-    macro_rules! shared {
-        ($($table:ident)*) => {
-            None$(.or_else(|| {
-                (left.$table.iter())
-                    .filter(|(_, object)| object.is_file_static() && !object.is_constant())
-                    .find(|(name, _)| right.$table.contains_key(*name))
-                    .map(|(name, _)| name.clone())
-            }))*
-        };
-    }
-    shared!(globals global_arrays global_aggregates global_aggregate_arrays)
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/verification/imported_contracts.rs");
 }

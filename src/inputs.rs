@@ -491,7 +491,8 @@ fn load_imported_captures(
         .map(|(_, requested)| paths(&requested));
     let mut captures = Vec::new();
     for module in project.modules() {
-        if module.identity() == project.entry() || unit_projects.get(module.identity()) != Some(ours)
+        if module.identity() == project.entry()
+            || unit_projects.get(module.identity()) != Some(ours)
         {
             continue;
         }

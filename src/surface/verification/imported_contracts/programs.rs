@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use super::record_step;
 use crate::languages::interface::ImportedFunction;
 use crate::languages::{PreparedExecution, PreparedProgram, SourceLanguage, display_source_names};
 
@@ -26,16 +27,18 @@ pub(super) fn declare_alike(
             .get(name)
             .cloned()
             .unwrap_or_else(|| display_source_names(name).into_owned());
-        Err(format!("the two sidecars' sources declare `{display}` differently"))
+        Err(format!(
+            "the two sidecars' sources declare `{display}` differently"
+        ))
     };
     for (name, layout) in theirs.layouts.iter() {
-        crate::instrumentation::record_deterministic_work(1);
+        record_step();
         if ours.layouts.get(name).is_some_and(|kept| kept != layout) {
             return refuse(name);
         }
     }
     for (name, methods) in &theirs.cpp_virtual_methods {
-        crate::instrumentation::record_deterministic_work(1);
+        record_step();
         if (ours.cpp_virtual_methods.get(name))
             .is_some_and(|kept| kept.is_none() || kept != methods)
         {
@@ -43,7 +46,7 @@ pub(super) fn declare_alike(
         }
     }
     for (spelling, name) in &theirs.record_spellings {
-        crate::instrumentation::record_deterministic_work(1);
+        record_step();
         if (ours.record_spellings.get(spelling)).is_some_and(|kept| kept != name) {
             return refuse(spelling);
         }
@@ -55,7 +58,7 @@ pub(super) fn declare_alike(
             .map(|declared| (declared.name.as_str(), declared))
             .collect::<BTreeMap<_, _>>();
         for declared in &theirs.export().enums {
-            crate::instrumentation::record_deterministic_work(1);
+            record_step();
             if (enums.get(declared.name.as_str())).is_some_and(|kept| *kept != declared) {
                 return refuse(&declared.name);
             }
@@ -129,7 +132,7 @@ impl Compared {
             if theirs.same.contains(&name) {
                 continue;
             }
-            crate::instrumentation::record_deterministic_work(1);
+            record_step();
             // A function only one program lists is joined by the linker.
             let (Some(&left), Some(&right)) = (self.ours.get(&name), theirs.by_name.get(&name))
             else {

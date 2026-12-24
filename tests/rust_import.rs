@@ -270,6 +270,69 @@ impl Drop for Project {
     }
 }
 
+/// Two crates of one project can each have a `Packet`, or a `count`. What is
+/// proved for one is used in the other only when the captures agree.
+#[test]
+fn an_import_is_compared_between_two_rust_programs() {
+    let verify = |theirs: (&str, &str), ours: (&str, &str)| -> Result<(), String> {
+        let prepare = |(fixture, sidecar): (&str, &str)| {
+            let project = Project::from_fixture(fixture);
+            fs::write(project.root.join("borrow.click"), sidecar).unwrap();
+            let prepared = project.prepared().unwrap();
+            (project, prepared)
+        };
+        let (_, their_import) = prepare(theirs);
+        let (project, our_import) = prepare(ours);
+        fs::write(project.root.join("theirs.click"), theirs.1).unwrap();
+        let entry = format!("import \"theirs.click\";\n{}", ours.1);
+        let path = project.root.join("borrow.click");
+        let project = click::cli::read_click_project(&path, &entry)?.with_imported_captures([(
+            "theirs.click".to_string(),
+            Ok(click::project::UnitSelection::Program(
+                (&their_import).into(),
+            )),
+        )]);
+        click::surface::verify_program_prepared_project(&project, &our_import)
+            .map(|_| ())
+            .map_err(|error| error.message().to_string())
+    };
+    let states = (
+        "design/charon-trial/array-states",
+        "verifying \"states.rs\";\ntheorem size() { ensures sizeof(struct Packet) == 24u64; }\n",
+    );
+    let packets = "design/charon-trial/plain-record-loop";
+    let packet = (
+        packets,
+        "verifying \"loop.rs\";\ntheorem size() { ensures sizeof(struct Packet) == 4u64; }\n",
+    );
+    let error = verify(
+        states,
+        (
+            packets,
+            "verifying \"loop.rs\";\ntheorem absurd() { ensures 0 == 1 by { apply(size()); close(); } }\n",
+        ),
+    )
+    .unwrap_err();
+    assert!(error.contains("declare `Packet` differently"), "{error}");
+    verify(
+        packet,
+        (
+            packets,
+            "verifying \"loop.rs\";\ntheorem again() { ensures sizeof(struct Packet) == 4u64 by { apply(size()); close(); } }\n",
+        ),
+    )
+    .unwrap();
+
+    let loops = "design/charon-trial/gate-fixtures/loops";
+    let shadowed = "design/charon-trial/gate-fixtures/shadowed-parameters";
+    let count = "verifying \"borrow.rs\";\nfn count(n: i32) -> i32 { requires n == 0; ensures result == 0; }\n";
+    let accumulate = "verifying \"borrow.rs\";\nfn accumulate(n: i32, value: i32) -> i32 { requires n == 0; ensures result == 0; }\n";
+    let rebind = "verifying \"borrow.rs\";\nfn rebind(x: i32) -> i32 { requires x == 1; ensures result == 4; }\n";
+    let error = verify((loops, count), (shadowed, rebind)).unwrap_err();
+    assert!(error.contains("define `count` differently"), "{error}");
+    verify((loops, count), (loops, accumulate)).unwrap();
+}
+
 const CHARON_SOURCE: &str = include_str!("../design/charon-trial/trial.rs");
 const CHARON_SIDECAR: &str = include_str!("../design/charon-trial/trial.click");
 fn charon_project() -> Project {
