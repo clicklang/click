@@ -1856,3 +1856,4 @@ generated in resource bodies. Speed not measured.
 - 13:44 (real): trial merge of b7eb421f, 1d24327c, c9a30ed5, 2d4db4a4, 96e6882c, 8ce47501, b8c02a55, 0322bc5b on 98b485c2: Rust 560/560.
 - 13:45 (real): row 302 new head 350cc333 (176 src): 960f2c81 broke rbtree_erase_color_flips_red_all nightly (40 tests), one-condition fix; lanes 11, 19, 24 on it; gate+nightly restarted.
 - 13:47 (real): lane 22 historical-pointer-casts 2nd commit fixes memcpy expansion (~45 lines smart_closures.rs); checks queued. NEW regression from #7833: first statement passes &(64-bit param) to memcpy -> "internal error: could not express the requirement"; assigned to lane 2.
+- 13:50 (real): lane 19: row 302 at 960f2c81 breaks linux-rbtree rbtree_erase_color.click:1523; probably cured by 350cc333, being checked. #7865 CI green on 03ce366c but still draft (mid-element hole).
