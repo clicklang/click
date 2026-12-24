@@ -1,4 +1,4 @@
-use crate::languages::c::address_taken::EVERY_LOCAL;
+use crate::languages::c::address_taken::{EVERY_LOCAL, mentioned_names};
 use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
 use crate::languages::c::thread_runtime::PthreadName;
 use crate::languages::interface::row_major_index_path;
@@ -967,102 +967,14 @@ fn removed_tactic_refusal(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Whether `&x` between `before` and `after` only names `x` itself, as in
-/// `*(&x)`, `memory((&x)[..])` and `memory(((&x) as (T *))[..])`.
-fn names_the_object(before: &[Token], after: &[Token]) -> bool {
-    let mut open = before
-        .iter()
-        .rev()
-        .take_while(|token| matches!(token, Token::LParen))
-        .count();
-    let outer = before.len().checked_sub(open + 1).map(|at| &before[at]);
-    if matches!(outer, Some(Token::Star)) {
-        let mut closing = after.iter().take(open);
-        return closing.all(|token| matches!(token, Token::RParen));
+/// The place `pointer` is the written address of: `i` for `&i` and for
+/// `(&i) as (T *)`.
+fn written_address(pointer: &ProgramExpression) -> Option<&ProgramExpression> {
+    match pointer {
+        ProgramExpression::Cast { expression, .. } => written_address(expression),
+        ProgramExpression::AddressOf(place) => Some(place),
+        _ => None,
     }
-    if open < 2 || !matches!(outer, Some(Token::Ident(name)) if name == "memory") {
-        return false;
-    }
-    for token in after {
-        match token {
-            Token::LBracket => return open == 1,
-            Token::LParen => open += 1,
-            Token::RParen if open > 1 => open -= 1,
-            Token::Ident(_) | Token::Star => {}
-            _ => return false,
-        }
-    }
-    false
-}
-
-/// How many tokens the parenthesized group `tokens` starts with takes.
-fn group_length(tokens: &[Token]) -> usize {
-    let mut depth = 0u32;
-    for (at, token) in tokens.iter().enumerate() {
-        match token {
-            Token::LParen => depth += 1,
-            Token::RParen if depth > 0 => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            return if at == 0 { 0 } else { at + 1 };
-        }
-    }
-    0
-}
-
-/// Every name in the operand of an `&` in `tokens`: `i` in `&i`,
-/// `&program::i`, `&(i)` and `&at(point, i)`. A binary `&` counts its right
-/// operand too. `&p->next`, `&p[n]` and `&at(point, p)->next` are addresses in
-/// what `p` points at, not of `p`. `*(&i)` is `i`, and the range in `memory((&i)[0..1])` is
-/// `memory(i)`. None gives a proof the address of the local.
-///
-/// A canonical reference, `f.local(0)`, `f.parameter(0)` or either's
-/// `.storage(..)`, can write an address without the name, and `.storage(..)`
-/// without `&`. Text with one counts as addressing [`EVERY_LOCAL`].
-fn addressed_names(tokens: &[Token]) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    if tokens.windows(3).any(|window| {
-        matches!(window, [Token::Dot, Token::Ident(name), Token::LParen]
-            if matches!(name.as_str(), "local" | "parameter" | "storage"))
-    }) {
-        names.insert(EVERY_LOCAL.to_string());
-    }
-    // Where the operand read last ends: every name in it is already counted.
-    let mut read = 0;
-    for (at, token) in tokens.iter().enumerate() {
-        if at < read || !matches!(token, Token::Amp) {
-            continue;
-        }
-        read = at + 1;
-        let path = tokens[read..]
-            .iter()
-            .take_while(|token| matches!(token, Token::Ident(_) | Token::ColonColon))
-            .count();
-        let base = read + path + group_length(&tokens[read + path..]);
-        if base > read && matches!(tokens.get(base), Some(Token::Arrow | Token::LBracket)) {
-            continue;
-        }
-        if path > 0 && names_the_object(&tokens[..at], &tokens[read + path..]) {
-            read += path;
-            continue;
-        }
-        let mut depth = 0u32;
-        while let Some(token) = tokens.get(read) {
-            match token {
-                Token::Ident(name) => {
-                    names.insert(name.clone());
-                }
-                Token::LParen | Token::LBracket => depth += 1,
-                Token::RParen | Token::RBracket if depth > 0 => depth -= 1,
-                Token::Amp | Token::Star | Token::Dot | Token::Arrow | Token::ColonColon => {}
-                _ if depth > 0 => {}
-                _ => break,
-            }
-            read += 1;
-        }
-    }
-    names
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1385,6 +1297,9 @@ struct Parser {
     /// their availability at the point of use.
     loop_proof_value_names: crate::persistent::PersistentSet<String>,
     resource_parameters: BTreeMap<String, usize>,
+    /// The declarations whose address the text read so far writes as a value,
+    /// by source name.
+    addressed_names: Vec<String>,
     program_object_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     local_object_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     c_library_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
@@ -2567,6 +2482,7 @@ impl Parser {
             reference_binding_binders: BTreeMap::new(),
             reference_binding_function: None,
             program_object_names_by_function: BTreeMap::new(),
+            addressed_names: Vec::new(),
             local_object_names_by_function: BTreeMap::new(),
             c_library_names_by_function: BTreeMap::new(),
             c_library_names: None,
@@ -3308,13 +3224,9 @@ impl Parser {
                 termination_span,
                 declaration_owners: BTreeMap::new(),
                 entry_module: None,
-                // `&` also writes a Rust reference type. Every local a Rust
-                // body never addresses counts as addressed by the proof.
-                addressed_names: if self.verifies_rust() {
-                    BTreeSet::new()
-                } else {
-                    addressed_names(&self.tokens)
-                },
+                addressed_names: std::mem::take(&mut self.addressed_names)
+                    .into_iter()
+                    .collect(),
                 source_spans: std::sync::Arc::new(SourceSpans {
                     proof_blocks: std::mem::take(&mut self.proof_block_spans),
                     proof_clauses: std::mem::take(&mut self.proof_clause_spans),
@@ -13886,11 +13798,16 @@ impl Parser {
             (expression, base)
         } else if self.peek() == Some(&Token::LParen) {
             self.position += 1;
+            let addressed = self.addressed_names.len();
             let expression = self.parse_contract_expression()?;
             self.expect(Token::RParen)?;
             let base = contract_expression_as_program_expression(&expression).ok_or_else(|| {
                 self.error("memory segment base must be a current C pointer expression")
             })?;
+            // The range of `(&i)[0..1]` is `i`, as `memory(i)` writes it.
+            if let Some(ProgramExpression::Variable(_)) = written_address(&base) {
+                self.addressed_names.truncate(addressed);
+            }
             (expression, base)
         } else {
             self.parse_segment_primary()?
@@ -15834,6 +15751,29 @@ impl Parser {
         Ok(())
     }
 
+    /// Records the declaration `&place` is the address of, however the text
+    /// spells it. The address of `*p`, `p->f` or `p[n]` is computed from the
+    /// value of `p`, so only a written address in `p` counts there. An array
+    /// or a record is never a local the C leaves unaddressed.
+    fn record_address(&mut self, place: &ProgramExpression) {
+        match place {
+            ProgramExpression::Variable(name) => self.record_addressed(name.source_name()),
+            ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
+                if let Some(place) = written_address(pointer) {
+                    self.record_address(place);
+                }
+            }
+            ProgramExpression::Index(..) => {}
+            _ => self.record_addressed(EVERY_LOCAL),
+        }
+    }
+
+    fn record_addressed(&mut self, name: &str) {
+        // A declaration without a spelling could be any of them.
+        let name = if name.is_empty() { EVERY_LOCAL } else { name };
+        self.addressed_names.push(name.to_string());
+    }
+
     fn member_field_pointer(
         &self,
         base: ProgramExpression,
@@ -16307,6 +16247,7 @@ impl Parser {
         if self.peek() == Some(&Token::Star) {
             self.check_unary_nesting_limit(depth)?;
             self.position += 1;
+            let addressed = self.addressed_names.len();
             let pointer = self.parse_contract_unary_at_depth(depth + 1)?;
             // A struct's value is its fields' values, never the word at
             // its address.
@@ -16321,6 +16262,10 @@ impl Parser {
                     self.error("pointer dereference is only supported on current C fragments")
                 );
             };
+            // `*(&i)` is `i`: the address is not a value the proof keeps.
+            if let Some(ProgramExpression::Variable(_)) = written_address(&pointer) {
+                self.addressed_names.truncate(addressed);
+            }
             return Ok(crate::surface::lowering::contract_c_unary(
                 source_pointer,
                 ProgramExpression::Load(Box::new(pointer)),
@@ -16450,6 +16395,7 @@ impl Parser {
             let Some(expression) = contract_expression_as_program_expression(&expression) else {
                 return Err(self.error("address-of is only supported on current C expressions"));
             };
+            self.record_address(&expression);
             return Ok(crate::surface::lowering::contract_c_unary(
                 source_expression,
                 ProgramExpression::AddressOf(Box::new(expression)),
@@ -17589,6 +17535,7 @@ impl Parser {
                 }
             };
             self.expect(Token::RParen)?;
+            self.record_addressed(id.spelling().unwrap_or_default());
             return Ok(Some(SyntaxTerm::ProgramExpression(
                 ProgramExpression::value(ProgramValue::typed_pointer(
                     Address::new(
@@ -19129,9 +19076,13 @@ self.parse_tuple_components(|parser| {
         if self.peek() == Some(&Token::Amp) {
             self.check_unary_nesting_limit(depth)?;
             self.position += 1;
-            return Ok(CExpression::AddressOf(Box::new(
-                self.parse_ensure_unary_at_depth(depth + 1)?,
-            )));
+            let place = self.parse_ensure_unary_at_depth(depth + 1)?;
+            let mut names = BTreeSet::new();
+            mentioned_names(&place, &mut names);
+            for name in names {
+                self.record_addressed(name.source_name());
+            }
+            return Ok(CExpression::AddressOf(Box::new(place)));
         }
 
         self.parse_ensure_postfix()
@@ -20232,42 +20183,6 @@ thread_local! {
 #[cfg(test)]
 mod scaling_tests {
     include!("../scaling_tests/surface/parser.rs");
-}
-
-#[test]
-fn addressed_names_are_those_whose_own_address_is_written() {
-    let names = |source: &str| {
-        addressed_names(&Parser::new(source).unwrap().tokens)
-            .into_iter()
-            .collect::<Vec<_>>()
-    };
-    for source in ["&i", "&(i)", "&program::i + 1", "&*&i", "x == &(p + &i)"] {
-        assert!(names(source).contains(&"i".to_string()), "{source}");
-    }
-    assert_eq!(names("&at(before, i) == j"), ["at", "before", "i"]);
-    assert!(names("&i->next == &i[0] and i == *i").is_empty());
-    assert!(names("&at(before, i)->next == &(i)->next").is_empty());
-    assert_eq!(names("&at(before, *f(&i))->next"), ["i"]);
-    for source in [
-        "&f.local(0)",
-        "&\"s.c\"::f.local(0)->next",
-        "f.statement(2).local(i)",
-        "f.parameter(0).storage(parameter)",
-    ] {
-        assert!(names(source).contains(&EVERY_LOCAL.to_string()), "{source}");
-    }
-    assert_eq!(names("&a[&i] == 0"), ["i"]);
-    assert!(names("memory((&i)[0..1]) == memory(((&i) as (uint8 *))[0..4])").is_empty());
-    assert!(names("memory(*(&i)) == *&i").is_empty());
-    for source in [
-        "*(&i + 1)",
-        "f((&i)[0..1])",
-        "memory(p[&i])",
-        "memory((&i + 1)[0..1])",
-        "&(&i)[0]",
-    ] {
-        assert_eq!(names(source), ["i"], "{source}");
-    }
 }
 
 #[test]

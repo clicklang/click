@@ -221,7 +221,7 @@ fn walk_expression(expression: &CExpression, summary: &mut AddressTakenSummary) 
 
 /// Every name an expression mentions, at any depth and through any form,
 /// including the names its embedded statements declare and read.
-pub(super) fn mentioned_names(
+pub fn mentioned_names(
     expression: &CExpression,
     names: &mut BTreeSet<crate::kernel::BindingName>,
 ) {

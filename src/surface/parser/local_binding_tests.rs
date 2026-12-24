@@ -1,6 +1,10 @@
 use super::*;
 
 fn parse_binding_expression(text: &str, source: &str) -> Result<SyntaxTerm, ClickError> {
+    binding_parser(text, source).parse_contract_expression()
+}
+
+fn binding_parser(text: &str, source: &str) -> Parser {
     let function = syntax::parse_functions_for_source(source, "bindings.c")
         .unwrap()
         .remove(0);
@@ -13,7 +17,50 @@ fn parse_binding_expression(text: &str, source: &str) -> Result<SyntaxTerm, Clic
         .iter()
         .map(|(name, layout)| (name.clone(), layout.clone()))
         .collect();
-    parser.parse_contract_expression()
+    parser
+}
+
+#[test]
+fn addressed_names_are_those_whose_own_address_is_written() {
+    let source = "int f(int *p, int x) { int i = 1; { int i = 2; } return i; }";
+    let names = |text: &str| {
+        let mut parser = binding_parser(text, source);
+        parser
+            .source_aliases
+            .insert("u".into(), "bindings.c".into());
+        parser.parse_contract_expression().expect(text);
+        assert!(parser.peek().is_none(), "{text}");
+        parser.addressed_names
+    };
+    for text in [
+        "&i",
+        "&(i)",
+        "&*&i",
+        "*(&i + 1)",
+        "&f.local(0)",
+        "&(f.local(1))",
+        "&\"bindings.c\"::f.local(0)",
+        "&u::f.local(0)",
+        "&f.statement(0).local(i)",
+        "(f.local(0).storage(implicit) as (int32 *))",
+    ] {
+        assert_eq!(names(text), ["i"], "{text}");
+    }
+    assert_eq!(names("&f.parameter(1)"), ["x"]);
+    for text in [
+        "i",
+        "f.local(0)",
+        "*&i",
+        "*(&i)",
+        "&p[i]",
+        "&*p",
+        "&f.parameter(0)[0]",
+    ] {
+        assert!(names(text).is_empty(), "{text}");
+    }
+    let mut parser = binding_parser("((&i) as (uint8 *))[0..4]", source);
+    parser.parse_current_contract_segment().unwrap();
+    assert!(parser.addressed_names.is_empty());
 }
 
 #[test]
