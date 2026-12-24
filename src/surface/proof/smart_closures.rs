@@ -4361,7 +4361,10 @@ fn source_backed_call_requirement_surface(
     let site = source.site.as_ref();
 
     let entered = context.entered_state(execution);
-    if crate::kernel::MemoryStateIdentity::of(entered.memory()) != site.source_memory_state {
+    // `entered` can be the call's entry state built a second time.
+    if !crate::kernel::MemoryStateIdentity::of(entered.memory())
+        .names_same_interned_state(site.source_memory_state)
+    {
         return None;
     }
 

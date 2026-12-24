@@ -1402,7 +1402,20 @@ impl TypedRoot {
                         .is_some_and(|source| source.width() == ty.width())),
                 "only a same-width reading is built lazily"
             );
-            let typed = self.source.with_machine_observation_type(ty);
+            // The observation is shared by every thread, so whichever asks
+            // first builds the reading. Charging that thread would make its
+            // deterministic work depend on what the others hold. A reading of
+            // anything but a conditional is one node, which the intern of
+            // `source` has already paid for; a conditional's walk is charged.
+            let read = || self.source.with_machine_observation_type(ty);
+            let typed = if matches!(
+                self.source.node(),
+                KernelTermNode::If { .. } | KernelTermNode::Match(_)
+            ) {
+                read()
+            } else {
+                crate::instrumentation::without_charging(read)
+            };
             debug_assert_eq!(
                 typed.erased_root().map(|root| root.id()),
                 self.source.erased_root().map(|root| root.id()),
@@ -5752,6 +5765,28 @@ mod tests {
         assert_ne!(signed.id(), unsigned.id());
         assert_eq!(signed.ty(), MachineIntegerType::Int32);
         assert_eq!(signed.producer(), signed_again.producer());
+    }
+
+    /// Every thread shares an observation, and one of them builds its other
+    /// signedness's reading. Which one must not show in the work it is charged.
+    #[test]
+    fn building_a_same_width_reading_charges_what_reusing_it_does() {
+        let word =
+            crate::kernel::test_terms::machine_variable(MachineIntegerType::Int64, Variable(7833));
+        let observation =
+            SharedMachineIntegerTerm::observe_shared_same_width(MachineIntegerType::UInt64, &word)
+                .unwrap();
+        let read = || {
+            crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(
+                    observation.producer().ty(),
+                    &KernelType::Program(MachineIntegerType::UInt64.program_type())
+                );
+            })
+            .1
+        };
+        let built = read();
+        assert_eq!(built, read());
     }
 
     /// Interned identities are allocation counters, so a term's id depends on
