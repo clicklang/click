@@ -28,7 +28,8 @@ int32 run_inspect() {
 verifying "struct_aggregate_helper_view.c";
 
 resource inner_storage(p: struct packet*) {
-    owns p->inner;
+    owns uninitialized(p->inner.value);
+    owns p->inner.flag;
 }
 
 uint8 inspect_packet(struct packet* source) {

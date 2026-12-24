@@ -12402,8 +12402,9 @@ fn candidate_composite_view_adapter(
         CompositeFactCheck::Assembly(&mut gap),
     )?;
     // Whatever backs it, the view tells the callee that its plain pieces are
-    // written, as a plain clause does.
-    let written = lower_composite_resource_contained(
+    // written, as a plain clause does. A body fact that does not hold is
+    // the refusal below.
+    let written = || lower_composite_resource_contained(
         required.resource(),
         definitions,
         caller_state,
@@ -12419,7 +12420,7 @@ fn candidate_composite_view_adapter(
         )
         .map(|unwritten| unwritten.is_none())
     });
-    if written != Ok(true) {
+    if facts_hold && written() != Ok(true) {
         return Ok(None);
     }
     // A backing below is owned authority the view would be assembled from.

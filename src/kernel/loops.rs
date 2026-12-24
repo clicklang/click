@@ -1099,11 +1099,14 @@ fn loop_state_components_match_at_back_edge_inner(
         .memory()
         .heap
         .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap)
-        || top_state.memory().holds_copied_unwritten()
-            != next_state.memory().holds_copied_unwritten()
         || !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
     {
         changed.push("heap allocation lifetime");
+    }
+    // The head trusts its clauses' claims of written bytes, which a copy of
+    // possibly unwritten ones ends.
+    if top_state.memory().holds_copied_unwritten() != next_state.memory().holds_copied_unwritten() {
+        changed.push("which bytes are initialized: the loop body leaves memory uninitialized that was initialized at the loop head");
     }
     // The read authority an owned instance publishes is an observation of
     // that instance, which the head derives again on every visit. Ownership
