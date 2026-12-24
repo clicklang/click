@@ -2275,8 +2275,10 @@ the element's read
 
 `defined(&q->c)` and `defined(p + i)` claim that the pointer they form stays
 in the object the operand designates: all of member `c`, or the position
-`p + i`, which may be one past the end. The claim is the same in every
-position. A requirement tells the body the bounds, so the C may form the
+`p + i`, which may be one past the end. Converting the address, as in
+`defined((p + i) as (int32 *))`, does not change the claim
+(`mdtests/defined_of_a_converted_address_claims_the_address.md`). The claim is
+the same in every position. A requirement tells the body the bounds, so the C may form the
 pointer, and each call shows them; a postcondition is proved before the caller
 learns it. A pointer parameter alone does not show the claim. A held range of
 the same pointer does, such as `views q[0..1]`, `owns q->c` or `views p[0..n]`

@@ -997,6 +997,23 @@ fn selects_member(operand: &SpecExpression) -> bool {
     }
 }
 
+/// Whether `operand` forms an address, `&p->f` or `p + i`, under any
+/// conversions. The caller has checked that its value is a pointer.
+fn forms_address(operand: &SpecExpression) -> bool {
+    match operand {
+        SpecExpression::PointerOffset { .. } => true,
+        SpecExpression::PointerCoercion(pointer, _) | SpecExpression::Cast(pointer, _) => {
+            forms_address(pointer)
+        }
+        SpecExpression::ProgramExpression(
+            ProgramExpression::PointerOffsetBytes { .. }
+            | ProgramExpression::Add(..)
+            | ProgramExpression::Subtract(..),
+        ) => true,
+        _ => claims_address(operand) || selects_member(operand),
+    }
+}
+
 /// A selected place an address-forming root displaces or narrows, evaluated
 /// as `defined` of it: its value is the operand and its claim is the root's.
 fn place_operand<'a>(
@@ -1331,10 +1348,9 @@ fn conversion(
             continue;
         }
         let mut obligations = inner.obligations;
-        // Retyping a selected place is no operation of its own: the address
-        // still claims the selections.
-        let place =
-            matches!(expression, SpecExpression::PointerCoercion(..)) && selects_member(operand);
+        // Converting an address is no operation of its own: the converted
+        // address still claims what the address does.
+        let place = value.pointer().is_some() && forms_address(operand);
         let claim = place.then(|| inner.claim.clone());
         if !place && !is_true(&inner.claim) {
             obligations.push(ProofObligation::evaluation_domain(inner.claim));
