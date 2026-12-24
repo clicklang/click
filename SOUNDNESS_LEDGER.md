@@ -1663,3 +1663,4 @@ generated in resource bodies. Speed not measured.
 - 06:28: #7844 (row 280) new head f8ce8c03: also absolute include paths from a subfolder or outside unit; links leading outside project and unit still unnoticed (named in the PR). Auto-merge OFF until cJSON.
 - 06:30: lane 5's common rule for 291+300: 86a2016ff8; lane 26: 3 of 151 false programs accepted, all needing a callee that cannot be verified (master 7); 2 true programs refused. Open on master too: variable-length unwritten ranges, and passing the pointer to a call (lane 5 to report with size and cost). Row 299: lane 26 building from c9805d06.
 - 06:32: row 298 pushed: 9c5872a6 on claude/soundness-24-rust-ownership-and-library, 123 source lines, gate passes, all exploits refused, one-line conflict with #7841 (lane 24 resolves after it merges); json-c, cJSON outstanding.
+- 06:35: #7840 text final; 1214/1217 related tests, 3 known failures; only cJSON (lane 1 second run) left.
