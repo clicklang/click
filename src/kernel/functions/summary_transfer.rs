@@ -14,6 +14,10 @@ pub(in crate::kernel) struct SummaryResourceTransferRule {
     pub(super) inputs_by_child: BTreeMap<Vec<usize>, usize>,
     pub(super) projected_inputs: BTreeMap<Vec<usize>, usize>,
     pub(super) borrowed_instance_outputs: BTreeSet<usize>,
+    /// A raw view can supply unwritten fragments to a raw mutable
+    /// borrow. Record which clauses allow that loss of initialization,
+    /// even if no postcondition says where the fragments came from.
+    pub(in crate::kernel) raw_outputs: BTreeSet<usize>,
 }
 
 impl SummaryResourceTransferRule {
@@ -26,7 +30,21 @@ impl SummaryResourceTransferRule {
             .collect::<BTreeMap<_, _>>();
         let identity = parameter_bindings(parameters.keys().copied());
         let mut inputs = BTreeMap::<_, VecDeque<usize>>::new();
+        let mut rule = Self::default();
+        let mut raw_source = false;
         for (index, input) in interface.resource_requires().iter().enumerate() {
+            if input.role() == ResourceTransferRole::Borrow
+                && input
+                    .term()
+                    .memory_segment()
+                    .is_some_and(MemorySegment::is_uninitialized)
+            {
+                if input.is_view() {
+                    raw_source = true;
+                } else {
+                    rule.raw_outputs.insert(index);
+                }
+            }
             if input.role() == ResourceTransferRole::Consume
                 && let Some(key) = footprint(input, &parameters, &identity)
             {
@@ -34,7 +52,9 @@ impl SummaryResourceTransferRule {
             }
         }
         let mut remaining = inputs.values().map(VecDeque::len).sum::<usize>();
-        let mut rule = Self::default();
+        if !raw_source {
+            rule.raw_outputs.clear();
+        }
         rule.binders.extend(
             interface
                 .resource_requires()

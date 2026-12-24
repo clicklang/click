@@ -870,7 +870,7 @@ fn materialize_symbolic_access_resource_cells(
     Ok(memory)
 }
 
-/// `owns uninitialized(p[a..b])` holds bytes the caller makes no claim to have
+/// An uninitialized ownership clause or view holds bytes the caller makes no claim to have
 /// initialized, so the proof starts with them unwritten: a read needs a store
 /// or `defined` evidence first, as for a fresh local.
 fn mark_uninitialized_resource_memory(
@@ -886,7 +886,9 @@ fn mark_uninitialized_resource_memory(
             continue;
         };
         let segments = match resource {
-            ResourceClause::OwnMemory(segment) => std::slice::from_ref(segment),
+            ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
+                std::slice::from_ref(segment)
+            }
             ResourceClause::MemoryAggregate { segments, .. } => segments,
             _ => continue,
         };
@@ -904,12 +906,18 @@ fn mark_uninitialized_resource_memory(
                             end.operand_view().written_input_view().written_word32(),
                         ) {
                             (Some(start), Some(end)) => {
+                                // Bounds are signed: `p[-2..0]` holds two cells.
+                                let (start, end) = (start as i32, end as i32);
                                 if end <= start {
                                     continue;
                                 }
-                                (end - start).checked_mul(element_width).ok_or_else(|| {
-                                    ClickError::new("`uninitialized` segment overflows byte count")
-                                })?
+                                end.abs_diff(start)
+                                    .checked_mul(element_width)
+                                    .ok_or_else(|| {
+                                        ClickError::new(
+                                            "`uninitialized` segment overflows byte count",
+                                        )
+                                    })?
                             }
                             _ => SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
                         };

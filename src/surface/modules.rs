@@ -607,6 +607,7 @@ fn merge_imports(
         declaration_owners: BTreeMap::new(),
         entry_module: Some(entry.to_string()),
         source_spans: own.source_spans.clone(),
+        addressed_names: BTreeSet::new(),
     };
     for (identity, local) in imported
         .iter()
@@ -664,6 +665,9 @@ fn merge_imports(
                 merged.library_imports.push(library.clone());
             }
         }
+        merged
+            .addressed_names
+            .extend(local.addressed_names.iter().cloned());
         merged.c_library_values.extend(
             local
                 .c_library_values

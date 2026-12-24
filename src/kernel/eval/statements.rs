@@ -5,6 +5,7 @@ use crate::kernel::borrows::{
 use crate::kernel::{MachineOperandView, StatementStoreSource};
 #[cfg(test)]
 mod aggregate_results;
+mod byte_stores;
 mod scalar_arrays;
 #[cfg(test)]
 mod unsigned_switch_tests;
@@ -233,18 +234,24 @@ fn execute_program_lvalue_assignment_paths_with_source(
             };
 
             match value_path.outcome {
-                ExpressionOutcome::Value(value) => {
-                    paths.extend(write_program_lvalue_paths_for_initialization(
+                ExpressionOutcome::Value(stored) => {
+                    let mut successors = write_program_lvalue_paths_for_initialization(
                         state,
                         target_lvalue.clone(),
-                        value,
+                        stored,
                         facts,
                         obligations,
                         execution_assumptions,
                         budget,
                         false,
                         store_source.clone(),
-                    )?)
+                    )?;
+                    if target_lvalue.value_type == ProgramType::UInt8
+                        && !target_lvalue.is_volatile()
+                    {
+                        byte_stores::record(state, target, value, &mut successors);
+                    }
+                    paths.extend(successors);
                 }
                 ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
                     paths.push(StatementExecutionPath::new(
@@ -6316,9 +6323,11 @@ fn execute_execution_statement_leaf_paths(
         )?,
     };
     // A statement's steps come just before it, and each result ends with
-    // the statement that reads it: none is left at a loop head or a join.
+    // the statement that reads it: none is left at a loop head or a join. A
+    // separation check of a store's address leaves them for that store.
     let mut paths = paths;
-    if state.step_results.is_some() {
+    if state.step_results.is_some() && !matches!(statement, ProgramStatement::AssertSeparate { .. })
+    {
         let read = step_results_read(statement);
         if !read.is_empty() {
             for path in &mut paths {
