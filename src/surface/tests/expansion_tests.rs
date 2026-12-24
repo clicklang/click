@@ -1680,8 +1680,9 @@ fn ranked_search_applies_point_update_with_a_saved_array() {
     let report = error.report();
     assert!(
         report.contains("theorem `unmarked_point_update` has an unproved obligation")
-            && report
-                .contains("viewable(memory(at(statement(1).statement(0).entry, visited)[0..n]))"),
+            && report.contains(
+                "(let x = n; prop { at(statement(1).statement(0).entry, viewable(memory(visited[0..x]))) })"
+            ),
         "{report}"
     );
 }
