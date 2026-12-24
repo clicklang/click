@@ -9586,10 +9586,21 @@ impl Parser {
             tokens = &tokens[2..];
         }
         matches!(tokens, [Token::Ident(name), Token::LParen, Token::Ident(_), Token::LBracket,
-            Token::Number(_) | Token::UInt64Number(_), Token::DotDot, ..] if name == operation)
+            Token::Number(_) | Token::UInt64Number(_) | Token::Ident(_), Token::DotDot, ..] if name == operation)
     }
 
     fn byte_range(&mut self, operation: &str) -> Result<(bool, String, String), ClickError> {
+        let (old, base, lo, hi) = self.byte_interval(operation)?;
+        if lo != "0" {
+            return Err(self.error("contract byte range must start at zero"));
+        }
+        Ok((old, base, hi))
+    }
+
+    fn byte_interval(
+        &mut self,
+        operation: &str,
+    ) -> Result<(bool, String, String, String), ClickError> {
         let old = self.peek_ident() == Some("old");
         if old {
             self.position += 1;
@@ -9599,19 +9610,21 @@ impl Parser {
         self.expect(Token::LParen)?;
         let base = self.expect_ident("byte pointer parameter")?;
         self.expect(Token::LBracket)?;
-        if self.peek() == Some(&Token::UInt64Number(0)) {
-            self.position += 1;
-        } else {
-            self.expect(Token::Number(0))?;
-        }
+        let lower = match self.peek() {
+            Some(Token::UInt64Number(0) | Token::Number(0)) => {
+                self.position += 1;
+                "0".to_string()
+            }
+            _ => self.expect_ident("lower byte endpoint")?,
+        };
         self.expect(Token::DotDot)?;
-        let count = self.expect_ident("byte count parameter")?;
+        let count = self.expect_ident("upper byte endpoint")?;
         self.expect(Token::RBracket)?;
         self.expect(Token::RParen)?;
         if old {
             self.expect(Token::RParen)?;
         }
-        Ok((old, base, count))
+        Ok((old, base, lower, count))
     }
 
     fn representation_span(
@@ -12322,7 +12335,7 @@ impl Parser {
             let mut decreases = None;
             let mut initialize_proof = None;
             let mut preserve_proof = None;
-            let mut representation_prefix = None;
+            let mut representation_invariant = None;
             let mut otherwise_proof = None;
             let enclosing_name_context = self.loop_name_context.take();
             // The loop's pass count, an Integer, is in scope in its clauses
@@ -12454,19 +12467,20 @@ impl Parser {
                     && self.starts_byte_range("representation")
                 {
                     self.position += 1;
-                    let (old, left, i) = self.byte_range("representation")?;
+                    let (old, left, lo, hi) = self.byte_interval("representation")?;
                     self.expect(Token::EqualEqual)?;
-                    let (other_old, right, j) = self.byte_range("representation")?;
+                    let (other_old, right, a, b) = self.byte_interval("representation")?;
                     self.expect(Token::Semicolon)?;
-                    if representation_prefix.is_some()
+                    if representation_invariant.is_some()
                         || old
                         || other_old
-                        || i != j
+                        || lo != a
+                        || hi != b
                         || left == right
                     {
                         return Err(self.error("expected one representation invariant on distinct current ranges with the same endpoint"));
                     }
-                    representation_prefix = Some([left, right, i]);
+                    representation_invariant = Some([left, right, lo, hi]);
                     continue;
                 }
                 items.extend(self.parse_region_proof_items()?);
@@ -12494,7 +12508,7 @@ impl Parser {
                     label,
                     decreases,
                     diverges,
-                    representation_prefix,
+                    representation_invariant,
                     items,
                     resources,
                     initialize_proof,

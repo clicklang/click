@@ -1265,6 +1265,7 @@ impl<'a> LoopExecutionView<'a> {
             test: loop_test,
             update,
             invariant,
+            representation_invariant: _,
             invariant_checks,
             effect_checks,
             resource_specs,

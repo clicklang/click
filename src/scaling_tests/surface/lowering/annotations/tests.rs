@@ -187,6 +187,7 @@ fn putting_a_lowered_loop_in_place_reads_its_path_not_the_loops_before_it() {
             ),
             update: None,
             invariant: Vec::new(),
+            representation_invariant: None,
             invariant_checks: Vec::new(),
             effect_checks: Vec::new(),
             resource_specs: Vec::new(),

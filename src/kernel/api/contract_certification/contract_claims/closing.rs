@@ -557,15 +557,9 @@ impl ContractExitObligations {
                 if let Some(effect) = function.contract_interface().representation_copy
                     && !outcome.is_exceptional
                     && !forwards_representation(function, &execution.environment, effect)
-                    && function.representation_prefix(effect).is_none()
                 {
-                    return Err(ContractClosingRefusal::Incomplete(
-                        if effect.requires_initialized {
-                            "loop does not preserve the source fragment at each destination index and no forwarding call establishes the representation equality"
-                        } else {
-                            "representation equality requires a forwarding call on the declared ranges without a stronger initialization requirement, or an initialized source for a byte loop"
-                        }.into(),
-                    ));
+                    crate::kernel::representation_ranges::check_range_transfer(function, effect)
+                        .map_err(|message| ContractClosingRefusal::Incomplete(message.into()))?;
                 }
                 let receipts_closed = !self.context.complete_boundary
                     || !execution

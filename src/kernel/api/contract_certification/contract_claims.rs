@@ -19,7 +19,6 @@ pub(crate) use retained_context::RetainedClosingFootprint;
 use retained_context::expand_certification_exit;
 
 mod closing;
-mod representation;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg(any(test, feature = "test-support"))]
 pub use closing::check_empty_footprint as check_empty_contract_write_footprint;

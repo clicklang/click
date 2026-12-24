@@ -3,8 +3,8 @@
 ## Design check
 
 - **Part** — Fast. Surface lowering, call application, memory and explicit
-  proof steps. C supports direct forwarding and a restricted initialized byte loop.
-  General sequence operations remain proposed.
+  proof steps. C supports direct forwarding and initialized byte loops.
+  Slice and join operate on the selected representation interval. General sequence operations remain proposed.
 - **Why this part** — An expanded proof must still know what a call promises
   and which value a store preserves. No search is needed to select the source.
 - **Fast** — Resolve each range against the contract's exact input ranges
@@ -13,7 +13,7 @@
   initialization by the selected range. Index proof observations by memory
   version and range. See [cost checks](#cost-checks) for growth tests.
 - **Slow** — No new search or search budget. Expansion preserves the written
-  prefix invariant. Explicit slice and join steps remain proposed.
+  range invariant. The kernel applies slice and join directly. Explicit proof syntax for these steps remains proposed.
 - **Fact-stable** — Operands, memory versions and C operations determine
   terms. Facts may discharge extent, separation and access obligations.
   Numeric equality never chooses a different representation.
@@ -186,7 +186,11 @@ declaration without making arbitrary C reads of pointer bytes legal.
 
 [The implemented proof](../docs/internals/byte-representation.md#handwritten-byte-loops)
 uses `requires initialized(src[0..n]);` and checks one symbolic iteration
-at contract closing. The singleton join is internal to that rule.
+at contract closing. The invariant supplies the interval to establish,
+preserve and use on exit. A forward copy uses `[0..i]` and a backwards
+copy uses `[i..n]`. The same slice, frame and adjacent join rules cover
+both directions. The induction takes the guard, assignments and stores
+from the lowered program. It does not select a copying algorithm.
 
 The source precondition is stronger than libc's. A view alone can cover
 unwritten bytes in a representation copy. The loop requires initialization
@@ -234,7 +238,7 @@ The current probes establish only observed results.
 
 ### Explicit proof steps
 
-The following is proposed syntax, with `d` and `s` denoting byte spans in
+The following is proposed user-facing syntax for the internal rules, with `d` and `s` denoting byte spans in
 the same program state. The arguments identify every endpoint.
 
 ```click

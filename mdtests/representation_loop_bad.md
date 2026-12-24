@@ -29,5 +29,5 @@ void copy(uint8* d, const uint8* s, uint64 n) {
 ```
 
 ```expect
-fail: representation invariant must name the copied ranges and loop index
+fail: loop does not preserve the source fragment
 ```

@@ -100,20 +100,36 @@ The caller can supply a live pointer cell without exposing a numeric
 value for any individual byte. The precondition is currently available
 only for the source range of a representation copy.
 
-The loop can state
-`invariant representation(d[0..i]) == representation(s[0..i]);`.
-The kernel checks this induction on the lowered C statements. The prefix
-starts empty. The guard is `i < n` and the update increments the
-`uint64` index by one. A store of `s[i]` to `d[i]`, optionally through
-one unchanged byte local, preserves the previous prefix and the disjoint
-source. This extends the prefix by one. At exit it covers the requested
-range. The ordinary loop proof checks access and termination.
+The [forward loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
+states `invariant representation(d[0..i]) == representation(s[0..i]);`.
+The [backwards loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_backwards.md)
+states `invariant representation(d[i..n]) == representation(s[i..n]);`.
+Both prove a caller can dereference the copied pointer.
 
-Closing the contract proves the induction even when the invariant is
-implicit. This rule needs constant space in the number of
-bytes. It does not unroll the loop or retain earlier stores. Arithmetic
-on the byte, a skipped store or an additional write falls outside the
-rule. Partial calls cannot establish a complete pointer cell. General
+At contract closing, `src/kernel/representation_ranges.rs` tracks one
+interval of equal fragments for the disjoint pair. The source view stays
+at its entry version. Each store produces the next destination version.
+The rules operate on the lowered statements and the written invariant.
+
+- A source load carries its position. Byte locals can retain that position
+  through assignments. Numeric operations such as XOR have no transfer rule.
+- An overwrite frames the disjoint part of the known interval. A fragment
+  from the same position establishes a singleton. Adjacent equalities join
+  in either order. A [saved byte](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_restore.md)
+  can restore a discarded singleton.
+- Slice checks the requested endpoint order and inclusion. An empty range
+  needs only valid bounds. The rule checks the invariant at entry, then
+  forgets the initial values and proves preservation under the guard for
+  an arbitrary position. The exit proof uses the invariant and the
+  negated guard to cover the contract range. The ordinary loop proof
+  checks access, arithmetic and termination.
+
+The range check uses a fixed table of differences between zero, the
+extent and one symbolic position. Its work depends on the statements
+and local bindings, independently of the number of bytes. It currently
+handles one interval per state, non-nested pre-test loops, simple
+comparisons and bounded index shifts. It can forget a disjoint piece
+when a write splits a range. Slice and join are internal rules. Arbitrary
 snapshot expressions and combining fragments across calls remain open.
 
 ### Typed observations after a call

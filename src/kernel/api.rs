@@ -3188,6 +3188,7 @@ pub fn program_while_with_invariant_and_effect_checks(
         ),
         update: None,
         invariant,
+        representation_invariant: None,
         invariant_checks,
         effect_checks,
         resource_specs: Vec::new(),
@@ -3521,6 +3522,17 @@ impl ProgramStatement {
         self
     }
 
+    pub fn with_representation_invariant(mut self, range: Option<Arc<[String; 4]>>) -> Self {
+        if let Self::Loop {
+            representation_invariant,
+            ..
+        } = &mut self
+        {
+            *representation_invariant = range;
+        }
+        self
+    }
+
     /// Declares the loop's `decreases` components in source order.
     ///
     /// An empty declaration leaves the loop unranked, which is what every
@@ -3602,6 +3614,7 @@ pub fn program_do_while_with_invariant_and_effect_checks(
         ),
         update: None,
         invariant: Vec::new(),
+        representation_invariant: None,
         invariant_checks,
         effect_checks,
         resource_specs: Vec::new(),

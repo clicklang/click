@@ -4790,6 +4790,7 @@ impl AnnotationLowerer<'_> {
                 test: loop_test,
                 update,
                 invariant,
+                representation_invariant,
                 invariant_checks,
                 effect_checks,
                 resource_specs,
@@ -4859,6 +4860,9 @@ impl AnnotationLowerer<'_> {
                     test: lowered_test.unwrap_or_else(|| loop_test.clone()),
                     update,
                     invariant: invariant.clone(),
+                    representation_invariant: self
+                        .representation_invariant(index)
+                        .or_else(|| representation_invariant.clone()),
                     invariant_checks: checks,
                     effect_checks: effects,
                     resource_specs: resources,
@@ -4981,6 +4985,7 @@ impl AnnotationLowerer<'_> {
                         lowered_test,
                         crate::kernel::LoopTestPosition::AfterBody,
                     )
+                    .with_representation_invariant(self.representation_invariant(loop_index))
                     .with_loop_resource_specs(resource_specs)
                     .with_loop_ranking_measures(ranking_measures)
                     .with_loop_structural_measure(structural_measure)
@@ -4996,6 +5001,7 @@ impl AnnotationLowerer<'_> {
                         lowered_test,
                         crate::kernel::LoopTestPosition::BeforeBody,
                     )
+                    .with_representation_invariant(self.representation_invariant(loop_index))
                     .with_loop_resource_specs(resource_specs)
                     .with_loop_ranking_measures(ranking_measures)
                     .with_loop_structural_measure(structural_measure)
@@ -5044,6 +5050,7 @@ impl AnnotationLowerer<'_> {
                         lowered_test,
                         crate::kernel::LoopTestPosition::BeforeBody,
                     )
+                    .with_representation_invariant(self.representation_invariant(loop_index))
                     .with_loop_resource_specs(resource_specs)
                     .with_loop_ranking_measures(ranking_measures)
                     .with_loop_structural_measure(structural_measure),
@@ -5436,6 +5443,14 @@ impl AnnotationLowerer<'_> {
                 None => (Vec::new(), None),
             },
         )
+    }
+
+    fn representation_invariant(&self, index: usize) -> Option<std::sync::Arc<[String; 4]>> {
+        self.structural_clauses
+            .for_loop(index)?
+            .representation_invariant
+            .clone()
+            .map(std::sync::Arc::new)
     }
 
     fn loop_invariant_checks(

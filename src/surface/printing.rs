@@ -1414,12 +1414,12 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
                 };
                 line(output, &body_prefix, &format!("decreases {rendered};"));
             }
-            if let Some([d, s, i]) = &loop_clause.representation_prefix {
+            if let Some([d, s, lo, hi]) = &loop_clause.representation_invariant {
                 line(
                     output,
                     &body_prefix,
                     &format!(
-                        "invariant representation({d}[0..{i}]) == representation({s}[0..{i}]);"
+                        "invariant representation({d}[{lo}..{hi}]) == representation({s}[{lo}..{hi}]);"
                     ),
                 );
             }

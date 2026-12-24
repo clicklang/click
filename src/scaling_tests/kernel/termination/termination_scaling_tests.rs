@@ -194,6 +194,7 @@ fn many_ranked_loops_in_one_function_cost_linear_termination_work() {
             ),
             update: None,
             invariant: Vec::new(),
+            representation_invariant: None,
             invariant_checks: Vec::new(),
             effect_checks: Vec::new(),
             resource_specs: Vec::new(),

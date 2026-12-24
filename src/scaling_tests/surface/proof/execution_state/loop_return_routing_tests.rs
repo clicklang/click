@@ -17,7 +17,7 @@ fn loop_return_closer_routing_scales_with_certificate_size() {
                 label: None,
                 decreases: None,
                 diverges: false,
-                representation_prefix: None,
+                representation_invariant: None,
                 items: Vec::new(),
                 resources: Vec::new(),
                 initialize_proof: None,

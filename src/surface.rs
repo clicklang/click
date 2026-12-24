@@ -2228,7 +2228,7 @@ impl std::fmt::Debug for StructuralClause {
             .field("scope", &data.scope)
             .field("resources", &data.resources)
             .field("initialize_proof", &data.initialize_proof)
-            .field("representation_prefix", &data.representation_prefix)
+            .field("representation_invariant", &data.representation_invariant)
             .field("preserve_proof", &data.preserve_proof)
             .field("otherwise_proof", &data.otherwise_proof)
             .field("ensuring", &data.ensuring)
@@ -2247,7 +2247,7 @@ pub struct StructuralClauseData {
     /// It excludes a `decreases` clause and requires the enclosing function
     /// to be declared `diverges` too.
     diverges: bool,
-    representation_prefix: Option<[String; 3]>,
+    representation_invariant: Option<[String; 4]>,
     items: Vec<StructuralItem>,
     /// The proof locals in scope where a frontier loop clause was written: a
     /// proof `match` arm's bindings, `let { ... } = unfold(...)` names, call-result

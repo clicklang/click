@@ -8,6 +8,7 @@
 pub mod api;
 pub mod program_expression;
 mod region_footprint;
+mod representation_ranges;
 #[cfg(any(test, feature = "test-support"))]
 // Surface tests use only part of the shared fixture library. Kernel tests
 // still check every helper for dead code.

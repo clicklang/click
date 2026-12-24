@@ -208,7 +208,7 @@ pub struct CertificateStructuralClause {
     pub(super) label: Option<String>,
     pub(super) decreases: Option<TerminationMeasure>,
     pub(super) diverges: bool,
-    pub(super) representation_prefix: Option<[String; 3]>,
+    pub(super) representation_invariant: Option<[String; 4]>,
     pub(super) items: Vec<CertificateStructuralItem>,
     pub(super) resources: Vec<ResourceClause>,
     pub(super) initialize_proof: Option<Box<ProofCertificate>>,
@@ -830,7 +830,7 @@ impl ProofStep {
                 label: clause.label.clone(),
                 decreases: clause.decreases.clone(),
                 diverges: clause.diverges,
-                representation_prefix: clause.representation_prefix.clone(),
+                representation_invariant: clause.representation_invariant.clone(),
                 ensuring: clause.ensuring.clone(),
                 resources: clause.resources.clone(),
                 items: clause
@@ -1239,7 +1239,7 @@ impl ProofStep {
                 label: clause.label.clone(),
                 decreases: clause.decreases.clone(),
                 diverges: clause.diverges,
-                representation_prefix: clause.representation_prefix.clone(),
+                representation_invariant: clause.representation_invariant.clone(),
                 ensuring: clause.ensuring.clone(),
                 resources: clause.resources.clone(),
                 items: clause

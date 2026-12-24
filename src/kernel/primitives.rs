@@ -5732,6 +5732,7 @@ pub enum ProgramStatement {
         /// Shared update region, entered after leaving the body scope.
         update: Option<std::sync::Arc<ProgramStatement>>,
         invariant: Vec<Proposition>,
+        representation_invariant: Option<std::sync::Arc<[String; 4]>>,
         invariant_checks: Vec<LoopInvariantCheck>,
         effect_checks: Vec<LoopEffectCheck>,
         /// Resources the loop declares for itself. An empty list means the
