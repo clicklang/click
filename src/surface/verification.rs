@@ -5304,6 +5304,7 @@ impl parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
             rust_enum_types: execution.rust_types.carriers.clone(),
             rust_enums: execution.rust_types.enums.clone(),
+            rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
                 execution.rust_binding_conversions.clone(),

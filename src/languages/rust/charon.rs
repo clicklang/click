@@ -575,6 +575,7 @@ fn external_declaration(
         implements: None,
         instance_of: None,
         core_method: None,
+        copy_parameters: BTreeSet::new(),
         span,
     }
 }
@@ -4232,7 +4233,10 @@ pub(super) fn decode_with_interfaces(
                 && interfaces
                     .contains(crate::languages::rust::names::display_rust_names(name).as_ref()))
         {
-            functions.push(adapter.external_function(name, f)?);
+            functions.push(out::Function {
+                copy_parameters: adapter.copy_parameters.borrow().clone(),
+                ..adapter.external_function(name, f)?
+            });
             continue;
         }
         let a::Body::Unstructured(body) = &f.body else {
@@ -4713,6 +4717,7 @@ pub(super) fn decode_with_interfaces(
             external: false,
             captures: captures.map_or(0, <[_]>::len),
             implements: adapter.trait_impl_methods.get(id).cloned(),
+            copy_parameters: adapter.copy_parameters.borrow().clone(),
             instance_of: None,
             core_method: None,
             span: span(f.item_meta.span),

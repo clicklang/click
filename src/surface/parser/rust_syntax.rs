@@ -242,6 +242,7 @@ impl Parser {
             }
             None => name,
         };
+        self.check_rust_copy_bounds(&name)?;
         while self.peek() != Some(&Token::RParen) {
             let parameter_name = self.expect_ident("parameter name")?;
             self.expect(Token::Colon)?;
@@ -395,6 +396,7 @@ impl Parser {
         // A generic implementation, `impl<T> traits::Keep<T> for Echo`, is
         // verified once for every type: its type parameters are abstract
         // types in the block.
+        let previous_copy = std::mem::take(&mut self.rust_copy_bounds);
         let generic = self.parse_rust_impl_parameters()?;
         let previous_abstract = std::mem::replace(
             &mut self.rust_abstract_type_parameters,
@@ -402,6 +404,7 @@ impl Parser {
         );
         let result = self.parse_rust_impl_block_after_generics(function_blocks, written);
         self.rust_abstract_type_parameters = previous_abstract;
+        self.rust_copy_bounds = previous_copy;
         result
     }
 
@@ -658,24 +661,11 @@ impl Parser {
         }
         self.position += 1;
         loop {
-            parameters.push(self.expect_ident("type parameter")?);
+            let name = self.expect_ident("type parameter")?;
             if self.peek() == Some(&Token::Colon) {
-                self.position += 1;
-                loop {
-                    match self.peek_ident() {
-                        Some("Copy" | "Clone") => self.position += 1,
-                        _ => {
-                            return Err(self.error(
-                                "an abstract type parameter's bounds are `Copy` and `Clone`",
-                            ));
-                        }
-                    }
-                    if self.peek() != Some(&Token::Plus) {
-                        break;
-                    }
-                    self.position += 1;
-                }
+                self.parse_rust_abstract_bounds(&name)?;
             }
+            parameters.push(name);
             match self.peek() {
                 Some(Token::Comma) => self.position += 1,
                 _ => break,
@@ -1086,6 +1076,45 @@ impl Parser {
         Ok((callee, written))
     }
 
+    /// An abstract type parameter's bounds after its name, `: Copy + Clone`.
+    fn parse_rust_abstract_bounds(&mut self, parameter: &str) -> Result<(), ClickError> {
+        self.expect(Token::Colon)?;
+        loop {
+            match self.peek_ident() {
+                Some("Copy") => {
+                    self.rust_copy_bounds.insert(parameter.to_string());
+                }
+                Some("Clone") => {}
+                _ => {
+                    return Err(
+                        self.error("an abstract type parameter's bounds are `Copy` and `Clone`")
+                    );
+                }
+            }
+            self.position += 1;
+            if self.peek() != Some(&Token::Plus) {
+                return Ok(());
+            }
+            self.position += 1;
+        }
+    }
+
+    /// Refuses a `Copy` bound the head of the imported function `name`
+    /// writes and its Rust source does not: a value of a `Copy` parameter
+    /// owns nothing, so a contract could give a caller what no value holds.
+    fn check_rust_copy_bounds(&self, name: &str) -> Result<(), ClickError> {
+        if let Some(copy) = self.rust_copy_parameters.get(name)
+            && let Some(parameter) = self.rust_copy_bounds.difference(copy).next()
+        {
+            return Err(self.error(format!(
+                "`{parameter}: Copy` is not a bound of `{}` in the Rust source; write the type \
+                 parameter with the bounds the source gives it",
+                crate::languages::rust::names::display_rust_names(name)
+            )));
+        }
+        Ok(())
+    }
+
     /// The generic parameters after a function's name: lifetimes, `<'a, 'b:
     /// 'a>`, which a contract does not use, and callable type parameters,
     /// `<F: Fn(i32) -> i32>`, by name. The importer refuses other generic
@@ -1114,21 +1143,7 @@ impl Parser {
                 let name = word.to_string();
                 self.position += 1;
                 if self.peek() == Some(&Token::Colon) {
-                    self.position += 1;
-                    loop {
-                        match self.peek_ident() {
-                            Some("Copy" | "Clone") => self.position += 1,
-                            _ => {
-                                return Err(self.error(
-                                    "an abstract type parameter's bounds are `Copy` and `Clone`",
-                                ));
-                            }
-                        }
-                        if self.peek() != Some(&Token::Plus) {
-                            break;
-                        }
-                        self.position += 1;
-                    }
+                    self.parse_rust_abstract_bounds(&name)?;
                 }
                 if callable.contains_key(&name)
                     || self.rust_trait_type_parameters.contains(&name)

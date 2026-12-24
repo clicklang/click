@@ -473,6 +473,8 @@ pub(in crate::surface) struct ProgramLayouts {
     /// The type of each crate enum a Rust import's signatures take or
     /// return, by its name: a sidecar signature names it as Rust does.
     pub(in crate::surface) rust_enums: crate::languages::rust::EnumInstances,
+    /// The type parameters each imported Rust function bounds by `Copy`.
+    pub(in crate::surface) rust_copy_parameters: BTreeMap<String, BTreeSet<String>>,
     pub(in crate::surface) rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
     /// Each C++ function's calls of methods on a receiver that may be an
     /// object of a derived class, by sidecar names: the function called, and
@@ -1432,6 +1434,10 @@ struct Parser {
     /// The type parameters of the generic `trait` block being read, `T` of
     /// `trait p::Scale<T>`: a value of one is an abstract value.
     rust_abstract_type_parameters: BTreeSet<String>,
+    /// Those of them the current Rust head bounds by `Copy`.
+    rust_copy_bounds: BTreeSet<String>,
+    /// See [`ProgramLayouts::rust_copy_parameters`].
+    rust_copy_parameters: BTreeMap<String, BTreeSet<String>>,
     /// The generic Rust function instances the import declares, as the
     /// layouts give them.
     rust_generic_instances: Vec<GenericInstance>,
@@ -2143,6 +2149,7 @@ impl Parser {
                     .or_insert(Some(ty));
             }
         }
+        parser.rust_copy_parameters = layouts.rust_copy_parameters;
         parser.rust_bodies = layouts.rust_bodies;
         parser.recursion_peers_by_function = layouts.recursion_peers;
         parser
@@ -2507,6 +2514,8 @@ impl Parser {
             rust_trait_interface: None,
             rust_trait_type_parameters: BTreeSet::new(),
             rust_abstract_type_parameters: BTreeSet::new(),
+            rust_copy_bounds: BTreeSet::new(),
+            rust_copy_parameters: BTreeMap::new(),
             rust_generic_instances: Vec::new(),
             cpp_overloads: BTreeMap::new(),
             cpp_signatures: Default::default(),
@@ -4206,8 +4215,10 @@ impl Parser {
         // A generic resource's instance binds its abstract arguments, which
         // its parameters and body read as abstract types.
         let previous_abstract = self.rust_abstract_type_parameters.clone();
+        let previous_copy = self.rust_copy_bounds.clone();
         let definition = self.parse_resource_definition_binding(is_abstract);
         self.rust_abstract_type_parameters = previous_abstract;
+        self.rust_copy_bounds = previous_copy;
         definition
     }
 
@@ -5518,9 +5529,11 @@ impl Parser {
         // A generic Rust function's abstract type parameters, which its
         // signature declares, are in scope for its contract too.
         let previous_abstract = self.rust_abstract_type_parameters.clone();
+        let previous_copy = self.rust_copy_bounds.clone();
         let previous_entry_targets = std::mem::take(&mut self.entry_resource_targets);
         let block = self.parse_function_block_in_scope(external);
         self.rust_abstract_type_parameters = previous_abstract;
+        self.rust_copy_bounds = previous_copy;
         self.entry_resource_targets = previous_entry_targets;
         block
     }
