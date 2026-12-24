@@ -1850,38 +1850,18 @@ pub(super) fn owe_boolean_byte(
     }
 }
 
-/// A struct copy stores each `_Bool` member as the truth value of its source
-/// byte, so it owes of each what a read of that member would. False when the
-/// facts already show a byte is neither 0 nor 1.
-pub(super) fn owe_copied_booleans(
+/// What a struct copy stores for the `_Bool` member `value` it reads at
+/// `pointer`: the byte itself, unless a `_Bool` store wrote it. A copy is
+/// defined whatever the member holds (C23 6.2.6.1p6), so it owes nothing, and
+/// a later read of the copied member owes the byte it carried.
+pub(in crate::kernel) fn copied_boolean_member(
     point: &ProgramPoint,
-    source: &Address,
-    layout: &AggregateLayout,
-    obligations: &mut Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-) -> bool {
-    let seen = point.seen_memory();
-    layout.fields().iter().all(|field| {
-        let ty = field.program_type();
-        let (element, count) = ty.flat_array_parts().unwrap_or((ty, 1));
-        element != ProgramType::Bool
-            || (0..count).all(|index| {
-                let cell = source
-                    .offset_by_layout(field.offset())
-                    .offset_by_bytes(index);
-                let value = seen
-                    .memory()
-                    .known_retained_value(&cell)
-                    .unwrap_or_else(|| {
-                        ProgramValue::of_stored_bool(StoredConditionTerm::boolean_cell_read(
-                            point.clone().for_exact_read(),
-                            cell.clone(),
-                        ))
-                        .into()
-                    });
-                owe_boolean_value(point, &cell, &value, obligations, assumptions)
-            })
-    })
+    pointer: &Address,
+    value: ExecutionValue,
+) -> ExecutionValue {
+    unchecked_boolean_byte(point, pointer, &value)
+        .and_then(|word| crate::kernel::wrap_machine_root(MachineIntegerType::UInt8, &word))
+        .map_or(value, ExecutionValue::from)
 }
 
 /// Owe that the byte behind `value`, a `_Bool` read of `pointer` at `point`,
@@ -1893,23 +1873,7 @@ fn owe_boolean_value(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> bool {
-    if point
-        .indexed_typed_version(pointer, ProgramType::Bool)
-        .is_some_and(|version| version.indexed_stored_value().is_some())
-    {
-        return true;
-    }
-    let read =
-        StoredConditionTerm::boolean_cell_read(point.clone().for_exact_read(), pointer.clone());
-    let word = if value.native().as_ref() == &ProgramValue::of_stored_bool(read) {
-        let word = ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
-        word.machine().map(|(_, word)| word.clone())
-    } else {
-        // A value kept from an earlier point is still that point's byte
-        // test, so the read owes the same of that byte.
-        value.boolean().and_then(|truth| tested_byte(&truth))
-    };
-    let Some(word) = word else {
+    let Some(word) = unchecked_boolean_byte(point, pointer, value) else {
         return true;
     };
     let byte = MachineIntegerType::UInt8;
@@ -1933,8 +1897,34 @@ fn owe_boolean_value(
     .is_some()
 }
 
+/// The byte behind `value`, a `_Bool` read of `pointer` at `point`, unless a
+/// `_Bool` store of this function wrote it.
+fn unchecked_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    value: &ExecutionValue,
+) -> Option<KernelTerm> {
+    if point
+        .indexed_typed_version(pointer, ProgramType::Bool)
+        .is_some_and(|version| version.indexed_stored_value().is_some())
+    {
+        return None;
+    }
+    let read =
+        StoredConditionTerm::boolean_cell_read(point.clone().for_exact_read(), pointer.clone());
+    if value.native().as_ref() == &ProgramValue::of_stored_bool(read) {
+        let word = ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
+        word.machine().map(|(_, word)| word.clone())
+    } else {
+        // A value kept from an earlier point is still that point's byte test.
+        value
+            .boolean()
+            .and_then(|truth| tested_boolean_byte(&truth))
+    }
+}
+
 /// The byte `word` of a truth value written `word != 0`.
-fn tested_byte(truth: &KernelTerm) -> Option<KernelTerm> {
+pub(in crate::kernel) fn tested_boolean_byte(truth: &KernelTerm) -> Option<KernelTerm> {
     let [guard, no, yes] = BooleanOperandView::Shared(truth).conditional()?;
     if no.constant() != Some(false) || yes.constant() != Some(true) {
         return None;

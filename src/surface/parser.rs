@@ -20092,7 +20092,8 @@ fn boolean_byte_fact(base: ProgramExpression, bytes: u32) -> SyntaxProposition {
 }
 
 /// The facts a live object's clause carries about its `_Bool` members: each
-/// holds 0 or 1. A caller proves them of a required object and a function of
+/// holds 0 or 1. An array of them carries none, which would be one fact for
+/// each element; a contract states what its function reads. A caller proves them of a required object and a function of
 /// one it returns, as each `_Bool` read owes.
 fn object_boolean_facts(clause: &ResourceClause) -> Vec<SyntaxProposition> {
     let (ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment)) = clause else {
@@ -20119,7 +20120,7 @@ fn object_boolean_facts(clause: &ResourceClause) -> Vec<SyntaxProposition> {
         }
         _ => return Vec::new(),
     };
-    (layout.layout.boolean_offsets().into_iter())
+    (layout.layout.boolean_offsets())
         .map(|bytes| boolean_byte_fact(segment.base.clone(), bytes))
         .collect()
 }
