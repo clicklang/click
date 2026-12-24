@@ -1794,3 +1794,4 @@ generated in resource bodies. Speed not measured.
 - 10:54 (real): row 304 NEW. #7855 regression: a written byte read at an index known only by equality (`i == 4`), range starting past the base, is refused; ~40-line fix (lane 5, local) must land AFTER row 301.
 - 10:55 (real): row 181(a) READY for the list: 771b5241 `claude/soundness-04-rcu-assign` (+74/-12, v104), gate, integrations pass; text pr181.md in lane 4 scratchpad (ask it). Recommended.
 - 10:58 (real): row 244 trial 73024857: json-c 8/8, rbtree 13/13, Bitcoin same. ONLY lane 9 final merge with master + text left -> list.
+- 11:00 (real): row 302 14099684: recording at name resolution instead of a token scan; open: resource-field break, 9 Rust replay failures. Not for this list.
