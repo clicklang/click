@@ -1520,3 +1520,4 @@ generated in resource bodies. Speed not measured.
 - 00:35: third nightly failure on master 670362b9: pinned_writable_byte_span_modular_output_initializes_uint32_offline; lane 19 bisects, then sorts tonight's nightly run.
 - 00:39: #7746 broke eight true nightly C++ proofs (one pinned_writable_byte_span..., seven pinned_bitcoin_read32_*, tests/bitcoin_core_money_range.rs); no proof-only repair found; lane 8 looks for a verifier repair; user told. Lane 19 runs the runnable nightly C++ tests on master. GitHub's nightly starts about 13:40 UTC.
 - 00:41: #7705 fast-forwarded to 4bac83a4, ready, auto-merge on; lane 26 watches.
+- 00:44: repair of the two #7713 nightly tests is PR #7813, auto-merge on.
