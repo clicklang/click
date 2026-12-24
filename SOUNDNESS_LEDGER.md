@@ -1953,3 +1953,4 @@ generated in resource bodies. Speed not measured.
 - 18:04 (real): FINAL STATE (master 38abdfaa + ten open PRs incl. 7827 73e66d42) cJSON 30/30, json-c 16/16; gate running at lane 1; then 306+244 on top.
 - 18:06 (real): lane 24: 761778b4 (303) hole B closed, 259 false refused, no new correct refused; hole A (z == p + i) open as planned. Row 301 branch 7b50bc24: two holes left (also on master; need an extern contract that returns memory uninitialized): named resource returned unwritten under result == p; *p returned unwritten by a verified function under owns *p. Lane 21 has both.
 - 18:10 (real): MERGED 7877 (v103). 7868 re-merged as v104, auto-merge on.
+- 18:12 (real): row 295: the 'refused correct programs' were accepted by master only through 295's own hole (all 20 prove 0 == 1 on master); no known real loss. Lane 23 merges master, rechecks its 2 proof edits, gate, corrected text. Usability gap (unknown pointer field, no writable goal) for the user's list.
