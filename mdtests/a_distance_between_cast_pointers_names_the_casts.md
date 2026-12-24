@@ -20,5 +20,5 @@ int64 f(char* p, int32 k) {
 ```
 
 ```expect
-fail: could not establish `defined((p as (int32 *) - (p + k) as (int32 *)))`
+fail: unproved obligation: `defined((p as (int32 *) - (p + k) as (int32 *)))`
 ```

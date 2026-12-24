@@ -24,5 +24,5 @@ int32 f(char* p, int32 k) {
 ```
 
 ```expect
-fail: could not establish `defined((a - b))`
+fail: unproved obligation: `defined((a - b))`
 ```
