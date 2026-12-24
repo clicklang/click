@@ -2164,3 +2164,4 @@ generated in resource bodies. Speed not measured.
 - 22:39 (real): row 322 reaches ordinary safe Rust (Vec<Box<u32>> push, helper changes box, pop: proves 5, returns 7). Options: forget moved-in facts when a call takes/lends an abstract owner (push/pop exempt) or track moved cells per owner. ASKED USER who builds.
 - 22:40 (real): row 72 trial merge with master+#7902 = 273b5ccaf6 (local, v115), builds, 133 mdtests ok; gate + attacks next.
 - 22:40 (real): #7903 attack clean (lane 3, ~150). New narrow loss: owner of p[0..1] cannot prove p != own literal: ASKED USER. v113 pushed, CI; auto-merge after yes (then #7752 -> 114 etc).
+- 22:42 (real): row 322 consequence B: a moved-in allocation stays live after a helper frees it (q == p proved false; UB hidden). #7899: ~40 false claims all refused, no hole. Lane 16 does 4 untested areas.
