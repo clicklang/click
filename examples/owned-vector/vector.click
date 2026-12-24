@@ -1303,19 +1303,18 @@ int32 vector_fill(struct vector* owner, int32 value) {
                             close();
                         } else {
                             instantiate(forall (k: int32) { 0 <= k and k < at(before_fill, owner->len) implies at(before_fill, defined(owner->data[k])) }, k);
-                    have k < at(before_fill, owner->len) by {
-                        rewrite(at(before_fill, owner->len), owner->len);
-                        close();
-                    }
-                    have at(before_fill, defined(owner->data[k])) by { close(); }
+                            have k < at(before_fill, owner->len) by {
+                                rewrite(at(before_fill, owner->len), owner->len);
+                                close();
+                            }
+                            have at(before_fill, defined(owner->data[k])) by { close(); }
                             have separate(memory(at(before_fill, owner->data)[i]), memory(at(before_fill, owner->data)[k])) by {
                                 apply(click::separation::separate_elements(at(before_fill, owner->data), i, k));
                             }
                             have separate(loop(0).statement(0).footprint, memory(at(before_fill, owner->data)[k])) by {
                                 deduce(separate(memory(at(before_fill, owner->data)[i]), memory(at(before_fill, owner->data)[k])));
                             }
-                                have at(loop(0).statement(0).exit, defined(owner->data[k])) by { close(); }
-close();
+                            close();
                         }
                     }
                 }
