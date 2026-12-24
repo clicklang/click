@@ -8999,13 +8999,23 @@ impl ResourceContext {
         {
             return self.consume_symbolic_partition(required, assumptions, origins);
         }
-        self.reserve_owned_memory_fragments_impl(
+        let source = self.clone();
+        let source_origins = origins.as_deref().cloned();
+        if let Some((remaining, _)) = self.reserve_owned_memory_fragments_impl(
             required,
             assumptions,
-            origins,
+            origins.as_deref_mut(),
             establish_requested_carrier,
-        )
-        .map(|(remaining, _)| remaining)
+        ) {
+            return Some(remaining);
+        }
+        // Constant pieces can still meet at a symbolic point further along,
+        // `x[0..1]` and `x[size(0) + 1..4]`. A lone supplier starts that chain.
+        supplier?;
+        if let (Some(origins), Some(source)) = (origins.as_deref_mut(), source_origins) {
+            *origins = source;
+        }
+        source.consume_symbolic_partition(required, assumptions, origins)
     }
 
     /// Compose the selected endpoint chain, without inspecting other starts.
@@ -15114,7 +15124,17 @@ fn merge_abutting_memory_ranges(
 ) -> Option<MemoryRange> {
     if left.has_wide_bounds() || right.has_wide_bounds() {
         if left.element_width() != right.element_width() {
-            return None;
+            // As `split_memory_range` does, so that a split across two widths
+            // can be undone: the products are decided not to wrap, so no byte
+            // is added or dropped.
+            if let Some(right) =
+                wide_memory_range_in_element_width(right, left.element_width(), assumptions)
+            {
+                return merge_abutting_memory_ranges(left, &right, assumptions);
+            }
+            let left =
+                wide_memory_range_in_element_width(left, right.element_width(), assumptions)?;
+            return merge_abutting_memory_ranges(&left, right, assumptions);
         }
         // A piece at another spelling of the base, a window a call returned,
         // is restated at the left piece's base before the endpoints meet.
