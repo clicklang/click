@@ -6433,16 +6433,17 @@ impl Parser {
             })
             .collect();
 
-        if self.verifies_rust() && !self.rust_abstract_type_parameters.is_empty() {
-            if rust_generic_states::reads_value_not_held(&ensures, signature.parameters()) {
-                return Err(self.error(format!(
-                    "`{}`: a clause reads a quantified value at another program point, where a \
-                     type parameter can own memory; say which parameter it came from, and compare \
-                     `old(v)` with `result` or a place, not with `v`: \
-                     `o == Option<T>::Some(v) implies result == old(v)`",
-                    signature.name(),
-                )));
-            }
+        if self.verifies_rust()
+            && !self.rust_abstract_type_parameters.is_empty()
+            && rust_generic_states::reads_value_not_held(&ensures, signature.parameters())
+        {
+            return Err(self.error(format!(
+                "`{}`: a clause reads a quantified value at another program point, where a \
+                 type parameter can own memory; say which parameter it came from, and compare \
+                 `old(v)` with `result` or a place, not with `v`: \
+                 `o == Option<T>::Some(v) implies result == old(v)`",
+                signature.name(),
+            )));
         }
 
         let mut object_alignment_facts = Vec::new();
