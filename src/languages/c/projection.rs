@@ -484,7 +484,7 @@ fn is_harmless(statement: &str, is_used: impl Fn(&str) -> bool) -> bool {
                 .strip_prefix('"')
                 .and_then(|name| name.strip_suffix('"'));
             only(rest, b"\"")
-                && rest.matches('"').count() % 2 == 0
+                && rest.matches('"').count().is_multiple_of(2)
                 && is_inert_section(quoted.unwrap_or(name))
         }
         ".asciz" | ".string" => {
