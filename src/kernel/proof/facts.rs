@@ -1447,6 +1447,7 @@ impl PureFactStore {
         &self,
         goal: &Proposition,
         resources: &ResourceContext,
+        state: &crate::kernel::StateDescription,
     ) -> Self {
         let mut facts = self.clone();
         let mut pending = vec![goal];
@@ -1455,7 +1456,10 @@ impl PureFactStore {
                 Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
                 Proposition::ResourceSeparate { left, right }
                     if !facts.contains(part)
-                        && resources.proves_exact_partition_separation(left, right) =>
+                        && resources.proves_exact_partition_separation(
+                            &left.held_in(state),
+                            &right.held_in(state),
+                        ) =>
                 {
                     facts = facts.with_fact(part.clone());
                 }
@@ -1477,10 +1481,13 @@ impl PureFactStore {
         let Proposition::ResourceSeparate { left, right } = goal else {
             return self.clone();
         };
+        let described = state.description();
         if !self.contains(goal)
-            && self
-                .assumptions
-                .proves_held_resources_separate(state.resources(), left, right)
+            && self.assumptions.proves_held_resources_separate(
+                state.resources(),
+                &left.held_in(&described),
+                &right.held_in(&described),
+            )
         {
             self.with_fact(goal.clone())
         } else {

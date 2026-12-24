@@ -993,6 +993,8 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             reaches_population: definition.reaches_population,
             may_own_allocation: definition.may_own_allocation,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
+            footprint_reads_memory: definition.footprint_reads_memory,
+            footprint_reads_only_owned_cells: definition.footprint_reads_only_owned_cells,
             fact_source_indices: definition.fact_source_indices.clone(),
             fact_source_spellings: definition.fact_source_spellings.clone(),
             name: definition.name.clone(),
@@ -1284,7 +1286,7 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
     fields: &ResourceFieldValues,
     s: &S,
 ) -> ResourceFieldValues {
-    ResourceFieldValues::from_stored((0..fields.len()).map(|index| {
+    let walked = ResourceFieldValues::from_stored((0..fields.len()).map(|index| {
         match fields.stored_field(index).expect("field index") {
             StoredResourceField::Input(value) => {
                 StoredResourceField::Input(walk_algebraic_value(&value, s))
@@ -1300,7 +1302,15 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
             }
         }
     }))
-    .with_mark(fields.mark())
+    .with_mark(fields.mark());
+    match fields.moment() {
+        Some(moment) => walked.with_moment(Some(crate::kernel::primitives::ResourceMoment {
+            memory: crate::kernel::intern_memory_ref(&s.memory(moment.memory())),
+            point: moment.point.clone(),
+            while_held: moment.while_held,
+        })),
+        None => walked,
+    }
 }
 
 fn walk_execution_state<S: VariableSubstitution + ?Sized>(
@@ -1433,6 +1443,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         borrow_ledger: state.borrow_ledger.clone(),
         borrow_participant: state.borrow_participant,
         opened_resource_views: state.opened_resource_views.clone(),
+        held_since: None,
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),
@@ -3560,6 +3571,9 @@ fn collect_resource_field_bound_variables(
     fields: &crate::kernel::ResourceFieldValues,
     variables: &mut BTreeSet<Variable>,
 ) {
+    if let Some(moment) = fields.moment() {
+        collect_memory_bound_variables(moment.memory(), variables);
+    }
     for field in fields.roots() {
         collect_field_bound_variables(field, variables);
     }
@@ -8876,8 +8890,13 @@ fn substitute_pointer_variable_in_spec_resource(
             end: substitute_pointer_variable_in_spec_expression(end, from, to),
             element_width: *element_width,
         },
-        SpecResource::Composite { name, arguments } => SpecResource::Composite {
+        SpecResource::Composite {
+            name,
+            arguments,
+            moment,
+        } => SpecResource::Composite {
             name: name.clone(),
+            moment: moment.clone(),
             arguments: arguments
                 .iter()
                 .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))

@@ -138,6 +138,7 @@ pub fn propagate_body_reach(definitions: &mut [CompositeResourceDefinition]) {
     propagate_population_reach_with(definitions, &dependents);
     propagate_nested_views(definitions);
     propagate_hidden_pointers(definitions);
+    super::owned_footprint_reach::propagate_footprint_reads(definitions, &dependents);
 }
 
 /// Marks each definition that is authorized, holds a population authority,

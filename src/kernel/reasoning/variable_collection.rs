@@ -6567,6 +6567,9 @@ fn collect_resource_field_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     use crate::kernel::ResourceFieldRoot as Field;
+    if let Some(moment) = fields.moment() {
+        collect_memory_bitvector_variables(moment.memory(), variables);
+    }
     for field in fields.roots() {
         match field {
             Field::Input(value) => collect_algebraic_value_bitvector_variables(value, variables),
