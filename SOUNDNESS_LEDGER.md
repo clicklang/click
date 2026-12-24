@@ -1608,3 +1608,4 @@ generated in resource bodies. Speed not measured.
 - 05:04: row 35: head 158416f6 on claude/soundness-27-arithmetic-in-the-verifier (+784/-135, version 85); nightly comparison clean; final gate/mdtests due ~06:10 UTC, then PR text.
 - 05:05: row 35 cost for the user: ~370 lines of code (told ~100): bound 105, sizeof(T) in theorems 115, skip-when-type-guarantees 70, searches 80; 5 mdtests edited, 0 example proofs. Added as item 8 of the approvals. PR text ~06:10.
 - 05:09: rows 38, 132 OPENED as #7833 (lane 2, 9cdd6a46; nine mdtests edited), user-approved; auto-merge OFF until cJSON (lane 1) and nightly-only examples (lane 2).
+- 05:11: #7815 repair READY for the user (item 9): lane 16 3a5647ed60 on claude/soundness-16-borrows-and-views, +69/-9 kernel, no proof edits; fixes string-get-size and 5 of 6 Rust tests (6th needs the extractor, lane 5). Attacks and gate pending.
