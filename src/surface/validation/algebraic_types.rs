@@ -878,7 +878,9 @@ fn validate_resource_field_declarations(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn validate_algebraic_type_uses(
+    catalog: &bounds::Catalog,
     local: &ClickFile,
     library: &ClickFile,
     algebraic_definitions: &[AlgebraicTypeDefinition],
@@ -903,6 +905,24 @@ pub(super) fn validate_algebraic_type_uses(
         .iter()
         .map(|definition| (definition.name(), definition))
         .collect();
+
+    for table in local.bounds.instances.values() {
+        for instance in table.values() {
+            let ty = &instance.ty;
+            match ty {
+                ClickType::Algebraic(app) => {
+                    validate_type_application(app, &definitions, "bound instance")?
+                }
+                ClickType::Integer => {}
+                ClickType::Program(program) if program.to_kernel_type().is_model_value() => {}
+                _ => {
+                    return Err(ClickError::new(
+                        "a bound instance requires a concrete value type",
+                    ));
+                }
+            }
+        }
+    }
 
     for (kind, name, type_parameters, parameters) in predicates
         .clone()
@@ -958,6 +978,7 @@ pub(super) fn validate_algebraic_type_uses(
     for definition in predicates {
         let mut variables = AlgebraicVariables::definition(definition.parameters());
         AlgebraicValidator {
+            catalog,
             datatypes,
             type_bounds: &definition.type_bounds,
             click_functions,
@@ -998,6 +1019,7 @@ pub(super) fn validate_algebraic_type_uses(
             |click_functions| {
                 let mut variables = AlgebraicVariables::definition(definition.parameters());
                 let body_type = AlgebraicValidator {
+                    catalog,
                     datatypes,
                     type_bounds: &definition.type_bounds,
                     click_functions,
@@ -1196,6 +1218,7 @@ pub(super) fn validate_algebraic_type_uses(
                     .filter_map(Requirement::proposition)
                 {
                     AlgebraicValidator {
+                        catalog,
                         datatypes,
                         type_bounds: &theorem.type_bounds,
                         click_functions,
@@ -1222,6 +1245,7 @@ pub(super) fn validate_algebraic_type_uses(
                 for ensure in theorem.ensures() {
                     if let Ensure::Proposition(proposition) = ensure.ensure() {
                         AlgebraicValidator {
+                            catalog,
                             datatypes,
                             type_bounds: &theorem.type_bounds,
                             click_functions,
@@ -1266,6 +1290,7 @@ pub(super) fn validate_algebraic_type_uses(
             let mut variables = AlgebraicVariables::parameters(definition.parameters());
             if let Some(condition) = body.condition() {
                 AlgebraicValidator {
+                    catalog,
                     datatypes,
                     type_bounds: &no_bounds,
                     click_functions,
@@ -1277,6 +1302,7 @@ pub(super) fn validate_algebraic_type_uses(
             }
             for fact in body.facts() {
                 AlgebraicValidator {
+                    catalog,
                     datatypes,
                     type_bounds: &no_bounds,
                     click_functions,
@@ -1302,6 +1328,7 @@ pub(super) fn validate_algebraic_type_uses(
             .filter_map(Requirement::proposition)
         {
             AlgebraicValidator {
+                catalog,
                 datatypes,
                 type_bounds: &no_bounds,
                 click_functions,
@@ -1314,6 +1341,7 @@ pub(super) fn validate_algebraic_type_uses(
         for ensure in function.ensures() {
             if let Ensure::Proposition(proposition) = ensure.ensure() {
                 AlgebraicValidator {
+                    catalog,
                     datatypes,
                     type_bounds: &no_bounds,
                     click_functions,
@@ -1425,6 +1453,7 @@ pub(in crate::surface) fn validate_query(
     variables.checking_observation = true;
     variables.rigid_parameters = true;
     AlgebraicValidator {
+        catalog: &definitions.functions.bounds,
         datatypes: definitions.functions.datatypes()?,
         type_bounds: definitions.type_bounds,
         click_functions: &functions,
@@ -1437,6 +1466,7 @@ pub(in crate::surface) fn validate_query(
 }
 
 struct AlgebraicValidator<'a> {
+    catalog: &'a bounds::Catalog,
     datatypes: &'a crate::kernel::DatatypeDeclarations,
     type_bounds: &'a TypeBounds,
     click_functions: &'a BinderMap<ClickFunctionType>,
@@ -1746,6 +1776,7 @@ impl AlgebraicValidator<'_> {
                             &definition.type_bounds,
                             &substitution,
                             self.datatypes,
+                            self.catalog,
                             self.type_bounds,
                         )
                         .map_err(ClickError::new)?;
@@ -2825,7 +2856,10 @@ impl AlgebraicValidator<'_> {
                             }),
                         ),
                     ] = actual_types.as_slice()
-                    && self.type_bounds.get(parameter) != Some(&TypeBound::Uintn)
+                    && !self
+                        .type_bounds
+                        .get(parameter)
+                        .is_some_and(|set| set.contains("uintn"))
                 {
                     return Err(ClickError::new(format!(
                         "Integer context cannot observe an operand of type parameter `{parameter}`"
@@ -2853,6 +2887,7 @@ impl AlgebraicValidator<'_> {
                         &function.type_bounds,
                         substitution,
                         self.datatypes,
+                        self.catalog,
                         self.type_bounds,
                     )
                     .map_err(ClickError::new)?;

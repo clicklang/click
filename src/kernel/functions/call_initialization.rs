@@ -17,17 +17,197 @@ use super::*;
 /// array.
 pub(super) const DEFINED_EVIDENCE_ELEMENT_LIMIT: u32 = 4096;
 
+/// Bind the enclosing contract's exact writable raw inputs at proof entry.
+/// An unwritten-object marker may extend beyond a declared range, so it
+/// cannot confer permission to discard initialization. Helpers run under
+/// the outer permission and cannot add to it.
+pub(in crate::kernel) fn bind_raw_outputs(
+    environment: &mut ExecutionEnvironment,
+    interface: &FunctionContractInterface,
+    entry_state: &ExecutionState,
+) {
+    let Some(proof) = environment.proved_function.as_mut() else {
+        return;
+    };
+    let assumptions = PureFactContext::new();
+    let mut budget = ExecutionBudget::beside_live_state();
+    for &index in &interface.resource_transfer_rule.raw_outputs {
+        let resource = &interface.resource_requires()[index];
+        if resource.guard().is_none()
+            && resource
+                .memory_segment()
+                .is_some_and(|segment| segment.guard().is_none())
+            && let Ok(Ok(fact)) =
+                evaluate_function_resource_spec(entry_state, resource, &assumptions, &mut budget)
+            && let Some(range) = fact.memory_own_range()
+        {
+            proof.raw_outputs.insert(range.clone());
+        }
+    }
+}
+
+/// The function being proved permits loss of initialization on this
+/// exact range, and it has no intervening initialization to invalidate.
+fn unwritten_output(
+    environment: &ExecutionEnvironment,
+    memory: &SymbolicMemory,
+    range: &MemoryRange,
+) -> bool {
+    environment
+        .proved_function
+        .as_ref()
+        .is_some_and(|proof| proof.raw_outputs.contains(range) && memory.is_unwritten_input(range))
+}
+
+/// A raw view together with a raw mutable borrow allows an implementation
+/// to overwrite initialized bytes with unwritten ones. A weaker summary
+/// can hide the origin of those bytes. Explicit postconditions may establish
+/// initialization again. Ordinary writers preserve prior initialization.
+pub(super) fn borrowed_outputs(
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    values: &VerifiedCallArguments,
+    borrowed: &[CheckedResourceFact],
+    environment: &ExecutionEnvironment,
+    assumptions: &PureFactContext,
+) -> Result<Option<CallInitialization>, RuntimeError> {
+    if let Some(effect) = interface.representation_copy {
+        return representation_copy_initialization(
+            state,
+            values
+                .native_values()
+                .expect("copy needs two pointer arguments"),
+            effect,
+            borrowed,
+            environment,
+            assumptions,
+        )
+        .map(|range| range.map(CallInitialization::Copy));
+    }
+    let memory = state.memory();
+    let raw_outputs = &interface.resource_transfer_rule.raw_outputs;
+    if raw_outputs.is_empty() {
+        return Ok(None);
+    }
+    let mut forgotten = Vec::new();
+    for input in borrowed {
+        let Some((index, range)) = input.memory_section() else {
+            continue;
+        };
+        if !raw_outputs.contains(&index) {
+            continue;
+        }
+        let start = assumptions
+            .equality_graph
+            .storage_address(&range.start_pointer());
+        let bytes = range.constant_byte_count();
+        if bytes == Some(0) || unwritten_output(environment, memory, range) {
+            continue;
+        }
+        let refusal = || {
+            RuntimeError::FunctionContract(
+            "a raw output may discard initialization and needs an exact writable range or an unwritten destination".into(),
+        )
+        };
+        if !start.base.is_local_block() && !matches!(start.base, AddressBase::Heap(_)) {
+            return Err(refusal());
+        }
+        let offset = start.offset.as_const().ok_or_else(refusal)?;
+        let bytes = bytes
+            .or_else(|| {
+                let extent = memory
+                    .block_allocation_size(&start.base)?
+                    .constant_bytes()?;
+                u32::try_from(i64::from(extent).checked_sub(offset)?).ok()
+            })
+            .ok_or_else(refusal)?;
+        offset.checked_add(i64::from(bytes)).ok_or_else(refusal)?;
+        forgotten.push((start, bytes));
+    }
+    Ok((!forgotten.is_empty()).then_some(CallInitialization::Forget(forgotten)))
+}
+
+/// Either the source is initialized, so an ordinary call transition can
+/// keep old destination initialization, or the transition replaces it using
+/// the exact copied span. Unknown placement cannot establish either rule.
+fn representation_copy_initialization(
+    state: &ExecutionState,
+    values: &[ProgramValue],
+    effect: RepresentationCopyEffect,
+    inputs: &[CheckedResourceFact],
+    environment: &ExecutionEnvironment,
+    assumptions: &PureFactContext,
+) -> Result<Option<RepresentationCopyRange>, RuntimeError> {
+    let memory = state.memory();
+    let refusal = || {
+        RuntimeError::FunctionContract("representation copy with a possibly uninitialized source needs an exact raw output or a known span in automatic or heap storage".into())
+    };
+    let (destination, source, count) =
+        representation_copy_arguments(values, effect).ok_or_else(refusal)?;
+    let bytes = constant_representation_copy_count(count);
+    if bytes == Some(0) {
+        return Ok(None);
+    }
+    // A representation copy cannot establish that arbitrary source
+    // bytes represent a valid Boolean. A zero-byte copy above writes none.
+    if memory.has_boolean_cell_type(destination) {
+        return Err(RuntimeError::TypeMismatch);
+    }
+    // A plain view already has an input initialization obligation.
+    let Some(source_index) = effect.raw_source_input else {
+        return Ok(None);
+    };
+    let source_view = inputs
+        .get(source_index)
+        .filter(|input| input.section_index == Some(source_index) && input.fact.is_view())
+        .and_then(|input| input.fact.memory_range())
+        .ok_or_else(refusal)?;
+    if representation_copy_source_is_initialized(
+        memory,
+        &state.memory_point(),
+        source_view,
+        assumptions,
+    ) {
+        return Ok(None);
+    }
+    // No initialization can be lost when the entire destination is
+    // already tracked as possibly unwritten and has no recorded writes.
+    // In particular, a symbolic raw view can be copied to raw storage.
+    if let Some(range) = inputs
+        .get(effect.destination_input)
+        .filter(|input| input.section_index == Some(effect.destination_input))
+        .and_then(|input| input.fact.memory_own_range())
+        && unwritten_output(environment, memory, range)
+    {
+        return Ok(None);
+    }
+    if !destination.base.is_local_block() && !matches!(destination.base, AddressBase::Heap(_)) {
+        return Err(refusal());
+    }
+    let bytes = bytes
+        .and_then(|bytes| u32::try_from(bytes).ok())
+        .ok_or_else(refusal)?;
+    for address in [source, destination] {
+        address
+            .offset
+            .as_const()
+            .and_then(|start| start.checked_add(i64::from(bytes)))
+            .ok_or_else(refusal)?;
+    }
+    Ok(Some(RepresentationCopyRange {
+        destination: destination.clone(),
+        source: source.clone(),
+        bytes,
+    }))
+}
+
 /// Check plain memory inputs, deferring symbolic byte ranges to a checked
 /// proof obligation when their initialization records are insufficient.
-/// A recognized byte copy's source is exempt: the
-/// copy carries each byte's initialization across, as C allows for the
-/// indeterminate bytes of an object representation.
 pub(super) fn call_input_initialization<'a>(
     state: &ExecutionState,
     caller: Option<&ResourceContext>,
     interface: &FunctionContractInterface,
     inputs: impl Iterator<Item = &'a CheckedResourceFact>,
-    representation_copy: bool,
     assumptions: &PureFactContext,
     can_name_symbolic_range: bool,
 ) -> Result<Vec<(usize, Proposition, String)>, String> {
@@ -53,7 +233,6 @@ pub(super) fn call_input_initialization<'a>(
             .and_then(|index| requires.get(index))
             .and_then(|spec| spec.term().memory_segment());
         if segment.is_some_and(MemorySegment::is_uninitialized)
-            || (representation_copy && input.fact.is_view())
             || segment
                 .zip(constructed)
                 .is_some_and(|(segment, constructed)| {
@@ -128,7 +307,7 @@ pub fn memory_range_is_initialized(
 /// A copy can turn previously written bytes into unwritten bytes. Before
 /// using the ordinary all-initialized call rule, check for unwritten-object
 /// markers anywhere the copied span can reach, not just at its opening byte.
-pub(super) fn representation_copy_source_is_initialized(
+fn representation_copy_source_is_initialized(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
@@ -173,6 +352,10 @@ fn check_range_initialization(
                     caller,
                     assumptions,
                 ),
+                // The range question below places the objects of this block.
+                None if bytes.is_none() && start.base == AddressBase::ExternalArgument => {
+                    memory.another_block_may_be_unwritten(&start.base)
+                }
                 None => memory.may_read_uninitialized_object(&start, tracked_width),
             };
         };

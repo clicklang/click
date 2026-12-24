@@ -370,3 +370,45 @@ fn reads_with_an_equality_inside_the_element_add_the_same_work_beside_any_object
         assert!(many <= 16 * one, "{samples:?}");
     }
 }
+
+/// A call that consumes memory no range names drops each written record that
+/// may lie in it, so the next such call finds none to visit.
+#[test]
+fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
+    let unnamed = [MemoryRange::unnamed_footprint()];
+    let named = [MemoryRange::new_with_element_width(
+        parameter_address(990_000),
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(1),
+        4,
+    )];
+    let work = |records: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        for index in 0..records {
+            let object = parameter_address(1_000_000 + u64::from(index));
+            memory = memory
+                .with_uninitialized_object(object.clone(), 4)
+                .with_initialized_object(&object, 4);
+        }
+        let mut forget = |consumed: &[MemoryRange]| {
+            let before = memory.clone();
+            let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+                before.forgetting_writes_in_unnamed(consumed)
+            });
+            memory = after;
+            work
+        };
+        [forget(&named), forget(&unnamed), forget(&unnamed)]
+    };
+    let small = work(8);
+    for records in [32, 128, 512] {
+        let [named, first, second] = work(records);
+        assert_eq!(named, small[0], "{records}");
+        assert!(
+            first <= small[1] * (records as usize / 8) + 8,
+            "{records}: {first}"
+        );
+        assert_eq!(second, small[2], "{records}");
+    }
+}
