@@ -1,0 +1,115 @@
+From 909d57080dd879d3a40e7793e67358cb2674bab4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 03:24:04 +0000
+Subject: [PATCH] Type a scalar global's address from its declaration
+
+A requirement such as `((&count) as (uint8*))[0] <= 1u8` panicked in debug
+builds: the check that a clause elaborates alike in its lowering context could
+not type `&count` before the entry state bound the global.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
+---
+ ...al_byte_requirement_is_owed_by_a_caller.md | 31 ++++++++++++++++
+ .../a_scalar_global_is_viewed_as_its_bytes.md | 36 +++++++++++++++++++
+ .../lowering/annotations/declarations.rs      |  3 ++
+ 3 files changed, 70 insertions(+)
+ create mode 100644 mdtests/a_scalar_global_byte_requirement_is_owed_by_a_caller.md
+ create mode 100644 mdtests/a_scalar_global_is_viewed_as_its_bytes.md
+
+diff --git a/mdtests/a_scalar_global_byte_requirement_is_owed_by_a_caller.md b/mdtests/a_scalar_global_byte_requirement_is_owed_by_a_caller.md
+new file mode 100644
+index 00000000..1c7280c2
+--- /dev/null
++++ b/mdtests/a_scalar_global_byte_requirement_is_owed_by_a_caller.md
+@@ -0,0 +1,31 @@
++# A caller owes a requirement on a global's byte
++
++The byte address of a global names the global's own storage, so a caller that
++has just stored 7 there does not meet a requirement that the byte is at most 1.
++
++```c filename=global_bytes.c
++int count;
++
++int small(void) { return 0; }
++
++int caller(void) { count = 7; return small(); }
++```
++
++```click
++verifying "global_bytes.c";
++
++int32 small() {
++    views count;
++    requires ((&count) as (uint8*))[0] <= 1u8;
++    ensures result == 0;
++}
++
++int32 caller() {
++    owns count;
++    ensures result == 0;
++}
++```
++
++```expect
++fail: explicit prerequisite proof
++```
+diff --git a/mdtests/a_scalar_global_is_viewed_as_its_bytes.md b/mdtests/a_scalar_global_is_viewed_as_its_bytes.md
+new file mode 100644
+index 00000000..b2657b22
+--- /dev/null
++++ b/mdtests/a_scalar_global_is_viewed_as_its_bytes.md
+@@ -0,0 +1,36 @@
++# A requirement reads a scalar global through its byte address
++
++`(&count) as (uint8*)` in a contract is a byte view of the global: its
++declaration gives the pointee type, whether or not a state binds the global
++yet. A debug build used to panic, since the check that a clause elaborates
++alike in both places could type `&count` in only one of them.
++
++```c filename=global_bytes.c
++int count;
++_Bool ready;
++
++int read_count(void) { return count; }
++
++int zero(void) { return 0; }
++```
++
++```click
++verifying "global_bytes.c";
++
++int32 read_count() {
++    views count;
++    requires ((&count) as (uint8*))[0] <= 1u8;
++    ensures ((&count) as (uint8*))[0] <= 1u8;
++    ensures result == old(count);
++}
++
++int32 zero() {
++    views ready;
++    requires ((&ready) as (uint8*))[0] <= 1u8;
++    ensures result == 0;
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/surface/lowering/annotations/declarations.rs b/src/surface/lowering/annotations/declarations.rs
+index 77f8ce86..54a756e6 100644
+--- a/src/surface/lowering/annotations/declarations.rs
++++ b/src/surface/lowering/annotations/declarations.rs
+@@ -240,6 +240,9 @@ impl Declarations<'_> {
+                 self.local_type_state
+                     .and_then(|state| state.local_object_type(&name))
+             })
++            // A state holds a global once the entry binds it. The declaration
++            // gives its type before that.
++            .or_else(|| self.global_declarations.as_ref()?.object_type(&name))
+     }
+ 
+     /// The C type of C name `name`, a parameter, local or `result`, unless a
+-- 
+2.43.0
+
