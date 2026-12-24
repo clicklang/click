@@ -6923,6 +6923,7 @@ impl PureFactContext {
     }
 
     /// Project a held resource's body using the domains its fold established.
+    /// They include that every cell an operand of the body reads was written.
     /// Ordinary entry requirements and new folds keep their domain obligations.
     pub fn assume_held_resource_domains(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)

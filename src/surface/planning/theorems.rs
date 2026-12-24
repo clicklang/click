@@ -359,6 +359,9 @@ pub(in crate::surface) fn match_theorem_conclusion<'a>(
 /// Lazy structural matches, including both orientations of symmetric
 /// comparisons. Keep alternatives so later occurrences and listed theorem
 /// prerequisites can disambiguate the argument assignment.
+///
+/// Never infers `&i` for a local `i` from a read or a range of `i`: the kernel
+/// keeps `i` apart from every pointer unless the text writes that address.
 pub(in crate::surface) fn theorem_conclusion_matches<'a>(
     theorem: &'a TheoremDefinition,
     conclusion: &'a SyntaxProposition,

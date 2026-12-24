@@ -4516,11 +4516,15 @@ fn synthesize_surface_atomic_proposition(
                     };
                     // The current state's array read can select the retained
                     // version even if the point that introduced it has no name.
-                    let argument = if crate::kernel::predicate_array_read_point(
-                        state.program_point(),
-                        Some(pointer),
-                    ) == *point
-                    {
+                    let current = if point.is_whole_state_read() {
+                        state.program_point().for_whole_state_read()
+                    } else {
+                        crate::kernel::predicate_array_read_point(
+                            state.program_point(),
+                            Some(pointer),
+                        )
+                    };
+                    let argument = if current == *point {
                         raise_argument(state)
                     } else {
                         synthesize_at_read_origin(point, state, raise_argument)
@@ -9145,7 +9149,7 @@ fn declared_cell_type(
         if let Some((_, field)) = layout
             .fields()
             .iter()
-            .find(|(_, field)| field.offset_bytes() == offset_bytes)
+            .find(|(_, field)| field.offset().bytes() == Some(offset_bytes))
         {
             if field.struct_name().is_some()
                 && let Some((_, _, nested_type, _)) =
@@ -13687,7 +13691,7 @@ fn synthesize_parameter_field_load_matching(
         let Some((field_name, field)) = layout
             .fields()
             .iter()
-            .find(|(_, field)| field.offset_bytes() == offset_bytes)
+            .find(|(_, field)| field.offset().bytes() == Some(offset_bytes))
         else {
             continue;
         };
@@ -14546,11 +14550,12 @@ fn named_element_pointer(
             };
             match outer.view() {
                 // A member of an element: the element's pointer, then the
-                // member's constant displacement inside it.
+                // member's constant displacement inside it. An element of
+                // unknown size has width zero and no step to count by.
                 OffsetView::Constant(bytes)
                     if let Ok(bytes) = u32::try_from(bytes)
                         && 0 < bytes
-                        && bytes < element_width =>
+                        && (bytes < element_width || element_width == 0) =>
                 {
                     return match inner_pointer()? {
                         SyntaxTerm::ProgramExpression(inner) => Some(
@@ -14565,6 +14570,7 @@ fn named_element_pointer(
                 // A constant displacement applied to an indexed pointer.
                 OffsetView::Constant(bytes)
                     if bytes != 0
+                        && element_width != 0
                         && bytes % i64::from(element_width) == 0
                         && let Ok(count) = i32::try_from(bytes / i64::from(element_width)) =>
                 {

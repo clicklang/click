@@ -659,7 +659,7 @@ fn returning_a_locals_address_ignores_other_locals_and_ended_objects() {
         for index in 0..count {
             state = execute_declaration(
                 &state,
-                &program_declare(&format!("other{index}"), ProgramType::Int32),
+                &program_declare(format!("other{index}"), ProgramType::Int32),
             );
         }
         let mut memory = state.memory().clone();
