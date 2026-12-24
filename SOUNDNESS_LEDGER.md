@@ -1731,3 +1731,4 @@ generated in resource bodies. Speed not measured.
 - 08:41 (real): #7854 (struct copy) auto-merge ON. #7816 (51) 9c2c5b2a: gate with frontends 10,965, cJSON pass; left: lane 26 attack, two audits, version raise, master merge.
 - 08:42 (real): #7816 must raise the version (98) and merge master; lane 1 doing it.
 - 08:46 (real): #7752 (82/253/285): json-c 8/8, cJSON 27/27; lane 10 merges master, checks version (99), final summary. Tomorrow.
+- 08:48 (real): MERGED #7854 (struct copy). All nine of the user's batch are merged.
