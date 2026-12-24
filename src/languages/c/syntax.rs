@@ -14510,27 +14510,12 @@ impl Parser {
                 pointee_constant,
                 site,
             } => {
-                let updated = self.stored_object_updates(&pointer, &value);
                 let stored_type = value_type.or_else(|| {
                     self.source_expression_type(&pointer)
                         .and_then(InterfaceType::pointee)
                 });
-                let address = address_before_updates(&pointer);
-                let (mut prefix, pointer, value) = self.lower_store_operands(pointer, value)?;
-                if !updated.is_empty() {
-                    let Some(stored_type) = stored_type else {
-                        return Err(self.error_here(
-                            "a store with an unsequenced update requires a known stored type",
-                        ));
-                    };
-                    self.add_stored_object_checks(
-                        &mut prefix,
-                        updated,
-                        address,
-                        &pointer,
-                        stored_type,
-                    );
-                }
+                let (prefix, pointer, value) =
+                    self.lower_store_operands(pointer, value, stored_type)?;
                 Ok(prepend_statements(
                     prefix,
                     CStatement::Store {
@@ -14987,13 +14972,32 @@ impl Parser {
         &mut self,
         destination: CExpression,
         value: CExpression,
+        stored_type: Option<InterfaceType>,
     ) -> Result<(Vec<CStatement>, CExpression, CExpression), CSyntaxError> {
         if self.independent_member_assignment(&destination, &value) {
             let (prefix, value) = self.lower_expression_calls(value)?;
             return Ok((prefix, destination, value));
         }
         let Some(mut checks) = self.postfix_byte_copy_checks(&destination, &value) else {
-            return self.lower_expression_pair(destination, value);
+            let updated = self.stored_object_updates(&destination, &value);
+            let address = address_before_updates(&destination);
+            let (mut prefix, destination, value) =
+                self.lower_expression_pair(destination, value)?;
+            if !updated.is_empty() {
+                let Some(stored_type) = stored_type else {
+                    return Err(self.error_here(
+                        "a store with an unsequenced update requires a known stored type",
+                    ));
+                };
+                self.add_stored_object_checks(
+                    &mut prefix,
+                    updated,
+                    address,
+                    &destination,
+                    stored_type,
+                );
+            }
+            return Ok((prefix, destination, value));
         };
         let (destination_prefix, destination) = self.lower_expression_calls(destination)?;
         let (source_prefix, value) = match value {
@@ -15713,16 +15717,8 @@ impl Parser {
                 pointee_constant,
                 ..
             } => {
-                let updated = self.stored_object_updates(&pointer, &value);
-                let address = address_before_updates(&pointer);
-                let (mut prefix, pointer, value) = self.lower_store_operands(*pointer, *value)?;
-                self.add_stored_object_checks(
-                    &mut prefix,
-                    updated,
-                    address,
-                    &pointer,
-                    interface_type,
-                );
+                let (mut prefix, pointer, value) =
+                    self.lower_store_operands(*pointer, *value, Some(interface_type))?;
                 // Retain the converted value for both the store and the
                 // enclosing expression. Reading the member again would
                 // introduce an extra access.
