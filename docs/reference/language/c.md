@@ -1548,7 +1548,7 @@ produce address-backed step results. They introduce no program local. A proof
 reads their fields as `statement(i).call(f, j).result.field` or
 `statement(i).ternary(j).result.field`; embedded fields and literal array
 indexes are supported, for example `.result.inner.value` and
-`.result.items[1]`. An array field on its own, `.result.items`, is a pointer to
+`.result.items[1]`. A scalar array field on its own, `.result.items`, is a pointer to
 its first element. These reads use the producer's exit state. Pointer fields
 are shallow values: their pointees retain their own storage and permissions.
 The anonymous result's storage ends with its full expression; copying a pointer
