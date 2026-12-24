@@ -25,6 +25,9 @@ use super::syntax::{
 
 mod lowered;
 
+/// Stands among the names a proof addresses for every local. No C name can.
+pub const EVERY_LOCAL: &str = "*";
+
 /// What one pass learned about one bundle of parsed function bodies.
 pub struct AddressTakenSummary {
     /// Every name declared as an automatic object with a scalar or pointer
@@ -55,7 +58,7 @@ impl AddressTakenSummary {
         names: &BTreeSet<String>,
     ) -> BTreeSet<crate::kernel::BindingName> {
         let mut addressable = self.never_taken();
-        if !self.has_lowered_body {
+        if !self.has_lowered_body && !names.contains(EVERY_LOCAL) {
             addressable.retain(|declaration| names.contains(declaration.source_name()));
         }
         addressable

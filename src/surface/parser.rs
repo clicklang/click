@@ -1,3 +1,4 @@
+use crate::languages::c::address_taken::EVERY_LOCAL;
 use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
 use crate::languages::c::thread_runtime::PthreadName;
 use crate::languages::interface::row_major_index_path;
@@ -1015,8 +1016,18 @@ fn group_length(tokens: &[Token]) -> usize {
 /// operand too. `&p->next`, `&p[n]` and `&at(point, p)->next` are addresses in
 /// what `p` points at, not of `p`. `*(&i)` is `i`, and the range in `memory((&i)[0..1])` is
 /// `memory(i)`. None gives a proof the address of the local.
+///
+/// A canonical reference, `f.local(0)`, `f.parameter(0)` or either's
+/// `.storage(..)`, can write an address without the name, and `.storage(..)`
+/// without `&`. Text with one counts as addressing [`EVERY_LOCAL`].
 fn addressed_names(tokens: &[Token]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
+    if tokens.windows(3).any(|window| {
+        matches!(window, [Token::Dot, Token::Ident(name), Token::LParen]
+            if matches!(name.as_str(), "local" | "parameter" | "storage"))
+    }) {
+        names.insert(EVERY_LOCAL.to_string());
+    }
     // Where the operand read last ends: every name in it is already counted.
     let mut read = 0;
     for (at, token) in tokens.iter().enumerate() {
@@ -20237,6 +20248,14 @@ fn addressed_names_are_those_whose_own_address_is_written() {
     assert!(names("&i->next == &i[0] and i == *i").is_empty());
     assert!(names("&at(before, i)->next == &(i)->next").is_empty());
     assert_eq!(names("&at(before, *f(&i))->next"), ["i"]);
+    for source in [
+        "&f.local(0)",
+        "&\"s.c\"::f.local(0)->next",
+        "f.statement(2).local(i)",
+        "f.parameter(0).storage(parameter)",
+    ] {
+        assert!(names(source).contains(&EVERY_LOCAL.to_string()), "{source}");
+    }
     assert_eq!(names("&a[&i] == 0"), ["i"]);
     assert!(names("memory((&i)[0..1]) == memory(((&i) as (uint8 *))[0..4])").is_empty());
     assert!(names("memory(*(&i)) == *&i").is_empty());
