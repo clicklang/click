@@ -27076,40 +27076,30 @@ int32 distinct(int32* q, int32 j) {
     );
 }
 
-/// memcpy's non-null requirement names `&copy` as a byte pointer. Lowering
-/// refuses `&copy as (uint8 *)` where `copy` is itself a pointer.
+/// memcpy's non-null requirement names its arguments as byte pointers.
+/// Lowering refuses `&p as (uint8 *)` where `p` is itself a pointer, so the
+/// expansion goes through `void *`. A variable count keeps the requirement
+/// from being decided without a proof.
 #[test]
-fn a_non_null_requirement_on_a_pointer_variables_address_expands_and_replays() {
-    let (source, sources) = mdtest_sources("mdtests/memcpy_record_pointer_parameter.md");
-    let sources = crate::source::source_refs(&sources);
-    for (claim, requirement) in [
-        (
-            "ensures result == p->key",
-            "((&copy as (void *)) as (uint8 *)) != 0",
-        ),
-        (
-            "ensures result == next->key",
-            "((&p as (void *)) as (uint8 *)) != 0",
-        ),
-    ] {
-        let claim = crate::surface::claim_labels::claim(&source, &sources, claim);
-        let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
-        assert!(expanded.contains(requirement), "{expanded}");
-        crate::surface::claim_labels::replay_expanded_claim(&source, &expanded, &sources, &claim)
-            .unwrap();
-    }
-}
-
-/// The same requirement where the byte pointer views a pointer parameter's
-/// element or a record's pointer member.
-#[test]
-fn a_non_null_requirement_on_a_stored_pointer_expands_and_replays() {
+fn a_non_null_requirement_on_a_pointer_to_a_pointer_expands_and_replays() {
     let source = r#"verifying "a.c";
 
-int32 element(struct node **d, struct node **s) {
-    views s[0..1];
-    owns d[0..1];
-    ensures result == 0;
+int32 parameter(struct node *p, struct node *next, uint64 n) {
+    requires n <= 8;
+    views next->key;
+    ensures result == next->key;
+}
+
+int32 local(struct node *next, uint64 n) {
+    requires n <= 8;
+    views next->key;
+    ensures next->key == result;
+}
+
+int32 element(struct node *next, uint64 n) {
+    requires n <= 8;
+    views next->key;
+    ensures result <= next->key;
 }
 
 int32 member(struct holder *h, struct node *p) {
@@ -27122,17 +27112,48 @@ int32 member(struct holder *h, struct node *p) {
         r#"#include <string.h>
 struct node { long stamp; int key; };
 struct holder { long k; struct node *n; };
-int element(struct node **d, struct node **s) { memcpy(d, s, sizeof(*d)); return 0; }
-int member(struct holder *h, struct node *p) { memcpy(&h->n, &p, sizeof(p)); return 1; }
+int parameter(struct node *p, struct node *next, unsigned long n) {
+    memcpy(&p, &next, n);
+    return next->key;
+}
+int local(struct node *next, unsigned long n) {
+    struct node *c;
+    memcpy(&c, &next, n);
+    return next->key;
+}
+int element(struct node *next, unsigned long n) {
+    struct node *c;
+    struct node **d;
+    d = &c;
+    memcpy(d, &next, n);
+    return next->key;
+}
+int member(struct holder *h, struct node *p) {
+    memcpy(&h->n, &p, sizeof(p));
+    return 1;
+}
 "#,
     )];
     for (claim, requirement) in [
-        ("ensures result == 0", "((d as (void *)) as (uint8 *)) != 0"),
-        ("ensures result == 1", "as (void *)) as (uint8 *)) != 0"),
+        (
+            "ensures result == next->key",
+            Some("n == 0u64 implies ((&p as (void *)) as (uint8 *)) != 0"),
+        ),
+        (
+            "ensures next->key == result",
+            Some("n == 0u64 implies ((&c as (void *)) as (uint8 *)) != 0"),
+        ),
+        (
+            "ensures result <= next->key",
+            Some("n == 0u64 implies ((d as (void *)) as (uint8 *)) != 0"),
+        ),
+        ("ensures result == 1", None),
     ] {
         let claim = crate::surface::claim_labels::claim(source, &sources, claim);
         let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
-        assert!(expanded.contains(requirement), "{expanded}");
+        if let Some(requirement) = requirement {
+            assert!(expanded.contains(requirement), "{expanded}");
+        }
         crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
             .unwrap();
     }

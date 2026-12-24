@@ -15668,25 +15668,27 @@ fn synthesize_integer_pointer_cast(
         // Comparisons of two pointers at the same address can distinguish
         // their complete C representations. They require the cast's
         // original read and keep the existing spelling path.
-        while bind_address {
-            let pointer = match place {
-                SyntaxTerm::MemoryLoad { pointer, .. } => pointer,
-                SyntaxTerm::CUnary {
-                    operand,
-                    op: CUnaryOp::TypedLoad(_) | CUnaryOp::Load,
-                } => operand,
-                _ => break,
-            };
-            if crate::surface::lowering::contract_expression_as_program_expression(pointer)
-                .is_none()
-            {
-                saved_pointer = Some(std::mem::replace(
-                    pointer.as_mut(),
-                    SyntaxTerm::Binding(name.into()),
-                ));
-                break;
+        if bind_address {
+            loop {
+                let pointer = match place {
+                    SyntaxTerm::MemoryLoad { pointer, .. } => pointer,
+                    SyntaxTerm::CUnary {
+                        operand,
+                        op: CUnaryOp::TypedLoad(_) | CUnaryOp::Load,
+                    } => operand,
+                    _ => break,
+                };
+                if crate::surface::lowering::contract_expression_as_program_expression(pointer)
+                    .is_none()
+                {
+                    saved_pointer = Some(std::mem::replace(
+                        pointer.as_mut(),
+                        SyntaxTerm::Binding(name.into()),
+                    ));
+                    break;
+                }
+                place = pointer.as_mut();
             }
-            place = pointer.as_mut();
         }
         let word = match mask {
             Some((mask, true)) => SyntaxTerm::BitwiseAnd(mask, Box::new(read)),
