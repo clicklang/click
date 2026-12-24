@@ -11983,10 +11983,11 @@ fn synthesize_cell_place(
                 raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?;
             synthesize_byte_offset(cast, bytes)
         })?;
-    // Keep the type arguments a reference to a program enum declares:
-    // *slot identifies the whole instantiation, while a load spelling
-    // with only the enum's base name would lose them.
-    if matches!(value_type, ProgramType::Parameter(ty) if ty.is_enum())
+    // Keep the type arguments a reference to a program enum, or to a library
+    // type such as `Vec<u32>`, declares: *slot identifies the whole
+    // instantiation, while a load spelling cannot write them.
+    if matches!(value_type, ProgramType::Parameter(ty)
+        if ty.is_enum() || ty.primitive_instance().is_some())
         && declared_pointee_of_named_pointer(&address, parameter_binding, state) == Some(value_type)
         && let SyntaxTerm::ProgramExpression(pointer) = address
     {
