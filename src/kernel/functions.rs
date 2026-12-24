@@ -25590,8 +25590,9 @@ mod unwritten_overlap;
 mod verified_call_initialization_tests;
 pub use call_initialization::memory_range_is_initialized;
 pub(in crate::kernel) use unwritten_overlap::{
-    bytes_are_written_through_an_alias, cell_is_unwritten_through_an_alias,
-    read_may_meet_unwritten_object, read_meets_unwritten_storage_through_an_alias,
+    bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
+    cell_is_unwritten_through_an_alias, read_may_meet_unwritten_object,
+    read_meets_unwritten_storage_through_an_alias,
 };
 
 #[cfg(test)]
