@@ -3258,6 +3258,28 @@ for a resource whose body owns one that binds a witness, at any depth
 as a count, `3 of r(0)`, have no order: `unfold(r(0))` takes one out, whose
 witness is a new pointer (`mdtests/one_of_several_units_opens_and_closes.md`).
 
+A `separate`, `contains`, or `viewable` proposition cannot name such a resource
+by its arguments, since they do not say which one it means or what it covers.
+That holds in a proof, contract, predicate, theorem, or body `fact`, and for a
+resource that owns or views one that binds a witness
+(`mdtests/a_separation_fact_does_not_outlive_a_refold_rejected.md`,
+`mdtests/a_body_fact_cannot_name_a_resource_that_hides_a_pointer.md`). Name the
+instance instead. A true fact is refused without one
+(`mdtests/one_of_two_equal_resources_contains_what_it_opened_rejected.md`):
+
+<!-- verified-example: mdtests/two_named_resources_with_equal_arguments_are_separate.md -->
+```click
+int32 f() {
+    consumes s: r(0);
+    consumes t: r(0);
+    ensures result == 1;
+} by {
+    have separate(s, t) by close();
+    step();
+    close();
+}
+```
+
 A resource parameter serves the same purpose when the packed pointer is already
 named by the caller. `rb_at(p, parent)` in
 `mdtests/rb_ascent_parent_link_guard.md` takes

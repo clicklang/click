@@ -41,5 +41,5 @@ int32 f() {
 ```
 
 ```expect
-fail: could not establish
+fail: a resource proposition cannot name `r`, which hides a pointer
 ```

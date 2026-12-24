@@ -2603,6 +2603,16 @@ impl AnnotationLowerer<'_> {
                 arguments,
                 whole_iterated,
             } => {
+                if self
+                    .spec_definitions
+                    .resources
+                    .is_none_or(|resources| resources.hides_pointer(name))
+                    && !matches!(name.as_str(), "mutex_guard" | "mutex_live")
+                {
+                    return Err(format!(
+                        "a resource proposition cannot name `{name}`, which hides a pointer: its arguments do not say what it covers"
+                    ));
+                }
                 if *whole_iterated {
                     let projection = self
                         .spec_definitions
@@ -2686,11 +2696,6 @@ impl AnnotationLowerer<'_> {
                     .and_then(|resources| resources.compiled_definitions.get())
                 {
                     Some(definitions) => {
-                        if crate::kernel::declared_resource_hides_pointer(name, definitions) {
-                            return Err(format!(
-                                "a `separate` or `contains` fact cannot name `{name}`, which hides a pointer: its arguments do not say what it covers"
-                            ));
-                        }
                         crate::kernel::CompositeResourceDefinition::footprint_moment(
                             definitions,
                             name,

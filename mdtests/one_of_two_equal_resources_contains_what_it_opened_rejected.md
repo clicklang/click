@@ -1,6 +1,7 @@
-# one of two equal resources contains what it opened
+# a fact about an opened resource needs its name
 
-Two `r(0)` are held. The one that is opened contains `cell(x)`.
+Two `r(0)` are held. The one that is opened contains `cell(x)`, but `r(0)` does not
+say which one is meant, so this true fact is refused.
 
 ```c filename=one_of_two_equal_resources_contains_what_it_opened.c
 int f(void) {
@@ -34,5 +35,5 @@ int32 f() {
 ```
 
 ```expect
-pass
+fail: a resource proposition cannot name `r`, which hides a pointer
 ```
