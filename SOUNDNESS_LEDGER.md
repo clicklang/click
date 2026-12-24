@@ -405,6 +405,7 @@ local libc++ copy, which is not included.
 | 299 | 29 | SEVERE: in generic Rust, a store through `&mut T` changes only 8 bytes whatever T's size, so `(a as (uint8 *))[8]` is proved unchanged: `w() == 1`, compiled 0; and `0 == 1`. On master bb8db7bf and lane 7's 281 trial; `soundness-repro/299` | ? | lane 29 finding the cause and fixing from master (standing approval if <150 lines, no proof edits) |
 | 300 | 5 | SEVERE. A read through one pointer parameter counts as apart from unwritten bytes behind another when their equality needs a chain (`qq == pp; z == qq[0]; pp[0] == p`); 1 proved, 0 with clang -O1 and up (`300`) | read must be proved separate, one rule for parameters and loaded pointers (with 291) | lane 5 prototyping; breaks unknown; ask the user |
 | 301 | 21 | After an `extern` call that takes `p[0..4]` and `produces uninitialized(p[0..4])`, reading `p[1]` is accepted (C and C++); wrong by contract, no compiler difference and no verified callee found | the call's produced resource should reset the written state | not severe; lane 21 costing a fix |
+| 302 | 17 | SEVERE: the rule "no pointer can equal the address of a local the C never takes" is wrong once a proof applies a `forall` over pointers to `&i`; proves `result == 7` for a function returning 2 (lane 17; program to come) | ? | lane 17, after row 72's loop fix; standing approval if small |
 
 ## Large findings
 
@@ -1699,3 +1700,4 @@ generated in resource bodies. Speed not measured.
 - 07:29 (real): lane 14 could not break lane 16 4dfeb2c3 (94 false refused, 39 true fine), except the mixed-width symbolic join was never reached: lane 16 to attack it. Row 228 trial now 9a088fda on master 3a928790, gate and clippy pass; audits then Rust tests.
 - 07:31 (real): row 299 OPENED as #7861 ee49c443 (lane 26, v87); all checks but GitHub's done; auto-merge after #7842 merges (version line), lane 26 then merges master. Order: 7842, 299, 7857.
 - 07:33 (real): CORRECTION rows 46/95: lane 13 prototype a7ad6b95 still accepts 4 false programs (views assembled by a call; a folded `uninitialized` backing a written view); fixing; numbers above are too low; update by 20:00 UTC.
+- 07:37 (real): lane 17's "new" predicate hole = row 160 (approved fix 3b41a690 in lane 28, waiting for the user to allow its push); lane 28 runs the new forms. Lane 17's row 72 route through it closes with 160 too.
