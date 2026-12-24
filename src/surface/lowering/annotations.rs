@@ -5639,13 +5639,8 @@ impl AnnotationLowerer<'_> {
             .ok_or("only C quantifier binders are currently supported")?
             .to_kernel_type();
         let value = match program_type {
-            // A program T is a value of the one rigid algebraic type T.
-            // Keep its program carrier inside constructors such as Ok(x).
             ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
-                ProgramValue::Parameter(Box::new(crate::kernel::AlgebraicTerm {
-                    algebraic_type: parameter.algebraic_type(),
-                    node: AlgebraicTermNode::Variable(variable),
-                }))
+                crate::surface::program_parameter_variable(parameter.algebraic_type(), variable)
             }
             program_type
                 if crate::kernel::MachineIntegerType::from_program_type(program_type).is_some() =>

@@ -6180,12 +6180,7 @@ fn charon_owned_options_transfer_the_payload_once() {
 
     // A mutable reference grants the slot and the active payload. Writing
     // just the storage permission opts out of that second grant.
-    let take = r#"verifying "slot.rs";
-fn owned_options::take<T>(slot: &mut Option<Box<T>>) -> Option<Box<T>> {
-    ensures result == old(*slot);
-    ensures *slot == Option<Box<T>>::None;
-}
-"#;
+    let take = include_str!("fixtures/rust-verification/owned_option_take.click");
     let head = "fn owned_options::take";
     verify_rust_proof_after(take, &prepared, head)
         .unwrap_or_else(|error| panic!("{}", error.report()));
@@ -6297,6 +6292,56 @@ fn owned_options::take<T>(slot: &mut Option<Box<T>>) -> Option<Box<T>> {
     let report = click::languages::rust::names::display_rust_names(&error.report()).into_owned();
     assert!(report.contains("unfold(Option<Box<T>>(slot))"), "{report}");
     assert!(report.contains("owns Option<Box<T>>(slot)"), "{report}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: quantified Rust option payloads"]
+fn charon_owned_option_proof_binders_keep_the_program_type() {
+    // The payload has the same type inside a constructor, as an opened
+    // witness, and as the argument of a universal fact.
+    let source = r#"verifying "slot.rs";
+fn owned_options::forward<U>(slot: Option<U>) -> Option<U> {
+    requires exists (x: U) { slot == Option<U>::Some(x) };
+    ensures exists (x: U) { result == Option<U>::Some(x) and slot == Option<U>::Some(x) };
+} by {
+    let payload = obtain(exists (x: U) { slot == Option<U>::Some(x) });
+    have slot == Option<U>::Some(payload);
+    step_until(function.exit);
+    have forall (x: U) { slot == Option<U>::Some(x) implies result == Option<U>::Some(x) } by {
+        intro(v) {
+            intro() {
+                have result == Option<U>::Some(v);
+            }
+        }
+    }
+    instantiate(forall (x: U) { slot == Option<U>::Some(x) implies result == Option<U>::Some(x) }, payload);
+    have exists (x: U) { result == Option<U>::Some(x) and slot == Option<U>::Some(x) } by {
+        witness(payload);
+    }
+}
+"#;
+    let p = Project::from_fixture("design/charon-trial/owned-options");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_and_replay_rust_contract(
+        source,
+        &prepared,
+        "and slot == Option<U>::Some(x) };\n} ‸by {",
+    );
+    for (before, after) in [
+        ("}, payload);", "}, 0u32);"),
+        ("witness(payload);", "witness(0u32);"),
+    ] {
+        let invalid = source.replace(before, after);
+        let error = verify_rust_proof_after(&invalid, &prepared, "fn owned_options::forward")
+            .expect_err("a u32 cannot stand in for an arbitrary U");
+        assert!(
+            error.report().contains("expected a value of `U`"),
+            "{}",
+            error.report()
+        );
+    }
 }
 
 #[test]

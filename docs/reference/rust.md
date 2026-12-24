@@ -2463,13 +2463,23 @@ multiple resources. Other variants can carry values such as a scalar
 error code. Explicit `owns`, `consumes`, `produces`, `fold` and `unfold`
 use the same resources as the implicit transfers.
 
-For a wrapper that calls `slot.take()`, the two clauses
-`ensures result == old(*slot);` and `ensures *slot == Option<Box<T>>::None;`
-suffice. Click derives the storage and payload permissions from
-`slot: &mut Option<Box<T>>` and the result type. Writing `owns *slot;`
-explicitly takes over the parameter's permissions. This clause alone
-grants only the slot's storage. The contract must also consume the old
-option's resource to transfer the payload to the caller.
+A wrapper that calls `slot.take()` needs only two value postconditions.
+Click derives the storage and payload permissions from the mutable
+reference and the result type.
+
+<!-- verified-example: tests/fixtures/rust-verification/owned_option_take.click -->
+```click
+verifying "slot.rs";
+
+fn owned_options::take<T>(slot: &mut Option<Box<T>>) -> Option<Box<T>> {
+    ensures result == old(*slot);
+    ensures *slot == Option<Box<T>>::None;
+}
+```
+
+Writing `owns *slot;` explicitly takes over the parameter's permissions.
+This clause alone grants only the slot's storage. The contract must also
+consume the old option's resource to transfer the payload to the caller.
 
 [`owned-options/slot.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click)
 verifies the transfer for arbitrary `T`. In `take` the clause `owns *slot;`
@@ -2542,9 +2552,9 @@ Option<u32>::Some(x);` by running its body and one unfold of `first`.
 
 A box, or an option of one, also moves into a function and out of one by
 value, with its allocation and its struct. A sidecar writes the type as Rust
-does, `Box<boxed::Cell>` or `Option<Box<boxed::Cell>>`. A function a box moves into owns it and frees it at its
-drop, so its contract consumes what the box owns; a function a box moves out
-of produces it. A function that returns a box it made states `allocates`
+does, `Box<boxed::Cell>` or `Option<Box<boxed::Cell>>`. Taking a box by
+value consumes what it owns. Returning a box produces that ownership
+for the caller. A function that returns a box it made states `allocates`
 only when every box it returns is new; one that may return a box it was
 given states `produces allocation`.
 In the fixture, `make(x) -> Box<Cell>` states `produces allocation(result,
@@ -2555,8 +2565,7 @@ its body and closing the goal. The fixture also shows a custom `cell_box(link)`
 resource that exposes an `Option<u32>` model. Its `Some(v)` arm records a
 pointer `p` with `link == Option<Box<boxed::Cell>>::Some(p)` and owns
 the cell and its allocation. Its `None` arm states that `link` is `None`.
-`maybe`
-folds it on each side of its `if`, `value_or` unfolds it on each side of its
+`maybe` folds it on each side of its `if`, `value_or` unfolds it on each side of its
 `match`, and `maybe_through` verifies `value_or(maybe(x, make), 0)` by cases
 on `make`. A `read` that keeps what it consumed (`owns` for `consumes`) and a
 `make` that does not produce its allocation are refused.
@@ -2576,9 +2585,10 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 `set` gets its input and output permissions from the mutable reference.
 `cleared` folds the box and the surrounding option before lending `&mut o`.
 
-Import refuses a box of a record with a `Drop` implementation
-("box of a record with a destructor"), and a struct with both a `Drop`
-implementation and a box field ("destructor of a struct holding a box").
+A box can hold a record with a `Drop` implementation, as in `latched`
+above. Import refuses a struct that has both its own `Drop` implementation
+and compiler-generated drop glue for its fields
+("destructor of a struct holding a box").
 
 ## Option values
 

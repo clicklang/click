@@ -1243,6 +1243,19 @@ pub(in crate::surface) fn holds_spec_value(name: crate::kernel::TypeParameterNam
     name.is_enum() || name.primitive_instance().is_some()
 }
 
+/// A program `T` has a rigid algebraic sort. Its occurrences in a program
+/// constructor such as `Some(x)` still have the program value representation,
+/// both under a quantifier and after a proof opens it.
+fn program_parameter_variable(
+    algebraic_type: crate::kernel::AlgebraicType,
+    variable: crate::kernel::Variable,
+) -> ProgramValue {
+    ProgramValue::Parameter(Box::new(crate::kernel::AlgebraicTerm {
+        algebraic_type,
+        node: crate::kernel::AlgebraicTermNode::Variable(variable),
+    }))
+}
+
 impl AlgebraicTypeApplication {
     pub(crate) fn concrete(name: impl Into<String>) -> Self {
         Self {
