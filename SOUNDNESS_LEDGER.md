@@ -424,6 +424,7 @@ local libc++ copy, which is not included.
 | 318 | 14 | SEVERE: a `contains` or `separate` fact about a resource outlives unfolding it and refolding it around another pointer; a function returning 1 proved to return 7 on master; `soundness-repro/318` | facts name a resource by its arguments, not by the held instance | open; lanes 14+17 design; 72 does NOT refuse it; lane 17 instance step (in #7710) does |
 | 319 | 11 | memory handed over in one call and returned unwritten by a later assumed (`extern`) call is still read as written, as with an external allocator that reuses an address; with every function verified it is refused | needs an `extern`; on master and on #7902 | open; lane 21 has the program; follow-up to #7902 |
 | 320 | 21 | A call that writes a byte inside an int (byte 1-3) through a byte pointer into `*p` (p a pointer parameter) leaves the old `*p` value believed; compiled program returns 1. C, no extern. On master 1c5aa7f8 and f4a1995c. | OPEN, lane 28 fixing |
+| 321 | 22 | the memory behind any two pointers to a struct that is only declared (`struct s;`) is taken as the same bytes, so a write through `a` passes with only `b` owned, and `ensures false` verifies; C++ forward-declared classes and layout-free `std::vector` references too | on master; no body for the struct | OPEN, lane 22 fixing |
 
 ## Large findings
 
@@ -2144,3 +2145,4 @@ generated in resource bodies. Speed not measured.
 - 22:20 (real): lane 8: four older expansion failures fixed, efeb8961fc local (+34/-26 source, 127/-32 total); NOT approved, user list. Still red on master: 3 rust_slice, adler2 public-demo deduce; bisect asked.
 - 22:20 (real): opened #7913 (repair 3, 75 lines, 985b124f81), auto-merge ON. observe cost grows with same-shape owners since #7869 (744/792/984 at 4/16/64): with lane 2 slowdown fix.
 - 22:22 (real): row 320 cause (lane 28): range_proven_disjoint_from_pointer in assumptions/memory_reasoning.rs ignores the kept value width; present since at least 12 Dec; loops use same test. Fix <150 lines coming.
+- 22:23 (real): row 321 NEW, SEVERE, master: opaque struct pointers alias. Row 100 waits for it.
