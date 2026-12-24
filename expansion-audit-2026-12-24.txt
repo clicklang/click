@@ -42,12 +42,12 @@ mdtests/a_struct_copy_in_a_loop_keeps_its_source.md:57:5
     run:   click audit expansion --claim mdtests/a_struct_copy_in_a_loop_keeps_its_source.md:57:5 mdtests/a_struct_copy_in_a_loop_keeps_its_source.md
 
 mdtests/memcpy_record_pointer_parameter.md:29:5
-    REGRESSION: passes at 8e462aa1, fails at 46ab8ca2 (#7833 or #7830)
+    REGRESSION: passes at 8e462aa1, fails at its child f0e9bf2e: from #7833
     error: retained replay: `memcpy_record_pointer_parameter.md:29:5 (in copied_key)` proof step tactic 1: could not lower `requires` entry: local `copy` has no value at this frontier; the execution has not run its assignment yet
     run:   click audit expansion --claim mdtests/memcpy_record_pointer_parameter.md:29:5 mdtests/memcpy_record_pointer_parameter.md
 
 mdtests/memcpy_record_pointer_parameter.md:34:5
-    REGRESSION: passes at 8e462aa1, fails at 46ab8ca2 (#7833 or #7830)
+    REGRESSION: passes at 8e462aa1, fails at its child f0e9bf2e: from #7833
     error: retained replay: `memcpy_record_pointer_parameter.md:34:5 (in replaced_key)` proof step tactic 0: could not lower `requires` entry: native byte-view cast expects a scalar object pointer operand
     run:   click audit expansion --claim mdtests/memcpy_record_pointer_parameter.md:34:5 mdtests/memcpy_record_pointer_parameter.md
 
