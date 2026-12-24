@@ -2062,3 +2062,4 @@ generated in resource bodies. Speed not measured.
 - 20:20 (real): row 318 new (master!). #7710 also unsound WITHOUT a refold: two equal held resources share a name in facts (`separate(r(0), r(0))`), so it needs instance names in facts. Lane 17 checks whether 72 refuses 318.
 - 20:18 (real): #7893 CI green at 108, waits for 7886 then 109. Lane 21 repair of 316 in the combination: reuse call footprint, ~50-70 lines; recursive resources: refuse or leave open, NO scan. 65335b23 gate ok 11,007.
 - 20:21 (real): repair 2 = PR #7896 (247ce95049), auto-merge ON. Lane 8 now finds causes of 4 older expansion failures (cells:42, vecs:28, errors:10, inclusive:62) -> user list.
+- 20:22 (real): lane 5 on 65335b23: 16 more false refused, +5 correct; closes `owns p[0..4]` with p[0] left unwritten; but loses 6 correct (`owns p[0..n]`, variable n, unwritten then rewritten) -> lane 21 to fix or name. 115 per-byte up to 4096: efficiency answer asked.
