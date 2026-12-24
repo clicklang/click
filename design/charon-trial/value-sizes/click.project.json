@@ -11,7 +11,9 @@
           "value_sizes::set",
           "value_sizes::push",
           "value_sizes::store",
-          "value_sizes::pair"
+          "value_sizes::pair",
+          "value_sizes::grow",
+          "value_sizes::mark"
         ],
         "files": ["sizes.rs"]
       }

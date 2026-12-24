@@ -46,3 +46,15 @@ fn value_sizes::pair(x: (u64, u32), count: &mut u32) -> u64 {
     owns *count;
     ensures result == x.0;
 }
+
+fn value_sizes::grow(tail: &mut value_sizes::Tail, byte: u8) {
+    owns tail.bytes;
+    views tail.count;
+    requires click::rust::vec::len(tail.bytes) < 100u64;
+    ensures tail.count == old(tail.count);
+}
+
+fn value_sizes::mark(tail: &mut value_sizes::Tail) {
+    owns tail.count;
+    ensures tail.count == 7u64;
+}

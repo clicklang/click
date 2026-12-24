@@ -30,7 +30,9 @@ fn check(fixture: &str, sidecar: &str, false_claims: &[(&str, &str)]) {
         // It is the changed claim that fails, not the sidecar's reading.
         let rendered = format!("{error:?} {error}");
         assert!(
-            rendered.contains("could not establish") || rendered.contains("unclosed"),
+            ["could not establish", "unclosed", "missing resource fact"]
+                .iter()
+                .any(|reason| rendered.contains(reason)),
             "{rendered}"
         );
     }
@@ -64,6 +66,8 @@ fn charon_library_values_take_their_compiler_size() {
                 "ensures (buffer as (uint64 *))[3] == old((buffer as (uint64 *))[3]);",
                 "ensures (buffer as (uint64 *))[2] == old((buffer as (uint64 *))[2]);",
             ),
+            // Owning the vector at byte 8 is not owning the word before it.
+            ("    owns tail.count;", "    owns tail.bytes;"),
             // `other` may be the byte after a two-byte `Option<u8>`.
             (STORE_APART, &STORE_APART.replace(" + 1", " + 2")),
         ],

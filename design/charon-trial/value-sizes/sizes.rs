@@ -24,3 +24,16 @@ pub fn pair(x: (u64, u32), count: &mut u32) -> u64 {
 pub fn store_one(count: &mut u32) {
     *count = 1;
 }
+
+// The vector starts at byte 8, which is no multiple of its 24 bytes.
+#[repr(C)]
+pub struct Tail {
+    pub count: u64,
+    pub bytes: Vec<u8>,
+}
+pub fn grow(tail: &mut Tail, byte: u8) {
+    tail.bytes.push(byte);
+}
+pub fn mark(tail: &mut Tail) {
+    tail.count = 7;
+}
