@@ -1,10 +1,18 @@
 use super::*;
 
+#[derive(Clone)]
+pub(super) struct Members {
+    pub owner: String,
+    pub parameter: String,
+    pub operations: TypeBound,
+}
+
 impl Parser {
     pub(super) fn parse_bound(
         &mut self,
         catalog: &mut bounds::Catalog,
         functions: &mut Vec<ClickFunctionDefinition>,
+        theorems: &mut Vec<TheoremDefinition>,
     ) -> Result<(), ClickError> {
         self.expect_ident_spelling("bound")?;
         let name = self.expect_ident("bound name")?;
@@ -56,13 +64,36 @@ impl Parser {
             }
             functions.push(operation);
         }
+        self.bound_members = Some(Members {
+            owner: name.clone(),
+            parameter: parameter.clone(),
+            operations: slots,
+        });
+        let mut laws = TypeBound::new();
+        while self.peek_ident() == Some("law") {
+            let law = self.parse_theorem_definition(Some((&name, &parameter)))?;
+            let (_, slot) = law.name().split_once("::").unwrap();
+            if self
+                .bound_members
+                .as_ref()
+                .unwrap()
+                .operations
+                .contains(slot)
+                || !laws.insert(slot.to_owned())
+            {
+                return Err(self.error(format!("duplicate member `{name}::{slot}`")));
+            }
+            theorems.push(law);
+        }
+        let functions = self.bound_members.take().unwrap().operations;
         self.expect(Token::RBrace)?;
         catalog.declare(
             name,
             bounds::Bound {
                 parameter,
                 parents,
-                functions: slots,
+                functions,
+                laws,
             },
         )
     }
@@ -93,13 +124,26 @@ impl Parser {
                 return Err(self.error(format!("duplicate binding for `{name}::{slot}`")));
             }
         }
+        let mut laws = BTreeMap::new();
+        while self.peek_ident() == Some("law") {
+            self.position += 1;
+            let slot = self.expect_ident("law name")?;
+            self.expect(Token::Equal)?;
+            let proof = self.expect_reference_name("proof theorem")?;
+            self.expect(Token::Semicolon)?;
+            if laws.insert(slot.clone(), proof).is_some() {
+                return Err(self.error(format!("duplicate binding for `{name}::{slot}`")));
+            }
+        }
         self.expect(Token::RBrace)?;
         catalog.insert(
             name,
             bounds::Instance {
                 functions,
+                laws,
+                sealed_after: None,
                 ty: types.pop().unwrap(),
-                at,
+                at: bounds::InstanceSite(at),
             },
         )
     }
@@ -159,7 +203,7 @@ pub(super) fn qualify(
     (joined, sources)
 }
 
-fn value_type(ty: &ClickType) -> bool {
+pub(super) fn value_type(ty: &ClickType) -> bool {
     match ty {
         ClickType::Parameter(_) | ClickType::Integer | ClickType::Algebraic(_) => true,
         ClickType::Program(p) => p.to_kernel_type().is_model_value(),

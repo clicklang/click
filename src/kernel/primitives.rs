@@ -7743,6 +7743,11 @@ pub struct RepresentationCopyEffect {
 /// borrows retain initialization. Raw output has no such guarantee.
 pub(super) enum CallInitialization {
     Copy(RepresentationCopyRange),
+    /// A copy whose source bytes are all written initializes this span.
+    Written {
+        destination: Address,
+        bytes: u32,
+    },
     Forget(Vec<(Address, u32)>),
 }
 

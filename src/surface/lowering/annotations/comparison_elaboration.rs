@@ -5611,9 +5611,10 @@ impl Elaborator<'_> {
         if definition.parameters().len() != arguments.len() {
             return None;
         }
-        let definition = self
-            .instantiate_predicate_for_call(definition, arguments, typing)
-            .ok()?;
+        let definition = match self.instantiate_predicate_for_call(definition, arguments, typing)? {
+            Ok(definition) => definition,
+            Err(message) => return Some(SurfaceProposition::Refused { message }),
+        };
         // A slice carries an address and a count, but no memory version.
         // Elaborate the body at the call so reads through its data pointer
         // acquire their array read points here. A deferred value-only
@@ -6944,6 +6945,9 @@ impl Elaborator<'_> {
                 .is_none()
                 .then(|| format!("unknown function `{name}`"));
         };
+        if let Some(message) = self.unmet_function_bound(definition, arguments, typing) {
+            return Some(message);
+        }
         if !AnnotationLowerer::is_slice_operation(name)
             && matches!(lambdas::specialize_call(definition, arguments), Ok(None))
             && arguments.len() != definition.parameters().len()

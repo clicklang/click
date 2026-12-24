@@ -133,6 +133,7 @@ documentation inventory keep the following accepted words synchronized.
 | `type_of` | Quotes the static type of an unevaluated expression. |
 | `bound` | Declares a [bound on a logical type](#declared-bounds). |
 | `extends` | Lists the direct [parents of a bound](#declared-bounds). |
+| `law` | States a [proof required by a bound](#bound-laws) or names the theorem that proves it. |
 | `instance` | Provides a [declared bound](#declared-bounds) for one concrete logical type. |
 | `uintn` | [Bound on a type parameter](#generic-calls) restricting instances to unsigned machine integers. |
 | `pack`, `tag`, `unpack`, `Packable` | [Packages](index.md#packages) hold first-order specification values. A typed `match` on a package requires a final `_` arm. |
@@ -233,11 +234,13 @@ algebraic-declaration := "spec" "enum" identifier type-parameters?
 type-parameters       := "<" identifier ("," identifier)* ">"
 variant               := identifier ("(" field-type ("," field-type)* ")")?
 bound-declaration    := "bound" identifier "<" identifier ">"
-                        ("extends" parent ("," parent)*)? "{" bound-operation* "}"
+                        ("extends" parent ("," parent)*)? "{" bound-operation* bound-law* "}"
 bound-operation      := "function" identifier parameters "->" type ";"
+bound-law            := "law" identifier parameters "{" ("requires" proposition ";")* ("ensures" proposition ";")+ "}"
 parent               := identifier "<" identifier ">"
-bound-instance       := "instance" identifier "<" type ">" "{" operation-binding* "}"
+bound-instance       := "instance" identifier "<" type ">" "{" operation-binding* law-binding* "}"
 operation-binding    := "function" identifier "=" identifier ";"
+law-binding          := "law" identifier "=" identifier ";"
 generic-parameters   := "<" parameter ("," parameter)* ">"
 parameter            := identifier (":" identifier ("+" identifier)*)?
 predicate-declaration := "predicate" identifier generic-parameters? parameters proposition-block
@@ -493,6 +496,45 @@ operations by the declaring bound. The operation stays opaque at a type
 parameter. At a concrete type it is the chosen definition, so `reveal`
 opens that definition. See
 [`bound_operations.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_operations.md).
+
+### Bound laws
+
+A law is a conditional theorem schema. After the operations, declare the
+required propositions with ordinary pure theorem parameters, `requires`
+and `ensures`. Use short names for the bound's own operations, including
+nullary operations. The bound supplies their type argument. Give each law
+an existing proof in each instance.
+
+```text
+bound Shared<T> {
+    function copy(x: T) -> T;
+    law preserves(x: T, y: T) {
+        requires x == y;
+        ensures copy(x) == y;
+    }
+}
+instance Shared<int32> {
+    function copy = copy32;
+    law preserves = preserve32;
+}
+```
+
+Here `preserve32` must prove `copy32(a) == b` from `a == b` for arbitrary
+`a: int32` and `b: int32`. Click compares the ordered parameter types,
+premises and conclusions after substitution and lowering. A stronger lemma
+can supply the proof through a wrapper theorem. The wrapper itself needs the
+exact statement. Click checks unused instances too. A declaration with no
+instance grants no unconditional fact. Imported interface theorems retain
+their usual [assumption status](../../concepts/library-interfaces.md).
+
+In a proof under `T: Shared`, write `apply(Shared::preserves(x, y))` or
+`apply(Shared::preserves<T>(x, y))`. Prove each premise at the call.
+Concrete applications of any theorem with this bound require the instance's
+proofs to precede the caller. An instance cannot justify a law through a
+generic theorem requiring that same instance.
+
+See [forwarding and shared concrete arguments](https://github.com/clicklang/click/blob/master/mdtests/bound_law_forwarding.md)
+and [a range proof over an arbitrary type](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md).
 
 ## Generic calls
 

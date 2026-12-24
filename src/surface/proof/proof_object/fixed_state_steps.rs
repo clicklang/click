@@ -1744,7 +1744,7 @@ impl<'a> Proof<'a> {
                 Proposition::Exists {
                     sort: Sort::Integer,
                     ..
-                } => self.apply_pure_integer_witness(witness),
+                } => self.apply_integer_witness(witness),
                 _ => {
                     Err(self.step_error("`witness` does not support this existential binder type"))
                 }
@@ -1768,6 +1768,15 @@ impl<'a> Proof<'a> {
             .proposition_goal("`witness` requires a proposition goal")?
             .clone();
 
+        if matches!(
+            goal,
+            Proposition::Exists {
+                sort: Sort::Integer,
+                ..
+            }
+        ) {
+            return self.apply_integer_witness(witness);
+        }
         let checked_witness = ProofWitness::single(
             self.substitute_fixed_state_locals_in_expression(witness.value())?,
         );
@@ -1964,7 +1973,7 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    fn apply_pure_integer_witness(
+    fn apply_integer_witness(
         &self,
         witness: &ProofWitness,
     ) -> Result<CheckedFocusedTransition, ClickError> {
@@ -1980,7 +1989,7 @@ impl<'a> Proof<'a> {
         else {
             return Err(self.step_error("`witness` requires an Integer existential proposition"));
         };
-        let value = self.capture_pure_integer_witness(witness.value())?;
+        let value = self.capture_instantiate_integer_argument(witness.value())?;
         let proposition = crate::kernel::substitute_shared_integer_variable_in_pure_proposition(
             &body, *var, &value,
         )
