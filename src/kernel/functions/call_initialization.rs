@@ -24,6 +24,7 @@ pub(super) const DEFINED_EVIDENCE_ELEMENT_LIMIT: u32 = 4096;
 /// indeterminate bytes of an object representation.
 pub(super) fn call_input_initialization<'a>(
     state: &ExecutionState,
+    caller: Option<&ResourceContext>,
     interface: &FunctionContractInterface,
     inputs: impl Iterator<Item = &'a CheckedResourceFact>,
     representation_copy: bool,
@@ -61,12 +62,14 @@ pub(super) fn call_input_initialization<'a>(
         {
             continue;
         }
-        if memory_range_is_initialized(
+        if check_range_initialization(
             state.memory(),
             &state.memory_point(),
             range,
             segment.and_then(MemorySegment::value_runs),
+            caller,
             assumptions,
+            false,
         ) {
             continue;
         }
@@ -119,7 +122,7 @@ pub fn memory_range_is_initialized(
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, value_runs, assumptions, false)
+    check_range_initialization(memory, point, range, value_runs, None, assumptions, false)
 }
 
 /// A copy can turn previously written bytes into unwritten bytes. Before
@@ -131,7 +134,7 @@ pub(super) fn representation_copy_source_is_initialized(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, None, assumptions, true)
+    check_range_initialization(memory, point, range, None, None, assumptions, true)
 }
 
 fn check_range_initialization(
@@ -139,6 +142,7 @@ fn check_range_initialization(
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
+    caller: Option<&ResourceContext>,
     assumptions: &PureFactContext,
     check_whole_span: bool,
 ) -> bool {
@@ -158,8 +162,30 @@ fn check_range_initialization(
             .and_then(|at| u32::try_from(at).ok());
         u32::MAX - offset.unwrap_or(0)
     });
+    // A call's input is apart from unwritten bytes as a read of it would be:
+    // by the caller's clause that supplies it.
+    let meets_unwritten = || {
+        let (Some(bytes @ 1..), Some(resources)) = (bytes, caller) else {
+            return memory.may_read_uninitialized_object(&start, tracked_width);
+        };
+        let meets = |&(offset, length): &(u32, u32)| {
+            let at = start.offset_by_bytes(offset);
+            let authority = resources.designated_memory_read(&at, None, length, assumptions);
+            super::unwritten_overlap::read_may_meet_unwritten_object(
+                memory,
+                &at,
+                length,
+                authority,
+                assumptions,
+            )
+        };
+        // The fields are asked one by one only when the whole may meet some.
+        memory.has_unwritten_objects()
+            && meets(&(0, bytes))
+            && value_runs.is_none_or(|runs| runs.iter().any(meets))
+    };
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || memory.may_read_uninitialized_object(&start, tracked_width)
+        || meets_unwritten()
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
         || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
         || super::unwritten_overlap::base_spellings(&start, assumptions)
