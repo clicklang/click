@@ -310,23 +310,21 @@ pub fn memory_range_is_initialized(
     )
 }
 
-/// The same for a range a function hands back. The function owns it, so
-/// unwritten memory of another block is no part of it unless a stated
-/// equality says so.
+/// The same for a range a function hands back at `state`. What it owns there
+/// tells unwritten memory of another block apart from the range.
 pub fn returned_range_is_initialized(
-    memory: &SymbolicMemory,
-    point: &crate::kernel::program_point::PathLink,
+    state: &ExecutionState,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
 ) -> bool {
     check_range_initialization(
-        memory,
-        point,
+        state.memory(),
+        &state.memory_point(),
         range,
         value_runs,
         assumptions,
-        Asked::Returned,
+        Asked::Returned(state.resources()),
     )
 }
 
@@ -335,7 +333,8 @@ pub fn returned_range_is_initialized(
 enum Asked<'a> {
     /// A call's input, with what the caller holds where that is known.
     Lent(Option<&'a ResourceContext>),
-    Returned,
+    /// Handed back by a function that holds these resources.
+    Returned(&'a ResourceContext),
     /// The source of a copy, unwritten bytes included.
     Copied,
 }
@@ -382,7 +381,7 @@ fn check_range_initialization(
         let (Some(bytes @ 1..), Asked::Lent(Some(resources))) = (bytes, asked) else {
             return if bytes.is_none() && start.base == AddressBase::ExternalArgument {
                 // The range question below places the objects of this block.
-                memory.another_block_may_be_unwritten(&start.base)
+                memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
             } else {
                 memory.may_read_uninitialized_object(&start, tracked_width)
             };
@@ -405,11 +404,14 @@ fn check_range_initialization(
     };
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
         || match asked {
-            Asked::Returned => super::unwritten_overlap::stated_range_meets_unwritten_object(
-                memory,
-                range,
-                assumptions,
-            ),
+            Asked::Returned(resources) => {
+                super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+                    memory,
+                    resources,
+                    range,
+                    assumptions,
+                )
+            }
             Asked::Lent(_) | Asked::Copied => meets_unwritten(),
         }
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
