@@ -11,12 +11,35 @@ pub struct ResourceCellLayout {
     pub plain_integer: bool,
 }
 
+/// Names one cell of an opened body. Naming is not a write: a cell whose bytes
+/// the facts place in unwritten storage under another pointer stays unnamed,
+/// as `materialize_named_cell` leaves one placed there by its own spelling.
+fn name_cell(
+    memory: SymbolicMemory,
+    pointer: Address,
+    ty: ProgramType,
+    naming_point: &ProgramPoint,
+    assumptions: &PureFactContext,
+) -> SymbolicMemory {
+    if crate::kernel::functions::cell_is_unwritten_through_an_alias(
+        &memory,
+        naming_point.path_link(),
+        &pointer,
+        ty,
+        assumptions,
+    ) {
+        return memory;
+    }
+    memory.materialize_cell_at(pointer, ty, naming_point)
+}
+
 impl ResourceCellLayout {
     pub fn name_range(
         &self,
         mut memory: SymbolicMemory,
         naming_point: &ProgramPoint,
         range: &MemoryRange,
+        assumptions: &PureFactContext,
     ) -> SymbolicMemory {
         // A whole object of a symbolic layout, `[p, p + sizeof(S))`, has its
         // fields at their `offsetof` terms: each is observed as a concrete
@@ -31,7 +54,7 @@ impl ResourceCellLayout {
                 };
                 let pointer = range.base().offset_by_layout(layout.field_offset(field));
                 if !memory.cells.contains_key(&pointer) {
-                    memory = memory.materialize_cell_at(pointer, field_type, naming_point);
+                    memory = name_cell(memory, pointer, field_type, naming_point, assumptions);
                 }
             }
             return memory;
@@ -43,7 +66,13 @@ impl ResourceCellLayout {
         {
             let pointer = range.base().clone();
             if !memory.cells.contains_key(&pointer) {
-                memory = memory.materialize_cell_at(pointer, self.element_type, naming_point);
+                memory = name_cell(
+                    memory,
+                    pointer,
+                    self.element_type,
+                    naming_point,
+                    assumptions,
+                );
             }
             return memory;
         }
@@ -87,7 +116,8 @@ impl ResourceCellLayout {
                         } else {
                             ty
                         };
-                        memory = memory.materialize_cell_at(pointer, storage_type, naming_point);
+                        memory =
+                            name_cell(memory, pointer, storage_type, naming_point, assumptions);
                     }
                 }
             }
@@ -143,10 +173,14 @@ impl ResourceCellLayout {
             && naming_point
                 .entry_integer_version(range.base(), crate::kernel::LoadKind::Int32)
                 .is_some();
-        if point_named && end == 1 {
+        // Named one by one where some element may be unwritten under another
+        // pointer: a run says nothing of its single slots.
+        let aliased = memory.may_hold_unwritten_storage_for(&range.base().base)
+            && assumptions.states_a_pointer_equal_in_block(&range.base().base);
+        if point_named && end == 1 && !aliased {
             return memory.materialize_entry_integer_cell_at(range.base().clone(), naming_point);
         }
-        if run_type.byte_width() <= element_width {
+        if !aliased && run_type.byte_width() <= element_width {
             match memory.with_named_cell_run(
                 range.base().clone(),
                 element_width,
@@ -167,7 +201,7 @@ impl ResourceCellLayout {
             if memory.cells.contains_key(&pointer) {
                 continue;
             }
-            memory = memory.materialize_cell_at(pointer, run_type, naming_point);
+            memory = name_cell(memory, pointer, run_type, naming_point, assumptions);
         }
         memory
     }
@@ -179,24 +213,26 @@ impl ExecutionState {
     pub(in crate::kernel) fn naming_resource_cells<'a>(
         &self,
         cells: impl IntoIterator<Item = (&'a ResourceCellLayout, &'a MemoryRange)>,
+        assumptions: &PureFactContext,
     ) -> Self {
         let mut cells = cells.into_iter().peekable();
         if cells.peek().is_none() {
             return self.clone();
         }
         let point = self.program_point();
-        self.naming_resource_cells_at(&point, cells)
+        self.naming_resource_cells_at(&point, cells, assumptions)
     }
 
     pub(in crate::kernel) fn naming_resource_cells_at<'a>(
         &self,
         point: &ProgramPoint,
         cells: impl IntoIterator<Item = (&'a ResourceCellLayout, &'a MemoryRange)>,
+        assumptions: &PureFactContext,
     ) -> Self {
         let mut memory = self.memory().clone();
         for (layout, range) in cells {
             crate::instrumentation::record_deterministic_work(1);
-            memory = layout.name_range(memory, point, range);
+            memory = layout.name_range(memory, point, range, assumptions);
         }
         let mut state = self.clone();
         let source = super::intern_memory_ref(self.memory());
@@ -245,7 +281,7 @@ mod tests {
             plain_integer: false,
         };
         assert_eq!(range.parameter_object(), Some(parameter));
-        let named = layout.name_range(memory, &point, &range);
+        let named = layout.name_range(memory, &point, &range, &PureFactContext::new());
         assert!(named.known_value(&base).is_some());
     }
 }

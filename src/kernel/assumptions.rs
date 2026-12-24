@@ -4595,6 +4595,12 @@ impl PureFactContext {
         self.equality_graph.exactly_aliased_pointers()
     }
 
+    /// Whether a fact states a pointer of `block` equal to another pointer:
+    /// one ordered lookup.
+    pub(crate) fn states_a_pointer_equal_in_block(&self, block: &AddressBase) -> bool {
+        self.equality_graph.states_a_pointer_equal_in_block(block)
+    }
+
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
         self.equality_graph.exact_pointer_aliases(pointer)
     }

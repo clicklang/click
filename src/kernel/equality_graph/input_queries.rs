@@ -82,6 +82,15 @@ impl EqualityGraph {
         literals.iter().next().map(|(literal, _)| literal)
     }
 
+    pub(in crate::kernel) fn states_a_pointer_equal_in_block(&self, block: &AddressBase) -> bool {
+        use crate::kernel::primitives::BlockKeyed;
+        crate::instrumentation::record_deterministic_work(1);
+        self.admitted
+            .address_base_aliases
+            .get_greater_than(&Address::first_key_of(block))
+            .is_some_and(|(pointer, _)| pointer.base == *block)
+    }
+
     pub(in crate::kernel) fn exact_pointer_aliases(
         &self,
         pointer: &Address,
