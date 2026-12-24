@@ -951,7 +951,20 @@ at every type. A type parameter is instantiated at `i32`, `u8`, `u16`,
 calling generic code. A struct whose drop runs the crate's code, one with an
 `impl Drop` or a box field, is refused as a type argument, and so is a box of
 one: generic code drops a `T` by the abstract drop, whose contract states no
-effect on memory. At a struct, `exchange<T: Copy>(left: &mut T, right:
+effect on memory. A type parameter can own memory, so a
+generic contract cannot say that every value is unchanged, `ensures forall
+(v: T) { v == old(v) }`: at `T = Box<u32>` that covers a box the function
+writes through another parameter. `at(point, v)` of a quantified value is
+refused, and `old(v)` needs a premise that says where the value came from: `o ==
+Option<T>::Some(v) implies result == old(v)` for a by-value parameter `o`,
+`old(*p)` for a reference parameter `p`, or a `result` another clause equates
+to one of these. The clause compares `old(v)` with `result` or a place such
+as `*p`, never with `v`, which the call may have dropped. To say that a box in
+`result` keeps its contents, match on it: `match result { Option::None =>
+true, Option::Some(p) => (*p == old(*p)) }`. A
+`T: Copy` bound does not lift this. A generic
+predicate cannot read a `v: T` of its own at another point; it takes the two values
+as two parameters. At a struct, `exchange<T: Copy>(left: &mut T, right:
 &mut T)` called with two `&mut generic_struct_values::Pair` is the instance
 `exchange<generic_struct_values::Pair>`, and its `ensures *left ==
 old(*right)` compares two struct values: every field of one equal to the
