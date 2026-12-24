@@ -416,6 +416,7 @@ local libc++ copy, which is not included.
 | 310 | 7 | SEVERE a generic Rust function declared `T: ?Sized` takes `Box<T>` (and `Option<Box<T>>`) as 8 bytes, but a slice or trait-object box has 16, so `(p as (uint64 *))[1] == 1` after `p.n = 1` verifies and is false for T = [u32] | charon.rs gives every box 8 bytes; `?Sized` is accepted at import | lane 7 prototypes refusing `?Sized` |
 | 311 | 7 | SEVERE a generic Rust struct without `#[repr(C)]` is laid out in declaration order, but rustc reorders fields: `M<T> { a: u8, b: Box<T>, c: u8 }` claims byte 16 holds `c`, outside the 16-byte struct | Click computes the layout of generic structs itself | lane 7 proposes a rule |
 | 312 | 11 | SEVERE a sidecar may write `T: Copy` where the Rust has plain `T`; the function then produces `T(x)` for nothing and a caller at `Box<u32>` keeps ownership of a freed box (`owns Box<u32>(k); ensures *k == old(*k)` after k was dropped) | sidecar bounds are never compared with the imported ones | lane 28 fixes; also on master before #7869 |
+| 313 | 3 | SEVERE row 72 for resources with fields: `separate(v, X)` about a named instance `v` survives `unfold(v); *n = 2; fold(v);` though `v` grew; `run()` with no preconditions is proved to return 4, gcc returns 9; `soundness-repro/313` | instance facts carry no state (`described_in` handles only `Resource::Composite`) | open; not covered by row 72's PR; lane 17 sizes an extension |
 
 ## Large findings
 
@@ -1995,3 +1996,4 @@ generated in resource bodies. Speed not measured.
 - 19:11 (real): lane 15: raise fix fde8f311 (75 lines, 26 raise-lower failures from row 62 -> 0) goes on its restarted branch; USER LIST. The 2 from #7869: entry facts quote setup-time memory; trace continues. 9 nightly unit tests fail on clean 898577e2 -> lane 2 checks on current master. 7885 in queue.
 - 19:12 (real): 309 third repair, 343 lines (user agreed 300): origin + v used only if part of result. Lane 20 pushes to the draft; lane 11 attacks; THEN ask user for size+rule (fallback (b): never allow, rewrites slot.click).
 - 19:13 (real): lane 24: 76febbda ALONE accepts 76/259 false (20 new vs 9f9771bf), all folds through an equal pointer; ea46b27f (with 303): 28/28 correct back, 0/259, 0/935 false; one correct lost (x[i] with i == 3). => #7827 must land WITH 303 (+301): one user item when 21's final numbers are in. 305/115 wait behind it.
+- 19:16 (real): row 313 new (lane 3), on master and on row 72's branch. Row 72 still goes in as approved, naming this as open.
