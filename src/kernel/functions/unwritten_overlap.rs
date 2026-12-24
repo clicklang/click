@@ -62,6 +62,20 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     })
 }
 
+/// Whether a read of `width` bytes at `pointer` may take a padding byte no
+/// one has written, by its own spelling or one the facts state equal to it.
+pub(in crate::kernel) fn read_may_meet_unwritten_padding(
+    memory: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    memory.has_padded_objects()
+        && base_spellings(pointer, assumptions)
+            .iter()
+            .any(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)))
+}
+
 /// Whether the facts place a read at `pointer` in a local or heap block that
 /// never had those bytes written. A pointer a call returned has a block of
 /// its own, so the storage it names is found only through its other spellings.

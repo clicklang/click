@@ -107,19 +107,20 @@ fn produced_range_left_uninitialized(
         let Resource::Memory(range) = fact.resource() else {
             return None;
         };
-        let runs = (expected.len() == segments.len())
-            .then(|| {
-                crate::surface::lowering::contract_segment_value_runs(
-                    parameter_binding.parameters,
-                    &segments[index],
-                )
-            })
-            .flatten();
+        let segment = (expected.len() == segments.len()).then(|| &segments[index]);
+        let runs = segment.and_then(|segment| {
+            crate::surface::lowering::contract_segment_value_runs(
+                parameter_binding.parameters,
+                segment,
+            )
+        });
+        let padding = segment.and_then(crate::surface::lowering::contract_segment_padding);
         (!crate::kernel::memory_range_is_initialized(
             post_state.memory(),
             &post_state.memory_point(),
             range,
             runs.as_deref(),
+            padding.as_ref(),
             assumptions,
         ))
         .then(|| {
