@@ -38,8 +38,9 @@ resource arena_prefix_region(
 ) {
     field start: int32;
     field end: int32;
+    field data: int32*;
     owns *region;
-    owns arena->data[start..end];
+    owns data[start..end];
     fact region->arena == arena;
     fact region->start == start;
     fact region->end == end;
@@ -64,8 +65,8 @@ void carve_overlapping(struct arena* arena, struct region* first, struct region*
     step();
     step();
     step();
-    let b = fold(arena_prefix_region(arena, second), { start: 1, end: 3 });
-    let a = fold(arena_prefix_region(arena, first), { start: 0, end: 2 });
+    let b = fold(arena_prefix_region(arena, second), { start: 1, end: 3, data: arena->data });
+    let a = fold(arena_prefix_region(arena, first), { start: 0, end: 2, data: arena->data });
     close();
 }
 ```
