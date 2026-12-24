@@ -1761,3 +1761,4 @@ generated in resource bodies. Speed not measured.
 - 09:38 (real): #7827 rework 9b6fee7f: cJSON 30/30, 85 s vs 89 s master.
 - 09:40 (real): row 228 (lane 14): the extra raise-lower line is an old master defect (`h(n).cell as uint64` read back with a doubled cast); small fix so an opened named resource refolds under another/no name; still open: a NAMED refold after a write to the hidden cell. New head after the gate, ~1 h.
 - 09:42 (real): #7771 repair READY: f58c7a0b (master f0774139 merged), gate 10,964, repairs FOUR nightly tests, string-get-size audit 481 sites pass; "What ran" text in lane 22 message 09:36. Waits only for the user.
+- 09:45 (real): row 281 (lane 7): sizes up to 4096 bytes recovered (9 lines, 773776f563), trial on master 40f717c67a, gate 10,965; speed within 3% on new captures, vec-values +4% old; frozen-fixture test change 356d7d5c66 (user decision). Combining into one branch, v103; lane 4 rcu v104. RECOMMENDED for tomorrow.
