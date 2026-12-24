@@ -74,11 +74,6 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
     assumptions: &PureFactContext,
 ) -> bool {
     let width = value_type.byte_width();
-    // Bytes written through the read's own spelling are written under every
-    // other one.
-    if written.has_initialized_bytes_under(pointer, width, assumptions) {
-        return false;
-    }
     base_spellings(pointer, assumptions)
         .iter()
         .skip(1)
