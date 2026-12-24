@@ -2259,6 +2259,14 @@ impl PureFactContext {
         }
     }
 
+    /// The constant one written equality states for a 32-bit term, or its own.
+    pub(in crate::kernel) fn word32_constant_from_equalities_view(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> Option<u32> {
+        self.equality_graph.direct_scalar_constant(term)
+    }
+
     pub(in crate::kernel) fn wide_constant_from_equalities_view(
         &self,
         term: MachineOperandView<'_>,

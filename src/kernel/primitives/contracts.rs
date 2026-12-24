@@ -3339,6 +3339,29 @@ impl MemoryRange {
             ) == Some(true)
     }
 
+    /// The first byte, counted from the base, and the length of this range
+    /// where the facts state a constant for each bound. A range that is empty,
+    /// reversed or past 32 bits has none.
+    pub(in crate::kernel) fn known_constant_span(
+        &self,
+        assumptions: &PureFactContext,
+    ) -> Option<(u32, u32)> {
+        let [start, end] = if let Some((start, end)) = self.wide_bound_operands() {
+            [start, end].map(|bound| assumptions.wide_constant_from_equalities_view(bound))
+        } else {
+            [self.start_operand(), self.end_operand()].map(|bound| {
+                let bits = assumptions.word32_constant_from_equalities_view(bound)?;
+                u64::try_from(bits as i32).ok()
+            })
+        };
+        let width = u64::from(self.element_width());
+        let start = start?.checked_mul(width)?;
+        let end = end?.checked_mul(width)?;
+        let bytes = end.checked_sub(start).filter(|bytes| *bytes > 0)?;
+        u32::try_from(end).ok()?;
+        Some((u32::try_from(start).ok()?, u32::try_from(bytes).ok()?))
+    }
+
     /// This range with the claim that every byte of it is written.
     pub(in crate::kernel) fn claimed_written(mut self, claimed: bool) -> Self {
         self.written = if claimed {

@@ -12825,7 +12825,9 @@ impl ExecutionState {
     pub(crate) fn with_claims_every_arm_makes(self, arms: &[&Self]) -> Self {
         let shared = arms.iter().all(|arm| {
             !arm.memory().holds_copied_unwritten()
-                && arms[0].resources.makes_no_claim_missing_from(&arm.resources)
+                && arms[0]
+                    .resources
+                    .makes_no_claim_missing_from(&arm.resources)
         });
         if shared || self.memory().holds_copied_unwritten() {
             return self;

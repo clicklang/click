@@ -2000,21 +2000,27 @@ fn evaluate_retained_memory_load_case(
                 value_type,
             )
     };
+    // A clause that claims written bytes opens the route by claiming them.
+    // Whether they include these is asked below, as an obligation.
+    let claims_written_bytes = read_authority.claims_written_bytes(memory);
     let allow_symbolic_external_load = read_authority.held
         && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
             || purpose == LoadPurpose::Logical
-            || bytes_are_written());
+            || claims_written_bytes
+            || written.has_initialized_bytes_at(&pointer, value_type.byte_width()));
     // Storage only the facts place under this address owes its writes here:
     // the route above returns before the checks below.
     if allow_symbolic_external_load
         && purpose != LoadPurpose::Logical
-        && crate::kernel::functions::read_may_meet_unwritten_object(
-            memory,
-            &pointer,
-            value_type.byte_width(),
-            read_authority,
-            assumptions,
-        )
+        && (claims_written_bytes
+            && memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
+            || crate::kernel::functions::read_may_meet_unwritten_object(
+                memory,
+                &pointer,
+                value_type.byte_width(),
+                read_authority,
+                assumptions,
+            ))
         && !bytes_are_written()
         && !crate::kernel::functions::bytes_are_written_through_an_alias(
             written,

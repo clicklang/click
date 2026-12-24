@@ -74,7 +74,10 @@ pub use functions::{
     lower_composite_resource_required_facts, open_composite_body_initialization,
     open_instance_body_initialization,
 };
-pub use functions::{held_range_is_written, range_is_stated_defined, memory_range_is_initialized, with_unwritten_range};
+pub use functions::{
+    held_range_is_written, memory_range_is_initialized, range_is_stated_defined,
+    with_unwritten_range,
+};
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;
 mod iterated;

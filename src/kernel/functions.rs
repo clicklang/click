@@ -5375,25 +5375,26 @@ fn execute_verified_function_applications_with_suspension(
             );
         }
         post_state.stage_memory(memory);
-        let (symbolic_initialized_bytes, produced_words, produced) = match initialize_produced_memory(
-            &entry_resource_state,
-            &output_resource_state,
-            interface,
-            &mut post_state,
-            &effective_assumptions,
-            budget,
-            application.evidence.is_none() && application.representation_copy.is_none(),
-        )? {
-            Ok(ranges) => ranges,
-            Err(error) => {
-                paths.push(FunctionPath::new(
-                    FunctionOutcome::RuntimeError(error),
-                    facts,
-                    obligations,
-                ));
-                continue;
-            }
-        };
+        let (symbolic_initialized_bytes, produced_words, produced) =
+            match initialize_produced_memory(
+                &entry_resource_state,
+                &output_resource_state,
+                interface,
+                &mut post_state,
+                &effective_assumptions,
+                budget,
+                application.evidence.is_none() && application.representation_copy.is_none(),
+            )? {
+                Ok(ranges) => ranges,
+                Err(error) => {
+                    paths.push(FunctionPath::new(
+                        FunctionOutcome::RuntimeError(error),
+                        facts,
+                        obligations,
+                    ));
+                    continue;
+                }
+            };
         if let Some(layout) = application.aggregate_result
             && let Some(pointer) = result.pointer()
         {
@@ -5777,9 +5778,11 @@ fn execute_verified_function_applications_with_suspension(
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
-        let claimed = produced.iter().fold(return_state.resources().clone(), |held, range| {
-            held.with_claimed_written(range)
-        });
+        let claimed = produced
+            .iter()
+            .fold(return_state.resources().clone(), |held, range| {
+                held.with_claimed_written(range)
+            });
         return_state = return_state.with_resource_context(claimed);
         return_state = with_folded_bodies_unwritten(
             return_state,
@@ -12449,22 +12452,24 @@ fn candidate_composite_view_adapter(
     // Whatever backs it, the view tells the callee that its plain pieces are
     // written, as a plain clause does. A body fact that does not hold is
     // the refusal below.
-    let pieces_are_written = || lower_composite_resource_contained(
-        required.resource(),
-        definitions,
-        caller_state,
-        assumptions,
-    )
-    .and_then(|children| {
-        composite_body_unwritten_range(
+    let pieces_are_written = || {
+        lower_composite_resource_contained(
             required.resource(),
             definitions,
-            &children,
             caller_state,
             assumptions,
         )
-        .map(|unwritten| unwritten.is_none())
-    });
+        .and_then(|children| {
+            composite_body_unwritten_range(
+                required.resource(),
+                definitions,
+                &children,
+                caller_state,
+                assumptions,
+            )
+            .map(|unwritten| unwritten.is_none())
+        })
+    };
     if facts_hold && pieces_are_written() != Ok(true) {
         return Ok(None);
     }
@@ -25699,10 +25704,12 @@ mod refinement_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
-pub use call_initialization::{held_range_is_written, range_is_stated_defined, memory_range_is_initialized, with_unwritten_range};
+pub use call_initialization::{
+    held_range_is_written, memory_range_is_initialized, range_is_stated_defined,
+    with_unwritten_range,
+};
 pub(in crate::kernel) use call_initialization::{
-    new_marks_touch_only_folded_memory, segment_claims_whole_cells,
-    with_folded_bodies_unwritten,
+    new_marks_touch_only_folded_memory, segment_claims_whole_cells, with_folded_bodies_unwritten,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_written_through_an_alias, read_may_meet_unwritten_object,

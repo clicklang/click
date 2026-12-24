@@ -4213,13 +4213,13 @@ fn fold_composite_resources_on_outcome_with_facts(
             // and this one creates nothing.
             if !folded_representation_already_present
                 && let Some(range) = crate::kernel::composite_body_unwritten_range(
-                target.resource(),
-                compiled,
-                &children,
-                &post_state,
-                pure_facts.assumptions(),
-            )
-            .map_err(refuse)?
+                    target.resource(),
+                    compiled,
+                    &children,
+                    &post_state,
+                    pure_facts.assumptions(),
+                )
+                .map_err(refuse)?
             {
                 return Err(ClickError::new(format!(
                     "`{claim_label}` path {path_index}: `fold({})` holds `{}` as initialized memory, but this function has not initialized every byte of it; a body that may hold unwritten bytes holds them as `uninitialized(...)`",

@@ -142,9 +142,59 @@ pub(in crate::kernel) fn unwritten_body_range<'a>(
             && !segment.is_some_and(|segment| {
                 symbolic_range_is_defined(state, names, segment, range, assumptions)
             })
-            && !held_range_is_written(state, range, assumptions))
+            && !held_range_is_written(state, range, assumptions)
+            && !range_is_written_as_owned(
+                state,
+                range,
+                segment.and_then(MemorySegment::value_runs),
+                assumptions,
+            ))
         .then_some(range)
     })
+}
+
+/// Whether the bytes of `range` are written under the name their one owner
+/// gives them, with each bound at the constant the facts state for it. A
+/// clause may name a local's storage by a function of a parameter, and its
+/// length by another. Only written bytes count here: a name memory does not
+/// track answers no.
+fn range_is_written_as_owned(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Some((start, bytes)) = range.known_constant_span(assumptions) else {
+        return false;
+    };
+    let named = state.resources().memory_fact_as_owned(
+        &ResourceFact::own(Resource::Memory(range.clone())),
+        assumptions,
+    );
+    let Some(named) = named.memory_range() else {
+        return false;
+    };
+    let first = named.base().offset_by_bytes(start);
+    let whole = [(0, bytes)];
+    value_runs
+        .unwrap_or(&whole)
+        .iter()
+        .all(|&(offset, length)| {
+            let width = if value_runs.is_some() {
+                length
+            } else {
+                range.element_width()
+            };
+            offset.checked_add(length).is_some_and(|end| end <= bytes)
+                && bytes_are_initialized(
+                    state.memory(),
+                    &state.memory_point(),
+                    &first.offset_by_bytes(offset),
+                    length,
+                    width,
+                    assumptions,
+                )
+        })
 }
 
 /// The initialization a held body carries, set in `state` when it is opened.
@@ -401,7 +451,9 @@ pub fn range_is_stated_defined(
     use crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact;
     element_types_of_width(range.element_width())
         .iter()
-        .any(|cell| assumptions.settles_exactly(&initialized_scalar_range_fact(state, range, *cell)))
+        .any(|cell| {
+            assumptions.settles_exactly(&initialized_scalar_range_fact(state, range, *cell))
+        })
 }
 
 /// Whether `part`, which is written, covers `range` up to one more element at

@@ -1835,6 +1835,18 @@ impl From<bool> for ReadAuthority<'_> {
 }
 
 impl ReadAuthority<'_> {
+    /// Whether the permitting entry claims any of its bytes are written.
+    pub(in crate::kernel) fn claims_written_bytes(self, memory: &SymbolicMemory) -> bool {
+        self.held
+            && !memory.holds_copied_unwritten()
+            && self.supplier.is_some_and(|(resources, entry)| {
+                resources
+                    .fact(entry)
+                    .memory_range()
+                    .is_some_and(|range| !matches!(range.written, WrittenPart::Unknown))
+            })
+    }
+
     /// Whether the permitting entry claims the bytes at `pointer` are
     /// written. The entry is the one the read was already matched to.
     pub(in crate::kernel) fn reads_claimed_bytes(
@@ -5823,21 +5835,22 @@ impl ResourceContext {
         std::sync::Arc::ptr_eq(&self.storage, &other.storage)
             || self.facts().iter().all(|fact| {
                 crate::instrumentation::record_deterministic_work(1);
-                fact.memory_range().is_none_or(|range| match &range.written {
-                    WrittenPart::Unknown => true,
-                    WrittenPart::All => other
-                        .unique_memory_range_with_base(range.base())
-                        .is_some_and(|held| {
-                            held == range && matches!(held.written, WrittenPart::All)
-                        }),
-                    WrittenPart::Window(start, end) => other
-                        .unique_memory_range_with_base(range.base())
-                        .is_some_and(|held| {
-                            held == range
-                                && matches!(&held.written, WrittenPart::Window(from, to)
+                fact.memory_range()
+                    .is_none_or(|range| match &range.written {
+                        WrittenPart::Unknown => true,
+                        WrittenPart::All => other
+                            .unique_memory_range_with_base(range.base())
+                            .is_some_and(|held| {
+                                held == range && matches!(held.written, WrittenPart::All)
+                            }),
+                        WrittenPart::Window(start, end) => other
+                            .unique_memory_range_with_base(range.base())
+                            .is_some_and(|held| {
+                                held == range
+                                    && matches!(&held.written, WrittenPart::Window(from, to)
                                     if from == start && to == end)
-                        }),
-                })
+                            }),
+                    })
             })
     }
 
@@ -5848,7 +5861,13 @@ impl ResourceContext {
         if !matches!(written.written, WrittenPart::All) {
             return self;
         }
-        let Some(entries) = self.storage.index.memory_by_base.get(written.base()).cloned() else {
+        let Some(entries) = self
+            .storage
+            .index
+            .memory_by_base
+            .get(written.base())
+            .cloned()
+        else {
             return self;
         };
         if entries.len() > Self::BASE_ENTRY_LIMIT {
