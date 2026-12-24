@@ -1856,6 +1856,27 @@ impl ReadAuthority<'_> {
     }
 }
 
+/// The owners that together supply a range.
+pub(in crate::kernel) struct RangeOwners<'a> {
+    resources: &'a ResourceContext,
+    owners: Vec<(ResourceEntryId, &'a MemoryRange)>,
+}
+
+impl RangeOwners<'_> {
+    /// Whether none of them holds any of the `size` bytes at `object`.
+    pub(in crate::kernel) fn are_apart_from(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.owners.iter().all(|(owner, _)| {
+            self.resources
+                .supplier_is_apart(*owner, object, size, assumptions)
+        })
+    }
+}
+
 impl ResourceContext {
     /// Install transferred guard custody using its exact authority key.
     /// The owning rule has consumed its supplier; this checks exclusivity
@@ -8448,6 +8469,29 @@ impl ResourceContext {
             start = u32::try_from(end).unwrap_or(u32::MAX);
         }
         Some(owners)
+    }
+
+    /// The owners that together supply `range`, where the facts decide them.
+    pub(in crate::kernel) fn owners_of_range<'a>(
+        &'a self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<RangeOwners<'a>> {
+        let owners = match range.constant_byte_count() {
+            Some(bytes) => self
+                .owners_of_object(&range.start_pointer(), bytes, assumptions)?
+                .into_iter()
+                .collect(),
+            None => {
+                let own = ResourceFact::own_memory(range.clone());
+                let entry = *self.storage.index.exact.get(&own)?.iter().next()?;
+                vec![(entry, self.fact(entry).memory_own_range()?)]
+            }
+        };
+        Some(RangeOwners {
+            resources: self,
+            owners,
+        })
     }
 
     /// Whether what permits a read holds none of the `size` bytes at
