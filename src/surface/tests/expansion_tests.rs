@@ -27070,11 +27070,11 @@ fn element_address_disequality_variants_expand_and_replay() {
             &[
                 (
                     "words",
-                    "    requires 1u64 <= j;\n    ensures result == 0;\n} ‸by",
+                    "    requires 1u64 <= j and j <= 1000u64;\n    ensures result == 0;\n} ‸by",
                 ),
                 (
                     "longs",
-                    "    requires j < 0;\n    ensures result == 0;\n} ‸by",
+                    "    requires -1000 <= j and j < 0;\n    ensures result == 0;\n} ‸by",
                 ),
                 (
                     "last64",
