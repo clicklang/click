@@ -1587,3 +1587,4 @@ generated in resource bodies. Speed not measured.
 - 04:03: lane 19: `pure_apply_obligations` is #7771 as well; `ranked_search_preserves` and `the_back_edge` are covered by the group 3 change (still +176/-11); `outcome_solve` very likely #7694 (lane 22 confirms).
 - 04:05: count is now 291 found, 15 severe open (296 added).
 - 04:06: `examples/string-get-size/string_get_size.click` BROKEN on master by #7815 (66b8ce4b98, lifetime of `tmp` at a returned `snprintf`); gate missed it (nightly only). Lane 16 costs the repair. `pinned_writable_byte_span...` does fail on master (lane 27).
+- 04:06: Rust Adler: second cause is #7737 (a `let` named `bytes` hides the parameter); repair is ONE proof line in general-compute.click (`uint8_pointer_add_associate_uint64`). Third cause after d3245084, before #7789 (narrowed length at public-demo.click:3877; #7763 suspected). Lane 20 continues; ask the user once all are known.
