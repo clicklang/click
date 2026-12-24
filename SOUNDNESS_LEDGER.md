@@ -2174,3 +2174,4 @@ generated in resource bodies. Speed not measured.
 - 22:52 (real): #7914 MERGED. #7902 a1393d08ca: CI green, lane 19 rbtree 13/13, json-c 8/8, Bitcoin 15 ok. Left: lane 21 sweep, 1 cJSON+cost, 11 Rust, 24, 26, 3, 5, USER YES.
 - 22:57 (real): #7916 CI green, auto-merge on.
 - 22:57 (real): #7902 gate 11,043/11,043 + clippy ok (e000a97a); lane 11 425 programs no new false. #7916 queued.
+- 22:58 (real): lane 16 on user #7912: no false claim. Gap, not exploitable: verify_execution_theorem never sets SpecDefinitions.proving, so `executes` proofs skip the law-rank check (one-line fix `proving: Some(theorem.name())` + must-fail test). TOLD USER, question asked.
