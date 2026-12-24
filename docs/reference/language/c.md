@@ -166,7 +166,9 @@ step(atomic_init, { payload: ready_payload(channel) });
 must have a body and no fields, and neither it nor a resource in it may have a
 `views`: a published borrow could never be given back
 (`mdtests/publication_payload_cannot_hold_a_borrow.md`). The flag storage is
-not returned: C has no atomic destroy.
+not returned: C has no atomic destroy. A local that holds a flag can therefore
+end only while its function still holds both rights
+(`mdtests/a_local_flag_with_both_rights_held_ends_with_its_function.md`).
 
 A release store of a value proven nonzero consumes the publisher right and a
 folded `ready_payload(channel)`. An acquire load returns an unconstrained
@@ -1342,7 +1344,17 @@ Supported C surface includes:
   Equality and inequality comparisons (`==` and `!=`) are supported
   between integer or character literals, literal-valued macros, and
   `defined(NAME)`, and can be combined with those boolean operators. Undefined
-  identifiers evaluate to zero, including after `#undef`. Arithmetic,
+  identifiers evaluate to zero, including after `#undef`. A conditional that
+  finds a standard macro undefined, even after `#undef`, is refused when a
+  compiler would define it there: `__STDC__`, `__STDC_VERSION__`, `__LINE__`
+  and the other macros C11 has the compiler define, and the C and POSIX macros
+  that an included system header defines and Click's version leaves out, such
+  as `INT32_MAX` after `<stdint.h>` or `bool` after `<stdbool.h>`
+  (`mdtests/c_ifdef_of_an_omitted_standard_macro_rejected.md`,
+  `mdtests/c_ifdef_of_a_compiler_defined_standard_macro_rejected.md`,
+  `mdtests/c_ifdef_of_project_and_modeled_macros.md`). Compiler-specific
+  macros such as `__GNUC__`, and those a command-line option defines, are
+  undefined unless the target defines them. Arithmetic,
   relational operators, and other general preprocessor expressions remain
   unsupported
 - the modeled system headers `#include <stdint.h>`, `#include <inttypes.h>`, and `#include <stdbool.h>`, which contribute the
@@ -2124,9 +2136,15 @@ occurrences `separate` (`mdtests/equal_string_literals_are_not_separate.md`).
 Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
-through that pointer is undefined behavior. A literal is an object of its own,
-never a declared object, so a store to a local or static object does not
-change it (`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). The
+through that pointer is undefined behavior. A literal is never a local or
+`static` object, so a store to one does not change it
+(`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). Clang can store
+a literal and a `const` object with external linkage once, so Click leaves
+undecided whether the two share storage
+(`mdtests/a_string_literal_may_be_an_external_constant_array.md`). A pointer
+comparison tells a literal from a writable object with external linkage
+(`mdtests/a_string_literal_is_not_a_writable_external_array.md`), but a
+comparison of their `uint64` addresses does not. The
 existing `viewable` byte-range interface can describe reads from the literal.
 
 A literal may also initialize an element of a `static`

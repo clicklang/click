@@ -2061,7 +2061,9 @@ be `int`, `unsigned int`, `unsigned char` or `std::byte`, each possibly
 `const`; a `std::span<const T>` holds a `const T*`, and its element accessors
 return `const` references. They cover a
 dynamic-extent span's `size`, `size_bytes`, `data`, `front`, `back`,
-`operator[]`, `first`, `last` and `subspan(offset, count)`:
+`operator[]`, `first`, `last` and `subspan(offset, count)`. Its pointer and
+count constructor requires `count * sizeof(T) <= 18446744073709551615`, so a
+caller passing a runtime count must bound it:
 
 A dynamic-extent `subspan` retains the catalog's implication-shaped count
 precondition. Before recovering its returned view, the implicit closer proves

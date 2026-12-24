@@ -529,12 +529,13 @@ pub(in crate::surface::proof) fn leave_empty_branch_arm(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
     arm_index: usize,
+    facts: &PureFactContext,
 ) -> Result<(), ClickError> {
     let layout = &proof_context.constants.source_layout;
     let state = (*execution.core.state).clone();
     let state = execution
         .core
-        .record_automatic_lifetime_end(&state, layout.automatic_exits(arm_index, false))
+        .record_automatic_lifetime_end(&state, layout.automatic_exits(arm_index, false), facts)
         .map_err(|error| {
             ClickError::new(format!(
                 "{}{}",
@@ -795,7 +796,12 @@ pub(super) fn execute_branch_step_from_frontier_position(
         // layout supplies its control successor and statically completed
         // branch regions.
         let skip_index = execution.core.frontier.next_statement_index;
-        leave_empty_branch_arm(execution, proof_context, skip_index)?;
+        leave_empty_branch_arm(
+            execution,
+            proof_context,
+            skip_index,
+            available_pure_facts.store().assumptions(),
+        )?;
         let successor = proof_context
             .constants
             .source_layout
@@ -3239,7 +3245,11 @@ fn apply_switch_dispatch(
     } else {
         state = execution
             .core
-            .record_automatic_lifetime_end(&state, layout.automatic_exits(statement_index, false))
+            .record_automatic_lifetime_end(
+                &state,
+                layout.automatic_exits(statement_index, false),
+                available_pure_facts.store().assumptions(),
+            )
             .map_err(|error| {
                 ClickError::new(describe_runtime_error(
                     &error,
@@ -3585,7 +3595,7 @@ fn apply_certified_statement_successor(
     if let Some(state) = outcome.state_mut() {
         *state = execution
             .core
-            .record_automatic_lifetime_end(state, ended)
+            .record_automatic_lifetime_end(state, ended, successor_pure_facts.store().assumptions())
             .map_err(|error| {
                 ClickError::new(format!(
                     "{}{}",

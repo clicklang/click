@@ -449,6 +449,58 @@ fn rbtree_insert_uses_the_unchanged_c_and_the_shared_model() {
 }
 
 #[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: audit complete Rust and C examples"]
+fn saved_slice_reads_pointer_arguments_and_fold_indices_round_trip() {
+    for (path, facts) in [
+        (
+            "examples/rust-parse-u32/parse.click",
+            &[
+                ".exit, bytes[i]",
+                ".entry, bytes[i]",
+                "checked_add(product,",
+            ][..],
+        ),
+        (
+            "examples/rust-field-borrow/guard.click",
+            &["second.slot"][..],
+        ),
+        (
+            "examples/rbtree/rbtree-augmented/rbtree_size_propagate_tree.click",
+            &["sized_parent_is(left_model,"][..],
+        ),
+        (
+            "mdtests/fold_reading_an_array_is_nonnegative_over_its_own_range.md",
+            &["v[1073741822]"][..],
+        ),
+    ] {
+        let records = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(["audit", "raise-lower", "--records"])
+            .arg(records.path())
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{path}: {output:?}");
+        let rows = fs::read_to_string(records.path().join("raise-lower.tsv")).unwrap();
+        for fact in facts {
+            let mut matches = rows
+                .lines()
+                .filter(|row| {
+                    row.split('\t')
+                        .nth(6)
+                        .is_some_and(|text| text.contains(fact))
+                })
+                .peekable();
+            assert!(matches.peek().is_some(), "{path}: missing {fact}");
+            for row in matches {
+                assert!(row.starts_with("same\t"), "{path}: {row}");
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "fast-gate"))]
 /// A wholly selected claim's failure must be an audit failure, without a
 /// per-site retry that can hide a broken combined expansion.
 ///

@@ -334,6 +334,37 @@ fn initialize(
     Ok(next)
 }
 
+/// `resources` with the storage of each flag in `block` whose two rights are
+/// both held here, in place of those rights. Nobody else can then publish
+/// through the flag or receive from it. `None` when there is no such flag.
+pub(in crate::kernel) fn with_unshared_flag_storage(
+    resources: &ResourceContext,
+    block: &crate::kernel::AddressBase,
+) -> Option<ResourceContext> {
+    let assumptions = PureFactContext::new();
+    let mut returned = None;
+    for flag in resources.publication_flags_in_block(block) {
+        let held = returned.as_ref().unwrap_or(resources);
+        let (Some(publisher), Some(subscriber)) = (
+            held.publication_right_at(PublicationSide::Publisher, &flag),
+            held.publication_right_at(PublicationSide::Subscriber, &flag),
+        ) else {
+            continue;
+        };
+        let spent = held
+            .clone()
+            .without_fact_delaying_normalization(publisher, &assumptions)?
+            .without_fact_delaying_normalization(subscriber, &assumptions)?;
+        returned = Some(
+            spent.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+                flag,
+                crate::kernel::LayoutSize::Bytes(FLAG_BYTES),
+            ))),
+        );
+    }
+    returned
+}
+
 /// The owned folded payload a right publishes.
 fn payload_fact(right: &PublicationRight) -> ResourceFact {
     ResourceFact::own(Resource::Composite {
@@ -749,6 +780,39 @@ mod tests {
         assert!(
             last_load <= first_load * 2 && last_settle <= first_settle * 2,
             "publication work grew with unrelated resources: {samples:?}"
+        );
+    }
+
+    #[test]
+    fn a_flag_gives_its_storage_back_only_for_both_rights() {
+        let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+            flag(0),
+            0,
+            4,
+            1,
+        ));
+        let empty = PureFactContext::new();
+        let samples = [8usize, 16, 32, 64].map(|unrelated| {
+            let subscriber_only = ResourceContext::new().unchecked_with_facts(
+                (0..unrelated).map(|index| right(PublicationSide::Subscriber, index)),
+            );
+            assert!(with_unshared_flag_storage(&subscriber_only, &flag(0).base).is_none());
+            let both = subscriber_only.unchecked_with_fact(right(PublicationSide::Publisher, 0));
+            let (returned, work) = crate::instrumentation::measure_deterministic_work(|| {
+                with_unshared_flag_storage(&both, &flag(0).base).expect("both rights are held")
+            });
+            assert!(returned.satisfies_fact(&owner, &empty));
+            assert!(
+                returned
+                    .publication_right_at(PublicationSide::Subscriber, &flag(0))
+                    .is_none()
+            );
+            assert_eq!(returned.facts().len(), unrelated);
+            work
+        });
+        assert!(
+            samples[3] <= samples[0] * 2,
+            "returning one flag's storage grew with unrelated flags: {samples:?}"
         );
     }
 

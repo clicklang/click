@@ -14027,6 +14027,11 @@ fn prepare_contract_resource_transfer_unexplained(
                 else {
                     continue;
                 };
+                // Two views of one composite share its backing. The first one
+                // records how to take a head assembled for this call apart.
+                if backings.contains_key(&support) {
+                    continue;
+                }
                 let owned = &owned;
                 // One checked level: primitive children enter the write
                 // index, nested composite children become permitted
@@ -23279,6 +23284,13 @@ fn retire_automatic_lifetime_blocks(
     after
 }
 
+/// The name a retired local is reported by.
+fn retired_local_name(locals: &LocalEnvironment, slot: &Address) -> String {
+    locals
+        .name_for_slot(slot)
+        .map_or_else(|| "an automatic object".into(), ToString::to_string)
+}
+
 /// An inline body's own automatic objects end with its frame. A block the
 /// caller's memory lacks is one of them even under the plain `local:<name>`
 /// identity, which a frame called from one without locals hands out.
@@ -23918,6 +23930,21 @@ fn function_outcome_from_body_with_resource_transfer(
         Ok(retirement) => retirement,
         Err(error) => return Ok((FunctionOutcome::RuntimeError(error), obligations, None)),
     };
+    for block in &retired_local_blocks {
+        let slot = Address::new(block.clone(), AddressOffset::constant(0));
+        let Some(range) = state.memory().automatic_owner_range(&slot) else {
+            continue;
+        };
+        let local = retired_local_name(&state.locals, &slot);
+        if let Err(error) = crate::kernel::eval::retire_automatic_storage_owner(
+            &mut state,
+            &local,
+            &range,
+            assumptions,
+        ) {
+            return Ok((FunctionOutcome::RuntimeError(error), obligations, None));
+        }
+    }
     state.set_memory(memory);
     for block in retired_local_blocks {
         if let Err(error) = state.retire_population_storage(&block) {
@@ -25191,19 +25218,22 @@ pub(super) fn function_outcome_from_body(
             caller_state.instance_field_scope = state.instance_field_scope;
         }
         for block in &retired_local_blocks {
-            let Some(bytes) = state
+            let slot = Address::new(block.clone(), AddressOffset::constant(0));
+            let Some(range) = state
                 .at
                 .as_ref()
                 .expect("a returning state has memory")
                 .memory
-                .block_allocation_size(block)
+                .automatic_owner_range(&slot)
             else {
                 continue;
             };
             crate::kernel::eval::retire_automatic_storage_owner(
                 &mut caller_state,
-                &bytes.local_storage_range(Address::new(block.clone(), AddressOffset::constant(0))),
-            );
+                &retired_local_name(&state.locals, &slot),
+                &range,
+                assumptions,
+            )?;
         }
         caller_state.population_access = state.population_access.clone();
         caller_state.observed_population_families = state.observed_population_families;
