@@ -133,10 +133,16 @@ impl Compared {
                 continue;
             }
             record_step();
-            // A function only one program lists is joined by the linker.
-            let (Some(&left), Some(&right)) = (self.ours.get(&name), theirs.by_name.get(&name))
-            else {
-                continue;
+            // Neither program lists a library operation, whose meaning is Click's.
+            let (left, right) = match (self.ours.get(&name), theirs.by_name.get(&name)) {
+                (Some(&left), Some(&right)) => (left, right),
+                (None, None) => continue,
+                (Some(_), None) | (None, Some(_)) => {
+                    return Err(format!(
+                        "only one of the two sidecars' sources declares `{}`",
+                        display(&name)
+                    ));
+                }
             };
             let left = &ours.functions[left];
             let right = &theirs.execution.functions[right];

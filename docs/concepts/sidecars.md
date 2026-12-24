@@ -135,23 +135,27 @@ file selects the C sources for its own verification, including implementations
 whose imported contracts it uses.
 
 What a sidecar proves holds of its own sources' declarations. An import is
-refused when a plain C source the imported sidecar verifies, and one the
-importing sidecar verifies, declare a struct, union, typedef or global object of
-one name differently (`an_import_is_refused_when_its_sources_declare_a_type_differently`).
-Sources in units of one project, C++ and Rust included, are not compared this
-way; an import is refused when units of another project file, or none, compile
-the imported sidecar's sources. It is also refused when that sidecar, verified by
-itself, has another C target or mode
+refused when a source the imported sidecar verifies, and one the importing
+sidecar verifies, declare a type of one name differently: a C struct, union,
+typedef or global object, a C++ record or a Rust struct or enum
+(`an_import_is_refused_when_its_sources_declare_a_type_differently`). It is also
+refused when that sidecar, verified by itself, has another C target or mode
 (`an_import_verified_for_another_c_target_is_refused`).
 
 A contract belongs to the definition it was proved for. An imported one applies
 to a definition in a source both sidecars verify. It applies to a definition of
-that name in another C source only if Click can show that it is the same one,
-as with a `static inline` function of a shared header: the same lowered body,
-reaching the same functions. Otherwise the import is refused, naming
-what differs. Two C++ or Rust sources, or C sources of a project unit, are not
-compared, so there the two sidecars must verify the same source
-(`imported_contracts_apply_only_to_the_definition_they_were_proved_for`).
+that name in another source only if Click can show that it is the same one, as
+with an `inline` function of a shared header: the same lowered body, reaching
+the same functions. Otherwise the import is refused, naming what differs
+(`imported_contracts_apply_only_to_the_definition_they_were_proved_for`). A C++
+function with internal linkage is never the one another source defines.
+
+Sources of project units are compared as captured, so the capture of the
+imported sidecar's sources must be current too. Both sidecars' sources must then
+be in units of one `click.project.json`; an import is refused when another
+project file, or none, compiles the imported sidecar's
+(`an_imported_contract_is_compared_between_two_units_of_a_project`).
+
 An `extern` contract written in the sidecar is refused for a function its own
 sources define, `static` ones included.
 

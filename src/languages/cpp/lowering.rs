@@ -212,10 +212,8 @@ fn lower_function(
         .filter(|id| Some(*id) != receiver)
         .collect::<BTreeSet<_>>();
     let function_name = names.require(&source.declaration_id)?;
-    let owner = LocalFunctionId::new(
-        Some(import.logical_source().to_owned()),
-        function_name.to_owned(),
-    );
+    // A header function's locals are the same in each source that includes it.
+    let owner = LocalFunctionId::new(Some(source.span.file.clone()), function_name.to_owned());
     let parameters = source
         .parameters
         .iter()

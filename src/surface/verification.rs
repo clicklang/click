@@ -1584,6 +1584,7 @@ pub fn c_incremental_selection(
         binding_contracts,
         termination_proof,
         tactic_definitions,
+        imported_sidecars,
         // Compared by function below, with the parsed C bodies.
         function_blocks: _,
         verifying_sources: _,
@@ -1618,13 +1619,14 @@ pub fn c_incremental_selection(
         || *override_contracts != baseline_file.override_contracts
         || *binding_contracts != baseline_file.binding_contracts
         || *termination_proof != baseline_file.termination_proof
-        || *tactic_definitions != baseline_file.tactic_definitions;
+        || *tactic_definitions != baseline_file.tactic_definitions
+        || *imported_sidecars != baseline_file.imported_sidecars;
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, or struct sizes changed"
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, imported files' sources, or struct sizes changed"
                     .to_string(),
             ],
             full_rebuild: true,

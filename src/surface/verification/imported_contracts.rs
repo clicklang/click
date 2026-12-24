@@ -97,6 +97,7 @@ pub(super) fn check(
             definitions.same_definition(&comparison, block, origin, source, name)
         };
         if let Err(reason) = same {
+            let name = crate::languages::display_source_names(name);
             return Err(ClickError::new(format!(
                 "the contract of `{name}` imported from `{}` was not proved for the definition in `{source}`: {reason}; verify `{name}` here instead of importing its contract, or define it once in a file both sources include",
                 origin.module
@@ -264,7 +265,12 @@ fn check_declarations(comparison: &Comparison<'_>) -> Result<(), ClickError> {
     let project = |module: &str| c_sources.unit_projects.get(module);
     let entry = file.entry_module().unwrap_or_default();
     for origin in &file.imported_sidecars {
-        if project(&origin.module) != project(entry) {
+        // Captures record what those options did. Without them, or for a source
+        // both sidecars verify, only the project file tells the builds apart.
+        let captured = !matches!(c_sources.source, ProgramSource::Bundle(_))
+            && origin.shared.is_empty()
+            && comparison.captured(origin).is_ok();
+        if !captured && project(&origin.module) != project(entry) {
             return Err(ClickError::new(format!(
                 "`{}` cannot be imported here: its sources are not compiled by the same `click.project.json` as this sidecar's, so its declarations can have another meaning",
                 origin.module

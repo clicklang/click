@@ -6011,7 +6011,7 @@ uint32_t probe(SpanReader& reader) { return ser_readdata32(reader); }
     assert!(
         error
             .report()
-            .contains("no project unit captures its sources"),
+            .contains("`SpanReaderRead.click` cannot be imported here"),
         "{}",
         error.report()
     );

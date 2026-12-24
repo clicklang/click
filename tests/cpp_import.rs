@@ -22821,7 +22821,7 @@ fn an_imported_cpp_contract_is_compared_with_this_programs_function() {
         for (file, text) in [
             (
                 "k.h",
-                "inline int h() noexcept { return W; }\ninline int k() noexcept { return h(); }\n"
+                "inline int h() noexcept { int v = W; return v; }\ninline int k() noexcept { return h(); }\n"
                     .to_string(),
             ),
             (
@@ -22852,7 +22852,7 @@ fn an_imported_cpp_contract_is_compared_with_this_programs_function() {
             serde_json::json!({
                 "language": "c++",
                 "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
-                "sources": {source: {"functions": functions}},
+                "sources": {source: {"functions": functions, "dependencies": ["k.h"]}},
             })
         };
         let project_file = project.join(click::project::FILE_NAME);

@@ -283,11 +283,12 @@ fn an_import_is_compared_between_two_rust_programs() {
         };
         let (_, their_import) = prepare(theirs);
         let (project, our_import) = prepare(ours);
-        fs::write(project.root.join("theirs.click"), theirs.1).unwrap();
-        let entry = format!("import \"theirs.click\";\n{}", ours.1);
+        fs::create_dir(project.root.join("other")).unwrap();
+        fs::write(project.root.join("other/theirs.click"), theirs.1).unwrap();
+        let entry = format!("import \"other/theirs.click\";\n{}", ours.1);
         let path = project.root.join("borrow.click");
         let project = click::cli::read_click_project(&path, &entry)?.with_imported_captures([(
-            "theirs.click".to_string(),
+            "other/theirs.click".to_string(),
             Ok(click::project::UnitSelection::Program(
                 (&their_import).into(),
             )),
