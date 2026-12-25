@@ -2226,3 +2226,4 @@ generated in resource bodies. Speed not measured.
 - 00:12 (real, 12-25): #7902 cf77016e: GitHub CI green; lane 16 interplay with #7910 CLEAN (309 programs, 4 verdicts differ = 301 refused); cJSON 30/30 on dd5dc0e0. Left: gate (21, 00:35), 24, 26, 11, 1+19 on cf77016e, USER YES. #7918 CI green; with #7902 no false/true diffs (29).
 - 00:16 (real, 12-25): #7752 MERGED (master 54e171eb v113; closes 82, 253, 285). #7902 -> 0d77e639a1 v114, #7918 -> fe4a97066c v116. Path fix next (USER yes pending).
 - 00:15 (real, 12-25): lane 24 clears #7902 dd5dc0e0: 0 new false; only shape still refused: named resource at entry + call that produces uninitialized + owned UNTOUCHED global; plus rare two variable-index entry ranges. ASKING USER now.
+- 00:15 (real, 12-25): #7902 final size measured +1373/-190; user question SENT 00:17 with losses.
