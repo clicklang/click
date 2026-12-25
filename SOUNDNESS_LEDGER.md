@@ -2892,3 +2892,4 @@ generated in resource bodies. Speed not measured.
 - 21:41 (real, 12-25): #7994 cJSON 33/33, +0.0002%. Lane 1 on #7996.
 - 21:42 (real, 12-25): #7994 lane 26: 0 false of 237 random (master 73), nothing worse; BUT way round in text WRONG: 'requires n == 3'/'n >= 3' with r == p + n still refused (only r == p + 3, or allocation(p, n*4)). HOLD, user must be told/asked; still-accepted list needs widening. Random run going.
 - 21:47 (real, 12-25): lane 23 on 3a3e48a452: 0 false; loses fold after p[i]=1 with i known by fact (lane 13's page has a 3-line way round; check it covers lane 23's 4); possible capture side effect (untraced). Final verdict on new head.
+- 21:50 (real, 12-25): #7987 nightly clean: auto-merge ON (user yes 21:24). #7989 updated to 0b14fd3257 (lane 4's merge + master c39b9971b1+), waits CI then ready (approved). 335 moved onto 8fafa: s1_lp_n2 refused, 20 half-buffer programs back; checks running.
