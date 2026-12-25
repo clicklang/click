@@ -2915,3 +2915,4 @@ generated in resource bodies. Speed not measured.
 - 22:43 (real, 12-25): row 373 filed (370 found). 322: master 0f40be8a74 merged, gate running; 04/05 plain losses. Lane 21 C++ on 3a3e48a452 = master (0 lost).
 - 22:49 (real, 12-25): 46/95 new head 57f2680e31 (padding closed; 20 programs refused). Lane 23 main verdict; lane 13: slow test, captures, Charon run, then idle. Pair (number 10+345) local 767dd1743, hand-merged spot read_meets_unwritten_storage_through_an_alias needs attack.
 - 22:49 (real, 12-25): 322 head 58b2a49e68 (+1274/-134; 3 no-way-round losses a/b/c; split ~800+450 possible). Needs independent attack: wake lane 20 when lane 13 idles; lane 1 cJSON.
+- 22:52 (real, 12-25): 46/95: old Rust captures (before da2062a537) may be refused until recaptured -> tell USER with it; one more real loss (h(p+i); p[j]=1; i==j). Owed: slow test shrink, Charon run. Lane 13 idle, lane 20 RESUMED on 322. Lane 23 checks generic loans, 328 may fix.
