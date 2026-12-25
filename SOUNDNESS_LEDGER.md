@@ -2819,3 +2819,4 @@ generated in resource bodies. Speed not measured.
 - 18:10 (real, 12-25): match-names.patch saved (lane 11, base 7cd2653e01; gate owed).
 - 18:12 (real, 12-25): row 339 = draft PR #7980, 2c9344d095 on master 5daf36fb52; auto-merge off till lane 26 attack + CI clean (standing approval).
 - 18:16 (real, 12-25): 53ef493dd (calls beside views speed, 55 lines) gate 11,040 ok, 69 false refused, 141,058->29,976 at 64 params; owed lane 26 attack, audits, cJSON -> next list (needs yes).
+- 18:27 (real, 12-25): #7980 head now dc01bfbd55 (C++ import added; first CI failed only on that).
