@@ -479,6 +479,7 @@ fn check_range_initialization(
         }
         // A length known only at the call: every byte from the start to the
         // end of a constant-size object covers it.
+        (None, _) if start.offset.as_const() == Some(0) && memory.holds_whole_value(&start) => true,
         (None, _) => match (
             start.offset.as_const(),
             memory.block_allocation_size(&start.base),

@@ -149,6 +149,71 @@ fn borrow::put<T>(x: Option<T>, y: Option<T>, n: &mut u32) {{
     assert!(error.contains("may have written it"), "{error}");
 }
 
+/// A borrowed value has the bytes of its type and no more. A block of eight
+/// bytes let a proof view byte 2 of a two-byte value.
+#[test]
+fn a_borrowed_rust_value_of_unknown_size_has_no_assumed_bytes() {
+    let p = project(
+        "pub fn parameter<T: Copy>(mut a: Option<T>, y: Option<T>) {
+    let p = &mut a;
+    *p = y;
+}
+pub fn local<T: Copy>(w: Option<T>, y: Option<T>) {
+    let mut a = w;
+    let p = &mut a;
+    *p = y;
+}
+pub fn known(mut a: Option<u8>, y: Option<u8>) {
+    let p = &mut a;
+    *p = y;
+}
+pub fn put<T: Copy>(p: &mut Option<T>, y: Option<T>) { *p = y; }
+pub fn look<T: Copy>(p: &Option<T>) {}
+pub fn lend<T: Copy>(mut a: Option<T>, y: Option<T>) { put(&mut a, y); look(&a); }",
+        &["parameter", "local", "known", "put", "look", "lend"]
+            .map(|name| format!("borrow::{name}")),
+    );
+    let verify = |signature: &str, size: &str, entry: u32, claim: &str| {
+        let sidecar = format!(
+            "verifying \"borrow.rs\";
+fn borrow::{signature} {{ {size} ensures 0 == 0; }} by {{
+    step_until(statement({entry}).entry);
+    have {claim} by {{ close(); }}
+    step_until(function.exit);
+    close();
+}}
+"
+        );
+        fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
+        ProgramVerificationSession::new_program_prepared(&sidecar, &p.prepared().unwrap())
+            .map(|_| ())
+            .map_err(|error| format!("{error:?} {error}"))
+    };
+    // The value is written whole, so a callee can take it as initialized.
+    let lend = "verifying \"borrow.rs\";
+fn borrow::put<T>(p: &mut Option<T>, y: Option<T>) { owns *p; ensures *p == y; }
+fn borrow::look<T>(p: &Option<T>) { views *p; ensures 0 == 0; }
+fn borrow::lend<T>(a: Option<T>, y: Option<T>) { ensures 0 == 0; }
+";
+    ProgramVerificationSession::new_program_prepared(lend, &p.prepared().unwrap()).unwrap();
+    let two = "requires sizeof(Option<T>) == 2;";
+    let past = "viewable((p as (uint8 *))[2..3])";
+    for (signature, old, entry) in [
+        ("parameter<T>(a: Option<T>, y: Option<T>)", "a", 1),
+        ("local<T>(w: Option<T>, y: Option<T>)", "w", 2),
+    ] {
+        verify(signature, "", entry, &format!("*p == {old}")).unwrap();
+        for size in ["", two] {
+            let error = verify(signature, size, entry, past).unwrap_err();
+            assert!(error.contains(past), "{signature} {size}: {error}");
+        }
+    }
+    let known = "known(a: Option<u8>, y: Option<u8>)";
+    verify(known, "", 1, "viewable((p as (uint8 *))[0..2])").unwrap();
+    let error = verify(known, "", 1, past).unwrap_err();
+    assert!(error.contains(past), "{error}");
+}
+
 /// A vector is three words with the standard allocator alone: this one also
 /// holds its allocator's address, and takes 32 bytes.
 #[test]
