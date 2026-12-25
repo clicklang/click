@@ -84,53 +84,102 @@ fn wide_coordinate_reconstruction_retains_cold_index_dags() {
 }
 
 #[test]
-fn a_wide_struct_index_is_bounded_without_visiting_other_facts() {
+fn an_offset_in_a_constant_size_is_bounded_without_visiting_other_facts() {
     let mut samples = Vec::new();
-    for size in [16u64, 64, 256] {
+    for size in [64u64, 256, 1024] {
         let _session = VerificationSession::enter();
-        let base = Address::new("wide_struct_index".into(), AddressOffset::constant(0));
-        // `&base[k]` for eight-byte structs: `(int64)k * 8` bytes.
-        let element = |id| {
+        let int64 = MachineIntegerType::Int64;
+        // Element `k` of eight-byte structs: `(int64)k * 8` bytes.
+        let element = |index: &KernelTerm| {
             let bytes = KernelTerm::machine_binary_shared(
-                MachineIntegerType::Int64,
+                int64,
                 MachineBinaryOp::Multiply,
-                [t::uint64_var(Variable(id)), t::int64_literal(8)],
+                [index.clone(), t::int64_literal(8)],
             );
-            base.with_offset(AddressOffset::int64_scaled(
-                MachineOperandView::Shared(&bytes).retain(MachineIntegerType::Int64),
+            AddressOffset::int64_scaled(
+                MachineOperandView::Shared(&bytes).retain(int64),
                 1,
                 false,
-            ))
+            )
         };
-        let below = |facts: PureFactContext, id, bound| {
+        let index = |id| t::machine_variable(int64, Variable(id));
+        let ordered = |facts: PureFactContext, low: KernelTerm, high: KernelTerm| {
             facts.assume_condition_field(
-                t::conditions::uint64_less_equal(
-                    t::uint64_var(Variable(id)),
-                    t::uint64_literal(bound),
+                crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                    int64,
+                    CompareRelation::LessEqual,
+                    [
+                        MachineOperandView::Shared(&low),
+                        MachineOperandView::Shared(&high),
+                    ],
                 ),
                 true,
             )
         };
-        let mut facts = below(PureFactContext::new(), 1018400, 3);
-        facts = below(facts, 1018401, 4);
-        for other in 0..size {
-            facts = below(facts, 1018500 + other, 3);
+        let mut facts = PureFactContext::new();
+        for id in (1018400..1018402).chain(1018500..1018500 + size) {
+            facts = ordered(facts, t::int64_literal(0), index(id));
+            facts = ordered(facts, index(id), t::int64_literal(3));
         }
-        let covers = |id, width| {
-            facts.proves_loadable_cell_from_region(
-                &base,
-                MachineOperandView::Shared(&int32_literal(32)),
-                &element(id),
-                width,
-            )
+        // Many indexes below `i`, of which the query names one.
+        for id in 1018500..1018500 + size {
+            facts = ordered(facts, index(id), index(1018400));
+        }
+        let (i, j, below) = (index(1018400), index(1018401), index(1018500));
+        let shift = |offset: AddressOffset, bytes| AddressOffset::add(offset, AddressOffset::constant(bytes));
+        let minus = |term: &KernelTerm| {
+            element(&KernelTerm::machine_binary_shared(
+                int64,
+                MachineBinaryOp::Subtract,
+                [t::int64_literal(0), term.clone()],
+            ))
         };
+        let within =
+            |offset: AddressOffset, size, width| facts.proves_offset_within_constant_size(&offset, size, width);
+        // Build the difference graph once, outside the measurement.
+        assert!(within(element(&i), 32, 8));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            // Whole structs and single fields of four elements.
-            assert!(covers(1018400, 8) && covers(1018400, 4));
-            assert!(!covers(1018400, 9));
-            assert!(!covers(1018401, 8) && !covers(1018402, 4));
+            assert!(!within(element(&i), 32, 9));
+            assert!(within(shift(element(&i), 8), 40, 8));
+            assert!(!within(shift(element(&i), 8), 32, 8));
+            assert!(!within(shift(element(&i), -8), 32, 8));
+            assert!(within(AddressOffset::add(element(&i), element(&j)), 56, 8));
+            assert!(!within(AddressOffset::add(element(&i), element(&j)), 48, 8));
+            // `below <= i` bounds the difference; nothing orders `j`.
+            assert!(within(AddressOffset::add(element(&i), minus(&below)), 32, 8));
+            assert!(!within(AddressOffset::add(element(&i), minus(&j)), 32, 8));
+            // An index with no bounds.
+            assert!(!within(element(&index(1029999)), u32::MAX, 1));
         });
         samples.push(work);
     }
     crate::instrumentation::assert_constant_work(&samples);
+}
+
+#[test]
+fn an_offset_of_many_indexes_is_summed_linearly() {
+    let mut samples = Vec::new();
+    for size in [16u64, 64, 256] {
+        let _session = VerificationSession::enter();
+        let mut facts = PureFactContext::new();
+        let mut offset = AddressOffset::constant(0);
+        for id in 1018600..1018600 + size {
+            let index = t::uint64_var(Variable(id));
+            facts = facts.assume_condition_field(
+                t::conditions::uint64_less_equal(index.clone(), t::uint64_literal(1)),
+                true,
+            );
+            let index = MachineOperandView::Shared(&index).retain(MachineIntegerType::UInt64);
+            offset = AddressOffset::add(offset, AddressOffset::int64_scaled(index, 8, true));
+        }
+        let bytes = u32::try_from(size * 8 + 8).unwrap();
+        assert!(facts.proves_offset_within_constant_size(&offset, bytes, 8));
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(!facts.proves_offset_within_constant_size(&offset, bytes - 1, 8));
+        });
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{samples:?}");
+    }
 }

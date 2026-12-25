@@ -1936,6 +1936,40 @@ impl PureFactContext {
         };
         let base = pointer.with_offset(AddressOffset::constant(0));
         self.proves_loadable_cell_from_region(&base, bytes, pointer, byte_width)
+            || bytes.word32_constant().is_some_and(|size| {
+                self.proves_offset_within_constant_size(&pointer.offset, size, byte_width)
+            })
+    }
+
+    /// Whether every byte an access at `offset` can reach lies in a block of
+    /// `size` bytes: the offset's summands, each an index times its stride,
+    /// are added as exact integer intervals from the recorded bounds of the
+    /// indexes. This reads an index of any integer type, a shift by whole
+    /// elements, and a sum of indexes.
+    fn proves_offset_within_constant_size(
+        &self,
+        offset: &AddressOffset,
+        size: u32,
+        byte_width: u32,
+    ) -> bool {
+        let mut constant = 0i128;
+        let mut indexes = Vec::new();
+        let mut pending = vec![offset];
+        while let Some(term) = pending.pop() {
+            match term.view() {
+                OffsetView::Add(left, right) => pending.extend([left, right]),
+                OffsetView::Constant(bytes) => constant += i128::from(bytes),
+                _ => match crate::kernel::reasoning::scaled_element_offset(term) {
+                    Some(element) => indexes.push(element),
+                    None => return false,
+                },
+            }
+        }
+        self.condition_difference_graph()
+            .scaled_index_sum(&indexes)
+            .is_some_and(|(low, high)| {
+                low + constant >= 0 && high + constant + i128::from(byte_width) <= i128::from(size)
+            })
     }
 
     /// Coverage through an element count whose byte span has its validity
@@ -2043,80 +2077,43 @@ impl PureFactContext {
                 _ => summands.push(term),
             }
         }
-        // A 64-bit displacement keeps its index at 64 bits, and may spell the
-        // stride as a product: `&p[k]` is `(int64)k * sizeof(*p)` bytes.
         let scaled = |term: &AddressOffset| match term.view() {
-            OffsetView::Int32Scaled { index, byte_width } => u32::try_from(byte_width)
-                .ok()
-                .map(|stride| (index, stride, None)),
-            OffsetView::Int64Scaled { .. } => {
-                let element = crate::kernel::reasoning::scaled_element_offset(term)?;
-                let stride = u32::try_from(element.stride).ok()?;
-                Some((element.index, stride, Some(element.signed)))
+            OffsetView::Int32Scaled { index, byte_width } => {
+                u32::try_from(byte_width).ok().map(|stride| (index, stride))
             }
             _ => None,
         };
         let Some(stride) = summands
             .iter()
-            .filter_map(|term| scaled(term).map(|(_, stride, _)| stride))
+            .filter_map(|term| scaled(term).map(|(_, stride)| stride))
             .max()
         else {
             return false;
         };
-        let mut indices = summands.iter().enumerate().filter_map(|(position, term)| {
-            scaled(term)
-                .filter(|(_, width, _)| *width == stride)
-                .map(|(index, _, wide)| (position, index, wide))
-        });
-        let (Some((position, index, wide)), None) = (indices.next(), indices.next()) else {
-            return false;
-        };
-        // An element as wide as the access is the scalar rule's case, unless
-        // its index is one that rule cannot read.
-        if stride < byte_width || (stride == byte_width && wide.is_none()) {
+        // An element as wide as the access is the scalar rule's case.
+        if stride <= byte_width {
             return false;
         }
+        let mut indices = summands.iter().enumerate().filter_map(|(position, term)| {
+            scaled(term)
+                .filter(|(_, width)| *width == stride)
+                .map(|(index, _)| (position, index))
+        });
+        let (Some((position, index)), None) = (indices.next(), indices.next()) else {
+            return false;
+        };
         let Some(element_count) = element_count_operand(bytes, stride) else {
             return false;
         };
         if !self.assumed_span_covers_its_element_count(element_count.operand_view(), stride) {
             return false;
         }
-        let in_bounds = if let Some(signed) = wide {
-            // Widening keeps only a nonnegative count: an object of 2 GiB or
-            // more has a negative word here, which would widen past any index.
-            // Bounding the whole 64-bit index also rules out overflow of the
-            // product; a bound on the product or on the low word would not.
-            if !holds(
-                MachineOperandView::Shared(&int32_literal_root(0)),
-                element_count.operand_view(),
-                false,
-            ) {
-                return false;
-            }
-            let count = KernelTerm::machine_cast_folded(
-                crate::kernel::MachineCastSpelling::UInt64FromInt32,
-                MachineIntegerType::Int32,
-                MachineIntegerType::UInt64,
-                element_count.operand_view(),
-            );
-            crate::kernel::reasoning::wide_index_bound_conditions(
-                &index,
-                signed,
-                MachineOperandView::Shared(&count),
-                true,
-                self,
-            )
-            .iter()
-            .all(|bound| self.decide_boolean_operand(bound.producer_view()) == Some(true))
-        } else {
-            holds(
-                MachineOperandView::Shared(&int32_literal_root(0)),
-                index.operand_view(),
-                false,
-            ) && holds(index.operand_view(), element_count.operand_view(), true)
-        };
-        if !in_bounds {
+        if !holds(
+            MachineOperandView::Shared(&int32_literal_root(0)),
+            index.operand_view(),
+            false,
+        ) || !holds(index.operand_view(), element_count.operand_view(), true)
+        {
             return false;
         }
         let rest = summands

@@ -107,6 +107,13 @@ pub(super) fn link_parts_view(domain: Domain, term: V<'_>) -> Option<(Domain, V<
         {
             Some((domain, base, 0, false))
         }
+        // C's `(ptrdiff_t)k` of a narrow `k`: every narrow value fits.
+        (Domain::Int64, E::Generic)
+            if destination == MachineIntegerType::Int64
+                && crate::kernel::is_narrow_widening32(source, MachineIntegerType::Int32) =>
+        {
+            Some((Domain::Narrow(source), base, 0, false))
+        }
         (Domain::Int64, E::Int64From32) => Some((Domain::Int32, base, 0, false)),
         (Domain::UInt64, E::UInt64From32) => Some((Domain::UInt32, base, 0, false)),
         (Domain::UInt64, E::UInt64FromInt64) => Some((Domain::Int64, base, 0, true)),
@@ -389,6 +396,65 @@ impl DifferenceGraph {
         } else {
             None
         }
+    }
+
+    /// The interval of a sum of indexes times their strides, in exact
+    /// integers. `None` when a product may not fit `int64`, where the offset
+    /// it spells is a wrapped one. `i - j` at one stride also reads the
+    /// recorded difference of the two.
+    pub(in crate::kernel) fn scaled_index_sum(
+        &self,
+        indexes: &[crate::kernel::reasoning::path_facts::ScaledElementOffset],
+    ) -> Option<(i128, i128)> {
+        use MachineBinaryOp as Op;
+        if self.contradictory {
+            return None;
+        }
+        fn int64(term: V<'_>, operation: Op) -> Option<[V<'_>; 2]> {
+            let (ty, op, operands) = term.binary()?;
+            (ty == MachineIntegerType::Int64 && op == operation).then_some(operands)
+        }
+        let mut query = Query::new(self);
+        let mut sum = (0, 0);
+        let mut terms = Vec::with_capacity(indexes.len());
+        for element in indexes {
+            let domain = if element.signed {
+                Domain::Int64
+            } else {
+                Domain::UInt64
+            };
+            let mut index = element.index.operand_view();
+            let mut stride = i128::from(element.stride);
+            // `a - j` displaces by `(0 - j) * w` or by `0 - j * w`.
+            let mut negated = false;
+            if let Some([zero, subtracted]) = int64(index, Op::Subtract)
+                && constant_view(domain, zero) == Some(0)
+            {
+                (index, negated) = (subtracted, true);
+                if stride == 1
+                    && let Some([factor, width]) = int64(index, Op::Multiply)
+                    && let Some(width) = constant_view(domain, width).filter(|width| *width > 0)
+                {
+                    (index, stride) = (factor, width);
+                }
+            }
+            let (low, high) = query.interval(domain, index);
+            let (low, high) = (low * stride, high * stride);
+            if low < -i128::from(i64::MAX) || high > i128::from(i64::MAX) {
+                return None;
+            }
+            let (low, high) = if negated { (-high, -low) } else { (low, high) };
+            sum = (sum.0 + low, sum.1 + high);
+            terms.push((domain, stride, index, negated));
+        }
+        if let [(domain, stride, i, false), (other, width, j, true)]
+        | [(other, width, j, true), (domain, stride, i, false)] = terms[..]
+            && (domain, stride) == (other, width)
+        {
+            let (low, high) = query.difference(domain, i, j);
+            sum = (sum.0.max(low * stride), sum.1.min(high * stride));
+        }
+        Some(sum)
     }
 
     pub(crate) fn decide_overflow_query(
