@@ -1,0 +1,31 @@
+## closed F
+int *gp;
+void take(int *d) { gp = d; }
+void poke(void) { *gp = 5; }
+void refill(int *d) { }
+int top(int *s) { int a; int b; take(s); a = *s; poke(); b = *s; refill(s); if (a == b) return 1; return 0; }
+int start(void) { int x = 3; return top(&x); }
+---
+verifying "t.c" as file;
+resource guarded(p: int32*) { owns *p; }
+resource stash() { owns file::gp; let q: int32* where file::gp == q; owns *q; }
+void take(int32* d) { consumes *d; consumes file::gp; produces stash(); ensures *d == old(*d); } by { step(); fold(stash()); step_until(function.exit); close(); }
+void poke() { owns stash(); } by { let { q: x } = unfold(stash()); step(); fold(stash()); step_until(function.exit); close(); }
+extern void refill(int32* d) { consumes stash(); produces file::gp; produces *d; }
+int32 top(int32* s) { owns guarded(s); owns file::gp; ensures result == 1; } by {
+  with (guarded(s)) { step(); step(); step(); step(); step(); step(); step(); }
+  step_until(function.exit); close(); }
+int32 start() { owns file::gp; ensures result == 1; } by { step(); fold(guarded(&x)); step(); unfold(guarded(&x)); step_until(function.exit); close(); }
+## closed2 F
+int *gp;
+void take(int *d) { gp = d; }
+void poke(void) { *gp = 5; }
+int *refill(void) { return gp; }
+int top(int *s) { int a; int b; int *r; take(s); a = *s; poke(); b = *s; r = refill(); if (r != s) { for (;;) { } } if (a == b) return 1; return 0; }
+---
+verifying "t.c" as file;
+resource guarded(p: int32*) { owns *p; }
+resource stash() { owns file::gp; let q: int32* where file::gp == q; owns *q; }
+void take(int32* d) { consumes *d; consumes file::gp; produces stash(); } by { step(); fold(stash()); step_until(function.exit); close(); }
+void poke() { owns stash(); } by { let { q: x } = unfold(stash()); step(); fold(stash()); step_until(function.exit); close(); }
+int32* refill() { consumes stash(); produces file::gp; produces *result; } by { let { q: x } = unfold(stash()); step(); close(); }

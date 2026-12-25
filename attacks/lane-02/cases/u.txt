@@ -1,0 +1,38 @@
+## g_plain_vec T
+int t; void take(int *d);
+int f(int *vn, int *vd) { take(&t); return *vn; }
+---
+verifying "t.c" as file;
+resource vec(n: int32*, d: int32*) { owns *n; owns d[0..4]; }
+extern void take(int32* d) { consumes *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; consumes vec(vn, vd); requires *vn == 1; ensures result == 1; }
+## g_vec_owns T
+int t; void take(int *d);
+int f(int *vn, int *vd) { take(&t); return *vn; }
+---
+verifying "t.c" as file;
+resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { owns file::t; consumes vec(vn, vd); requires *vn == 1; ensures result == 1; }
+## g_vec_unf T
+int t; void take(int *d);
+int f(int *vn, int *vd) { take(&t); return *vn; }
+---
+verifying "t.c" as file;
+resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; consumes vec(vn, vd); requires *vn == 1; ensures result == 1; } by { unfold(vec(vn, vd)); step_until(function.exit); close(); }
+## g_vec_raw T
+int t; void take(int *d);
+int f(int *vn, int *vd) { take(&t); return *vn; }
+---
+verifying "t.c" as file;
+extern void take(int32* d) { consumes *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; consumes *vn; requires *vn == 1; consumes vd[0..*vn]; ensures result == 1; }
+## g_vec_raw2 T
+int t; void take(int *d);
+int f(int *vn, int *vd, int n) { take(&t); return *vn; }
+---
+verifying "t.c" as file;
+extern void take(int32* d) { consumes *d; }
+int32 f(int32* vn, int32* vd, int32 n) { consumes file::t; consumes *vn; requires *vn == 1; requires 0 <= n; consumes vd[0..n]; ensures result == 1; }

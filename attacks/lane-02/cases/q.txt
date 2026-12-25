@@ -1,0 +1,58 @@
+## v_raw F
+void hide(int *d);
+int f(int *c) { hide(c); return 0; }
+---
+abstract resource stash(d: int32*);
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+int32 f(int32* c) { consumes *c; ensures result == 0; } by { step(); have viewable(*c) by close(); step_until(function.exit); close(); }
+## v_foldunfold F
+void hide(int *d);
+int f(int *c) { hide(c); return 0; }
+---
+abstract resource stash(d: int32*); resource cell(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+int32 f(int32* c) { consumes *c; ensures result == 0; } by { fold(cell(c)); unfold(cell(c)); step(); have viewable(*c) by close(); step_until(function.exit); close(); }
+## v_foldunfold_local F
+void hide(int *d);
+int f(int *c) { int x; x = 1; hide(c); return 0; }
+---
+abstract resource stash(d: int32*); resource cell(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+int32 f(int32* c) { consumes *c; ensures result == 0; } by { step(); step(); fold(cell(c)); unfold(cell(c)); step(); have viewable(*c) by close(); step_until(function.exit); close(); }
+## v_hid F
+void hide(int *d);
+int f(int *c) { int x; x = 1; hide(c); return 0; }
+---
+abstract resource stash(d: int32*); resource cell(q: int32*) { owns *q; } resource hid(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+int32 f(int32* c) { consumes *c; ensures result == 0; } by { step(); step(); fold(cell(c)); fold(hid(1)); let { q: a } = unfold(hid(1)); unfold(cell(c)); step(); have viewable(*c) by close(); step_until(function.exit); close(); }
+## v_box_entry F
+void hide(int *d);
+int f(int *c) { int x; x = 1; hide(c); return 0; }
+---
+abstract resource stash(d: int32*); resource cell(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+int32 f(int32* c) { consumes cell(c); ensures result == 0; } by { unfold(cell(c)); step(); step(); step(); have viewable(*c) by close(); step_until(function.exit); close(); }
+## v_raw_store F
+void hide(int *d);
+int f(int *c) { int x; x = 1; *c = 4; hide(c); return 0; }
+---
+abstract resource stash(d: int32*);
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+int32 f(int32* c) { consumes *c; ensures result == 0; } by { step(); step(); step(); step(); have viewable(*c) by close(); step_until(function.exit); close(); }
+## v_raw_local F
+void hide(int *d);
+int f(int *c) { int x; x = 1; hide(c); return 0; }
+---
+abstract resource stash(d: int32*);
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+int32 f(int32* c) { consumes *c; ensures result == 0; } by { step(); step(); step(); have viewable(*c) by close(); step_until(function.exit); close(); }
+## v_global_two F
+int s;
+void hide(int *d);
+int f(int *c) { int x; x = 1; s = 3; hide(c); return 0; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*);
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+int32 f(int32* c) { consumes *c; consumes file::s; ensures result == 0; } by { step(); step(); step(); step(); have viewable(*c) by close(); step_until(function.exit); close(); }

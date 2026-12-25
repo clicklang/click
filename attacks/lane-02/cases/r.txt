@@ -1,0 +1,38 @@
+## two_unwritten T
+void fill(unsigned char *u, unsigned long n); void messi(int *d);
+int f(int *a, int *b, unsigned char *u, unsigned long n) { fill(u, n); u[0] = 4; messi(b); messi(a); return 0; }
+---
+extern void messi(int32* d) { consumes *d; produces uninitialized(*d); }
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; }
+int32 f(int32* a, int32* b, uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes *a; consumes *b; consumes uninitialized(u[0..n]); ensures result == 0; }
+## one_unwritten T
+void fill(unsigned char *u, unsigned long n); void messi(int *d);
+int f(int *a, int *b, unsigned char *u, unsigned long n) { fill(u, n); u[0] = 4; messi(a); return 0; }
+---
+extern void messi(int32* d) { consumes *d; produces uninitialized(*d); }
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; }
+int32 f(int32* a, int32* b, uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes *a; consumes *b; consumes uninitialized(u[0..n]); ensures result == 0; }
+## nofill T
+void fill(unsigned char *u, unsigned long n); void messi(int *d);
+int f(int *a, int *b, unsigned char *u, unsigned long n) { messi(b); messi(a); return 0; }
+---
+extern void messi(int32* d) { consumes *d; produces uninitialized(*d); }
+int32 f(int32* a, int32* b, uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes *a; consumes *b; consumes u[0..n]; ensures result == 0; }
+## take_after T
+int t;
+void fill(unsigned char *u, unsigned long n); void use(int *d);
+int f(int *a, unsigned char *u, unsigned long n) { fill(u, n); u[0] = 4; use(&t); use(a); return 0; }
+---
+verifying "t.c" as file;
+extern void use(int32* d) { owns *d; }
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; }
+int32 f(int32* a, uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes *a; consumes file::t; consumes uninitialized(u[0..n]); ensures result == 0; }
+## global_un T
+int t;
+void fill(unsigned char *u, unsigned long n); void messi(int *d);
+int f(int *a, unsigned char *u, unsigned long n) { fill(u, n); u[0] = 4; messi(&t); messi(a); return 0; }
+---
+verifying "t.c" as file;
+extern void messi(int32* d) { consumes *d; produces uninitialized(*d); }
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; }
+int32 f(int32* a, uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes *a; consumes file::t; consumes uninitialized(u[0..n]); ensures result == 0; }

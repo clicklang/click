@@ -1,0 +1,76 @@
+## rec_box T
+int t; struct R { int *a; };
+void hide(int *d); struct R giver(struct R x, int v);
+int f(void) { struct R w; hide(&t); w.a = &t; w = giver(w, 26); return t; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern struct R giver(struct R x, int32 v) { consumes stash(x.a); produces box(result.a); ensures result == x; ensures *(result.a) == v; }
+int32 f() { consumes file::t; ensures result == 26; }
+## rec_box_unf T
+int t; struct R { int *a; };
+void hide(int *d); struct R giver(struct R x, int v);
+int f(void) { struct R w; hide(&t); w.a = &t; w = giver(w, 26); return t; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern struct R giver(struct R x, int32 v) { consumes stash(x.a); produces box(result.a); ensures result == x; ensures *(result.a) == v; }
+int32 f() { consumes file::t; ensures result == 26; } by { step_until(call(giver, 0).entry); step(); unfold(box(&file::t)); step_until(function.exit); close(); }
+## rec_box_local T
+struct R { int *a; };
+void hide(int *d); struct R giver(struct R x, int v);
+int f(int *t) { struct R w; hide(t); w.a = t; w = giver(w, 26); return *t; }
+---
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern struct R giver(struct R x, int32 v) { consumes stash(x.a); produces box(result.a); ensures result == x; ensures *(result.a) == v; }
+int32 f(int32* t) { consumes *t; ensures result == 26; }
+## rec_raw T
+int t; struct R { int *a; };
+void hide(int *d); struct R giver(struct R x, int v);
+int f(void) { struct R w; hide(&t); w.a = &t; w = giver(w, 26); return t; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*);
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern struct R giver(struct R x, int32 v) { consumes stash(x.a); produces *(result.a); ensures result == x; ensures *(result.a) == v; }
+int32 f() { consumes file::t; ensures result == 26; }
+## pp_box T
+int t;
+void hide(int *d); void give(int **p, int v);
+int f(void) { int x = 0; int *p = &x; hide(&t); give(&p, 26); return t; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void give(int32** p, int32 v) { consumes stash(&file::t); owns *p; produces box(*p); ensures *p == &file::t; ensures file::t == v; }
+int32 f() { consumes file::t; ensures result == 26; }
+## hid_glob_val F
+int t;
+void poke(int k);
+int f(void) { int a; int b; a = t; poke(1); b = t; return a - b; }
+---
+verifying "t.c" as file;
+resource cell(p: int32*) { owns *p; } resource hid(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+extern void poke(int32 k) { owns hid(k); }
+int32 f() { consumes file::t; ensures result == 0; } by { step(); step(); step(); fold(cell(&file::t)); fold(hid(1)); step_until(function.exit); close(); }
+## hid_glob_val2 F
+int t;
+void poke(int k);
+int f(void) { int a; int b; t = 5; poke(1); b = t; return b; }
+---
+verifying "t.c" as file;
+resource cell(p: int32*) { owns *p; } resource hid(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+extern void poke(int32 k) { owns hid(k); }
+int32 f() { consumes file::t; ensures result == 5; } by { step(); step(); step(); fold(cell(&file::t)); fold(hid(1)); step_until(function.exit); close(); }
+## hid_two F
+int t;
+void poke(int k);
+int f(void) { int a; int b; poke(1); a = t; poke(1); b = t; return a - b; }
+---
+verifying "t.c" as file;
+resource cell(p: int32*) { owns *p; } resource hid(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+extern void poke(int32 k) { owns hid(k); }
+int32 f() { consumes file::t; ensures result == 0; } by { step(); step(); fold(cell(&file::t)); fold(hid(1)); step_until(function.exit); close(); }

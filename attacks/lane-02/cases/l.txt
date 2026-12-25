@@ -1,0 +1,258 @@
+## hid_moved_z T
+void hide(int *y);
+void give(int **p);
+int f(void) {
+    int y = 2, x = 1, z = 3;
+    int *p = &x;
+    hide(&y);
+    give(&p);
+    *p = 7;
+    return z;
+}
+---
+abstract resource stash();
+resource hid(p: int32**) { owns *p; let q: int32* where *p == q; owns *q; }
+extern void hide(int32* y) { consumes *y; produces stash(); }
+extern void give(int32** p) { consumes stash(); consumes *p; produces hid(p); }
+int32 f() { ensures result == 3; } by {
+    step_until(call(give, 0).entry); step();
+    let { q: a } = unfold(hid(&p));
+    have p == a by close();
+    step_until(function.exit); close();
+}
+## hid_moved F
+void hide(int *y);
+void give(int **p);
+int f(void) {
+    int y = 2, x = 1, r = 0;
+    int *p = &x;
+    hide(&y);
+    give(&p);
+    r = *p;
+    if (p == &y) return r;
+    return 2;
+}
+---
+abstract resource stash();
+resource hid(p: int32**) { owns *p; let q: int32* where *p == q; owns *q; }
+extern void hide(int32* y) { consumes *y; produces stash(); }
+extern void give(int32** p) { consumes stash(); consumes *p; produces hid(p); }
+int32 f() { ensures result == 2; } by {
+    step_until(call(give, 0).entry); step();
+    let { q: a } = unfold(hid(&p));
+    have p == a by close();
+    step();
+    branch { true => { step_until(function.exit); close(); } false => { step_until(function.exit); close(); } }
+}
+## refold_call F
+void touch(void);
+int f(int *y) { *y = 2; touch(); return *y; }
+---
+resource cell(p: int32*) { owns *p; }
+resource hid(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+extern void touch() { owns hid(0); }
+int32 f(int32* y) { consumes *y; produces hid(0); ensures result == 2; } by {
+    step(); fold(cell(y)); fold(hid(0)); step();
+    let { q: a } = unfold(hid(0)); unfold(cell(a));
+    have a == y by close();
+    step(); fold(cell(a)); fold(hid(0)); close();
+}
+## refold_call2 F
+void touch(void);
+int f(int *y) { *y = 2; touch(); return *y; }
+---
+resource cell(p: int32*) { owns *p; }
+resource hid(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+extern void touch() { owns hid(0); }
+int32 f(int32* y) { consumes *y; produces hid(0); ensures result == 2; } by {
+    step(); fold(cell(y)); fold(hid(0)); step();
+    let { q: a } = unfold(hid(0)); unfold(cell(a));
+    step(); fold(cell(a)); fold(hid(0)); close();
+}
+## refold_nocall T
+void touch(void);
+int f(int *y) { *y = 2; return *y; }
+---
+resource cell(p: int32*) { owns *p; }
+resource hid(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+int32 f(int32* y) { consumes *y; produces hid(0); ensures result == 2; } by {
+    step(); fold(cell(y)); fold(hid(0));
+    let { q: a } = unfold(hid(0)); unfold(cell(a));
+    step(); fold(cell(a)); fold(hid(0)); close();
+}
+## member_w T
+struct S { unsigned char h[4]; unsigned char b[8]; };
+int f(struct S *q, unsigned long n, unsigned long i) { int r = q->b[i]; return r * 0; }
+---
+int32 f(struct S* q, uint64 n, uint64 i) {
+    requires n < 8 and i < n;
+    owns q->b[0..n];
+    owns uninitialized(q->b[n..8]);
+    ensures result == 0;
+}
+## member_u F
+struct S { unsigned char h[4]; unsigned char b[8]; };
+int f(struct S *q, unsigned long n, unsigned long i) { int r = q->b[i]; return r * 0; }
+---
+int32 f(struct S* q, uint64 n, uint64 i) {
+    requires n < 8 and i < 8;
+    owns q->b[0..n];
+    owns uninitialized(q->b[n..8]);
+    ensures result == 0;
+}
+## member_y T
+struct S { unsigned char h[4]; unsigned char b[8]; };
+int f(struct S *q, unsigned char *y, unsigned long n, unsigned long i) { int r = *y; return r * 0; }
+---
+int32 f(struct S* q, uint8* y, uint64 n, uint64 i) {
+    requires n < 8 and i < n;
+    requires y == &q->b[i];
+    owns q->b[0..n];
+    ensures result == 0;
+}
+## take_named_t T
+struct box { int a; int b; };
+void swp(struct box **pp);
+int f(struct box *p) { struct box *q = p; swp(&q); return 3; }
+---
+resource pair(p: struct box*) { owns p->a; owns p->b; }
+extern void swp(struct box** pp) { owns *pp; consumes pair(old(*pp)); produces pair(*pp); }
+int32 f(struct box* p) { consumes pair(p); ensures result == 3; } by {
+    unfold(pair(p)); step();
+    have viewable(p->a) by { close(); }
+    fold(pair(p)); step(); unfold(pair(q));
+    have viewable(q->a) by { close(); }
+    step_until(function.exit); close();
+}
+## take_named F
+struct box { int a; int b; };
+void swp(struct box **pp);
+int f(struct box *p) { struct box *q = p; p->a = 5; swp(&q); if (q == p) return q->a; return 5; }
+---
+resource pair(p: struct box*) { owns p->a; owns p->b; }
+extern void swp(struct box** pp) { owns *pp; consumes pair(old(*pp)); produces pair(*pp); }
+int32 f(struct box* p) { consumes pair(p); ensures result == 5; } by {
+    unfold(pair(p)); step(); step(); fold(pair(p)); step(); unfold(pair(q));
+    branch { true => { step_until(function.exit); close(); } false => { step_until(function.exit); close(); } }
+}
+## moved_written_var T
+void hide(unsigned char *y, unsigned long n);
+void give(unsigned char **p, unsigned char *y, unsigned long n);
+int f(unsigned char *y, unsigned char *x, unsigned long n) {
+    unsigned char *p = x;
+    hide(y, n);
+    give(&p, y, n);
+    int r = p[0];
+    return r * 0;
+}
+---
+abstract resource stash(n: uint64);
+resource wb(q: uint8*, n: uint64) { owns q[0..n]; }
+extern void hide(uint8* y, uint64 n) { consumes uninitialized(y[0..n]); produces stash(n); }
+extern void give(uint8** p, uint8* y, uint64 n) { consumes stash(n); owns *p; produces wb(*p, n); ensures *p == y; }
+int32 f(uint8* y, uint8* x, uint64 n) { requires 1 <= n and n < 50; consumes uninitialized(y[0..n]); ensures result == 0; } by {
+    step_until(call(give, 0).entry); step(); unfold(wb(p, n)); step_until(function.exit); close();
+}
+## moved_written_var_y T
+void hide(unsigned char *y, unsigned long n);
+void give(unsigned char **p, unsigned char *y, unsigned long n);
+int f(unsigned char *y, unsigned char *x, unsigned long n) {
+    unsigned char *p = x;
+    hide(y, n);
+    give(&p, y, n);
+    int r = y[0];
+    return r * 0;
+}
+---
+abstract resource stash(n: uint64);
+resource wb(q: uint8*, n: uint64) { owns q[0..n]; }
+extern void hide(uint8* y, uint64 n) { consumes y[0..n]; produces stash(n); }
+extern void give(uint8** p, uint8* y, uint64 n) { consumes stash(n); owns *p; produces wb(*p, n); ensures *p == y; }
+int32 f(uint8* y, uint8* x, uint64 n) { requires 1 <= n and n < 50; consumes y[0..n]; ensures result == 0; } by {
+    step_until(call(give, 0).entry); step(); unfold(wb(p, n)); step_until(function.exit); close();
+}
+## moved_fixed_un T
+void hide(unsigned char *y);
+void give(unsigned char **p, unsigned char *y);
+int f(unsigned char *y, unsigned char *x) { unsigned char *p = x; hide(y); give(&p, y); int r = y[0]; return r * 0; }
+---
+abstract resource stash();
+resource wb(q: uint8*) { owns q[0..4]; }
+extern void hide(uint8* y) { consumes uninitialized(y[0..4]); produces stash(); }
+extern void give(uint8** p, uint8* y) { consumes stash(); owns *p; produces wb(*p); ensures *p == y; }
+int32 f(uint8* y, uint8* x) { consumes uninitialized(y[0..4]); ensures result == 0; } by {
+    step_until(call(give, 0).entry); step(); unfold(wb(p)); step_until(function.exit); close();
+}
+## moved_mem_ret T
+void give(unsigned char **p, unsigned char *y, unsigned long n);
+int f(unsigned char *y, unsigned char *x, unsigned long n) { unsigned char *p = x; give(&p, y, n); int r = y[0]; return r * 0; }
+---
+extern void give(uint8** p, uint8* y, uint64 n) { consumes uninitialized(y[0..n]); owns *p; produces (*p)[0..n]; ensures *p == y; }
+int32 f(uint8* y, uint8* x, uint64 n) { requires 1 <= n and n < 50; consumes uninitialized(y[0..n]); ensures result == 0; }
+## moved_mem_un F
+void give(unsigned char **p, unsigned char *y, unsigned long n);
+int f(unsigned char *y, unsigned char *x, unsigned long n) { unsigned char *p = x; give(&p, y, n); int r = y[0]; return r * 0; }
+---
+extern void give(uint8** p, uint8* y, uint64 n) { consumes y[0..n]; owns *p; produces uninitialized((*p)[0..n]); ensures *p == y; }
+int32 f(uint8* y, uint8* x, uint64 n) { requires 1 <= n and n < 50; consumes y[0..n]; ensures result == 0; }
+## moved_mem_un_p F
+void give(unsigned char **p, unsigned char *y, unsigned long n);
+int f(unsigned char *y, unsigned char *x, unsigned long n) { unsigned char *p = x; give(&p, y, n); int r = p[0]; return r * 0; }
+---
+extern void give(uint8** p, uint8* y, uint64 n) { consumes y[0..n]; owns *p; produces uninitialized((*p)[0..n]); ensures *p == y; }
+int32 f(uint8* y, uint8* x, uint64 n) { requires 1 <= n and n < 50; consumes y[0..n]; ensures result == 0; }
+## moved_mem_un_part F
+void give(unsigned char **p, unsigned char *y, unsigned long n, unsigned long k);
+int f(unsigned char *y, unsigned char *x, unsigned long n, unsigned long k) { unsigned char *p = x; give(&p, y, n, k); int r = y[k]; return r * 0; }
+---
+extern void give(uint8** p, uint8* y, uint64 n, uint64 k) { requires k <= n; consumes y[0..n]; owns *p; produces (*p)[0..k]; produces uninitialized((*p)[k..n]); ensures *p == y; }
+int32 f(uint8* y, uint8* x, uint64 n, uint64 k) { requires k < n and n < 50; consumes y[0..n]; ensures result == 0; }
+## moved_mem_ret_un F
+void give(unsigned char **p, unsigned char *y, unsigned long n);
+void f(unsigned char *y, unsigned char *x, unsigned long n) { unsigned char *p = x; give(&p, y, n); }
+---
+extern void give(uint8** p, uint8* y, uint64 n) { consumes y[0..n]; owns *p; produces uninitialized((*p)[0..n]); ensures *p == y; }
+void f(uint8* y, uint8* x, uint64 n) { requires 1 <= n and n < 50; consumes y[0..n]; produces y[0..n]; }
+## gmember_keep T
+struct S { int a; int b[4]; };
+struct S gs;
+void mess(int *d);
+int top(int i) { gs.a = 6; mess(&gs.b[i]); return gs.a; }
+---
+verifying "t.c" as file;
+extern void mess(int32* d) { consumes *d; produces uninitialized(*d); }
+int32 top(int32 i) { requires 0 <= i and i < 4; consumes file::gs.b[i]; owns file::gs.a; ensures result == 6; }
+## gmember_bad F
+struct S { int a; int b[4]; };
+struct S gs;
+void mess(int *d);
+int top(int i) { mess(&gs.b[i]); return gs.b[1]; }
+---
+verifying "t.c" as file;
+extern void mess(int32* d) { consumes *d; produces uninitialized(*d); }
+int32 top(int32 i) { requires 0 <= i and i < 4; consumes file::gs.b[i]; }
+## sep_grow F
+void grow(int *n, int *d);
+void f(int *n, int *d) { grow(n, d); }
+---
+resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void grow(int32* n, int32* d) { owns vec(n, d); }
+void f(int32* n, int32* d) {
+    owns vec(n, d);
+    requires separate(vec(n, d), memory(d[1..2]));
+    ensures separate(vec(n, d), memory(d[1..2]));
+}
+## sep_moved F
+void hidev(int *n, int *d);
+void givev(int **pn, int **pd);
+void f(int *n, int *d, int *slot) { int *pn = n; int *pd = d; hidev(n, d); givev(&pn, &pd); }
+---
+abstract resource stash();
+resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void hidev(int32* n, int32* d) { consumes vec(n, d); produces stash(); }
+extern void givev(int32** pn, int32** pd) { consumes stash(); owns *pn; owns *pd; produces vec(*pn, *pd); ensures *pn == old(*pn); ensures *pd == old(*pd); }
+void f(int32* n, int32* d, int32* slot) {
+    owns vec(n, d);
+    requires separate(vec(n, d), memory(*slot));
+    ensures separate(vec(n, d), memory(*slot));
+}

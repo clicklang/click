@@ -1,0 +1,27 @@
+## tg_mt F
+unsigned char g[32];
+void mess(unsigned char *u, unsigned long n); void fill(unsigned char *u, unsigned long n); void take(unsigned char *u, unsigned long n);
+int f(unsigned long n) { mess(g, n); fill(g, n); take(g, n); return g[0] * 0; }
+---
+verifying "t.c" as file;
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; }
+extern void mess(uint8* u, uint64 n) { consumes u[0..n]; produces uninitialized(u[0..n]); }
+extern void take(uint8* u, uint64 n) { consumes u[0..n]; }
+int32 f(uint64 n) { requires 1 <= n and n < 32; consumes file::g[0..n]; ensures result == 0; }
+## tg_mf_only F
+unsigned char g[32];
+void mess(unsigned char *u, unsigned long n); void fill(unsigned char *u, unsigned long n); void take(unsigned char *u, unsigned long n);
+int f(unsigned long n) { mess(g, n); fill(g, n); return g[0] * 0; }
+---
+verifying "t.c" as file;
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; }
+extern void mess(uint8* u, uint64 n) { consumes u[0..n]; produces uninitialized(u[0..n]); }
+int32 f(uint64 n) { requires 1 <= n and n < 32; consumes file::g[0..n]; ensures result == 0; }
+## tg_take_only F
+unsigned char g[32];
+void take(unsigned char *u, unsigned long n);
+int f(unsigned long n) { take(g, n); return g[0] * 0; }
+---
+verifying "t.c" as file;
+extern void take(uint8* u, uint64 n) { consumes u[0..n]; }
+int32 f(uint64 n) { requires 1 <= n and n < 32; consumes file::g[0..n]; ensures result == 0; }

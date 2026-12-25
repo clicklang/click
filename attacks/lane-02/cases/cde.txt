@@ -1,0 +1,298 @@
+## C_two T
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { take(&t); take(&s); return *vn; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; consumes file::s; consumes vec(vn, vd); requires *vn == 1; ensures result == 1; }
+
+## C_poke T
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { poke(&t); return *vn; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { owns file::t; consumes vec(vn, vd); requires *vn == 1; ensures result == 1; }
+
+## C_hideback T
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { hide(&t); back(&t); return *vn; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; consumes vec(vn, vd); requires *vn == 1; ensures result == 1; }
+
+## C_arr T
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { take(&arr[1]); return *vn; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes file::arr[1..2]; consumes vec(vn, vd); requires *vn == 1; ensures result == 1; }
+
+## C_elem T
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { take(&t); return vd[0]; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; consumes vec(vn, vd); requires *vn == 1; requires vd[0] == 9; ensures result == 9; }
+
+## C_branch T
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd, int k) { if (k) take(&t); return *vn; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd, int32 k) { consumes file::t; consumes vec(vn, vd); requires *vn == 1; ensures result == 1; }
+
+## C_param T
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd, int *p) { take(p); return *vn; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd, int32* p) { consumes *p; consumes vec(vn, vd); requires *vn == 1; ensures result == 1; }
+
+## C_with T
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { take(&t); *vn = 1; return 0; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; consumes vec(vn, vd); requires *vn == 1; ensures result == 0; } by { step(); with (vec(vn, vd)) { step(); } step(); close(); }
+
+## C_with_read T
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { int r; take(&t); r = *vn; return r; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; consumes vec(vn, vd); requires *vn == 1; ensures result == 1; }
+
+## X_vn_is_t F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { take(&t); return *vn; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; views *vn; requires vn == &file::t; requires *vn == 1; ensures result == 1; }
+
+## X_read_t F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { take(&t); return t * 0; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; consumes vec(vn, vd); requires *vn == 1; ensures result == 0; }
+
+## X_vec_in_global F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { poke(&t); return *vn; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { owns file::t; requires vn == &file::t; requires *vn == 1; ensures result == 1; }
+
+## X_box_t F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f() { poke(&t); return t; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f() { owns box(&file::t); requires t == 5; ensures result == 5; }
+
+## X_box_unf F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f() { poke(&t); return t; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f() { consumes box(&file::t); requires file::t == 5; ensures result == 5; } by { unfold(box(&file::t)); step(); step(); close(); }
+
+## X_hb_val F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f() { t = 5; hide(&t); back(&t); return t; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f() { consumes file::t; ensures result == 5; }
+
+## X_hb_val_unf F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f() { t = 5; hide(&t); back(&t); return t; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f() { consumes file::t; ensures result == 5; } by { step(); step(); step(); unfold(box(&file::t)); step(); close(); }
+
+## X_vec_fold_t F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vd) { take(&t); return t * 0; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vd) { consumes vec(&file::t, vd); requires file::t == 1; ensures result == 0; } by { unfold(vec(&file::t, vd)); step_until(function.exit); close(); }
+
+## X_vec_took F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { take(vn); return *vn * 0; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes vec(vn, vd); requires *vn == 1; ensures result == 0; } by { unfold(vec(vn, vd)); step_until(function.exit); close(); }
+
+## X_vec_poke F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { poke(vn); return *vn; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes vec(vn, vd); requires *vn == 1; ensures result == 1; } by { unfold(vec(vn, vd)); step_until(function.exit); close(); }
+
+## X_vec_glob_poke F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vd) { poke(&t); return t; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vd) { consumes vec(&file::t, vd); requires file::t == 1; ensures result == 1; } by { unfold(vec(&file::t, vd)); step_until(function.exit); close(); }
+
+## X_elem_took F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { take(&vd[0]); return vd[0] * 0; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes vec(vn, vd); requires *vn == 1; ensures result == 0; } by { unfold(vec(vn, vd)); step_until(function.exit); close(); }
+
+## X_branch F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int k) { if (k) take(&t); return t * 0; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32 k) { consumes file::t; ensures result == 0; }
+
+## X_vec_twice F
+int t; int s; int arr[4];
+void take(int *d); void hide(int *d); void back(int *d); void poke(int *d);
+int f(int *vn, int *vd) { take(&t); return *vn; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; } resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+extern void take(int32* d) { consumes *d; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* vn, int32* vd) { consumes file::t; consumes vec(vn, vd); requires *vn == 1; ensures result == 2; }

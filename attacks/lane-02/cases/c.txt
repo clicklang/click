@@ -1,0 +1,56 @@
+## g_plain_stash F
+int s; int t;
+void take(int *d);
+int top(void) { take(&s); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash();
+extern void take(int32* d) { consumes *d; produces stash(); }
+int32 top() { consumes file::s; produces stash(); }
+## g_with_nostash F
+int s; int t;
+void take(int *d); void refill(int *d);
+int top(void) { take(&s); t = s; refill(&s); return t; }
+---
+verifying "t.c" as file;
+resource guarded() { owns file::s; owns file::t; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top() { owns guarded(); } by { with (guarded()) { step(); step(); step(); step(); } step_until(function.exit); close(); }
+## g_unfold_stash F
+int s; int t;
+void take(int *d); void refill(int *d);
+int top(void) { take(&s); t = s; refill(&s); return t; }
+---
+verifying "t.c" as file;
+resource guarded() { owns file::s; owns file::t; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top() { owns guarded(); } by { unfold(guarded()); step(); step(); step(); step(); fold(guarded()); step_until(function.exit); close(); }
+## g_plainowner_stash F
+int s; int t;
+void take(int *d); void refill(int *d);
+int top(void) { take(&s); t = s; refill(&s); return t; }
+---
+verifying "t.c" as file;
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top() { owns file::s; owns file::t; }
+## g_with_val F
+int s; int t;
+void take(int *d); void refill(int *d);
+int top(void) { s = 7; take(&s); t = s; refill(&s); return t; }
+---
+verifying "t.c" as file;
+resource guarded() { owns file::s; owns file::t; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top() { owns guarded(); ensures result == 7; } by { with (guarded()) { step(); step(); step(); step(); step(); } step_until(function.exit); close(); }
+## g_with_two_reads F
+int s; int t;
+void take(int *d); void refill(int *d);
+int top(void) { take(&s); if (s < 128) return 1; if (s >= 128) return 1; return 0; }
+---
+verifying "t.c" as file;
+extern void take(int32* d) { consumes *d; }
+int32 top() { consumes file::s; ensures result == 1; }

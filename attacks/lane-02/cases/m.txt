@@ -1,0 +1,46 @@
+## tfill T
+int t;
+void fill(unsigned char *u, unsigned long n);
+int f(unsigned char *u, unsigned long n) { t = 39; fill(u, n); return t; }
+---
+verifying "t.c" as file;
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; }
+int32 f(uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes file::t; consumes uninitialized(u[0..n]); ensures result == 39; }
+## afill T
+void fill(unsigned char *u, unsigned long n);
+int f(int *a, unsigned char *u, unsigned long n) { *a = 39; fill(u, n); return *a; }
+---
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; }
+int32 f(int32* a, uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes *a; consumes uninitialized(u[0..n]); ensures result == 39; }
+## tfill_owns T
+int t;
+void fill(unsigned char *u, unsigned long n);
+int f(unsigned char *u, unsigned long n) { t = 39; fill(u, n); return t; }
+---
+verifying "t.c" as file;
+extern void fill(uint8* u, uint64 n) { owns u[0..n]; }
+int32 f(uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes file::t; consumes u[0..n]; ensures result == 39; }
+## tfill_local T
+int t;
+void fill(unsigned char *u, unsigned long n);
+int f(unsigned char *u, unsigned long n) { int r = 0; t = 39; fill(u, n); r = r + t; return r; }
+---
+verifying "t.c" as file;
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; }
+int32 f(uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes file::t; consumes uninitialized(u[0..n]); ensures result == 39; }
+## tfill_script T
+int t;
+void fill(unsigned char *u, unsigned long n);
+int f(unsigned char *u, unsigned long n) { int r = 0; t = 39; fill(u, n); r = r + t; return r; }
+---
+verifying "t.c" as file;
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; }
+int32 f(uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes file::t; consumes uninitialized(u[0..n]); ensures result == 39; } by { step_until(function.exit); close(); }
+## tfill_ens T
+int t;
+void fill(unsigned char *u, unsigned long n);
+int f(unsigned char *u, unsigned long n) { int r = 0; t = 39; fill(u, n); r = r + t; return r; }
+---
+verifying "t.c" as file;
+extern void fill(uint8* u, uint64 n) { consumes uninitialized(u[0..n]); produces u[0..n]; ensures u[0] == 3; }
+int32 f(uint8* u, uint64 n) { requires 1 <= n and n < 50; consumes file::t; consumes uninitialized(u[0..n]); ensures result == 39; } by { step_until(function.exit); close(); }

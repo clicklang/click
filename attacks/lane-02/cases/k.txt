@@ -1,0 +1,22 @@
+## contradiction F
+void take(int *d); void poke(void); void refill(int *d);
+int top(int *s) { int a; int b; take(s); a = *s; poke(); b = *s; refill(s); return b; }
+---
+abstract resource stash(p: int32*);
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; produces stash(d); ensures *d == 3; }
+extern void poke() { owns stash(0 as int32*); }
+extern void refill(int32* d) { consumes stash(d); produces *d; ensures *d == 5; }
+int32 top(int32* s) { owns guarded(s); ensures result == 3; } by {
+  with (guarded(s)) { step(); step(); step(); step(); step(); step(); } step_until(function.exit); close(); }
+## val F
+void take(int *d); void poke(void); void refill(int *d);
+int top(int *s) { int b; take(s); poke(); b = *s; refill(s); return b; }
+---
+abstract resource stash();
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; produces stash(); ensures *d == 3; }
+extern void poke() { owns stash(); }
+extern void refill(int32* d) { consumes stash(); produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 3; } by {
+  with (guarded(s)) { step(); step(); step(); step(); step(); } step_until(function.exit); close(); }

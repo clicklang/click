@@ -1,0 +1,9 @@
+## gap_min F
+int s;
+void poke(int k);
+int f(void) { poke(1); return s - s; }
+---
+verifying "t.c" as file;
+resource cell(p: int32*) { owns *p; } resource hid(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+extern void poke(int32 k) { owns hid(k); }
+int32 f() { consumes file::s; ensures result == 0; } by { fold(cell(&file::s)); fold(hid(1)); step_until(function.exit); close(); }

@@ -1,0 +1,7 @@
+theorem t(x: Integer, y: Integer) {
+    requires 0 <= x;
+    requires x <= 9;
+    requires -7 <= y;
+    requires y <= -3;
+    ensures x * y >= -62 by { deduce(0 <= x, x <= 9, -7 <= y, y <= -3); }
+}

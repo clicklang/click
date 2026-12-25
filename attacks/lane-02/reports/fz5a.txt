@@ -1,0 +1,47 @@
+FALSE 40004 unheld [0, 0] ['hide', 'read', 'store']
+FALSE 40293 unheld [0, 1] ['fill', 'messat', 'sepT', 'take', 'uread', 'wv']
+FALSE 40346 unheld [0, 0] ['hide', 'store', 'take']
+FALSE 40349 unheld [0, 1] ['fill', 'take', 'uread', 'view']
+FALSE 40352 unheld [0, 0] ['fold', 'giveq', 'hide', 'keep', 'store']
+FALSE 40438 unheld [0, 0] ['fill', 'hide', 'touch', 'unfold']
+FALSE 40457 unheld [0, 0] ['read', 'store', 'take']
+FALSE 40468 unheld [0, 1] ['fill', 'take', 'uread']
+FALSE 40503 unheld [0, 0] ['fill', 'fold', 'hide', 'take']
+FALSE 40569 unheld [0, 0] ['fill', 'fold', 'giverq', 'hide', 'store', 'take']
+FALSE 40570 unheld [0, 0] ['hide', 'messi', 'store']
+FALSE 40601 unheld [0, 0] ['fold', 'hide', 'messi', 'view']
+FALSE 40643 unheld [0, 0] ['hide', 'messi']
+FALSE 40678 unheld [0, 0] ['hid', 'take', 'view']
+FALSE 40686 unheld [0, 0] ['fold', 'hide', 'store', 'take']
+FALSE 40691 unheld [0, 0] ['fill', 'fold', 'take']
+FALSE 40722 unheld [0, 1] ['fill', 'hid', 'hide', 'messat', 'store']
+FALSE 40741 unheld [0, 0] ['hid', 'read', 'refill', 'store', 'take']
+FALSE 40743 unheld [0, 0] ['fold', 'hid', 'hide', 'read', 'store', 'touch', 'unfold']
+GAP 40862 unheld [0, 0] ['giverq', 'hid', 'hide', 'poke', 'take']
+FALSE 40964 unheld [0, 0] ['hid', 'hide', 'store', 'touch', 'view', 'with']
+FALSE 41008 unheld [0, 1] ['fill', 'giver', 'hid', 'hide', 'take', 'uread']
+FALSE 41043 unheld [0, 0] ['hid', 'hide']
+FALSE 41050 unheld [0, 0] ['messi', 'store', 'take', 'touch']
+FALSE 41114 unheld [0, 0] ['hide', 'store', 'unfold', 'view']
+FALSE 41219 unheld [0, 0] ['fill', 'fold', 'hide', 'touch']
+FALSE 41226 unheld [0, 0] ['hid', 'hide', 'store']
+GAP 41229 unheld [0, 0] ['hid', 'hide', 'poke', 'take']
+GAP 41232 unheld [0, 0] ['fill', 'hid', 'messi', 'poke', 'sepT', 'store', 'unfold']
+FALSE 41256 unheld [0, 0] ['fold', 'hid', 'sepT', 'take', 'unfold', 'view']
+FALSE 41278 unheld [0, 0] ['fold', 'messi', 'store', 'take', 'unfold']
+FALSE 41310 unheld [0, 0] ['fold', 'hide', 'unfold', 'view']
+FALSE 41347 unheld [0, 0] ['hide', 'messi', 'store', 'take']
+GAP 41366 unheld [0, 0] ['hid', 'hide', 'keep', 'messi', 'poke', 'store', 'take', 'touch']
+FALSE 41420 unheld [0, 0] ['fill', 'fold', 'mess', 'messi', 'store', 'take', 'unfold']
+FALSE 41442 unheld [0, 0] ['fill', 'giver', 'hide', 'store', 'uread', 'ustore']
+22 ('F', 'part', (1, 1))
+49 ('F', 'sep', (1, 1))
+5 ('F', 'stale', (1, 1))
+31 ('F', 'unheld', (0, 0))
+5 ('F', 'unheld', (0, 1))
+199 ('F', 'unheld', (1, 1))
+256 ('F', 'unwritten', (1, 1))
+77 ('F', 'view', (1, 1))
+333 ('T', '', (0, 0))
+55 ('T', '', (0, 1))
+468 ('T', '', (1, 1))

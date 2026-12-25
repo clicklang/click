@@ -1,0 +1,58 @@
+## F0 T
+int s; struct R { int *a; };
+void hide(int *d); struct R giverq(struct R x);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); with (box(&file::s)) { step(); } step(); step(); step_until(function.exit); close(); }
+## F_unfold T
+int s; struct R { int *a; };
+void hide(int *d); struct R giverq(struct R x);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { unfold(box(&file::s)); step_until(function.exit); close(); }
+## F_plain T
+int s; struct R { int *a; };
+void hide(int *d); struct R giverq(struct R x);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+int32 f(int32* b) { consumes *b; consumes file::s; ensures result == 10; }
+## F_direct T
+int s;
+void hide(int *d); void back(int *d);
+int f(int *b) { hide(b); s = 10; back(b); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); with (box(&file::s)) { step(); } step(); step_until(function.exit); close(); }
+## F_poke T
+int s;
+void poke(int *d);
+int f(int *b) { s = 10; poke(b); return s; }
+---
+verifying "t.c" as file;
+resource box(q: int32*) { owns *q; }
+extern void poke(int32* d) { owns *d; }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { with (box(&file::s)) { step(); } step(); step_until(function.exit); close(); }
+## F_param T
+void hide(int *d); void back(int *d);
+int f(int *b, int *s) { hide(b); *s = 10; back(b); return *s; }
+---
+verifying "t.c";
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+int32 f(int32* b, int32* s) { consumes *b; consumes box(s); ensures result == 10; } by { step(); with (box(s)) { step(); } step(); step_until(function.exit); close(); }

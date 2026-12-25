@@ -1,0 +1,18 @@
+## hid_two_cmp F
+int t;
+void poke(int k);
+int f(void) { int a; int b; a = t; poke(1); b = t; if (a == b) return 1; return 0; }
+---
+verifying "t.c" as file;
+resource cell(p: int32*) { owns *p; } resource hid(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+extern void poke(int32 k) { owns hid(k); }
+int32 f() { consumes file::t; ensures result == 1; } by { step(); step(); step(); fold(cell(&file::t)); fold(hid(1)); step(); step(); branch { true => { step(); close(); } false => { step(); close(); } } }
+## hid_two_cmp_b F
+int t;
+void poke(int k);
+int f(void) { int a; int b; a = t; poke(1); b = t; if (a == b) return 1; return 0; }
+---
+verifying "t.c" as file;
+resource cell(p: int32*) { owns *p; } resource hid(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+extern void poke(int32 k) { owns hid(k); }
+int32 f() { consumes file::t; ensures result == 1; } by { step(); step(); step(); fold(cell(&file::t)); fold(hid(1)); step(); step(); have a == b by close(); }

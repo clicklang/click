@@ -1,0 +1,2 @@
+long f0(int p0) { unsigned char x1 = ((unsigned)(p0 < 2147483647ul)); if ((16l + x1)) { x1 = ((long)x1); } unsigned char x2 = ((x1 + p0) >= (x1 % -1)); long x3 = (5 - ((-31u) || x2 ? x2 : x2)); return (~UA); }
+['X']

@@ -1,0 +1,90 @@
+## plain_owns T
+int t; void take(int *d);
+int f(int *v) { take(&t); return *v; }
+---
+verifying "t.c" as file;
+extern void take(int32* d) { consumes *d; }
+int32 f(int32* v) { consumes file::t; owns *v; requires *v == 1; ensures result == 1; }
+## plain_views T
+int t; void take(int *d);
+int f(int *v) { take(&t); return *v; }
+---
+verifying "t.c" as file;
+extern void take(int32* d) { consumes *d; }
+int32 f(int32* v) { consumes file::t; views *v; requires *v == 1; ensures result == 1; }
+## box_folded T
+int t; void take(int *d);
+int f(int *v) { take(&t); return *v; }
+---
+verifying "t.c" as file; resource box(q: int32*) { owns *q; }
+extern void take(int32* d) { consumes *d; }
+int32 f(int32* v) { consumes file::t; owns box(v); requires *v == 1; ensures result == 1; }
+## box_folded_owns T
+int t; void bump(int *d);
+int f(int *v) { bump(&t); return *v; }
+---
+verifying "t.c" as file; resource box(q: int32*) { owns *q; }
+extern void bump(int32* d) { owns *d; }
+int32 f(int32* v) { owns file::t; owns box(v); requires *v == 1; ensures result == 1; }
+## box_folded_param T
+void bump(int *d);
+int f(int *v, int *t) { bump(t); return *v; }
+---
+resource box(q: int32*) { owns *q; }
+extern void bump(int32* d) { owns *d; }
+int32 f(int32* v, int32* t) { owns *t; owns box(v); requires *v == 1; ensures result == 1; }
+## box_consumes_param T
+void take(int *d);
+int f(int *v, int *t) { take(t); return *v; }
+---
+resource box(q: int32*) { owns *q; }
+extern void take(int32* d) { consumes *d; }
+int32 f(int32* v, int32* t) { consumes *t; owns box(v); requires *v == 1; ensures result == 1; }
+## global_store_call T
+int t; void bump(int *d);
+int f(int *v) { t = 4; bump(v); return t; }
+---
+verifying "t.c" as file;
+extern void bump(int32* d) { owns *d; }
+int32 f(int32* v) { owns file::t; owns *v; ensures result == 4; }
+## global_store_varcall T
+int t; void bump(unsigned char *d, unsigned long n);
+int f(unsigned char *v, unsigned long n) { t = 4; bump(v, n); return t; }
+---
+verifying "t.c" as file;
+extern void bump(uint8* d, uint64 n) { owns d[0..n]; }
+int32 f(uint8* v, uint64 n) { requires n < 50; owns file::t; owns v[0..n]; ensures result == 4; }
+## global_consume_only T
+int t; void take(unsigned char *d, unsigned long n);
+int f(unsigned char *v, unsigned long n) { t = 4; take(v, n); return t; }
+---
+verifying "t.c" as file;
+extern void take(uint8* d, uint64 n) { consumes d[0..n]; }
+int32 f(uint8* v, uint64 n) { requires n < 50; owns file::t; consumes v[0..n]; ensures result == 4; }
+## global_consume_fixed T
+int t; void take(unsigned char *d);
+int f(unsigned char *v) { t = 4; take(v); return t; }
+---
+verifying "t.c" as file;
+extern void take(uint8* d) { consumes d[0..4]; }
+int32 f(uint8* v) { owns file::t; consumes v[0..4]; ensures result == 4; }
+## two_globals T
+int t; int s; void take(int *d);
+int f(void) { t = 4; take(&s); return t; }
+---
+verifying "t.c" as file;
+extern void take(int32* d) { consumes *d; }
+int32 f() { owns file::t; consumes file::s; ensures result == 4; }
+## local_keep T
+void take(int *d);
+int f(int *v) { int x = 4; take(v); return x; }
+---
+extern void take(int32* d) { consumes *d; }
+int32 f(int32* v) { consumes *v; ensures result == 4; }
+## fill_fixed_global T
+int t; void fill(unsigned char *d);
+int f(unsigned char *v) { t = 4; fill(v); return t; }
+---
+verifying "t.c" as file;
+extern void fill(uint8* d) { consumes uninitialized(d[0..4]); produces d[0..4]; }
+int32 f(uint8* v) { owns file::t; consumes uninitialized(v[0..4]); ensures result == 4; }

@@ -1,0 +1,74 @@
+## p_poke F
+void take(int *d); void poke(void); void refill(int *d);
+int top(int *s) { int a; int b; take(s); a = *s; poke(); b = *s; refill(s); if (a == b) return 1; return 0; }
+---
+abstract resource stash();
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; produces stash(); }
+extern void poke() { owns stash(); }
+extern void refill(int32* d) { consumes stash(); produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 1; } by {
+  with (guarded(s)) { step(); step(); step(); step(); step(); step(); step(); }
+  step_until(function.exit); close(); }
+## p_free F
+void free(void *p);
+void refill(int *d);
+int top(int *s) { int a; free(s); a = *s; refill(s); return a - a; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void free(void* p) { consumes *(p as int32*); }
+extern void refill(int32* d) { produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  with (guarded(s)) { step(); step(); step(); step(); }
+  step_until(function.exit); close(); }
+## p_unfold F
+void take(int *d); void refill(int *d);
+int top(int *s) { int a; take(s); a = *s; refill(s); return a - a; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  unfold(guarded(s)); step(); step(); step(); step(); fold(guarded(s));
+  step_until(function.exit); close(); }
+## p_uninit F
+void mess(int *d); void refill(int *d);
+void g(int *d) { mess(d); }
+int top(int *s) { int a; int b; g(s); a = *s; b = *s; refill(s); if (a == b) return 1; return 0; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void mess(int32* d) { consumes *d; produces uninitialized(*d); }
+extern void refill(int32* d) { produces *d; }
+void g(int32* d) { consumes *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 1; } by {
+  with (guarded(s)) { step(); step(); step(); step(); step(); step(); }
+  step_until(function.exit); close(); }
+## p_write_after F
+void take(int *d); void refill(int *d);
+int top(int *s) { take(s); *s = 1; refill(s); return 0; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  with (guarded(s)) { step(); step(); step(); }
+  step_until(function.exit); close(); }
+## p_pass_view F
+void take(int *d); void refill(int *d); int rd(int *d) { return *d; }
+int top(int *s) { int a; take(s); a = rd(s); refill(s); return a - a; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 rd(int32* d) { views *d; ensures result == *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  with (guarded(s)) { step(); step(); step(); step(); }
+  step_until(function.exit); close(); }
+## p_selfcontained F
+int peek(int *s);
+int top(int *s) { return peek(s); }
+void clobber(int **stk, int *s);
+---
+resource guarded(p: int32*) { owns *p; }
+extern int32 peek(int32* s) { owns guarded(s); }
+int32 top(int32* s) { owns guarded(s); ensures result == 7; }

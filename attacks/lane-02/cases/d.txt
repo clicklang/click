@@ -1,0 +1,72 @@
+## w_two_reads F
+int s; int t;
+void take(int *d); void refill(int *d);
+int top(void) { int k; take(&s); k = 0; if (s < 128) { k = k + 1; } if (s >= 128) { k = k + 1; } refill(&s); return k; }
+---
+verifying "t.c" as file;
+resource guarded() { owns file::s; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top() { owns guarded(); ensures result == 1; } by {
+  with (guarded()) { step(); step(); step(); branch { true => { step(); } false => { } } branch { true => { step(); } false => { } } step(); }
+  step_until(function.exit); close(); }
+## w_two_reads_split F
+int s; int t;
+void take(int *d); void refill(int *d);
+int top(void) { int a; int b; take(&s); a = s; b = s; refill(&s); return a - b; }
+---
+verifying "t.c" as file;
+resource guarded() { owns file::s; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top() { owns guarded(); ensures result == 0; } by {
+  with (guarded()) { step(); step(); step(); step(); step(); step(); }
+  step_until(function.exit); close(); }
+## w_two_reads_cmp F
+int s;
+void take(int *d); void refill(int *d);
+int top(void) { int a; int b; int k; take(&s); a = s; b = s; refill(&s); k = 0; if (a == b) { k = 1; } return k; }
+---
+verifying "t.c" as file;
+resource guarded() { owns file::s; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top() { owns guarded(); ensures result == 1; } by {
+  with (guarded()) { step(); step(); step(); step(); step(); step(); step(); }
+  step_until(function.exit); close(); }
+## w_old_value F
+int s;
+void take(int *d); void refill(int *d);
+int top(void) { int a; take(&s); a = s; refill(&s); return a; }
+---
+verifying "t.c" as file;
+resource guarded() { owns file::s; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top() { owns guarded(); requires file::s == 3; ensures result == 3; } by {
+  with (guarded()) { step(); step(); step(); step(); }
+  step_until(function.exit); close(); }
+## w_uninit_body F
+int s;
+void mess(int *d); void refill(int *d);
+void f(void) { mess(&s); }
+int top(void) { int a; int b; f(); a = s; b = s; refill(&s); if (a == b) return 1; return 0; }
+---
+verifying "t.c" as file;
+resource guarded() { owns file::s; }
+extern void mess(int32* d) { consumes *d; produces uninitialized(*d); }
+extern void refill(int32* d) { produces *d; }
+void f() { consumes file::s; }
+int32 top() { owns guarded(); ensures result == 1; } by {
+  with (guarded()) { step(); step(); step(); step(); step(); step(); }
+  step_until(function.exit); close(); }
+## w_param F
+void take(int *d); void refill(int *d);
+int top(int *s) { int a; take(s); a = *s; refill(s); return a - a; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  with (guarded(s)) { step(); step(); step(); step(); }
+  step_until(function.exit); close(); }

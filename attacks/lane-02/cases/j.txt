@@ -1,0 +1,43 @@
+## nowith_folded F
+void take(int *d);
+int top(int *s) { int a; a = *s; return a - a; }
+---
+resource guarded(p: int32*) { owns *p; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; }
+## with_nested F
+void take(int *d); void refill(int *d);
+int top(int *s) { int a; take(s); a = *s; refill(s); return a - a; }
+---
+resource cell(p: int32*) { owns *p; }
+resource guarded(p: int32*) { owns cell(p); }
+extern void take(int32* d) { consumes cell(d); }
+extern void refill(int32* d) { produces cell(d); }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  with (guarded(s)) { step(); step(); step(); step(); } step_until(function.exit); close(); }
+## with_two F
+void take(int *d); void refill(int *d);
+int top(int *s, int *t) { int a; take(s); *t = 1; a = *s; refill(s); return a - a; }
+---
+resource guarded(p: int32*, q: int32*) { owns *p; owns *q; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top(int32* s, int32* t) { owns guarded(s, t); ensures result == 0; } by {
+  with (guarded(s, t)) { step(); step(); step(); step(); step(); } step_until(function.exit); close(); }
+## with_uninit_give F
+void mess(int *d); void refill(int *d);
+int top(int *s) { int a; mess(s); a = *s; refill(s); return a - a; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void mess(int32* d) { consumes *d; produces uninitialized(*d); }
+extern void refill(int32* d) { consumes uninitialized(*d); produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  with (guarded(s)) { step(); step(); step(); step(); } step_until(function.exit); close(); }
+## with_true T
+void take(int *d); void refill(int *d);
+int top(int *s) { int a; a = *s; take(s); refill(s); a = *s; return a - a; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  with (guarded(s)) { step(); step(); step(); step(); step(); } step_until(function.exit); close(); }

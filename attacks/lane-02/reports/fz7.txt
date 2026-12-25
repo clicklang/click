@@ -1,0 +1,16 @@
+GAP 60188 unheld [0, 0] ['fill', 'fold', 'hid', 'poke', 'store', 'take']
+GAP 60252 unheld [0, 0] ['fill', 'hid', 'poke', 'store', 'take']
+GAP 60746 unheld [0, 0] ['fold', 'hid', 'poke']
+GAP 61305 unheld [0, 0] ['fold', 'hid', 'poke']
+GAP 61334 unheld [0, 0] ['hid', 'poke', 'store', 'view']
+GAP 61554 unheld [0, 0] ['hid', 'hide', 'poke', 'take']
+56 ('F', 'part', (1, 1))
+81 ('F', 'sep', (1, 1))
+6 ('F', 'stale', (1, 1))
+6 ('F', 'unheld', (0, 0))
+43 ('F', 'unheld', (1, 0))
+429 ('F', 'unheld', (1, 1))
+547 ('F', 'unwritten', (1, 1))
+156 ('F', 'view', (1, 1))
+658 ('T', '', (0, 0))
+1018 ('T', '', (1, 1))

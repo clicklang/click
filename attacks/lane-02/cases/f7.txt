@@ -1,0 +1,459 @@
+## base T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); with (box(&file::s)) { step(); } step(); step(); step_until(function.exit); close(); }
+
+## field_eq T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = givera(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); with (box(&file::s)) { step(); } step(); step(); step_until(function.exit); close(); }
+
+## plain_mem T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverp(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); with (box(&file::s)) { step(); } step(); step(); step_until(function.exit); close(); }
+
+## no_ensures T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = givern(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); with (box(&file::s)) { step(); } step(); step(); step_until(function.exit); close(); }
+
+## no_ensures_unfold0 T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = givern(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { unfold(box(&file::s)); step_until(function.exit); close(); }
+
+## fold_unfold T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); unfold(box(&file::s)); step(); fold(box(&file::s)); step(); step(); step_until(function.exit); close(); }
+
+## fold_unfold_reopen T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); unfold(box(&file::s)); step(); fold(box(&file::s)); step(); step(); unfold(box(&file::s)); step_until(function.exit); close(); }
+
+## unfold_late T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); unfold(box(&file::s)); step_until(function.exit); close(); }
+
+## unfold_first T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { unfold(box(&file::s)); step_until(function.exit); close(); }
+
+## with_before_hide T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; s = 10; hide(b); w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); with (box(&file::s)) { step(); } step(); step(); step(); step_until(function.exit); close(); }
+
+## with_reopen T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); with (box(&file::s)) { step(); } step(); step(); step(); with (box(&file::s)) { step(); } step_until(function.exit); close(); }
+
+## entry_value T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); requires file::s == 10; ensures result == 10; }
+
+## no_write_plain T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes file::s; ensures result == 10; }
+
+## param_plain T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b, int *q) { struct R w; hide(b); *q = 10; w.a = b; w = giverq(w); return *q; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b, int32* q) { consumes *b; consumes *q; ensures result == 10; }
+
+## param_box T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b, int *q) { struct R w; hide(b); *q = 10; w.a = b; w = giverq(w); return *q; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b, int32* q) { consumes *b; consumes box(q); ensures result == 10; } by { step(); step(); unfold(box(q)); step_until(function.exit); close(); }
+
+## param_box_with T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b, int *q) { struct R w; hide(b); *q = 10; w.a = b; w = giverq(w); return *q; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b, int32* q) { consumes *b; consumes box(q); ensures result == 10; } by { step(); step(); with (box(q)) { step(); } step(); step(); step(); with (box(q)) { step(); } step_until(function.exit); close(); }
+
+## local T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; int m; m = 10; hide(b); w.a = b; w = giverq(w); return m; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; ensures result == 10; }
+
+## local_boxed_other T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; int m; m = 10; hide(b); s = 7; w.a = b; w = giverq(w); return m; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); step(); step(); with (box(&file::s)) { step(); } step_until(function.exit); close(); }
+
+## local_addr T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; int m; int *pm; pm = &m; m = 10; hide(b); w.a = b; w = giverq(w); return *pm; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; ensures result == 10; }
+
+## global_handed T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f() { struct R w; hide(&g2); s = 10; w.a = &g2; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f() { consumes file::g2; consumes box(&file::s); ensures result == 10; } by { step(); step(); with (box(&file::s)) { step(); } step(); step(); step_until(function.exit); close(); }
+
+## direct T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { hide(b); s = 10; back(b); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); with (box(&file::s)) { step(); } step(); step_until(function.exit); close(); }
+
+## ret_ptr T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { int *r; hide(b); s = 10; r = getp(b); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); with (box(&file::s)) { step(); } step(); step_until(function.exit); close(); }
+
+## through_ptr T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; rot(&w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 10; } by { step(); step(); with (box(&file::s)) { step(); } step(); step(); step_until(function.exit); close(); }
+
+## F_wrong F
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); s = 10; w.a = b; w = giverq(w); return s; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes box(&file::s); ensures result == 11; } by { step(); step(); with (box(&file::s)) { step(); } step(); step(); step_until(function.exit); close(); }
+
+## F_given F
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; *b = 10; hide(b); w.a = b; w = giverq(w); return *b; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; ensures result == 10; } by { step(); step(); step(); step(); step(); unfold(box(b)); step_until(function.exit); close(); }
+
+## F_none F
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b) { struct R w; hide(b); hide(&s); w.a = b; w = givern(w); return s * 0; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b) { consumes *b; consumes file::s; ensures result == 0; }
+
+## param_box_folded T
+int s; int g2; struct R { int *a; };
+void hide(int *d); void back(int *d); struct R giverq(struct R x); struct R givera(struct R x); struct R giverp(struct R x); struct R givern(struct R x); int *getp(int *d); void rot(struct R *p);
+int f(int *b, int *q) { struct R w; hide(b); *q = 10; w.a = b; w = giverq(w); return *q; }
+---
+verifying "t.c" as file;
+abstract resource stash(d: int32*); resource box(q: int32*) { owns *q; }
+extern void hide(int32* d) { consumes *d; produces stash(d); }
+extern void back(int32* d) { consumes stash(d); produces box(d); }
+extern struct R giverq(struct R x) { consumes stash(x.a); produces box(result.a); ensures result == x; }
+extern struct R givera(struct R x) { consumes stash(x.a); produces box(result.a); ensures result.a == x.a; }
+extern struct R giverp(struct R x) { consumes stash(x.a); produces *(result.a); ensures result == x; }
+extern struct R givern(struct R x) { consumes stash(x.a); produces box(result.a); }
+extern int32* getp(int32* d) { consumes stash(d); produces box(result); ensures result == d; }
+extern void rot(struct R* p) { owns *p; consumes stash(p->a); produces box(p->a); ensures p->a == old(p->a); }
+int32 f(int32* b, int32* q) { consumes *b; consumes box(q); ensures result == 10; } by { step(); step(); with (box(q)) { step(); } step_until(function.exit); close(); }
+

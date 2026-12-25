@@ -1,0 +1,44 @@
+## show F
+void take(int *d); void refill(int *d);
+int top(int *s) { int a; take(s); a = *s; refill(s); return a; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  with (guarded(s)) { step(); step(); have 0 == 1 by close(); } }
+## obs F
+void take(int *d); void refill(int *d);
+int top(int *s) { int a; take(s); a = *s; return a - a; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; }
+int32 top(int32* s) { owns guarded(s); consumes *s; ensures result == 0; } by {
+  observe(guarded(s)); step(); step(); step_until(function.exit); close(); }
+## have_view F
+void take(int *d); void refill(int *d);
+int top(int *s) { int a; take(s); a = *s; refill(s); return a - a; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  with (guarded(s)) { step(); step(); have viewable(*s) by close(); step(); step(); } step_until(function.exit); close(); }
+## twocell F
+void take(int *d); void refill(int *d);
+int top(int *s) { int a; *s = 4; take(s); a = *s; refill(s); return a - a; }
+---
+resource guarded(p: int32*) { owns *p; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top(int32* s) { owns guarded(s); ensures result == 0; } by {
+  with (guarded(s)) { step(); step(); step(); step(); step(); } step_until(function.exit); close(); }
+## named F
+void take(int *d); void refill(int *d);
+int top(int *s) { int a; take(s); a = *s; refill(s); return a - a; }
+---
+resource guarded(p: int32*) { field k: int32; owns *p; }
+extern void take(int32* d) { consumes *d; }
+extern void refill(int32* d) { produces *d; }
+int32 top(int32* s) { owns g: guarded(s); ensures result == 0; } by {
+  with (g) { step(); step(); step(); step(); } step_until(function.exit); close(); }

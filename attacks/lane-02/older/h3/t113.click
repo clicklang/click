@@ -1,0 +1,4 @@
+theorem t(x: Integer, k: Integer) {
+    requires 0 <= k;
+    ensures truncating_quotient(x + 4 * k, 4) == truncating_quotient(x, 4) + k by { deduce(0 <= k); }
+}
