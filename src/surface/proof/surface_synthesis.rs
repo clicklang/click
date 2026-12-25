@@ -6529,12 +6529,11 @@ fn raise_kernel_term_unaudited(
             }
             // A shift count keeps its own type; every other operand of a signed
             // operation is read signed, whatever format produced its word.
-            if *format == MachineIntegerType::Int64
-                && !matches!(
-                    operator,
-                    MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
-                )
-            {
+            let shift_count = matches!(
+                operator,
+                MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
+            ) && std::ptr::eq(child, &arguments[1]);
+            if *format == MachineIntegerType::Int64 && !shift_count {
                 synthesize_signed_wide_operand(child, expression, parameter_binding, state)
             } else {
                 Some(expression)
