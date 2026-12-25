@@ -2884,3 +2884,4 @@ generated in resource bodies. Speed not measured.
 - 21:20 (real, 12-25): 370 draft 77a0f8ce35 (164 lines, 39/39 refused incl. gcc-wrong; idb(b) alias still accepted): told lane 29 to finish; needs USER yes, after #7994.
 - 21:21 (real, 12-25): #7988 (356+vf) nightly same 4 failures as 35fbfa4bb6: auto-merge ON. charon_vector_loan* pass on 35fbfa4bb6 (tell lane 7: skip bisect?). Lane 23 -> 3a3e48a452.
 - 21:22 (real, 12-25): 328 ready 4b038b5e5d (+84/-1 src, on 388d980d42; loses byte claims with size only from requires, no way round) -> USER with number 10. Owed: fact-stability, cost, merge with 8fafa+master.
+- 21:24 (real, 12-25): USER 'Yes to 2' = merge #7987 (355, loss: extra requires on &self w/ state) and #7994 (363, loss: pointer known only equal to p+i after free), each once remaining checks pass. Remaining: 7987 = lane 7 nightly; 7994 = lane 26 attack, lane 19 projects, lane 1 work.
