@@ -4813,6 +4813,14 @@ fn charon_vector_loans_require_authority_and_restore_one_slot() {
             "if result == other",
         ),
         ("update", "=> (*b == x)", "=> (*b != x)", "if *b != x"),
+        // The nested box moved to the callee. Preserving the vector
+        // header cannot give the caller back a second owner of x.
+        (
+            "update_boxed",
+            "consumes Box<u32>(x);",
+            "owns Box<u32>(x);",
+            "owns Box<u32>(x)",
+        ),
         // The input has either moved into the box or been dropped.
         (
             "update",
@@ -4887,6 +4895,7 @@ fn charon_vector_loan_proofs_expand_and_replay() {
             "store_any",
             "inline_read",
             "update",
+            "update_boxed",
             "assign",
             "read_cell",
             "edit_cell",

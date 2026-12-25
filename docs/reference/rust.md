@@ -2855,6 +2855,12 @@ uses `have at(call(2).effect, exact(*p)) == x;` to name the payload
 read in the final `match`. A plain `*p` can already reduce to `x`,
 leaving only `x == x` for the match to use.
 
+`update_boxed` calls `update` with `T = Box<u32>`. The caller consumes
+`Box<u32>(x)` in either arm. Before the call, it unfolds this resource
+to show that the allocation is separate from the vector header. That
+[separation](tactics/index.md#preservation) lets the proof identify the
+header at exit with the header returned at the call's effect.
+
 The importer saves the evaluated arguments and result of the index
 call. It invokes the library's `on_expiry` contract
 after the last use of the reference or a reborrow on each path. A mutable

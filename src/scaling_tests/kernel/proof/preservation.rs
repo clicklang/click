@@ -594,6 +594,115 @@ fn one_abstract_cell_keeps_the_input_value_across_one_separate_call() {
     );
 }
 
+// The caller's read after the release must name the very same cell as the
+// returned resource at the effect. Only this call's exit log can justify it.
+#[test]
+fn call_exit_checks_the_whole_cell_against_each_released_allocation() {
+    use crate::kernel::{StoredAlgebraicTerm, TypeApplication, ValueLayout, ValueLayouts};
+
+    fn work(history: u64, releases: u64) -> (usize, usize) {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = AlgebraicType::primitive(TypeApplication::new("frame::Header".into(), vec![]));
+        let layout = ValueLayout {
+            size: 24,
+            alignment: 8,
+        };
+        let _layouts = ValueLayouts::new([(ty.clone(), layout)]).unwrap().enter();
+        let cell = Address::symbolic(Variable(8_535_000));
+        let other = |i| Address::symbolic(Variable(8_536_000 + i));
+        let range = |base: &Address, bytes| AllocationSize::int32(bytes).byte_range(base.clone());
+        let apart = |left, right| Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(left)),
+            right: Box::new(Resource::Memory(right)),
+        };
+        let header = MemoryRange::of_access(&cell, AccessExtent::of_algebraic(&ty));
+        let mut facts = PureFactContext::new();
+        let mut entry = ExecutionState::new().begin_function_entry_memory();
+        for i in 0..history {
+            let memory = entry
+                .memory()
+                .clone()
+                .store(cell.clone(), crate::kernel::int32(i as u32));
+            entry = entry.with_memory(memory);
+            facts = facts.assume_proposition(apart(header.clone(), range(&other(releases + i), 4)));
+        }
+        let mut effect = entry.clone();
+        effect.stage_memory(entry.memory().clone().with_call_memory_havoc(
+            Variable(8_537_000),
+            std::slice::from_ref(&header),
+            &facts,
+            None,
+        ));
+        effect.complete_staged_memory_as_call_effect(None, &[]);
+        let mut exit = effect.clone();
+        for i in 0..releases {
+            let pointer = other(i);
+            let size = AllocationSize::int32(4);
+            let memory = exit
+                .memory()
+                .clone()
+                .with_heap_allocation_claim(pointer.clone(), size.clone())
+                .unwrap();
+            exit.stage_memory(if i % 2 == 0 {
+                memory.free_heap_block(&pointer, &facts).unwrap()
+            } else {
+                memory.retire_contract_heap_allocation_claim(&pointer, &size, &facts)
+            });
+            // Withhold the oldest separation until the last check.
+            if i != 0 {
+                facts = facts.assume_proposition(apart(header.clone(), range(&pointer, 4)));
+            }
+        }
+        exit.complete_staged_memory_at_new_point();
+        let read = |state: &ExecutionState, address: &Address| {
+            let root = KernelTerm::algebraic_read(
+                ty.clone(),
+                state.program_point().for_exact_read(),
+                address.shared().clone(),
+            );
+            Term::Algebraic(StoredAlgebraicTerm::from_root(root).unwrap())
+        };
+        let before = read(&effect, &cell);
+        let after = read(&exit, &cell);
+        let goal = Proposition::Equal(after.clone(), before.clone());
+        for (observed, released) in [(8, 4), (24, 1)] {
+            let partial = facts
+                .clone()
+                .assume_proposition(apart(range(&cell, observed), range(&other(0), released)));
+            assert!(!separate_call_read(&goal, &partial));
+        }
+        let facts = facts.assume_proposition(apart(header, range(&other(0), 4)));
+        let wrong_cell = Proposition::Equal(after.clone(), read(&effect, &other(0)));
+        let stale = Proposition::Equal(after.clone(), read(&entry, &cell));
+        let reversed = Proposition::Equal(before, after);
+        let (_, miss) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(!separate_call_read(&wrong_cell, &facts));
+        });
+        let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(separate_call_read(&goal, &facts));
+            assert!(separate_call_read(&reversed, &facts));
+            assert!(!separate_call_read(&stale, &facts));
+        });
+        (cost, miss)
+    }
+
+    let ambient = [1, 16, 128].map(|history| work(history, 2).0);
+    assert!(
+        ambient[0] > 0 && ambient.iter().all(|n| *n <= ambient[0] + 8),
+        "{ambient:?}"
+    );
+    let costs = [1, 4, 16].map(|n| work(4, n));
+    assert!(
+        costs.iter().all(|(_, miss)| *miss == costs[0].1),
+        "{costs:?}"
+    );
+    let costs = costs.map(|(cost, _)| cost);
+    assert!(
+        costs.windows(2).all(|p| p[1] > p[0] && p[1] <= 4 * p[0]),
+        "{costs:?}"
+    );
+}
+
 #[test]
 fn abstract_memory_preservation_does_not_walk_read_history() {
     let costs = [4, 16, 64, 256].map(|history| {
