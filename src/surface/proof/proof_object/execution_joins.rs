@@ -87,9 +87,11 @@ impl<'a> Proof<'a> {
         {
             return Err(self.step_error("`branch` requires an open execution frontier"));
         }
-        let execution = self
+        let mut execution = self
             .execution()
+            .cloned()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
+        super::super::cursor_execution::enter_regions_before_control(&mut execution, context)?;
         let statement_index = execution.core.frontier.next_statement_index;
         let source_region = context
             .constants
@@ -411,6 +413,7 @@ impl<'a> Proof<'a> {
             return Err(self.step_error("`branch` found no feasible C `if` arm"));
         }
         Ok(PreparedExecutionBranch {
+            parent: execution,
             statement_index,
             continuation_index: source_region.continuation_node,
             continuation_remaining: remaining.map(Arc::new),
@@ -4061,10 +4064,7 @@ impl<'a> Proof<'a> {
         let branch_state = &self.focused_branch().expect("focused branch exists").state;
 
         let parent_facts = branch_state.facts.clone();
-        let parent_execution = branch_state
-            .execution
-            .clone()
-            .expect("the preparation requires an execution frontier");
+        let parent_execution = Arc::new(prepared.parent);
         let mut condition_theorems: [Option<Theorem>; 2] = [None, None];
         let mut base_facts: [Option<PureFactStore>; 2] = [None, None];
         let mut base_executions: [Option<Arc<ExecutionProofState>>; 2] = [None, None];

@@ -2017,6 +2017,21 @@ impl SourceExecutionLayout {
         self.data.statements.get(&index).copied()
     }
 
+    /// The kind of the first executable statement at `index`: a C++ `try` or
+    /// unwind cleanup is no step of its own, so its body's first statement.
+    pub(in crate::surface) fn first_executable(&self, index: usize) -> Option<SourceStatementKind> {
+        let mut kind = self.statement(index)?.kind;
+        while let SourceStatementKind::Try {
+            try_statement_index,
+            ..
+        } = kind
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            kind = self.statement(try_statement_index)?.kind;
+        }
+        Some(kind)
+    }
+
     /// Where the C statement at `index` was written, when it records it.
     /// The places a refusal in this function names reads by, built on
     /// first use.

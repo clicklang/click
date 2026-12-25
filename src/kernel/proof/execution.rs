@@ -9243,6 +9243,68 @@ impl ExecutionProofCore {
         Ok(sources)
     }
 
+    /// Enters the source `try` or unwind cleanup at the frontier, which is no
+    /// step of its own: the next statement is the first of its body, and its
+    /// handler waits for an exception. The indexes are where the layout places
+    /// that body, the handler and the statement after the region.
+    pub fn enter_exceptional_region(
+        &mut self,
+        function: &ProgramFunction,
+        arguments: &[ProgramExpression],
+        body_index: usize,
+        handler_index: usize,
+        after_index: usize,
+    ) -> Result<(), EvidenceRefusal> {
+        let state = self.running_state(function, arguments)?.into_owned();
+        let Some((next, tail_after_try)) = self.next_source_statement_and_tail(function) else {
+            return Err("no source region remains to enter".into());
+        };
+        let Some((body, entry, handler)) = exceptional_region(&next) else {
+            return Err("the frontier's next statement is not a `try`".into());
+        };
+        let body = Arc::new(body.clone());
+        let written = match &self.frontier.position {
+            FrontierPosition::FunctionEntry => function.body(),
+            FrontierPosition::StatementEntry { remaining } => remaining,
+            FrontierPosition::FunctionExit { .. } | FrontierPosition::RegionBoundary => {
+                return Err("the frontier has no statement to enter".into());
+            }
+        };
+        let (_, remaining) = split_shared_source(written);
+        self.frontier
+            .continuations
+            .push(ProofExecutionContinuation {
+                loop_control: None,
+                remaining,
+                next_statement_index: after_index,
+                switch_exit: None,
+                exceptional: Some(ExceptionalContinuation {
+                    entry: entry.clone(),
+                    handler: handler.clone(),
+                    handler_first_index: handler_index,
+                }),
+            });
+        if self.frontier.is_at_function_entry() {
+            if !self.frontier.entry_member_prefix {
+                self.frontier.execution_start_state = Some((*self.state).clone());
+            }
+            self.frontier.entry_member_prefix = false;
+            self.state = state.clone().into();
+        }
+        self.frontier.position = FrontierPosition::StatementEntry {
+            remaining: body.clone(),
+        };
+        self.frontier.next_statement_index = body_index;
+        self.evidence_try_stack.push(EvidenceTryFrame {
+            entry,
+            handler,
+            tail_after_try,
+        });
+        self.evidence_state = Some(state);
+        self.evidence_source = Some(body);
+        Ok(())
+    }
+
     /// Advances evidence tracking across an entered `try` where linear
     /// matching fails. Each rule fires only where the linear rules below
     /// would refuse, so existing green behavior is unchanged:

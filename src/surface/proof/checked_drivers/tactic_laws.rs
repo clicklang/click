@@ -46,6 +46,10 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     ),
     ClickError,
 > {
+    crate::surface::proof::cursor_execution::enter_regions_before_control(
+        execution,
+        proof_context,
+    )?;
     let function_block = proof_context.function_block;
     let parsed_function = proof_context.parsed_function;
     let function_environment = proof_context.function_environment;

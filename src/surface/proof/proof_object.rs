@@ -397,6 +397,8 @@ impl<'a> ExecutionSplitData<'a> {
 /// the in-`Proof` sibling split: source structure plus each feasible arm's
 /// checked facts, state, path-fact delta, and condition theorem.
 struct PreparedExecutionBranch {
+    /// The split's parent, standing at the `if` itself.
+    parent: ExecutionProofState,
     statement_index: usize,
     continuation_index: usize,
     continuation_remaining: Option<Arc<ProgramStatement>>,

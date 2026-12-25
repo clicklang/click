@@ -16102,8 +16102,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             context.tactic_index,
             "smart step selection",
         )?;
+        // A `try` is no step of its own, so one that begins with an `if`
+        // stands at that `if`.
+        let mut first = &statement;
+        loop {
+            first = match first {
+                ProgramStatement::Seq(statements) => statements.first(),
+                ProgramStatement::TryCatchInt32 { try_body, .. }
+                | ProgramStatement::UnwindCleanup { body: try_body, .. } => try_body,
+                _ => break,
+            };
+            crate::instrumentation::record_deterministic_work(1);
+        }
         if matches!(
-            statement,
+            first,
             ProgramStatement::If { .. } | ProgramStatement::Switch { .. }
         ) {
             // A C `if` the context decides is one step into that arm; one it

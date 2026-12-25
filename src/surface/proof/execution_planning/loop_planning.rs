@@ -1017,8 +1017,8 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
             .context
             .constants
             .source_layout
-            .statement(view.frontier.next_statement_index)
-            .is_some_and(|region| matches!(region.kind, SourceStatementKind::If { .. }));
+            .first_executable(view.frontier.next_statement_index)
+            .is_some_and(|kind| matches!(kind, SourceStatementKind::If { .. }));
         if !at_branch {
             preservation_step_paths(&proof, tree, &mut pending)?;
             continue;

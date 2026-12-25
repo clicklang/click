@@ -1230,14 +1230,13 @@ impl<'a> Proof<'a> {
         {
             return Ok(false);
         }
-        let source_region = context
-            .constants
-            .source_layout
-            .statement(statement_index)
-            .ok_or_else(|| {
-                self.step_error(format!("could not resolve region({statement_index})"))
-            })?;
-        Ok(matches!(source_region.kind, SourceStatementKind::If { .. }))
+        Ok(matches!(
+            context
+                .constants
+                .source_layout
+                .first_executable(statement_index),
+            Some(SourceStatementKind::If { .. })
+        ))
     }
 
     /// Whether the frontier `if` is an arm test of a Rust `match`. A step

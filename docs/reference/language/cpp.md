@@ -100,6 +100,8 @@ must prove that outcome unreachable. Normal and exceptional postconditions
 are proved separately. Reachable direct calls can propagate that exception
 while normal scalar statements continue. One object-free
 `try` with exactly one named by-value `catch (int name)` is also supported.
+It takes no step of its own: `step`, `branch` and `loop` act on the first
+statement of its body.
 The handler binds the thrown payload and resumes from the thrown state, so a
 caller can catch a verified helper's exception without declaring `throws`.
 One narrow unwinding case is also supported: a `try` block may first

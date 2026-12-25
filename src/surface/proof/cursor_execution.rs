@@ -2184,6 +2184,59 @@ fn step_runtime_error(
     .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(error))
 }
 
+/// Enters each `try` or unwind cleanup at the frontier whose body begins with
+/// a C `if` or loop, so the proof stands at that statement as it does anywhere
+/// else. A region that begins with an ordinary statement is entered by the
+/// transition of that statement.
+pub(super) fn enter_regions_before_control(
+    execution: &mut ExecutionProofState,
+    context: &ExecutionProofContext<'_>,
+) -> Result<(), ClickError> {
+    if execution.core.frontier.is_at_function_exit()
+        || execution.core.frontier.is_at_region_boundary()
+        || !matches!(
+            context
+                .constants
+                .source_layout
+                .first_executable(execution.core.frontier.next_statement_index),
+            Some(SourceStatementKind::If { .. } | SourceStatementKind::Loop { .. })
+        )
+    {
+        return Ok(());
+    }
+    while let Some(SourceStatementKind::Try {
+        try_statement_index,
+        handler_statement_index,
+        after_try_statement_index,
+        ..
+    }) = context
+        .constants
+        .source_layout
+        .statement(execution.core.frontier.next_statement_index)
+        .map(|region| region.kind)
+    {
+        execution
+            .core
+            .enter_exceptional_region(
+                context.function,
+                context.arguments,
+                try_statement_index,
+                handler_statement_index,
+                after_try_statement_index,
+            )
+            .map_err(|refusal| {
+                ClickError::new(format!(
+                    "`{}` tactic {}: could not enter the C++ `try`: {}",
+                    context.claim_label,
+                    context.tactic_index,
+                    describe_evidence_refusal(&refusal, context.parameter_binding()),
+                ))
+                .with_kind(ClickErrorKind::Internal)
+            })?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_step_from_frontier_position_selecting_path(
     execution: &mut ExecutionProofState,
@@ -2197,6 +2250,9 @@ fn execute_step_from_frontier_position_selecting_path(
     path_cases: Option<&mut Vec<CertifiedStatementTransition>>,
     loop_guard: Option<&mut Option<FinishingLoopGuard>>,
 ) -> Result<Vec<Proposition>, ClickError> {
+    if !proof_context.function_block.one_call_proof {
+        enter_regions_before_control(execution, proof_context)?;
+    }
     let function_block = proof_context.function_block;
     let function = proof_context.function;
     let arguments = proof_context.arguments;
