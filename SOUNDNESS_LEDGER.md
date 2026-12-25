@@ -2408,3 +2408,4 @@ generated in resource bodies. Speed not measured.
 - 04:53 (real, 12-25): 340 = 2 lines (keep longer recorded size in with_uninitialized_object), lane 3 branch from master, standing approval; also in lane 5's bc3dcccee9. 335 (ce394cdc4e) overlaps lane 5 in 5 files: rebase after lane 5 lands.
 - 04:53 (real, 12-25): #7917 follow-up now c4f998b31d: lane 4 no new holes, both losses fixed; its owner session decides/merges with user. Loss on master since #7917: requires defined((e as (uint8*))[1]) stops counting after a pointer assignment (owner session has it).
 - 04:54 (real, 12-25): #7942 lane 7 clean on a3896bd437, auto-merge ON. Row 328: ~30 src lines, loss: 4 true single-byte claims where size comes only from requires -> USER.
+- 04:55 (real, 12-25): #7943 merged. #7942 in queue; its Mac Rust front-end job was cancelled without a runner (no steps, no log; Linux ok) -> rerun once, check result.
