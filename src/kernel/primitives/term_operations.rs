@@ -1887,6 +1887,23 @@ impl ProgramType {
                 ));
                 crate::kernel::wrap_machine_root(MachineIntegerType::Int64, &cast)
             }
+            (Self::Bool, ProgramValue::UInt8(byte)) => {
+                // The read owes that the byte is 0 or 1, so its value must
+                // still show the byte, or be a byte known to be one of them.
+                let byte = byte.operand_root();
+                let view = MachineOperandView::Shared(byte);
+                let value = crate::kernel::bool_value(byte.clone());
+                let valid = view.boolean_conversion().is_some()
+                    || matches!(
+                        view.written_literal_bits(),
+                        Some((MachineIntegerType::UInt8, 0..=1))
+                    );
+                let shown = || {
+                    let truth = crate::kernel::ExecutionValue::from(value.clone()).boolean()?;
+                    crate::kernel::eval::tested_boolean_byte(&truth)
+                };
+                (valid || shown().as_ref() == Some(byte)).then_some(value)
+            }
             _ => None,
         }
     }
@@ -1968,6 +1985,7 @@ impl ProgramType {
         }
         match self {
             Self::Int128 | Self::UInt128 => 16,
+            Self::Parameter(parameter) => parameter.cell_alignment(),
             scalar => scalar.byte_width().min(C_POINTER_BYTE_WIDTH),
         }
     }
@@ -1986,7 +2004,7 @@ impl ProgramType {
             self = element.get();
         }
         count.checked_mul(match self {
-            Self::Parameter(_) => ABSTRACT_VALUE_WIDTH,
+            Self::Parameter(parameter) => parameter.cell_width(),
             Self::Void | Self::Opaque | Self::Function(_) => return None,
             Self::Bool => 1,
             Self::Number(n) => n.byte_width(),
@@ -2182,7 +2200,7 @@ impl ProgramValue {
     pub(in crate::kernel) fn byte_width(&self) -> u32 {
         match self {
             Self::PointerInteger(_) => 8,
-            Self::Parameter(_) => ABSTRACT_VALUE_WIDTH,
+            Self::Parameter(_) => self.program_type().byte_width(),
             Self::Void => 0,
             Self::Bool(_) => 1,
             Self::Int8(_) => 1,

@@ -6015,12 +6015,13 @@ pub enum LoopOtherwiseExit {
 }
 
 /// Checks an explicit proof at the false-guard frontier. The caller gets
-/// that frontier's checked facts and the caller's record index for a unique
-/// checked false-guard path, if available. The proof may keep a separate
-/// checked successor for its own continuation.
+/// the loop entry, exit state, pass count used by the invariants, checked
+/// facts and the record index of a unique false-guard path, if available.
+/// The proof may keep a separate checked successor for its continuation.
 pub type LoopOtherwiseProof<'a> = dyn FnMut(
         &ExecutionState,
         &ExecutionState,
+        &IntegerTerm,
         &ExecutionFacts,
         Option<usize>,
     ) -> Option<LoopOtherwiseExit>

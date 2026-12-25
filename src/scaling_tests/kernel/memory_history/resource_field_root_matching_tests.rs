@@ -168,13 +168,20 @@ fn field_root_matching_adds_no_work_that_grows_with_field_depth() {
 // It matches a read after the call only when the whole slot survived.
 // The stored read is the only link needed back through earlier history.
 fn algebraic_slot_work(history: usize) -> usize {
-    use crate::kernel::{TypeApplication, TypeParameterName, VerificationSession};
+    use crate::kernel::{
+        TypeApplication, TypeParameterName, ValueLayout, ValueLayouts, VerificationSession,
+    };
     let _session = VerificationSession::enter();
     let parameter = TypeParameterName::of(&AlgebraicType::primitive(TypeApplication::new(
         "slot_tests::Slot".into(),
         vec![],
     )));
     let ty = parameter.algebraic_type();
+    let layout = ValueLayout {
+        size: 8,
+        alignment: 8,
+    };
+    let _layouts = ValueLayouts::new([(ty.clone(), layout)]).unwrap().enter();
     let width = ProgramType::Parameter(parameter).byte_width();
     let cell = Address::new("slot".into(), AddressOffset::constant(0));
     let facts = PureFactContext::new();

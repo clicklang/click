@@ -3694,7 +3694,7 @@ fn describe_load_kind(kind: crate::kernel::LoadKind) -> &'static str {
         LoadKind::UInt16 => "an unsigned two-byte integer",
         LoadKind::Int32 | LoadKind::UInt32 => "a four-byte word",
         LoadKind::Bits64 => "an eight-byte word",
-        LoadKind::Algebraic(parameter) if parameter.has_abstract_size() => {
+        LoadKind::Algebraic(parameter) if parameter.is_type_parameter() => {
             "a value of an abstract type"
         }
         LoadKind::Algebraic(_) => "a value of an algebraic type",

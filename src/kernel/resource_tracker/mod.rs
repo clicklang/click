@@ -132,7 +132,7 @@ pub enum TrackedResource<'a> {
     ///
     /// Read descriptors use their recorded access width, or their kind's
     /// conservative width when unobserved. Callers holding only an address
-    /// pass [`MAX_SCALAR_ACCESS_BYTES`]. Over-stating a width can only shrink
+    /// pass [`widest_scalar_access_bytes`]. Over-stating a width can only shrink
     /// the separated set, never grow it. A value of abstract type reaches its
     /// whole object, `sizeof(T)` bytes ([`AccessExtent::Object`]).
     Cell {
@@ -168,12 +168,12 @@ pub enum TrackedResource<'a> {
 ///
 /// A load term carries its own read's kind, but a cell resource stands for
 /// every read of its address, and a caller holding only the address must
-/// assume the widest scalar the kernel can load. Over-stating the width only
+/// assume the widest cell the program can load. Over-stating the width only
 /// shrinks the separated set, so this is the fail-closed reading of a width
 /// the caller cannot name.
 pub(crate) fn widest_scalar_access_bytes() -> u32 {
-    u32::try_from(crate::kernel::MAX_SCALAR_ACCESS_BYTES)
-        .expect("the widest scalar access is a small positive byte count")
+    u32::try_from(crate::kernel::widest_access_bytes())
+        .expect("the widest access is a small positive byte count")
 }
 
 impl TrackedResource<'_> {

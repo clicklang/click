@@ -1256,7 +1256,7 @@ impl LoadKind {
             Self::Int128 | Self::UInt128 => 16,
             // A cell holding a value of algebraic type keeps the model width;
             // the bytes the read reaches are its extent.
-            Self::Algebraic(_) => ABSTRACT_VALUE_WIDTH,
+            Self::Algebraic(parameter) => parameter.cell_width(),
         }
     }
 
@@ -6947,7 +6947,7 @@ impl ProgramFunction {
                 && (parameter.program_type().is_thin_pointer()
                     || parameter.program_type().is_bool_or_numeric_up_to_64_bits()
                     || matches!(parameter.program_type(), ProgramType::Parameter(name)
-                        if !name.has_abstract_size()))
+                        if !name.is_type_parameter()))
         })
     }
 

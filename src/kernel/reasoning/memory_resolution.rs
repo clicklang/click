@@ -4812,7 +4812,7 @@ fn run_slots_kept_by_load_projection_set(run: &CellRun, pointer: &Address) -> Sl
     match run_access(run, pointer) {
         RunAccess::Shift(shift) => {
             let (low, high) =
-                run_elements_meeting(run, shift, crate::kernel::MAX_SCALAR_ACCESS_BYTES);
+                run_elements_meeting(run, shift, crate::kernel::widest_access_bytes());
             SlotSet::Elements(low, high)
         }
         RunAccess::DistinctBlock
@@ -4834,7 +4834,7 @@ fn run_slots_kept_by_load_projection_set(run: &CellRun, pointer: &Address) -> Sl
 /// the load still reads part of it.
 ///
 /// The load is named here by its address alone, so it contributes
-/// [`MAX_SCALAR_ACCESS_BYTES`]. That is the only sound reading of an unknown
+/// [`widest_access_bytes`]. That is the only sound reading of an unknown
 /// width here: dropping a cell makes two states compare equal at this
 /// load, so every byte the load might read has to be considered. An
 /// eight-byte load at the loaded pointer covers the four bytes above it, and
@@ -4865,7 +4865,7 @@ fn cell_disjoint_from_load_by_constant_offset(
         cell_shift,
         cell_width,
         load_shift,
-        crate::kernel::MAX_SCALAR_ACCESS_BYTES,
+        crate::kernel::widest_access_bytes(),
     )
 }
 

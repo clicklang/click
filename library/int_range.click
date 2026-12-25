@@ -901,3 +901,21 @@ instance uintn<uint128> {
     law width = int_range::width_uint128;
     law endpoints = int_range::endpoints_uint128;
 }
+
+// Every native signed format includes all the signed bytes.
+theorem half_range_minimum(w: Integer) {
+    requires w == 8 or w == 16 or w == 32 or w == 64 or w == 128;
+    ensures 128 <= int_range::half_range(w) by {
+        reveal(int_range::half_range(w));
+        if w == 8 { close(); } else {
+            if w == 16 { close(); } else {
+                if w == 32 { close(); } else {
+                    if w == 64 { close(); } else {
+                        have w == 128;
+                        close();
+                    }
+                }
+            }
+        }
+    }
+}
