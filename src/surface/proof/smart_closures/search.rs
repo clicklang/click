@@ -7607,11 +7607,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(spelling) = proof.revealed_equation(kernel) else {
             return Ok(None);
         };
-        let premise = crate::surface::proof::smart_closures::CitedPremise {
-            kernel: kernel.clone(),
-            spelling: spelling.clone(),
-        };
-        attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&premise))
+        // The recorded definition can keep a `match` over a constructor that
+        // its written form lowers to the selected arm. Rewrite by the written
+        // form, so the goal searched from here is the one replay reaches.
+        let step = ProofStep::Rewrite(spelling.clone());
+        attempt::candidate_outcome(proof.driver().apply_step(step))
     }
 
     /// Tries the finite set of function applications already present in the
