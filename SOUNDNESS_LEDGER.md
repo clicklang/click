@@ -2641,3 +2641,4 @@ generated in resource bodies. Speed not measured.
 - 12:34 (real, 12-25): lane 24: both Rust fixes finished (audits ok). Later USER proposal: whole-T cell named at entry + search writes *p (true claims about T lost when another object is written; also bool in loops); (c) missing-spelling error in history_equalities.rs local fix. 351 option A prototype reverses a deliberate unit test (arithmetic_and_access_check_admitted_bounds_without_adopting_them).
 - 12:41 (real, 12-25): row 356 filed (lane 18).
 - 12:42 (real, 12-25): #7902 audit fix READY b44a0039a6 local lane 21, one line -> next USER list.
+- 12:47 (real, 12-25): nightly test repairs assembled lane 2 c093332f3f local (7 files +102/-28; src +9/-1), gate ok, pr-nightly-tests.md. Lane 2 has one branch: push merge of both, coordinator extracts to separate PR branches.
