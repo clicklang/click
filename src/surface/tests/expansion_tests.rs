@@ -15,6 +15,33 @@ fn replay_expanded_theorem(
 }
 
 #[test]
+fn a_true_antecedent_does_not_supply_a_rewrite_before_unfolding() {
+    let sources = [(
+        "search.c",
+        r"int compare_keys(int a, int b, unsigned *calls) {
+    *calls += 1;
+    if (a < b) return -1;
+    if (a > b) return 1;
+    return 0;
+}",
+    )];
+    let source = r#"verifying "search.c";
+function less(a: int32, b: int32) -> Bool { a < b }
+int32 compare_keys(int32 a, int32 b, uint32* calls) {
+    owns *calls;
+    ensures result > 0 implies less(b, a) by {
+        reveal(less(b, a));
+    }
+}
+"#;
+    // On the positive return path the antecedent reduces to true.
+    // The definition can be unfolded directly under that assumption.
+    let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result > 0");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    replay_expanded_claim(source, &expanded, &sources, &claim).unwrap();
+}
+
+#[test]
 fn expanded_rewrite_preserves_the_signed_byte_view_of_an_allocation() {
     let sources = [(
         "cast.c",
