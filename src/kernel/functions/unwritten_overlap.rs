@@ -45,13 +45,11 @@ pub(super) fn range_may_meet_unwritten_object(
                 let meets = if same_root(&inner.bases, object).next().is_some() {
                     object_may_meet(&inner.bases, range, object, size, assumptions)
                 } else {
-                    // An object of unknown length has no range to show separate.
-                    i32::try_from(size).is_ok()
-                        && apart.as_mut().is_some_and(|apart| {
-                            // The owners of a length that varies are often not found.
-                            let unknown = || range.constant_byte_count().is_none();
-                            !apart(object, size).unwrap_or_else(unknown)
-                        })
+                    apart.as_mut().is_some_and(|apart| {
+                        // The owners of a length that varies are often not found.
+                        let unknown = || range.constant_byte_count().is_none();
+                        !apart(object, size).unwrap_or_else(unknown)
+                    })
                 };
                 meets
                     // One written whole since is unwritten nowhere.
