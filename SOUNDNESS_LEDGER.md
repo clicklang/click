@@ -2549,3 +2549,4 @@ generated in resource bodies. Speed not measured.
 - 08:33 (real, 12-25): row 337: SIX refusal tests change wording (3 from #7959), USER told; merge with 86c7faf888 in gate. Row 339 lane 28, on master.
 - 08:39 (real, 12-25): internal error on _Bool to integer casts (master): cause found, <50 lines, lane 29 finishes locally -> next USER list. Next list so far: #7902 audit fix, #7948 repair (+29/-3), _Bool error, loop invariant on T, memory growth (lane 10), 347 (lane 4).
 - 08:40 (real, 12-25): lane 5's 443d0b9f7a passes cJSON 33/33; cost ~09:15.
+- 08:43 (real, 12-25): design D (#7869) repaired: +42/-26 src, fixes nightly speed test (724 flat vs 746/794/986) and a correct proof master refuses; final checks local -> next USER list.
