@@ -2514,3 +2514,4 @@ generated in resource bodies. Speed not measured.
 - 07:51 (real, 12-25): #7710 last audit CLEAN; docs commit 9a71784188 + full text being pushed; waits USER only. Six losses listed; no way round for: folded into a parent with a field (repair ready), except keeping it outside.
 - 07:51 (real, 12-25): #7959 MERGED (user's). #7710 head 9a71784188 pushed, CI running, subscribed.
 - 07:53 (real, 12-25): #7956 7b1901ed49 clean (lane 29: 214 false, 0 beyond documented). Two more correct shapes refused (owner under other name; adjacent pointer), text updated. Lane 21: shared visited set + scaling test + merge master, then auto-merge if USER yes.
+- 07:53 (real, 12-25): row 338 CONFIRMED to repair the 3 Stack::pop tests (fail on 562cab361a, pass on e0f3f116eb). elaborator.rs:95 failure real on master; lane 24 testing small repair.
