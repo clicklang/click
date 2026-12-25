@@ -685,7 +685,31 @@ pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError>
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&empty)?,
-    );
+    )
+    .with_bounds(&validation::full_library()?.file);
+    let library = &validation::full_library()?.file;
+    let functions = click_function_definitions
+        .iter()
+        .map(|f| (f.name(), f))
+        .collect();
+    let independent =
+        memory_independent_click_functions(&click_function_definitions, MemoryScan::Reads);
+    bounds::check_parents(
+        library,
+        library,
+        click_function_environment
+            .datatypes()
+            .map_err(ClickError::new)?,
+    )?;
+    bounds::validate_functions(library, library, &functions, &independent)?;
+    bounds::check_implementation_cycles(&library.bounds, &functions)?;
+    bounds::validate_laws(
+        library,
+        library,
+        SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
+        &independent,
+        library.theorem_definitions().iter(),
+    )?;
     let function_source_registry = Arc::new(FunctionSourceRegistry::from_function_blocks(
         &combined_external_function_blocks(&empty)?,
     )?);
@@ -8025,9 +8049,10 @@ fn resource_clause_to_resource_spec_with_metadata(
                 )
                 .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
                 .with_uninitialized(segment.is_uninitialized())
-                .with_value_runs(
-                    crate::surface::lowering::contract_segment_value_runs(parameters, segment),
-                ),
+                .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
+                    parameters, segment,
+                ))
+                .with_padding(crate::surface::lowering::contract_segment_padding(segment)),
                 if matches!(resource, ResourceClause::ViewMemory(_)) {
                     KernelResourceAccessMode::View
                 } else {
