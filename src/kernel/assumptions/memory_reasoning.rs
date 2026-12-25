@@ -316,6 +316,21 @@ pub(in crate::kernel) fn signed_byte_sum_is_nonwrapping_views(
         && proves_signed_less_equal(left, sum)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often a symbolic access end was asked to fit an `int32`.
+    static EXACT_END_DECISIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The `int32` sum `position + length`, which may have wrapped.
+fn int32_end(position: MachineOperandView<'_>, length: u32) -> SharedMachineIntegerTerm {
+    index_binary(
+        MachineBinaryOp::Add,
+        position,
+        MachineOperandView::Shared(&int32_literal_root(length)),
+    )
+}
+
 impl PureFactContext {
     /// Whether any `defined` fact about a memory read is held.
     pub(in crate::kernel) fn has_memory_read_defined_facts(&self) -> bool {
@@ -5318,6 +5333,38 @@ impl PureFactContext {
             })
     }
 
+    /// The end `position + length` of an access, where an `int32` holds it.
+    pub(in crate::kernel) fn exact_int32_end(
+        &self,
+        position: MachineOperandView<'_>,
+        length: u32,
+    ) -> Option<SharedMachineIntegerTerm> {
+        self.int32_end_is_exact(position, length)
+            .then(|| int32_end(position, length))
+    }
+
+    /// Whether an `int32` holds the end of an access. A wrapped sum would be a
+    /// negative end, below the end of every range. This is a full decision for
+    /// a symbolic position, so ask it after the order that most ranges fail.
+    fn int32_end_is_exact(&self, position: MachineOperandView<'_>, length: u32) -> bool {
+        let Ok(signed) = i32::try_from(length) else {
+            return false;
+        };
+        if let Some(position) = position.word32_constant() {
+            return (position as i32).checked_add(signed).is_some();
+        }
+        #[cfg(test)]
+        EXACT_END_DECISIONS.with(|decisions| decisions.set(decisions.get() + 1));
+        signed == 0
+            || self.rebuilt_offset_operation_is_exact(
+                crate::kernel::machine_integer::Operation::Add,
+                [
+                    position,
+                    MachineOperandView::Shared(&int32_literal_root(length)),
+                ],
+            )
+    }
+
     pub(in crate::kernel) fn pointer_access_in_range(
         &self,
         pointer: &Address,
@@ -5360,7 +5407,9 @@ impl PureFactContext {
             return i128::from(start as i32) <= delta
                 && delta + i128::from(byte_width) <= i128::from(end as i32);
         }
-        if byte_width > 0 && byte_width < element_width {
+        // From here on an access's end is exact, or guarded alike.
+        let signed_length = |length: u32| i32::try_from(length).is_ok();
+        if byte_width > 0 && byte_width < element_width && signed_length(byte_width) {
             let available = MemoryRange::from_bound_operands(
                 base.clone(),
                 start.stored(),
@@ -5437,15 +5486,10 @@ impl PureFactContext {
                     proves_order(start.view(), index.operand_view(), false)
                         && proves_order(index.operand_view(), end.view(), true)
                 } else {
-                    proves_order(start.view(), index.operand_view(), false) && {
-                        let length = KernelTerm::int32_literal(logical_access_length);
-                        let end_index = index_binary(
-                            MachineBinaryOp::Add,
-                            index.operand_view(),
-                            MachineOperandView::Shared(&length),
-                        );
-                        proves_order(end_index.operand_view(), end.view(), false)
-                    }
+                    let access_end = int32_end(index.operand_view(), logical_access_length);
+                    proves_order(start.view(), index.operand_view(), false)
+                        && proves_order(access_end.operand_view(), end.view(), false)
+                        && self.int32_end_is_exact(index.operand_view(), logical_access_length)
                 };
             if within_range {
                 return true;
@@ -5489,7 +5533,8 @@ impl PureFactContext {
                     false,
                 )
         };
-        if let Some(byte_offset) = self.exact_byte_offset_from_base(pointer, &range_base)
+        if signed_length(byte_width)
+            && let Some(byte_offset) = self.exact_byte_offset_from_base(pointer, &range_base)
             && let Some(access_end) = self.nonwrapping_signed_byte_sum_end(
                 byte_offset.operand_view(),
                 MachineOperandView::Shared(&int32_literal_root(byte_width)),
@@ -5509,13 +5554,15 @@ impl PureFactContext {
         // The same footprint holding a struct-array element's field: the
         // element index and the field are bounded separately.
         // TODO(M5): a retry after the element-index check; see above.
-        if self.proves_cell_within_strided_region(
-            &range_base,
-            MachineOperandView::Shared(&range_bytes),
-            pointer,
-            byte_width,
-            &proves_order,
-        ) {
+        if signed_length(byte_width)
+            && self.proves_cell_within_strided_region(
+                &range_base,
+                MachineOperandView::Shared(&range_bytes),
+                pointer,
+                byte_width,
+                &proves_order,
+            )
+        {
             return true;
         }
 
@@ -5523,25 +5570,20 @@ impl PureFactContext {
         if element_width > 0 && byte_width.is_multiple_of(element_width) {
             let range_base =
                 range_element_address(base, start.view(), element_width, RangeIndexKind::Int32);
-            let access_length = KernelTerm::int32_literal(byte_width / element_width);
+            let access_length = byte_width / element_width;
             if pointer == &range_base
-                && end
-                    .view()
-                    .is_int32_sum_of(start.view(), byte_width / element_width)
+                && end.view().is_int32_sum_of(start.view(), access_length)
+                && self.int32_end_is_exact(start.view(), access_length)
             {
                 return true;
             }
             if let Some(index) =
                 self.pointer_element_index_from_base_with_width(pointer, &range_base, element_width)
             {
+                let access_end = int32_end(index.operand_view(), access_length);
                 let range_length = KernelTerm::machine_subtract_folded32(
                     MachineIntegerType::Int32,
                     [end.view(), start.view()],
-                );
-                let access_end = index_binary(
-                    MachineBinaryOp::Add,
-                    index.operand_view(),
-                    MachineOperandView::Shared(&access_length),
                 );
                 if self.decide_boolean_operand(
                     index_comparison(
@@ -5559,6 +5601,7 @@ impl PureFactContext {
                         )
                         .producer_view(),
                     ) == Some(true)
+                    && self.int32_end_is_exact(index.operand_view(), access_length)
                 {
                     return true;
                 }
