@@ -90,9 +90,22 @@ Three smaller changes go with it:
 - Two unwritten clauses written from one address, such as `p[0..1]` beside `p[m..4]` with `m` unknown, now keep the longer of the two.
 - `owns uninitialized(p[i..n])` with 64-bit or unsigned bounds was recorded from `p`, not from `p + i`. It now starts where the clause does. That makes correct programs verify that master refuses, such as reading `z[1]` with `z == p` and `owns p[0..2]` beside `uninitialized(p[2..n])`.
 
+## What a caller keeps beside such a buffer
+
+Two buffers that a function holds at the same time never share a byte. A call that changes one must not cost the caller what it knows about the other. Five kinds of ordinary code needed care:
+
+- `t = 39; fill(u, n); return t;` still returns 39, with `t` a global.
+- After `fill(u, n)`, a pointer lent to one call and then another is still known to be written.
+- `takeu(y); look(p, 0, n);` gives an unwritten `y[0..4]` away and then lends `p[0..n]`. `free(y)` in place of `takeu(y)` is the same.
+- `fill(y, 0, 2); look(p, 0, n);` fills part of `y` first.
+
+- A function that owns `p[0..n]`, consumes `y[0..4]` and only calls `wipe(y, 0, 4)` still hands `p[0..n]` back written.
+
+After `takeu`, `free` or a part fill, no owner of `y` is left, or only pieces of one, so nothing held then tells `p` from `y`. The check now also asks what the function held at its entry: if one clause held all of the lent range and others held every unwritten byte, the two are apart for good. It compares bytes, not names, so memory that is given away in two pieces and comes back as one is not covered, and lending it is refused. The entry's resources are kept as one shared pointer.
+
 ## A range a call filled
 
-`fill(u, n)` that consumes `uninitialized(u[0..n])` and produces `u[0..n]` writes every byte of it, but the caller kept the range marked unwritten, so reading or returning it was refused. When a call returns, written, exactly the range that a clause left unwritten, the mark is now dropped. These verify with no extra proof line, and master refuses them:
+`fill(u, n)` that consumes `uninitialized(u[0..n])` and produces `u[0..n]` writes every byte of it, but the caller kept the range marked unwritten, so reading or returning it was refused. When a call returns, written, exactly the range that a clause left unwritten, the mark is now emptied. These verify with no extra proof line, and master refuses them:
 
 - filling a buffer of variable length, then reading a byte of it, storing to it or returning it whole;
 - filling the rest of a partly written buffer, `fill(buf, len, cap)`, and returning `buf[0..cap]`;
@@ -229,31 +242,37 @@ False programs written to break this change, counted as accepted by the change a
 | Random array indexes | 6,082 | 0 | 66 |
 | Hand-written, buffer under two names | about 372 | 0 | not counted |
 
-**Two shapes are refused beside a second unwritten buffer `y`, and no proof line recovers them.** Master accepts them. Each verifies when the contract writes the first buffer under one name:
+**Three rarer shapes are refused beside a second unwritten buffer `y`.** Master accepts them. Each verifies when only the contract changes:
 
 - `consumes p[0..m]; consumes z[m..n]; produces p[0..n];` with `z == p`, where `y[0..m]` is consumed. Write `consumes p[m..n]`.
-- `fill(z, n)`, then a call that takes part of `y`, then a call that views `z[k..n]`, where the contract owns `p[0..n]` and `z == p`. Write `z[0..n]` in the contract.
-
-They came up in 2 of 2,058 and 1 of 437 correct random programs, from sets built to stress such shapes, so this is no general rate.
+- `views p[0..k]; views p[k..n]; consumes uninitialized(y[0..n]);`, where the body gives `y` away and then lends `p[k..n]`. `consumes` in place of `views` is the same. Write `views p[0..n]`.
+- `consumes y[0..n]; consumes uninitialized(p[0..n]);` with `v == y`, where the body calls `fill(v, 0, n)`, fills only part of `p`, and then lends `y[0..n]` or `v[0..n]`. Write `consumes v[0..n]`.
 
 **One hole this change does not close.** In 6,000 random programs with two or three names for a buffer, three false ones are still accepted, as on master. Each returns a range held in two pieces, one of them unwritten, under names that are equal only through two stored pointers. A separate change closes it.
 
-A further 900 random programs fill, wipe, lend, consume and view parts of a buffer under two names, beside a second buffer. Of 463 false ones none is accepted. Of 437 correct ones, 3 that master accepts are refused: 2 recover with `have z == p`, and one is the second shape above. 26 that master refuses verify.
+A further 4,800 random programs fill, wipe, lend and hand back buffers under one or two names, beside globals, parameters or a second buffer. Of 2,124 false ones none is accepted. No correct one that master accepts is lost, and 212 that master refuses verify.
+
+A second author's 3,350 programs about unwritten and filled memory: no correct one lost, 4 gained. One false one is accepted that master refuses, a buffer filled and wiped by calls in a loop and handed back as `uninitialized`. Master accepts such a claim about a constant length without the loop. That gap is known, and is not closed here.
+
+3,000 random programs by a third author, about globals, loans and calls: no correct one lost, 94 gained. On the merge with master, 7 false ones are accepted. All 7 hide the address of a global behind a `let` in a resource, which master doesn't refuse yet.
 
 A further 2,811 programs, 1,497 of them aimed at filling through a second name, show no false program newly accepted. In those, 60 correct ones are lost, all recovered by one equality line, and 215 correct two-name ones are gained.
 
 In the random sets, 178 correct call and body programs are lost and 298 gained; 154 of the lost ones recover with one line, 2 need a line for each byte, and 22 are the gap above. With array indexes, 43 are lost and 340 gained; 25 recover, and 18 do not with anything tried, mostly `z[k / 2]`, `z[k & 1]`, or a bound stated on another variable equal to `k`.
 
+Size: 771 lines added and 78 removed in 11 source files, plus scaling tests and 57 mdtests; 2,924 lines added in 70 files in all.
+
 ## Testing
 
-- Kernel tests: 7,708 of 7,708. Library tests: 3,706 of 3,706.
-- mdtests, examples, 142 nightly mdtests about bytes, 13 linux-rbtree proofs, formatting: pass.
-- cJSON, before the last commit (the owner beside its view): 33 of 33 pass, 273,427,715 work units (273,427,649 on master).
+- `scripts/check.sh`, with the C++ and Rust frontends required: 11,125 of 11,125 tests pass, and the 5 fixture suites.
+- Merged with master c40bee73b0: mdtests, examples, 7,725 of 7,725 kernel tests, formatting pass. Library tests: 2,921 of 2,924 in the full run, on a loaded machine. The other three hit the 30-second limit, and each passes alone, in 13 to 17 seconds.
+- cJSON: 33 of 33 pass, 273,427,825 work units (273,427,525 on the base). Two of its proofs hold an unwritten range at entry; those cost nothing more.
+- Fact-stability audit on the whole corpus: the same single `differs` line and 242 refused lines as master.
+- Raise-lower audit on the whole corpus: 214 failing, 209 on master. The 5 new ones are in 5 of the new mdtests, one each, of a kind master already has 17 of. Master's binary reports the same 5 on those files, so the fixtures bring them, not the code.
 - Work: a function with 21 loads, stores or calls beside 4 to 32 unrelated unwritten locals, unwritten ranges or padded structs costs what it does on master, except beside unwritten ranges of variable length, and for calls of variable length beside unwritten ranges: one more unit for each such range at each load or call (5 where master has 4), at most 2% of the function's work.
-- An earlier version of this branch gave the same results as master on json-c, Bitcoin, 151 C++ mdtests and 124 Rust proof files, with no measurable cost.
-- Clippy, all targets: one error, `.err().expect()` in `src/surface/tests/expansion_tests.rs`, which is master's and not changed here. It keeps click-verifier's own tests from being linted.
-- 3,569 programs written by the author, compared with master: no false one accepted that master refuses, and 178 false ones that master accepts are refused.
-- Not run: the full nightly suite.
+- Clippy, all targets: 5 errors, all in master and in files not changed here (`tests/rust_import/generic_layouts.rs`, `src/surface/tests/expansion_tests.rs`).
+- 3,569 programs written by the author, compared with master 7cd2653e01: no false one accepted that master refuses, and 178 false ones that master accepts are refused.
+- Not run: the full nightly suite. json-c, Bitcoin and the wider C++ and Rust proof files were compared with master only on an earlier version of this branch, with the same results.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
