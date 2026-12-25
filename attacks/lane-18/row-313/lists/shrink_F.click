@@ -1,0 +1,4 @@
+verifying "shrink_F.c";
+spec enum Lst { Nil, Cons(int32, Lst), }
+resource list(p: struct node*) { field model: Lst; match model { Lst::Nil => { fact p == 0; }, Lst::Cons(x, rest) => { owns p->val; owns p->next; owns tail: list(p->next); fact p != 0; fact p->val == x; fact tail.model == rest; }, } }
+void f(struct node* p, struct node* q) { owns t: list(p); requires t.model == Lst::Cons(1, Lst::Cons(2, Lst::Nil)); requires p != 0; requires q == p->next; requires contains(t, memory(q->val)); produces u: list(q); } by { let { tail: u } = unfold(t); step(); let e = fold(list(p->next), { model: Lst::Nil }); let t = fold(list(p), { model: Lst::Cons(1, Lst::Nil), tail: e }); have contains(t, memory(q->val)) by close(); step_until(function.exit); close(); }

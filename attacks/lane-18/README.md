@@ -15,3 +15,8 @@ refused by the row 313 patch.
 
 `row-313/newly-refused/`: correct programs that master f9b0b5d7d7 verifies and the
 row 313 patch refuses.
+
+`row-313/lists/`, `row-313/threads/` and `row-313/rust/` hold recursive lists,
+mutex and create/join programs, and Rust programs, named the same way. For
+Rust, rename a `.click` file to `v.click` beside `v.rs` and run `click capture`
+first. `row-346/rust_with/` is row 346 in Rust.

@@ -1,0 +1,5 @@
+verifying "callee_F.c";
+spec enum Lst { Nil, Cons(int32, Lst), }
+resource list(p: struct node*) { field model: Lst; match model { Lst::Nil => { fact p == 0; }, Lst::Cons(x, rest) => { owns p->val; owns p->next; owns tail: list(p->next); fact p != 0; fact p->val == x; fact tail.model == rest; }, } }
+void g(struct node* p, struct node* q) { owns t: list(p); requires t.model == Lst::Cons(1, Lst::Nil); requires p != 0; requires q != 0; consumes q->val; consumes q->next; requires q->next == 0; ensures p->next == q; } by { let { tail: e } = unfold(t); unfold(e); step(); let e = fold(list(q->next), { model: Lst::Nil }); let m = fold(list(q), { model: Lst::Cons(q->val, Lst::Nil), tail: e }); let t = fold(list(p), { model: Lst::Cons(1, Lst::Cons(q->val, Lst::Nil)), tail: m }); step_until(function.exit); close(); }
+void f(struct node* p, struct node* q) { owns t: list(p); requires t.model == Lst::Cons(1, Lst::Nil); requires p != 0; requires q != 0; consumes q->val; consumes q->next; requires q->next == 0; requires separate(t, memory(q->val)); } by { step(); have separate(t, memory(q->val)) by close(); step_until(function.exit); close(); }
