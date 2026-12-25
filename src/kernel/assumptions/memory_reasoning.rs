@@ -5357,7 +5357,10 @@ impl PureFactContext {
             return i128::from(start as i32) <= delta
                 && delta + i128::from(byte_width) <= i128::from(end as i32);
         }
-        if byte_width > 0 && byte_width < element_width {
+        // The other comparisons add the access's length to a signed 32-bit
+        // position. A length of 2^31 or more would end before it starts.
+        let signed_length = |length: u32| i32::try_from(length).is_ok();
+        if byte_width > 0 && byte_width < element_width && signed_length(byte_width) {
             let available = MemoryRange::from_bound_operands(
                 base.clone(),
                 start.stored(),
@@ -5434,15 +5437,17 @@ impl PureFactContext {
                     proves_order(start.view(), index.operand_view(), false)
                         && proves_order(index.operand_view(), end.view(), true)
                 } else {
-                    proves_order(start.view(), index.operand_view(), false) && {
-                        let length = KernelTerm::int32_literal(logical_access_length);
-                        let end_index = index_binary(
-                            MachineBinaryOp::Add,
-                            index.operand_view(),
-                            MachineOperandView::Shared(&length),
-                        );
-                        proves_order(end_index.operand_view(), end.view(), false)
-                    }
+                    signed_length(logical_access_length)
+                        && proves_order(start.view(), index.operand_view(), false)
+                        && {
+                            let length = KernelTerm::int32_literal(logical_access_length);
+                            let end_index = index_binary(
+                                MachineBinaryOp::Add,
+                                index.operand_view(),
+                                MachineOperandView::Shared(&length),
+                            );
+                            proves_order(end_index.operand_view(), end.view(), false)
+                        }
                 };
             if within_range {
                 return true;
@@ -5486,7 +5491,8 @@ impl PureFactContext {
                     false,
                 )
         };
-        if let Some(byte_offset) = self.exact_byte_offset_from_base(pointer, &range_base)
+        if signed_length(byte_width)
+            && let Some(byte_offset) = self.exact_byte_offset_from_base(pointer, &range_base)
             && let Some(access_end) = self.nonwrapping_signed_byte_sum_end(
                 byte_offset.operand_view(),
                 MachineOperandView::Shared(&int32_literal_root(byte_width)),
@@ -5506,18 +5512,23 @@ impl PureFactContext {
         // The same footprint holding a struct-array element's field: the
         // element index and the field are bounded separately.
         // TODO(M5): a retry after the element-index check; see above.
-        if self.proves_cell_within_strided_region(
-            &range_base,
-            MachineOperandView::Shared(&range_bytes),
-            pointer,
-            byte_width,
-            &proves_order,
-        ) {
+        if signed_length(byte_width)
+            && self.proves_cell_within_strided_region(
+                &range_base,
+                MachineOperandView::Shared(&range_bytes),
+                pointer,
+                byte_width,
+                &proves_order,
+            )
+        {
             return true;
         }
 
         // TODO(M5): a retry after the element-index check; see above.
-        if element_width > 0 && byte_width.is_multiple_of(element_width) {
+        if element_width > 0
+            && byte_width.is_multiple_of(element_width)
+            && signed_length(byte_width / element_width)
+        {
             let range_base =
                 range_element_address(base, start.view(), element_width, RangeIndexKind::Int32);
             let access_length = KernelTerm::int32_literal(byte_width / element_width);

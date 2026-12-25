@@ -8698,6 +8698,11 @@ impl ResourceContext {
         {
             return false;
         }
+        // An object range holds its size as an `int32`: from 2 GiB on it would
+        // be a range of no bytes, which any resource entails.
+        if i32::try_from(bytes).is_err() {
+            return assumptions.pointer_access_in_held_range(&address, bytes, range);
+        }
         let required = ResourceFact::view_memory(
             MemoryRange::object(address, crate::kernel::LayoutSize::Bytes(bytes))
                 .with_carrier_of(range),
