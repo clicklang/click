@@ -2305,11 +2305,17 @@ impl EqualityGraph {
     }
 
     /// Files `pointer` as an endpoint of a stated pointer equality, so
-    /// `stated_pointers` finds it from any equal pointer.
+    /// `stated_pointers` finds it from any equal pointer. The pointer it was
+    /// computed from is filed in its own class: `p + i == q + i` also makes
+    /// `p` and `q` equal, and names neither.
     pub(in crate::kernel) fn record_stated_pointer(&self, pointer: &Address) {
-        if let Some(class) = self.address_class(pointer) {
-            let mut state = self.state.lock().expect("equality graph");
-            state.terms.record_stated_pointer(class, pointer.clone());
+        let root = pointer.object_base();
+        let computed = (root != *pointer).then_some(&root);
+        for pointer in std::iter::once(pointer).chain(computed) {
+            if let Some(class) = self.address_class(pointer) {
+                let mut state = self.state.lock().expect("equality graph");
+                state.terms.record_stated_pointer(class, pointer.clone());
+            }
         }
     }
 
