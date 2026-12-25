@@ -1861,8 +1861,8 @@ back in the only arm that took it
 The caller is not asked for
 an owner when the read is in a function it calls, or when the call took the
 global inside a list or through a pointer not known, at that call, to be its
-address. That includes a pointer that only a resource nested in the consumed
-one names. A comparison counts as known only when it is tested directly, as in
+address. A pointer that a consumed resource chooses with `let` can be such a
+pointer, even where the resource states its address. A comparison counts as known only when it is tested directly, as in
 `if (p == &s)`: not when its result was first stored in a variable
 (`int e = p == &s; if (e)`), nor when the equality follows only from `<=` with
 `>=` or from integer arithmetic on addresses.
