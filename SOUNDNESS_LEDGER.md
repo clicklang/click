@@ -2391,3 +2391,4 @@ generated in resource bodies. Speed not measured.
 - 04:39 (real, 12-25): 327 NARROW version (lane 21): +33 lines, 0 of 8,658 files refused, one correct shape refused (call takes arr[1], read arr[2] without clause; views/owns fixes); leaves 2 shapes open. ASKED USER.
 - 04:41 (real, 12-25): 139 Rust suite clean (lane 11); remaining: lane 29 audit, lane 11 attack rerun on 77caa0f43d. 295 attacks clean on c2a763d6bd; 4 true refused, lane 23 to say which are the approved case.
 - 04:43 (real, 12-25): opened #7950 slice/Adler repair 546c4a6125 (+22/-9); auto-merge OFF: raise-lower lists 1 new fact in its own new test (older gap); ASK USER.
+- 04:46 (real, 12-25): D (#7869): CORRECTION: master already passes the 2 raise-lower cases; D only fixes observe scaling (744/792/984 -> 722 flat) + 8-11% at 128 owners; ASK USER again. #7929 in queue ~04:45.
