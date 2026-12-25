@@ -447,6 +447,7 @@ local libc++ copy, which is not included.
 | 341 | 6 | low, perhaps wording: `defined((g + j) + i)` checks only the final position on a whole object or pointer parameter, so with `int g[8]`, i == 8, j == -1 both `defined((g + j) + i)` and `not defined(g + j)` verify; C code forming such a pointer is refused; a struct member is refused correctly | SMALL? | open; ask user whether to fix or document |
 | 342 | 3 | an unwritten byte read through a pointer tied by a VARIABLE distance counts as written: `back(u, n)` ensures `result + n == u`; `a[0] = 1; q = back(a + n, n); return q[3];` with n < 4 verifies (assumed contract); left open by row 307's fix, which follows constant distances only | ? | open |
 | 343 | 4 | wider than 336: two separate globals stated adjacent and reached through parameters (`owns *p; owns *r; requires p == &g; requires r == &h` or `r == p + 1`) count as one block, so a struct store or `memset` through `p` runs into `h`: 7 proved, gcc -O2 returns 1; the `memset` form aborts with a buffer overflow | touching owned ranges joined on address equality alone wherever a write is checked (inferred) | on becc5658 and #7959; needs the adjacency as a precondition, like 336 | OPEN, lane 4 design, lane 28's 336 fix tested on it first |
+| 344 | 9 | a member of 2 GiB or more counts as inside any smaller owned or viewed range: C `int *p = n->z;` with only `views n->x` verifies for a 2.4 GB `z` | `pointer_access_in_range` adds the length as an int32, so the access ends before it starts | older than #7886, on master | fixed inside #7938 (claude/soundness-09-row-325-wide-members) |
 
 ## Large findings
 
@@ -2457,3 +2458,4 @@ generated in resource bodies. Speed not measured.
 - 06:27 (real, 12-25): row 341: 27 lines, covers pointer differences, nothing lost, needs #7938 first; let-case stays open.
 - 06:30 (real, 12-25): row 337 loss WIDER: all non-int index types refused, no other spelling. Lane 28 to size a bounds-proof fix (<60 lines) before merging. Question to user withdrawn/corrected.
 - 06:30 (real, 12-25): lane 28: 336 fix composes with #7959 (5 false closed), lands after it. Lane 5 08e6d2dae0: 794 clean, loses 11 true (one: written part read via pointer equal only through memory; have z == p fixes z[0]).
+- 06:32 (real, 12-25): #7938 hole traced to row 344; fix pushed on ...-wide-members; gate, audits running; lane 6 table. Row 332 also: `malloc(n)` with n == 4 and `&p->w` past 2 GiB verifies (same 'nothing to prove' empty list); lane 9 takes it with 332.
