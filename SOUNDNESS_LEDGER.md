@@ -2471,3 +2471,4 @@ generated in resource bodies. Speed not measured.
 - 06:48 (real, 12-25): row 338 ready e0f3f116eb (+323/-163, no losses, repairs Stack::pop, 5 lints); lane 24 Rust suite, lane 19 projects+cost, lane 22 expansion audit -> USER.
 - 06:50 (real, 12-25): lane 6: 747f0463e0 NOT clear, wrap again at an access ending at/past 2^31 (27/336, 18 new). Lane 9 told: exact end by construction in one place. Question to user on +325/-76 is out of date.
 - 06:52 (real, 12-25): row 345 fix local (lane 5, +30/-10, 2 mdtests; 26->0 false of 30; loses one odd correct shape) -> after lane 5's main fix lands; USER because of the loss.
+- 06:54 (real, 12-25): row 295: cost now 4-11% for ordinary calls, ~1.5x when place is worked out from ensures; limit 33 returned resources (master 43; repo max 7). Checks running, then final head -> USER.
