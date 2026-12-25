@@ -5712,8 +5712,9 @@ impl PureFactContext {
             let Some(index) = direct_index else {
                 return false;
             };
-            bitvector_index_outside_range_shallow_view(
+            bitvector_access_outside_range_shallow_view(
                 index.operand_view(),
+                byte_width.max(1).div_ceil(range.element_width().max(1)),
                 RangeBound::start_of(range),
                 RangeBound::end_of(range),
                 range.element_width(),
