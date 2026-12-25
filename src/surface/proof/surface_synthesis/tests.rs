@@ -6002,6 +6002,66 @@ fn local_read_test_claim(value_type: ProgramType) -> SyntaxProposition {
 }
 
 #[test]
+fn a_later_read_keeps_its_point_when_the_cell_holds_an_earlier_read() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::symbolic(Variable(910_531));
+    let ty = ProgramType::Int32;
+    let entry =
+        ExecutionState::new().with_local("p", ProgramValue::typed_pointer(cell.clone(), ty.ptr()));
+    let held = crate::kernel::test_terms::int32_read_value(
+        entry.program_point().for_exact_read(),
+        cell.clone(),
+    );
+    let written = entry
+        .clone()
+        .with_memory(entry.memory().clone().store(cell.clone(), held));
+    // A new point with the same bytes. The cell walk still selects the
+    // write, but an ordinary load returns the read stored there.
+    let current = written
+        .clone()
+        .with_memory(written.memory().clone().with_block("local:next", 4));
+    assert_ne!(current.program_point_id(), written.program_point_id());
+    let version = written.program_point().for_exact_read();
+    assert_eq!(
+        current
+            .program_point()
+            .point_for_read(&cell, crate::kernel::LoadKind::Int32),
+        Some(version)
+    );
+    let mut claim = local_read_test_claim(ty);
+    let plain = relower_written_proposition(&claim, &current).unwrap();
+    let SyntaxProposition::Comparison { left, .. } = &mut claim else {
+        unreachable!()
+    };
+    *left = SyntaxTerm::Exact(Box::new(left.clone()));
+    let later = relower_written_proposition(&claim, &written).unwrap();
+    assert_ne!(later, plain);
+    let selector = ProgramPointSelector::test_entry("written".into());
+    let mut points = RecordedStates::new();
+    points.insert(selector.clone(), written);
+    let _points = SynthesisRecordedPointsScope::enter(&points);
+    let raised = raise_kernel_term(
+        &local_test_read_root(&later, ty),
+        ParameterBinding::default(),
+        &current,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert!(
+        matches!(&raised, SyntaxTerm::At { selector: at, expression }
+        if at == &selector && matches!(expression.as_ref(), SyntaxTerm::Exact(_)))
+    );
+    let SyntaxProposition::Comparison { left, .. } = &mut claim else {
+        unreachable!()
+    };
+    *left = raised;
+    assert_eq!(
+        relower_written_proposition_with_states(&claim, &current, &entry, &points),
+        Ok(later)
+    );
+}
+
+#[test]
 fn exact_read_raises_at_its_own_point_when_another_point_has_equal_memory() {
     let _session = crate::kernel::VerificationSession::enter();
     let slot = local_read_test_address("slot");

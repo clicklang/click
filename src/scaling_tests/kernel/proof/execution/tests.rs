@@ -1435,6 +1435,110 @@ fn constructed_composite_observation_preserves_the_owner_beside_growing_frames()
 }
 
 #[test]
+fn observing_a_borrowing_owner_keeps_children_on_its_exact_occurrence() {
+    let work = [16, 64, 256].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let definition = CompositeResourceDefinition::new(
+            "part",
+            Vec::new(),
+            None,
+            false,
+            vec![ResourceSpec::token(
+                ResourceAccessMode::View,
+                "child".into(),
+                vec![],
+                vec![],
+            )],
+            vec![],
+        );
+        let function =
+            program_function(ProgramType::Void, "inspect", vec![], ProgramStatement::Skip)
+                .with_composite_resource_definitions(vec![definition]);
+        let head = ResourceFact::own_composite("part".into(), vec![]);
+        let child = ResourceFact::view_token("child".into(), vec![]);
+        let root = ResourceFact::view_token("root".into(), vec![]);
+        let resources = ResourceContext::new()
+            .unchecked_with_facts([root.clone(), head.clone()])
+            .unchecked_with_facts(
+                (0..count).map(|i| ResourceFact::own_token(format!("other{i}"), vec![])),
+            );
+        let support = resources.first_exact_occurrence(&root).unwrap();
+        let owner = resources.first_exact_occurrence(&head).unwrap();
+        let ledger = crate::kernel::BorrowLedger::new();
+        let holder = ledger.fresh_participant().unwrap();
+        let opening = ledger
+            .borrowed_contract_input(holder, support, root.clone(), None)
+            .unwrap();
+        let ledger = ledger.apply(&opening.transition).unwrap();
+        let mut binding = crate::kernel::BorrowBinding {
+            borrow: opening.borrow,
+            scope: opening.scope,
+            share: opening.root_share,
+            support,
+            viewed: root,
+            hold: None,
+        };
+        let (ledger, hold) = ledger.hold(&binding, holder).unwrap();
+        binding.hold = Some(hold);
+        let before = ExecutionState::new()
+            .with_borrow_ledger(Some(ledger))
+            .with_borrow_participant(Some(holder))
+            .with_resource_context_and_borrow_dependencies(resources, [(owner, binding)]);
+        let facts = PureFactStore::default();
+        let observe = |state: &ExecutionState| {
+            CheckedResourceObservation::certify(
+                &function,
+                state,
+                &facts,
+                &head,
+                &facts,
+                &PersistentOrderedSet::default(),
+                &CheckedCallEvents::default(),
+            )
+            .map(|observation| observation.after_state)
+        };
+        let (after, cost) = crate::instrumentation::measure_deterministic_work(|| {
+            let opened = observe(&before).unwrap();
+            observe(&opened).unwrap()
+        });
+        let resources = after.resources();
+        let id = resources.first_exact_occurrence(&child).unwrap();
+        assert_eq!(resources.owned_projection_support(id), Some((owner, &head)));
+        assert!(resources.borrow_dependency(id).is_none());
+        assert!(
+            resources
+                .clone()
+                .without_exact_representation_for_occurrence(owner)
+                .unwrap()
+                .first_exact_occurrence(&child)
+                .is_none()
+        );
+        let unbound = before.clone().with_resource_context(
+            before
+                .resources()
+                .clone()
+                .unchecked_with_facts(std::iter::repeat_n(child.clone(), count)),
+        );
+        assert!(observe(&unbound).is_err());
+        // Equal views can coexist with the one actually published by
+        // this occurrence. Select that one without walking its siblings.
+        let published = unbound.clone().with_resource_context(
+            unbound
+                .resources()
+                .clone()
+                .unchecked_with_supported_facts_from_occurrence(owner, &head, [child]),
+        );
+        let (_, duplicate_cost) =
+            crate::instrumentation::measure_deterministic_work(|| observe(&published).unwrap());
+        cost + duplicate_cost
+    });
+    assert!(
+        work[0] > 0 && work.iter().all(|n| *n <= work[0] + 32),
+        "{work:?}"
+    );
+}
+
+#[test]
 fn borrowed_observation_work_tracks_the_selected_body_instead_of_the_frame_or_borrow() {
     let mut samples = Vec::new();
     for count in [4, 16, 64] {

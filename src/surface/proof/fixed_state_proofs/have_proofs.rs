@@ -80,6 +80,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(Proposition, Vec<Proposition>), String> {
     let assumptions = available.pure_context();
@@ -96,6 +97,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
         FixedStateLoweringOptions {
             assumed_interface: true,
             integer_values: Some(integer_values),
+            algebraic_values: Some(algebraic_values),
             ..Default::default()
         },
     )?;
@@ -206,16 +208,16 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     )
 }
 
-/// Lowers a fixed-state proposition while retaining checked mathematical
-/// Integer bindings introduced by the surrounding theorem or proof scope.
-/// The ordinary helper remains the default for C-only propositions; this path
-/// is used when a fold law's explicit guard names an Integer binding.
-pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_integer_values(
+/// Lowers a fixed-state proposition while retaining the mathematical Integer
+/// and algebraic bindings of the surrounding theorem or proof scope. The
+/// ordinary helper remains the default for C-only propositions.
+pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_mathematical_locals(
     proposition: &SyntaxProposition,
     assumptions: &PureFactContext,
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Proposition, String> {
     let names = proposition_referenced_names(proposition);
@@ -230,6 +232,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_integer_valu
         spec_definitions,
         FixedStateLoweringOptions {
             integer_values: Some(integer_values),
+            algebraic_values: Some(algebraic_values),
             ..Default::default()
         },
     )

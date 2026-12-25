@@ -509,3 +509,55 @@ fn wide_call_observation_uses_the_declared_result() {
         assert!(samples.windows(2).all(|p| p[0] == p[1]), "{samples:?}");
     }
 }
+
+/// Interning an application charges for its own arguments. It charges the
+/// same when another thread already holds an equal application, whose
+/// argument key can then only be compared node by node.
+#[test]
+fn interning_an_application_charges_the_same_when_another_thread_holds_it() {
+    use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue};
+    use crate::kernel::{AlgebraicValueType, AlgebraicVariantType};
+
+    fn chain(depth: usize) -> SharedPureApplication {
+        let nominal = AlgebraicValueType::application("HeldChain".into(), vec![]);
+        let ty = AlgebraicType::test_definition(
+            nominal.clone(),
+            vec![
+                AlgebraicVariantType {
+                    name: "Empty".into(),
+                    fields: vec![],
+                },
+                AlgebraicVariantType {
+                    name: "Node".into(),
+                    fields: vec![nominal],
+                },
+            ]
+            .into(),
+        );
+        let constructor = |variant: &str, fields| AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::Constructor {
+                variant: variant.into(),
+                fields,
+            },
+        };
+        let mut value = constructor("Empty", vec![]);
+        for _ in 0..depth {
+            value = constructor("Node", vec![AlgebraicValue::Algebraic(value)]);
+        }
+        SharedPureApplication::intern(
+            format!("held_chain_{depth}"),
+            vec![PureFunctionArgument::Algebraic(value.into())],
+        )
+    }
+
+    for depth in [8usize, 32, 128] {
+        // The first call fills this thread's key memos.
+        drop(chain(depth));
+        let (_, alone) = crate::instrumentation::measure_deterministic_work(|| chain(depth));
+        let held = std::thread::spawn(move || chain(depth)).join().unwrap();
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| chain(depth));
+        assert_eq!(found.id(), held.id());
+        assert_eq!(work, alone, "depth {depth}");
+    }
+}

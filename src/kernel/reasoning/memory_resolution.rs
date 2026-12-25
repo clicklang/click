@@ -2672,14 +2672,19 @@ pub(in crate::kernel) fn memories_proven_equal_for_memory_resolution(
                     // four-byte cell itself; the bytes above it are other
                     // cells this walk compares on their own.
                     let cell_bytes = LoadKind::Int32.byte_width();
-                    memory_has_materialized_load_from(left, right, pointer, cell_bytes, assumptions)
-                        || memory_has_materialized_load_from(
-                            right,
-                            left,
-                            pointer,
-                            cell_bytes,
-                            assumptions,
-                        )
+                    memory_has_materialized_load_from(
+                        left,
+                        right,
+                        pointer,
+                        cell_bytes.into(),
+                        assumptions,
+                    ) || memory_has_materialized_load_from(
+                        right,
+                        left,
+                        pointer,
+                        cell_bytes.into(),
+                        assumptions,
+                    )
                 }
             }
         })
@@ -2876,9 +2881,11 @@ pub(in crate::kernel) fn read_pair_access_width(
     right: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
-) -> u32 {
-    crate::kernel::load_term_access_width_at(left, pointer, kind).max(
-        crate::kernel::load_term_access_width_at(right, pointer, kind),
+) -> AccessExtent {
+    kind.access_extent(
+        crate::kernel::load_term_access_width_at(left, pointer, kind).max(
+            crate::kernel::load_term_access_width_at(right, pointer, kind),
+        ),
     )
 }
 
@@ -2888,7 +2895,7 @@ fn memory_states_match_for_resolution(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: AccessExtent,
     assumptions: &PureFactContext,
 ) -> bool {
     if memories_match_for_pointer_load(left, right, pointer) {
@@ -3001,16 +3008,21 @@ pub(in crate::kernel) fn differing_cell_bytes_miss_the_load(
     right: &SymbolicMemory,
     cell_pointer: &Address,
     load_pointer: &Address,
-    load_bytes: u32,
+    load_bytes: AccessExtent,
     assumptions: &PureFactContext,
 ) -> bool {
-    access_byte_overlap(
-        cell_pointer,
-        differing_cell_byte_width(left, right, cell_pointer),
-        load_pointer,
-        load_bytes,
-        assumptions,
-    ) == AccessByteOverlap::Separate
+    let misses = |cell: crate::kernel::AccessExtent| {
+        access_byte_overlap(cell_pointer, cell, load_pointer, load_bytes, assumptions)
+            == AccessByteOverlap::Separate
+    };
+    // A value of abstract type covers its whole object, which no width states.
+    misses(differing_cell_byte_width(left, right, cell_pointer).into())
+        && [left, right]
+            .iter()
+            .filter_map(|memory| memory.cells.get(cell_pointer))
+            .map(|value| crate::kernel::assumptions::access_extent_of_value(&value))
+            .filter(|extent| extent.bytes().is_none())
+            .all(misses)
 }
 
 /// The filter the three "do these states agree about this load" comparisons
@@ -3144,9 +3156,10 @@ pub(in crate::kernel) fn memory_states_proven_equal_for_read(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: impl Into<AccessExtent>,
     assumptions: &PureFactContext,
 ) -> bool {
+    let load_bytes = load_bytes.into();
     memory_states_match_for_resolution(left, right, pointer, load_bytes, assumptions)
 }
 
@@ -3154,7 +3167,7 @@ fn memory_has_materialized_load_from(
     source: &SymbolicMemory,
     materialized: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: AccessExtent,
     assumptions: &PureFactContext,
 ) -> bool {
     let Some(ProgramValue::Int32(word)) = materialized.known_value(pointer) else {
@@ -3167,7 +3180,7 @@ fn memory_has_materialized_load_from(
     };
     // The cell holds four bytes of the source; it answers for the read at
     // this address only when the read is no wider.
-    load_bytes <= 4
+    load_bytes.bytes().is_some_and(|bytes| bytes <= 4)
         && pointers_proven_equal_for_memory_resolution(load_pointer, pointer, assumptions)
         && memory_states_match_for_resolution(
             source,
@@ -4301,8 +4314,9 @@ fn canonical_memory_for_pointer_load_uncached(
     ended.retain(|block| block.observable_by_load(&pointer.base));
     forgotten.ended_local_blocks = ended.clone();
     forgotten.ended_addressable_local_blocks = ended;
-    // Which blocks a call may have freed is no part of this read's bytes.
+    // Which blocks a call may have freed or taken is no part of this read's bytes.
     forgotten.retired_heap_blocks = Default::default();
+    forgotten.taken_static_blocks = Default::default();
     canonical.record_diagnostic_transform(
         "project memory for pointer read",
         vec![memory.clone()],
@@ -4636,9 +4650,32 @@ fn run_has_direct_store_separation(
 pub(in crate::kernel) fn run_slots_kept_by_store(
     run: &CellRun,
     pointer: &Address,
-    bytes: u32,
+    extent: impl Into<crate::kernel::AccessExtent>,
     assumptions: &PureFactContext,
 ) -> (SlotSet, bool) {
+    let extent = extent.into();
+    // A whole object of abstract type has no last byte to place: it spares a
+    // run in another block, or one held apart from it whole.
+    let crate::kernel::AccessExtent::Bytes(bytes) = extent else {
+        let apart = matches!(run_access(run, pointer), RunAccess::DistinctBlock)
+            || run
+                .live_byte_footprint()
+                .is_some_and(|(run_pointer, run_bytes)| {
+                    let footprint = assumptions.owned_store_footprint(pointer, extent);
+                    assumptions.access_owned_apart_from_store(
+                        &footprint,
+                        pointer,
+                        &run_pointer,
+                        run_bytes,
+                    ) || access_byte_overlap(&run_pointer, run_bytes, pointer, extent, assumptions)
+                        == AccessByteOverlap::Separate
+                });
+        return if apart {
+            (SlotSet::All, false)
+        } else {
+            (SlotSet::Except(0, run.count()), true)
+        };
+    };
     match run_access(run, pointer) {
         RunAccess::DistinctBlock => (SlotSet::All, false),
         RunAccess::Shift(shift) => {
@@ -5498,9 +5535,10 @@ pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: impl Into<AccessExtent>,
     assumptions: &PureFactContext,
 ) -> bool {
+    let load_bytes = load_bytes.into();
     if memories_match_for_pointer_load(left, right, pointer) {
         return true;
     }

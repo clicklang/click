@@ -498,8 +498,9 @@ pub(super) fn substitute_pure_values(
     locals.retain(|local| !removed.contains(&local.name));
 }
 
-/// A two-arm match can test a borrowed enum directly. The switch lowers to
-/// one variant test, so the original load still runs exactly once.
+/// A match (including `if let`) can test an adjacent borrowed enum directly.
+/// Switch lowering captures the operand once before the first variant test,
+/// including when several tests share it or there is a fallback arm.
 fn fold_borrowed_enum_switch(
     block: &mut MirBlock,
     single_read: &impl Fn(&MirLocalId) -> bool,
@@ -508,22 +509,16 @@ fn fold_borrowed_enum_switch(
     use super::super::schema::SwitchLabel;
 
     let T::Switch {
-        scrutinee,
-        cases,
-        otherwise: None,
+        scrutinee, cases, ..
     } = &mut block.terminator
     else {
         return;
     };
     let E::Local { name } = scrutinee else { return };
-    let [first, second] = cases.as_slice() else {
-        return;
-    };
-    if first.target == second.target
-        || !matches!(
-            (&first.label, &second.label),
-            (SwitchLabel::Variant { .. }, SwitchLabel::Variant { .. })
-        )
+    if cases.is_empty()
+        || !cases
+            .iter()
+            .all(|case| matches!(case.label, SwitchLabel::Variant { .. }))
         || !single_read(name)
     {
         return;
@@ -547,6 +542,119 @@ fn fold_borrowed_enum_switch(
         removed.insert(name.clone());
         *scrutinee = value.clone();
     }
+}
+
+/// A pattern binding can borrow a field of a borrowed enum. Rust keeps
+/// the variant live. If the reference to the enum stays put, each read
+/// of the field can use that projection at the read's own program point.
+/// In particular, assigning through a pointer in the field can read it
+/// twice, once to drop the old pointee and again to store its replacement.
+pub(super) fn fold_borrowed_field_reads(
+    locals: &mut Vec<Place>,
+    blocks: &mut [MirBlock],
+    parameters: &BTreeMap<MirLocalId, Type>,
+) {
+    fn binding(statement: &S) -> Option<(&MirLocalId, &MirLocalId, &E)> {
+        let S::Assign {
+            target: E::Local { name },
+            value: E::Borrow { place, .. },
+        } = statement
+        else {
+            return None;
+        };
+        let E::EnumField { base, .. } = place.as_ref() else {
+            return None;
+        };
+        let E::Deref { reference, .. } = base.as_ref() else {
+            return None;
+        };
+        let E::Local { name: source } = reference.as_ref() else {
+            return None;
+        };
+        Some((name, source, place))
+    }
+
+    let fields = blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(binding)
+        .map(|(name, _, _)| name.clone())
+        .collect::<BTreeSet<_>>();
+    if fields.is_empty() {
+        return;
+    }
+    let uses = BorrowUses::collect(blocks, &fields);
+    let (unchanged, settled) = unchanged_locals(blocks, locals, parameters);
+    let mut projections = BTreeMap::new();
+    for (name, source, field) in blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .filter_map(binding)
+    {
+        if uses.unaddressed(name)
+            && uses.writes.get(name) == Some(&1)
+            && (unchanged.contains(source) || settled.contains(source))
+        {
+            projections.insert(name.clone(), field.clone());
+        }
+    }
+    // Collect only genuine reads through the binding. In `**b = x` the
+    // inner `*b` is a read. In `*b = x` the destination is never one.
+    // A bare reference argument, alias or direct field write leaves a use
+    // unaccounted for, so the binding and all its uses stay together.
+    let mut reads = BTreeMap::<MirLocalId, Vec<&mut E>>::new();
+    for block in blocks.iter_mut() {
+        let statements = block
+            .statements
+            .iter_mut()
+            .flat_map(|statement| {
+                crate::instrumentation::record_deterministic_work(1);
+                match statement {
+                    S::Assign {
+                        value,
+                        target: E::Deref { reference, .. },
+                    } => [Some(value), Some(reference.as_mut())],
+                    S::Assign {
+                        value,
+                        target: field @ E::Field { .. },
+                    } => [Some(value), Some(field)],
+                    S::Assign { value, .. } => [Some(value), None],
+                    _ => [None, None],
+                }
+            })
+            .flatten();
+        for mut read in statements.chain(terminator_expressions_mut(&mut block.terminator)) {
+            // In (**b).field, whether read or written, only the pointer
+            // to the record is a value read. Never replace the record
+            // place itself, e.g. the destination in (*b).field = x.
+            if let E::Field { base, .. } = read {
+                let E::Deref { reference, .. } = base.as_mut() else {
+                    continue;
+                };
+                read = reference;
+            }
+            while let E::Deref { reference, .. } = &*read {
+                crate::instrumentation::record_deterministic_work(1);
+                if let E::Local { name } = reference.as_ref() {
+                    if projections.contains_key(name) {
+                        reads.entry(name.clone()).or_default().push(read);
+                    }
+                    break;
+                }
+                read = children_mut(read).next().expect("dereference operand");
+            }
+        }
+    }
+    let mut removed = BTreeSet::new();
+    for (name, reads) in reads {
+        if uses.reads.get(&name) == Some(&reads.len()) {
+            for read in reads {
+                *read = projections[&name].clone();
+            }
+            removed.insert(name);
+        }
+    }
+    remove_folded_locals(locals, blocks, &removed);
 }
 
 struct BorrowUses<'a> {
@@ -1866,7 +1974,7 @@ fn unchanging_scalar(value: &E, unchanged: &BTreeSet<MirLocalId>) -> bool {
 /// through a reference it holds), named by a statement or terminator field
 /// (a move, a drop, an initialization), a call's destination, or borrowed,
 /// apart from a shared borrow of a reference or slice. With them, the settled
-/// locals: the shared slices the body changes so at one point only. That
+/// locals: references the body changes at one point only. That
 /// point initializes the local, so it runs before any borrow of it, and not
 /// again while the borrow lives.
 fn unchanged_locals(
@@ -1874,9 +1982,9 @@ fn unchanged_locals(
     locals: &[Place],
     parameters: &BTreeMap<MirLocalId, super::super::schema::Type>,
 ) -> (BTreeSet<MirLocalId>, BTreeSet<MirLocalId>) {
-    let slices: BTreeSet<&MirLocalId> = locals
+    let references: BTreeSet<&MirLocalId> = locals
         .iter()
-        .filter(|local| local.value_type.is_shared_slice())
+        .filter(|local| matches!(local.value_type, Type::Reference { .. }))
         .map(|local| &local.name)
         .collect();
     // The local a target writes, unless it writes through a reference.
@@ -1896,7 +2004,7 @@ fn unchanged_locals(
         matches!(
             parameters.get(name),
             Some(super::super::schema::Type::Reference { .. })
-        ) || slices.contains(name)
+        ) || references.contains(name)
     };
     fn borrowed(
         expression: &E,
@@ -1959,7 +2067,7 @@ fn unchanged_locals(
         .filter(|name| !changes.contains_key(*name))
         .cloned()
         .collect();
-    let settled = slices
+    let settled = references
         .into_iter()
         .filter(|name| changes.get(*name) == Some(&1))
         .cloned()
@@ -4108,7 +4216,7 @@ fn pure(value: &E) -> bool {
 // Borrow contiguous operands directly. Only pairs need a separate second operand.
 macro_rules! expression_walks {
     ($statement:ident, $terminator:ident, $children:ident, $one:ident $(, $m:tt)?) => {
-        fn $statement(statement: &$($m)? S) -> impl Iterator<Item = &$($m)? E> {
+        pub(in crate::languages::rust) fn $statement(statement: &$($m)? S) -> impl Iterator<Item = &$($m)? E> {
             let mut second: Option<&$($m)? E> = None;
             let values: &$($m)? [E] = match statement {
                 S::Assert { condition, .. } => std::slice::$one(condition),
@@ -4140,7 +4248,7 @@ macro_rules! expression_walks {
             };
             values.into_iter().chain(second)
         }
-        fn $terminator(terminator: &$($m)? T) -> impl Iterator<Item = &$($m)? E> {
+        pub(in crate::languages::rust) fn $terminator(terminator: &$($m)? T) -> impl Iterator<Item = &$($m)? E> {
             let values: &$($m)? [E] = match terminator {
                 T::If { condition, .. } => std::slice::$one(condition),
                 T::Call { arguments, .. } => arguments,
@@ -5549,6 +5657,52 @@ mod tests {
         );
         assert!(locals.contains(&MirLocalId::from("t1")));
         assert!(locals.contains(&MirLocalId::from("t2")));
+    }
+
+    #[test]
+    fn borrowed_if_let_keeps_one_read_and_its_fallback() {
+        for intervening_write in [false, true] {
+            let mut statements = vec![assign(
+                "t1",
+                E::Deref {
+                    reference: Box::new(local("a")),
+                    value_type: Type::Enum {
+                        name: "Option".into(),
+                    },
+                },
+            )];
+            statements.extend(intervening_write.then(|| assign("a", local("b"))));
+            let (locals, block) = substituted(
+                statements,
+                T::Switch {
+                    scrutinee: local("t1"),
+                    cases: vec![SwitchCase {
+                        label: SwitchLabel::Variant {
+                            name: "Some".into(),
+                        },
+                        target: 1,
+                    }],
+                    otherwise: Some(2),
+                },
+            );
+            assert_eq!(locals.contains(&MirLocalId::from("t1")), intervening_write);
+            let T::Switch {
+                scrutinee,
+                cases,
+                otherwise: Some(2),
+            } = block.terminator
+            else {
+                panic!("missing fallback");
+            };
+            assert_eq!(cases[0].target, 1);
+            if intervening_write {
+                assert!(matches!(scrutinee, E::Local { name } if name == "t1"));
+            } else {
+                assert!(block.statements.is_empty());
+                assert!(matches!(scrutinee, E::Deref { reference, .. }
+                    if matches!(reference.as_ref(), E::Local { name } if name == "a")));
+            }
+        }
     }
 
     #[test]

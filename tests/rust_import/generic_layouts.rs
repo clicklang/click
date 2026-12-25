@@ -62,7 +62,7 @@ fn rust_generic_structs_have_the_layout_rustc_gives_them() {
     let count = "ensures o.count == 1u32;";
     let verify = |sidecar: String| {
         fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(&sidecar, &p.prepared().unwrap())
+        ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap())
             .map(|_| ())
             .map_err(|error| format!("{error:?} {error}"))
     };
@@ -97,7 +97,7 @@ fn borrow::peek<T>(x: &Option<T>) { views *x; views held<T>(*x); }
 ";
     let verify = |sidecar: &str| {
         fs::write(p.root.join("borrow.click"), sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+        ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
             .map(|_| ())
             .map_err(|error| format!("{error:?} {error}"))
     };
@@ -139,7 +139,7 @@ fn borrow::put<T>(x: Option<T>, y: Option<T>, n: &mut u32) {{
 "
         );
         fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(&sidecar, &p.prepared().unwrap())
+        ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap())
             .map(|_| ())
             .map_err(|error| format!("{error:?} {error}"))
     };
@@ -259,6 +259,72 @@ fn borrow::lend<T>(a: Option<T>, m: u64) {{
     }
 }
 
+/// Assigning to a local that is borrowed writes the memory the borrow reads.
+/// Each `ensures` holds. A claim that names the replaced value instead is
+/// refused, checked for one form of each kind: a plain read, a join and a move.
+#[test]
+fn a_borrow_after_a_rust_assignment_reads_the_new_value() {
+    let o = "Option<u32>";
+    let source = format!(
+        "pub fn borrowed(mut a: {o}, y: {o}) -> {o} {{ a = y; let q = &a; *q }}
+pub fn written(mut a: {o}, x: {o}, y: {o}) -> {o} {{ let p = &mut a; *p = x; a = y; let q = &a; *q }}
+pub fn lent(mut a: {o}, y: {o}) -> {o} {{ let r = read(&a); a = y; read(&a) }}
+pub fn one_arm(mut a: {o}, y: {o}, c: bool) -> {o} {{ if c {{ a = y; }} let q = &a; *q }}
+pub fn called(mut a: {o}, y: {o}) -> {o} {{ a = read(&y); read(&a) }}
+pub fn cleared(mut a: {o}, y: {o}) -> {o} {{ a = None; let q = &a; *q }}
+pub fn taken(mut a: {o}, y: {o}) -> {o} {{ a = y; a.take() }}
+pub fn matched(mut a: {o}, y: {o}) -> u32 {{ a = y; let q = &a; match *q {{ Some(v) => v, None => 0 }} }}
+pub fn moved(mut a: Vec<u32>, y: Vec<u32>) -> usize {{ let b = a; a = y; let q = &a; q.len() }}
+pub fn generic<T: Copy>(mut a: Option<T>, y: Option<T>) -> u32 {{ take(&mut a); a = y; look(&a) }}
+pub fn read(p: &{o}) -> {o} {{ *p }}
+pub fn take<T: Copy>(p: &mut Option<T>) {{}}
+pub fn look<T: Copy>(p: &Option<T>) -> u32 {{ 7 }}"
+    );
+    let sidecar = format!(
+        "verifying \"borrow.rs\";
+fn borrow::read(p: &{o}) -> {o} {{ views *p; ensures result == *p; }}
+fn borrow::take<T>(p: &mut Option<T>) {{ consumes *p; produces uninitialized(*p); }}
+fn borrow::look<T>(p: &Option<T>) -> u32 {{ views *p; ensures result == 7u32; }}
+fn borrow::borrowed(a: {o}, y: {o}) -> {o} {{ ensures result == y; }}
+fn borrow::written(a: {o}, x: {o}, y: {o}) -> {o} {{ ensures result == y; }}
+fn borrow::lent(a: {o}, y: {o}) -> {o} {{ ensures result == y; }}
+fn borrow::one_arm(a: {o}, y: {o}, c: bool) -> {o} {{ ensures c implies result == y; }}
+fn borrow::called(a: {o}, y: {o}) -> {o} {{ ensures result == y; }}
+fn borrow::cleared(a: {o}, y: {o}) -> {o} {{ ensures result == {o}::None; }}
+fn borrow::taken(a: {o}, y: {o}) -> {o} {{ ensures result == y; }}
+fn borrow::matched(a: {o}, y: {o}) -> u32 {{ ensures y == {o}::None implies result == 0u32; }}
+fn borrow::moved(a: Vec<u32>, y: Vec<u32>) -> usize {{ ensures result == old(y.len()); }}
+fn borrow::generic<T>(a: Option<T>, y: Option<T>) -> u32 {{ ensures result == 7u32; }}
+"
+    );
+    let roots = [
+        "borrowed", "written", "lent", "one_arm", "called", "cleared", "taken", "matched", "moved",
+        "generic", "read", "take", "look",
+    ];
+    let p = project(&source, &roots.map(|root| format!("borrow::{root}")));
+    let check = |sidecar: &str| {
+        fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+        verified(&p)
+    };
+    check(&sidecar).unwrap();
+    let callees = sidecar.find("fn borrow::borrowed(").unwrap();
+    for (function, claim, replaced) in [
+        ("written", "result == y;", "result == x;"),
+        ("one_arm", "result == y;", "result == a;"),
+        ("moved", "old(y.len());", "old(a.len());"),
+    ] {
+        let start = format!("fn borrow::{function}(");
+        let contract = sidecar
+            .lines()
+            .find(|line| line.starts_with(&start))
+            .unwrap();
+        assert!(contract.contains(claim));
+        let false_claim = contract.replace(claim, replaced);
+        let error = check(&format!("{}{false_claim}\n", &sidecar[..callees])).unwrap_err();
+        assert!(error.contains("unclosed goal"), "{function}: {error}");
+    }
+}
+
 /// A vector is three words with the standard allocator alone: this one also
 /// holds its allocator's address, and takes 32 bytes.
 #[test]
@@ -277,7 +343,7 @@ fn borrow::put<T>(v: &mut Vec<T>, w: Vec<T>) {
     let verify = |allocator: &str| {
         let p = project(&source(allocator), &["borrow::put".to_string()]);
         fs::write(p.root.join("borrow.click"), sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+        ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
             .map(|_| ())
             .map_err(|error| format!("{error:?} {error}"))
     };

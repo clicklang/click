@@ -269,7 +269,7 @@ fn parse_module(
         .map(|function| function.name().to_string())
         .collect::<BTreeSet<_>>();
     // Imported and local headers put each argument in the same context.
-    let imported_integer_parameters = files
+    let imported_signature_positions = files
         .clone()
         .flat_map(|file| {
             file.click_function_definitions()
@@ -294,7 +294,7 @@ fn parse_module(
                 )
         })
         .filter_map(|(name, binders, parameters, result)| {
-            parser::IntegerParameters::imported(binders, parameters, result)
+            parser::SignaturePositions::imported(binders, parameters, result)
                 .map(|positions| (name.to_string(), positions))
         })
         .collect::<BTreeMap<_, _>>();
@@ -352,7 +352,7 @@ fn parse_module(
         &imported_integer_functions,
         &imported_proposition_functions,
         &imported_pointer_functions,
-        &imported_integer_parameters,
+        &imported_signature_positions,
         imported_c_library_values,
         layouts.clone(),
         catalog,
@@ -818,10 +818,12 @@ fn append_declarations(
         }
     }
     for (implementation, contract) in &local.override_contracts {
+        // Modules that import one implementation and one interface read the
+        // same contract from them.
         if merged
             .override_contracts
             .insert(implementation.clone(), contract.clone())
-            .is_some()
+            .is_some_and(|other| other != *contract)
         {
             return Err(ClickError::new(format!(
                 "conflicting implementation interfaces for `{}`",
