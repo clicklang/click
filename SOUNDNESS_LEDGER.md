@@ -2317,3 +2317,4 @@ generated in resource bodies. Speed not measured.
 - 02:25 (real, 12-25): lane 4 FINDING on user #7917 60a97fe278: loop + copy through equal pointer q hides unwritten padding (keeps_written_padding_of compares same key only); probably also on master; author session told. #7918/139 gate ok ae65f517 339 lines, scaling + fact-stability rerunning. #7903 title/body updated; USER asked: 281+311 at 969 and #7903 at 287.
 - 02:29 (real, 12-25): MERGED #7926, #7922, #7921 (row 321). 327 found, 292 closed. Master at v116. Next: #7917 v117, row 72 (#7927) v118 after audits+CI.
 - 02:29 (real, 12-25): 327 rule: 0 functions refused in rbtree/Bitcoin/json-c (but none read a writable static; json-c later: ~4 public functions). Audits on 56e7021f: expansion claims fixed; FACT STABILITY 1 NEW FAILURE on master (since #7902?), lane 19 tracing.
+- 02:29 (real, 12-25): opened #7929 (row 100, 55c0e8f2d5, placeholder 119; NO auto-merge until CI + lane 22 gate/span tests).
