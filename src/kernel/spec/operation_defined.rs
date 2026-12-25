@@ -1110,7 +1110,7 @@ fn operation(
                 | Operand::Fragment(ProgramExpression::Value(_))
         )
     }) {
-        return Ok(vec![root(
+        let path = root(
             scope,
             expression,
             &[],
@@ -1118,7 +1118,8 @@ fn operation(
             Vec::new(),
             assumptions,
             budget,
-        )?]);
+        )?;
+        return Ok(path.into_iter().collect());
     }
     let mut prefixes = vec![Operands {
         claims: Vec::new(),
@@ -1167,7 +1168,7 @@ fn operation(
             algebraic_bindings: &prefix.algebraic,
             ..scope
         };
-        let mut path = root(
+        let Some(mut path) = root(
             root_scope,
             &root_expression,
             &prefix.integers,
@@ -1175,7 +1176,10 @@ fn operation(
             prefix.obligations,
             assumptions,
             budget,
-        )?;
+        )?
+        else {
+            continue;
+        };
         if !prefix.claims.is_empty() {
             path.claim = proposition_and_all(
                 prefix
@@ -1251,7 +1255,8 @@ fn operand_reference(
 
 /// Evaluate a root over already-evaluated operands, from no facts and with
 /// C's evaluation rules. Its conditions are the claim; the operands' facts
-/// and obligations are carried unchanged.
+/// and obligations are carried unchanged. `None`, counted as unevaluated so
+/// the clause is refused, where neither the claim nor its negation is known.
 fn root(
     scope: SpecScope<'_>,
     expression: &SpecExpression,
@@ -1260,7 +1265,7 @@ fn root(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
-) -> ExecutionResult<DefinedPath> {
+) -> ExecutionResult<Option<DefinedPath>> {
     if claims_element_address(expression) {
         budget.drop_unevaluated_spec_path(RuntimeError::ElementAddressDefinedness);
     }
@@ -1286,31 +1291,26 @@ fn root(
         [path] => Some(path.value.clone()),
         _ => None,
     };
-    let mut claim = definedness_claim(paths);
-    if let Some((pointer, byte_width)) = displaced_pointer(expression)
-        && let Some(result) = value
-            .as_ref()
-            .and_then(|value| match value.clone().into_native() {
-                ProgramValue::Pointer(result) => Some(result),
-                _ => None,
-            })
-    {
-        let Some(claims) = crate::kernel::eval::pointer_position_claims(
-            scope.state,
-            pointer,
-            result.address(),
-            byte_width,
-            &definedness_context(assumptions),
-        ) else {
-            // Neither defined nor undefined can be claimed. A false claim
-            // would be assumed at entry, and its negation proved.
+    let Some(mut claim) = definedness_claim(paths) else {
+        budget.count_unevaluated_spec_path();
+        return Ok(None);
+    };
+    if let Some((pointer, byte_width)) = displaced_pointer(expression) {
+        let claims = match value.clone().map(SpecValue::into_native) {
+            Some(ProgramValue::Pointer(result)) => crate::kernel::eval::pointer_position_claims(
+                scope.state,
+                pointer,
+                result.address(),
+                byte_width,
+                &definedness_context(assumptions),
+            ),
+            // A pointer difference forms no position.
+            Some(_) => Some(Vec::new()),
+            None => None,
+        };
+        let Some(claims) = claims else {
             budget.drop_unevaluated_spec_path(RuntimeError::ElementAddressDefinedness);
-            return Ok(DefinedPath {
-                claim,
-                value,
-                facts,
-                obligations,
-            });
+            return Ok(None);
         };
         claim = proposition_and_all(
             (!is_true(&claim))
@@ -1321,12 +1321,12 @@ fn root(
                 .collect(),
         );
     }
-    Ok(DefinedPath {
+    Ok(Some(DefinedPath {
         claim,
         value,
         facts,
         obligations,
-    })
+    }))
 }
 
 /// A conversion to its operand's own type is no operation: the claim is the
@@ -1363,7 +1363,7 @@ fn conversion(
         let mut values = scope.values.cloned().unwrap_or_default();
         let reference = operand_reference(value, &mut state, &mut values);
         let root_expression = replace_conversion_operand(expression, reference);
-        let mut path = root(
+        let Some(mut path) = root(
             SpecScope {
                 state: &state,
                 values: Some(&values),
@@ -1375,7 +1375,10 @@ fn conversion(
             obligations,
             assumptions,
             budget,
-        )?;
+        )?
+        else {
+            continue;
+        };
         if let Some(claim) = claim.filter(|claim| !is_true(claim)) {
             path.claim = if is_true(&path.claim) {
                 claim

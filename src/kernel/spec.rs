@@ -1790,10 +1790,14 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             if checked.budget.unevaluated_spec_paths != unevaluated_before {
                 return Ok(Vec::new());
             }
+            let Some(claim) = definedness_claim(paths) else {
+                checked.budget.count_unevaluated_spec_path();
+                return Ok(Vec::new());
+            };
             Ok(vec![SpecPropositionPath {
                 conjuncts: None,
                 introductions: Vec::new(),
-                proposition: definedness_claim(paths),
+                proposition: claim,
                 facts: Vec::new().into(),
                 obligations: Vec::new(),
             }])
@@ -1820,8 +1824,12 @@ fn definedness_context(assumptions: &PureFactContext) -> PureFactContext {
 /// every condition the path owes or selects. Certified consequences
 /// (including read equations and ledger bounds) describe the value; they are
 /// not additional conditions for evaluating it.
+///
+/// `None` when no path reaches a value. Evaluation also ends without one where
+/// it cannot decide, so this is not the claim `false`: entry would assume it
+/// and a negation prove it. The caller must refuse the clause.
 #[inline(never)]
-fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
+fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Option<Proposition> {
     let mut normal_paths = paths.into_iter().map(|path| {
         proposition_and_all(
             path.facts
@@ -1850,14 +1858,10 @@ fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
                 .collect(),
         )
     });
-    normal_paths.next().map_or_else(
-        || Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true),
-        |first| {
-            normal_paths.fold(first, |left, right| {
-                Proposition::Or(Box::new(left), Box::new(right))
-            })
-        },
-    )
+    let first = normal_paths.next()?;
+    Some(normal_paths.fold(first, |left, right| {
+        Proposition::Or(Box::new(left), Box::new(right))
+    }))
 }
 
 /// Combines alternative evaluation paths without moving an existential across
