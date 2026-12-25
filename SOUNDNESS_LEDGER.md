@@ -2596,3 +2596,4 @@ generated in resource bodies. Speed not measured.
 - 10:20 (real, 12-25): row 295 35e395b245 lane 19: projects pass; option-boxes +7.8%, owned-generics +5.0%, arena needs 5 ensures (in branch). My trial merge: 7956+7710+338+lane5+7938 clean on 7cd2653e01; 328 conflicts in call_initialization.rs (lane 7 resolves). Lane 19 next: that set + 295.
 - 10:20 (real, 12-25): #7938 cJSON 33/33, +0.12% work, one call step +12.8% (lane 9 checks whether it grows). Lane 1 next: 295, lane 17's patch, 350.
 - 10:21 (real, 12-25): slow tests repaired locally (lane 7, +82/-41 tests only: 25 s -> 7 s, 14 s -> 3 tests <=7 s; 9 of 87 records move to nightly) -> next USER list. 328+lane5: checking first-eight-bytes question.
+- 10:24 (real, 12-25): row 328 WITHDRAWN from USER's list (EIGHT open now): holds_whole_value looks only at first 8 bytes; no false claim reached, but lane 7 tightens it on top of 443d0b9f7a. 295 vs 7710: trivial conflict in program_point.rs, keep both.
