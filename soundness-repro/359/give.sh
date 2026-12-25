@@ -1,0 +1,6 @@
+S=/tmp/claude-0/s/591644848745/scratchpad; mkdir -p $S/op4/st8; cd $S/op4/st8; export CLICK_CHARON=/home/user/click/target/charon/debug/charon RUST_MIN_STACK=8388608
+for ty in 'Option<u32>' 'Option<T>'; do g='<T: Copy>'; n='<T>'; [ "$ty" = 'Option<u32>' ] && g= && n=
+for tk in 'consumes *p;' 'consumes *p; produces uninitialized(*p);' 'owns *p;' 'views *p;'; do for body in 'take(&mut a); a = y; a' 'take(&mut a); a = y; let q = &a; *q' 'take(&mut a); a = y; let z = a; a = z; a'; do for v in y 'old(a)'; do
+rm -rf .click; echo "pub fn take$g(p: &mut $ty) { } pub fn f$g(mut a: $ty, y: $ty) -> $ty { $body }" > a.rs; echo '{"units":{"a":{"language":"rust","sources":{"a.rs":{}},"crate":{"name":"a","edition":"2021","features":[],"roots":["a::take","a::f"],"files":["a.rs"]}}}}' > click.project.json
+printf 'verifying "a.rs";\nfn a::take%s(p: &mut %s) { %s }\nfn a::f%s(a: %s, y: %s) -> %s { ensures result == %s; }\n' "$n" "$ty" "$tk" "$n" "$ty" "$ty" "$ty" "$v" > a.click
+r=; for b in "$@"; do $S/click-$b verify a.click:3:$(( $(sed -n 3p a.click | grep -bo ensures | cut -d: -f1) + 3 )) > o 2>&1 && r="$r V" || r="$r r"; done; w=true; [ "$v" = y ] || w=false; m=; case "$w$r" in false*V) m='<<< HOLE';; true*V*r) m="LOST $(grep -vE 'refresh|error|^ *$' o | sed -n 2,4p | tr '\n' ' ' | cut -c1-200)";; esac; echo "$w [$r ] $ty | $tk | $body | $v $m"; done; done; done; done
