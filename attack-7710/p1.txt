@@ -1618,7 +1618,7 @@ extern int32 swr(int32 k) { owns r(k); }
 extern void swt(int32 k) { owns two(k); }
 extern void drop1(int32 k) { consumes r(k); }
 int32 f(int32* a, int32* b, int32* z, int32 c) { consumes *a; consumes *b; owns *z; ensures result == 1; } by { fold(cell(a)); fold(r(0)); fold(cr(0, 1)); unfold(cr(0, 1)); let { q: y } = unfold(r(0)); have y == a by close();  step_until(function.exit); close(); }
-=== rfv F
+=== rfv T
 void sw1(int k); void sw2(int k); void sw3(int k, int c); void sw4(int k); void sw5(int k); void sw6(int k, int *z); void sw7(int k, int n); void sw8(int k); void look(int k); void mem(int *z); int swr(int k); void swt(int k); void drop1(int k);
 int f(int *a, int *b, int *z, int c) {  return 1; }
 ---
@@ -2687,3 +2687,30 @@ verifying "t.c";
 theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
 theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
 int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { fold(cell(a)); fold(r(0)); fold(cell(b)); fold(pr(0, b)); unfold(pr(0, b)); let { q: x } = unfold(r(0)); fold(box(x)); fold(r(0)); let { q: y } = unfold(r(0)); have separate(memory(*y), memory(*b)) by close(); apply(ne(y, b));  step(); close(); }
+=== rfv2 F
+void sw1(int k); void sw2(int k); void sw3(int k, int c); void sw4(int k); void sw5(int k); void sw6(int k, int *z); void sw7(int k, int n); void sw8(int k); void look(int k); void mem(int *z); int swr(int k); void swt(int k); void drop1(int k);
+int f(int *a, int *b, int *z, int c) {  return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource r3(k: int32) { owns rr(k); }
+resource two(k: int32) { owns r(k); owns r(k); }
+resource cr(k: int32, c: int32) { if c != 0 { owns r(k); } }
+resource wr(k: int32) { let q: int32* where 0 == 0; owns cell(q); owns r(k); }
+resource vr(k: int32) { field n: int32; owns r(k); }
+verifying "t.c";
+extern void sw1(int32 k) { owns r(k); }
+extern void sw2(int32 k) { consumes r(k); produces rr(k); }
+extern void sw3(int32 k, int32 c) { if c != 0 { consumes r(k); produces r(k); } }
+extern void sw4(int32 k) { owns s: r(k); }
+extern void sw5(int32 k) { owns rr(k); }
+extern void sw6(int32 k, int32* z) { owns *z; owns cr(k, 1); }
+extern void sw7(int32 k, int32 n) { requires n == 1; owns n of r(k); }
+extern void sw8(int32 k) { consumes s: r(k); produces t: r(k); }
+extern void look(int32 k) { views r(k); }
+extern void mem(int32* z) { owns *z; }
+extern int32 swr(int32 k) { owns r(k); }
+extern void swt(int32 k) { owns two(k); }
+extern void drop1(int32 k) { consumes r(k); }
+int32 f(int32* a, int32* b, int32* z, int32 c) { consumes *a; consumes *b; owns *z; ensures result == 1; } by { fold(cell(a)); fold(r(0)); let h = fold(vr(0), { n: 1 }); unfold(h); unfold(r(0)); unfold(cell(a)); fold(cell(b)); fold(r(0)); let g = fold(vr(0), { n: 1 }); unfold(g); let { q: y } = unfold(r(0)); have y == a by close();  step_until(function.exit); close(); }

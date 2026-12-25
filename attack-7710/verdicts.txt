@@ -59,7 +59,7 @@ p1 rfn3 T ACCEPT refuse
 p1 rfn4 F refuse refuse
 p1 rfc T ACCEPT refuse
 p1 rfcT T ACCEPT refuse
-p1 rfv F refuse refuse
+p1 rfv T refuse refuse
 p1 rfvT T refuse refuse
 p1 rfv2 F refuse refuse
 p1 nm1 F refuse refuse
@@ -1127,3 +1127,4 @@ x8 ex F refuse ACCEPT
 x8 exT T ACCEPT ACCEPT
 x8 ifx F refuse refuse
 x8 ifT T refuse refuse
+p1 rfv2 F refuse refuse
