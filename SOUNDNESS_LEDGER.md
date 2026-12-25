@@ -2332,3 +2332,4 @@ generated in resource bodies. Speed not measured.
 - 02:53 (real, 12-25): #7930 merged, master v118. 293 closed. Next number 119: #7917 (user's), then row 72.
 - 02:54: #7917 in queue at v117 will be dropped (conflict); told its session to take 119. OURS START AT 120 (row 72 first).
 - 02:54 (real, 12-25): USER "Yes to all pending questions" = five: 281+311 at 969; #7903 at 287; #7869 slowdown; 334 manual sentence; #7933 at 43. Each once remaining checks clean.
+- 02:56: #7903 pushed at v120, CI running, auto-merge OFF until #7917 has had its turn (check when green). #7933 in queue, squash.
