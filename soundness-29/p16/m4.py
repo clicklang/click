@@ -1,0 +1,32 @@
+from m2 import t
+print('=====')
+U='int f(unsigned a, long b, unsigned short c)'; k='uint32 a, int64 b, uint16 c'
+big='requires a == 3107472670; '
+t('h1',U+' { return 1 >> (b ? a : c); }',k,big+'requires b == 2; requires c == 0;')
+t('h2',U+' { return 1 >> (b ? a : c); }',k,big+'requires b == 2;')
+t('h3',U+' { return (a || b) >> a; }',k,big)
+t('h4',U+' { return (a || 1) >> c; }',k,big)
+t('h5',U+' { return (b || 1) >> (b ? a : c); }',k,big+'requires b == 2;')
+t('h6',U+' { return (a || 1) >> (b ? a : 0u); }',k,big+'requires b == 2;')
+t('h7','int f(unsigned a, unsigned b) { return (a || 1) >> (b ? a : 0u); }','uint32 a, uint32 b','requires a == 3107472670; requires b == 2;')
+t('h8','int f(unsigned a) { return (a ? 1 : 2) >> a; }','uint32 a','requires a == 3107472670;')
+t('h9','int f(unsigned a) { return (a ? 1 : 2) >> (a & 3107472671u); }','uint32 a','requires a == 3107472670;')
+t('i1','int f(unsigned a, int b) { return (a || 1) >> (b ? a : 0u); }','uint32 a, int32 b','requires a == 40; requires b == 2;')
+t('i2','int f(unsigned a, int b) { return (a || 1) / (int)(b ? a : 0u); }','uint32 a, int32 b','requires a == 3107472670; requires b == 2;')
+t('i3','int f(unsigned a, int b) { return (a || 1) >> (b ? a : 0u); }','uint32 a, int32 b','requires a >= 2147483648u32; requires b == 2;')
+t('i4','int f(unsigned a, int b) { return (a || 1) >> (b ? a : 0u); }','uint32 a, int32 b','requires b == 2;')
+t('i5','int f(unsigned a, int b) { return (a || 1) >> (b ? a : 0u); }','uint32 a, int32 b','requires a >= 2147483648u32;')
+V='long f(long a, unsigned int b, short c)'; j='int64 a, uint32 b, int16 c'
+f='requires a == 4611686018427387904; requires b == 2147483648; requires c == 0 - 32768;'
+t('j0',V+' { c = (c >= b) ? (a << c) : (c ? 0 : b); return 0; }',j,f)
+t('j1',V+' { c = (c ? 0 : b); return 0; }',j,f)
+t('j2',V+' { c = (c >= b) ? a : (c ? 0 : b); return 0; }',j,f)
+t('j3',V+' { c = (c >= b) ? 7L : (c ? 0 : b); return 0; }',j,f)
+t('j4',V+' { c = (c >= b) ? 7L : b; return 0; }',j,f)
+t('j5',V+' { c = (c >= b) ? (a << c) : b; return 0; }',j,f)
+t('j6',V+' { c = (c >= b) ? 7L : b; return 0; }',j)
+t('j7',V+' { c = (c >= b) ? 7L : b; return 0; }',j,'requires c == 0 - 5;')
+t('j8',V+' { c = (c >= b) ? 7L : b; return 0; }',j,'requires b == 2147483648;')
+t('j9',V+' { c = b ? 7L : c; return 0; }',j,'requires b == 2;')
+t('k1',V+' { a = (c >= b) ? 7L : (c ? 0 : b); return 0; }',j,f)
+t('k2',V+' { b = (c >= b) ? 7L : (c ? 0 : b); return 0; }',j,f)

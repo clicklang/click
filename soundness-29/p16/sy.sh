@@ -1,0 +1,1 @@
+wc -l < $1; cut -f2 $1 | cut -d' ' -f1 | sort | uniq -c | tr '\n' ';'; echo; cut -f2 $1 | tr ' ' '\n' | grep : | sort | uniq -c | tr '\n' ';'; echo; grep -P '\t(BAD|INT|CC|UB-ok|UB-INT)' $1 | cut -c1-800 | head -${2:-8}
