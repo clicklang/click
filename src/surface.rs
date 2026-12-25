@@ -12530,6 +12530,38 @@ impl TheoremExecution {
 }
 
 impl ContractDefinition {
+    /// Reads each ensured `p and q` as the two clauses `p` and `q`, which a
+    /// refinement check decides one at a time.
+    fn split_ensured_conjunctions(&mut self) {
+        let block = &mut self.function_block;
+        let mut sources = Vec::with_capacity(block.ensures.len());
+        let mut ensures = Vec::with_capacity(block.ensures.len());
+        for (index, clause) in std::mem::take(&mut block.ensures).into_iter().enumerate() {
+            let source = block.ensure_source_clauses.get(index).copied();
+            let mut pending = vec![clause];
+            while let Some(mut clause) = pending.pop() {
+                match clause.ensure {
+                    Ensure::Proposition(SyntaxProposition::And(left, right))
+                        if clause.condition.is_none() =>
+                    {
+                        clause.proof_goal = None;
+                        clause.ensure = Ensure::Proposition(*right);
+                        pending.push(clause.clone());
+                        clause.ensure = Ensure::Proposition(*left);
+                        pending.push(clause);
+                    }
+                    ensure => {
+                        clause.ensure = ensure;
+                        sources.push(source.unwrap_or(index));
+                        ensures.push(clause);
+                    }
+                }
+            }
+        }
+        block.ensures = ensures;
+        block.ensure_source_clauses = sources;
+    }
+
     fn from_block(function_block: FunctionBlock, value_parameters: Vec<String>) -> Self {
         // A named `owns` or `consumes` clause declares one of the contract's
         // resource handles. In declaration order they are the contract's

@@ -96,6 +96,9 @@ pub(super) type Instances = BTreeMap<Vec<String>, Vec<String>>;
 pub(super) enum ImplKey {
     Inherent(String),
     Destruct(String),
+    /// A generic crate trait implementation, by its methods' names before
+    /// the method, `<Echo as Keep<T>>`.
+    Trait(String),
 }
 
 /// Writes out each instance of the sidecar's generic functions, by the
@@ -269,22 +272,54 @@ fn parameter_names(source: &[Spanned], open: usize, close: usize) -> Vec<Option<
 struct ImplBlock<'a> {
     /// The index after its closing brace.
     end: usize,
-    /// The indices of its path's first segment and of the `<` after it.
-    path: (usize, usize),
-    /// The struct's type arguments: the block's parameters, `T` of
-    /// `Cell<T>`, in the struct's order.
+    /// The tokens between its type parameters and its `{`: `path::Cell<T>`,
+    /// `Destruct for path::Node<T>`, or `path::Keep<T> for path::Echo`.
+    head: std::ops::Range<usize>,
+    /// The type arguments an instance gives: the struct's, the block's
+    /// parameters in the struct's order, `T` of `Cell<T>`, or the trait's.
     arguments: Vec<String>,
     /// Each method from `fn` through its proof-free clause block.
     methods: Vec<Cow<'a, [Spanned]>>,
-    /// Whether the block is `impl<T> Destruct for path::Node<T>`, the
-    /// contract of a generic struct's drop glue, rather than the struct's
-    /// own methods.
-    destruct: bool,
 }
 
-/// The generic struct's `impl<T: Copy> path::Cell<T> { ... }` block at
-/// `start`, with the struct's importer name: an inherent block whose type's
-/// arguments are its abstract parameters.
+/// The path at `start` with its type arguments, `path::Keep<T, i32>`: its
+/// instance's importer name, the arguments, and the index after it.
+fn instance_path(source: &[Spanned], start: usize) -> Option<(String, Vec<String>, usize)> {
+    let mut segments = Vec::new();
+    let mut index = start;
+    while let Some((Token::Ident(segment), _)) = source.get(index) {
+        segments.push(segment.as_str());
+        index += 1;
+        if source.get(index).map(|(token, _)| token) != Some(&Token::ColonColon) {
+            break;
+        }
+        index += 1;
+    }
+    if segments.len() < 2 {
+        return None;
+    }
+    let mut name = crate::languages::rust::names::path_name(&segments);
+    let mut arguments = Vec::new();
+    if source.get(index).map(|(token, _)| token) == Some(&Token::LessThan) {
+        let close = matching(source, index)?;
+        for (at, (token, _)) in source[index + 1..close].iter().enumerate() {
+            match (at % 2, token) {
+                (0, Token::Ident(argument)) => {
+                    crate::languages::rust::names::push_type_argument(&mut name, argument);
+                    arguments.push(argument.clone());
+                }
+                (1, Token::Comma) => {}
+                _ => return None,
+            }
+        }
+        index = close + 1;
+    }
+    Some((name, arguments, index))
+}
+
+/// The generic `impl` block at `start`, with its key: a struct's own methods,
+/// `impl<T: Copy> path::Cell<T> { ... }`, whose type's arguments are its
+/// abstract parameters, its drop glue, or a crate trait's implementation.
 fn impl_block_at(
     source: &[Spanned],
     start: usize,
@@ -302,52 +337,40 @@ fn impl_block_at(
         return Ok(None);
     };
     // `impl<T> Destruct for path::Node<T>` names the glue's struct after
-    // `for`.
+    // `for`, as a crate trait's implementation names its type.
     let destruct =
         is_ident(source.get(close + 1), "Destruct") && is_ident(source.get(close + 2), "for");
-    let path_start = if destruct { close + 3 } else { close + 1 };
-    let mut segments = Vec::new();
-    let mut index = path_start;
-    while let Some((Token::Ident(segment), _)) = source.get(index) {
-        segments.push(segment.clone());
-        index += 1;
-        if source.get(index).map(|(token, _)| token) != Some(&Token::ColonColon) {
-            break;
-        }
-        index += 1;
-    }
-    let arguments_open = index;
-    if segments.len() < 2
-        || source.get(arguments_open).map(|(token, _)| token) != Some(&Token::LessThan)
-    {
-        return Ok(None);
-    }
-    let Some(arguments_close) = matching(source, arguments_open) else {
+    let first = if destruct { close + 3 } else { close + 1 };
+    let Some((mut name, arguments, mut body_open)) = instance_path(source, first) else {
         return Ok(None);
     };
-    let mut arguments = Vec::new();
-    for (at, (token, _)) in source[arguments_open + 1..arguments_close]
-        .iter()
-        .enumerate()
-    {
-        match (at % 2, token) {
-            (0, Token::Ident(argument)) if parameters.contains(argument) => {
-                arguments.push(argument.clone())
-            }
-            (1, Token::Comma) => {}
-            _ => return Ok(None),
+    let implements = !destruct && is_ident(source.get(body_open), "for");
+    if implements {
+        let Some((type_name, _, end)) = instance_path(source, body_open + 1) else {
+            return Ok(None);
+        };
+        name = crate::languages::rust::names::trait_method_name(&type_name, &name, "");
+        body_open = end;
+    } else {
+        let (record, _) = crate::languages::rust::names::split_type_arguments(&name);
+        name = record;
+        if arguments.len() != parameters.len()
+            || !arguments
+                .iter()
+                .all(|argument| parameters.contains(argument))
+        {
+            return Ok(None);
         }
     }
-    if arguments.len() != parameters.len()
-        || source.get(arguments_close + 1).map(|(token, _)| token) != Some(&Token::LBrace)
+    if arguments.is_empty() || source.get(body_open).map(|(token, _)| token) != Some(&Token::LBrace)
     {
         return Ok(None);
     }
     let position = &source[start].1;
     let unterminated = || error_at(position, "unterminated `impl` block");
-    let body_close = matching(source, arguments_close + 1).ok_or_else(unterminated)?;
+    let body_close = matching(source, body_open).ok_or_else(unterminated)?;
     let mut methods = Vec::new();
-    let mut at = arguments_close + 2;
+    let mut at = body_open + 1;
     while at < body_close {
         if !is_ident(source.get(at), "fn") {
             return Ok(None);
@@ -375,22 +398,20 @@ fn impl_block_at(
             at = matching(source, at + 1).ok_or_else(unterminated)? + 1;
         }
     }
-    let record = crate::languages::rust::names::path_name(
-        &segments.iter().map(String::as_str).collect::<Vec<_>>(),
-    );
     let key = if destruct {
-        ImplKey::Destruct(record)
+        ImplKey::Destruct(name)
+    } else if implements {
+        ImplKey::Trait(name)
     } else {
-        ImplKey::Inherent(record)
+        ImplKey::Inherent(name)
     };
     Ok(Some((
         key,
         ImplBlock {
             end: body_close + 1,
-            path: (path_start, arguments_open),
+            head: close + 1..body_open,
             arguments,
             methods,
-            destruct,
         },
     )))
 }
@@ -417,18 +438,7 @@ fn impl_instance(
         token => (token.clone(), position.clone()),
     };
     let mut tokens = vec![source[start].clone()];
-    if block.destruct {
-        tokens.extend(source[block.path.0 - 2..block.path.0].iter().cloned());
-    }
-    tokens.extend(source[block.path.0..block.path.1].iter().cloned());
-    tokens.push((Token::LessThan, position.clone()));
-    for (at, argument) in arguments.iter().enumerate() {
-        if at > 0 {
-            tokens.push((Token::Comma, position.clone()));
-        }
-        tokens.push((Token::Ident(argument.clone()), position.clone()));
-    }
-    tokens.push((Token::GreaterThan, position.clone()));
+    tokens.extend(source[block.head.clone()].iter().map(substituted));
     tokens.push((Token::LBrace, position.clone()));
     for method in &block.methods {
         tokens.push((Token::Ident("extern".into()), method[0].1.clone()));
@@ -724,6 +734,63 @@ mod tests {
                  `>` `)` `->` i32 `{` ensures result `==` `(` `*` cell `)` `.` c `;` `}`"
             ),
             "{written}"
+        );
+    }
+
+    // A generic implementation of a crate trait is written out at each
+    // instance of the trait it covers; another of the same type and trait,
+    // `Pick<U, u8>`, is not.
+    #[test]
+    fn a_trait_implementation_is_written_at_each_instance_of_its_trait() {
+        let (tokens, positions) = tokenizer::tokenize(
+            "impl<T> m::Pick<T, i32> for m::Wrap<T> {
+                fn pick(&self, a: T, b: i32) -> T { ensures result == a; } by { step(); }
+            }
+            impl<U> m::Pick<U, u8> for m::Wrap<U> {
+                fn pick(&self, a: U, b: u8) -> U { ensures result == a; }
+            }",
+            None,
+        )
+        .unwrap();
+        let name = |path: &[&str], arguments: &[&str]| {
+            let mut name = crate::languages::rust::names::path_name(path);
+            for argument in arguments {
+                crate::languages::rust::names::push_type_argument(&mut name, argument);
+            }
+            name
+        };
+        let key = ImplKey::Trait(crate::languages::rust::names::trait_method_name(
+            &name(&["m", "Wrap"], &["T"]),
+            &name(&["m", "Pick"], &["T", "i32"]),
+            "",
+        ));
+        let instances =
+            BTreeMap::from([(key, BTreeSet::from([vec!["bool".into(), "i32".into()]]))]);
+        let (tokens, _, written) =
+            expand_generic_functions(tokens, positions, &BTreeMap::new(), &instances).unwrap();
+        let externs = tokens
+            .iter()
+            .filter(|token| **token == Token::Ident("extern".into()))
+            .count();
+        assert_eq!(externs, 1);
+        let [at] = written.into_iter().collect::<Vec<_>>()[..] else {
+            panic!("one written instance");
+        };
+        let words = tokens[at..]
+            .iter()
+            .map(|token| match token {
+                Token::Ident(word) => word.clone(),
+                token => token.describe(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            words.starts_with(
+                "impl m `::` Pick `<` bool `,` i32 `>` for m `::` Wrap `<` bool `>` `{` extern fn \
+                 pick `(` `&` self `,` a `:` bool `,` b `:` i32 `)` `->` bool `{` ensures result \
+                 `==` a `;` `}` `}`"
+            ),
+            "{words}"
         );
     }
 

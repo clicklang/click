@@ -1075,6 +1075,18 @@ numbers. Two fields of one object are apart by the layout whatever their
 offsets, and each lies inside the object's bytes; a claim that such a size
 or offset is one number does not hold for every `T`.
 
+A call through `Keep<i32>` may run a generic implementation, so one
+answers to the instance blocks too: at each instance of the trait the crate
+names and the implementation covers, its contract, read at the instance's
+types, must imply that instance's interface. A block for `Keep<i32>` may add
+`requires`, and promises that repeat the generic contract's or are one
+comparison it decides, `result <= x` from `result == x`. Others are refused
+even when they follow, such as an `or`, an `implies`, a quantifier or
+arithmetic that relates `result` to `x`: write the promise in the
+implementation's own contract, if it holds for every `T`, or write a concrete
+implementation
+(`charon_generic_implementations_refine_each_instance_block`).
+
 A generic trait's object may carry state, as any trait's does (below). Its
 object is a generic resource of the trait's type parameters,
 `bags::Bag::object<T>`, whose fields are the generic block's functions:

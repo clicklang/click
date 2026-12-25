@@ -569,3 +569,48 @@ fn outer_field_uses_the_current_instance_in_a_nested_scope() {
         "{work:?}"
     );
 }
+
+/// Each instance finds its generic function, its trait method and its own
+/// contract by name: more instances beside more unrelated functions cost
+/// their sum, not their product.
+#[test]
+fn completing_generic_instances_does_not_scan_the_functions_for_each() {
+    for (count, unrelated) in [(1, 16), (1, 256), (16, 256), (64, 256), (256, 256)] {
+        let source = (0..unrelated)
+            .map(|i| format!("extern int32 other{i}(int32 x) {{ ensures result == x; }}\n"))
+            .chain(["int32 generic(int32 x) { ensures result == x; }\n".to_string()])
+            .collect::<String>();
+        let mut blocks = parse_file_items(&source)
+            .unwrap()
+            .function_blocks()
+            .to_vec();
+        let instances = (0..count)
+            .map(|i| {
+                let int = InterfaceType::Int32;
+                (
+                    format!("at{i}"),
+                    "generic".into(),
+                    vec![int],
+                    int,
+                    vec![],
+                    false,
+                )
+            })
+            .collect();
+        let implementations = (0..count)
+            .map(|i| (format!("at{i}"), format!("other{}", i % unrelated)))
+            .collect();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            complete_generic_instances(
+                instances,
+                &implementations,
+                &BTreeMap::new(),
+                &mut blocks,
+                &mut BTreeMap::new(),
+            )
+        });
+        result.unwrap();
+        assert_eq!(blocks.len(), unrelated + 1 + count);
+        assert_eq!(work, unrelated + 1 + count);
+    }
+}

@@ -504,6 +504,100 @@ pub(in crate::surface) type GenericInstance = (
     bool,
 );
 
+/// Gives each generic function's instance the sidecar does not state the
+/// generic function's contract at its types, and each that implements a trait
+/// method, by `implementations`, the interface it must refine. Reads each
+/// block once and looks the rest up by name.
+fn complete_generic_instances(
+    instances: Vec<GenericInstance>,
+    implementations: &BTreeMap<String, String>,
+    imported: &BTreeMap<&str, &FunctionBlock>,
+    function_blocks: &mut Vec<FunctionBlock>,
+    override_contracts: &mut BTreeMap<OverrideImplementation, ContractDefinition>,
+) -> Result<(), ClickError> {
+    let mut stated = BTreeMap::new();
+    let mut defined = BTreeMap::new();
+    for (index, block) in function_blocks.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        let name = block.signature().name().to_string();
+        if !block.is_external() {
+            defined.entry(name.clone()).or_insert(index);
+        }
+        stated.entry(name).or_insert(index);
+    }
+    for (instance, generic, parameter_types, return_type, _, _) in instances {
+        crate::instrumentation::record_deterministic_work(1);
+        let written = stated.get(&instance).copied();
+        let interface = implementations.get(&instance);
+        let index = if let Some(index) = written {
+            index
+        } else if let Some(&generic_index) = defined.get(&generic) {
+            let alias = function_blocks[generic_index]
+                .generic_instance_alias(&instance, &parameter_types, return_type)
+                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
+            function_blocks.push(alias);
+            stated.insert(instance.clone(), function_blocks.len() - 1);
+            function_blocks.len() - 1
+        } else {
+            // An imported module's implementation answers to an instance
+            // block here or in another import, which that module could not
+            // read.
+            if let Some(mut contract) = interface
+                .and_then(|name| match stated.get(name) {
+                    Some(&index) => Some(&function_blocks[index]),
+                    None => imported.get(name.as_str()).copied(),
+                })
+                .zip(imported.get(instance.as_str()))
+                .and_then(|(interface, implementation)| {
+                    interface.on_override_receiver(implementation, "self")
+                })
+            {
+                contract.split_ensured_conjunctions();
+                override_contracts.insert(OverrideImplementation(instance), contract);
+            }
+            continue;
+        };
+        // A generic trait implementation's method at an instance's types
+        // answers to that instance's interface, read on its receiver. One
+        // whose object carries state has it written out already.
+        let Some(interface) = interface else {
+            continue;
+        };
+        let implementation = OverrideImplementation(instance);
+        if let Some(contract) = override_contracts.get_mut(&implementation) {
+            contract.split_ensured_conjunctions();
+            continue;
+        }
+        let interface_block = |name: &str| {
+            stated
+                .get(name)
+                .map(|&index| &function_blocks[index])
+                .or_else(|| imported.get(name).copied())
+        };
+        if let Some(mut contract) = interface_block(interface)
+            .and_then(|interface| interface.on_override_receiver(&function_blocks[index], "self"))
+        {
+            contract.split_ensured_conjunctions();
+            override_contracts.insert(implementation, contract);
+        }
+        // What the generic method inherits, which its proof establishes,
+        // holds at every type; the instance's own clauses are checked.
+        if written.is_some()
+            && let Some(inherited) = implementations
+                .get(&generic)
+                .and_then(|name| interface_block(name))
+        {
+            let inherited = inherited
+                .generic_instance_alias(inherited.signature().name(), &parameter_types, return_type)
+                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
+            function_blocks[index]
+                .inherit_interface(&inherited, "the trait's interface")
+                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
+        }
+    }
+    Ok(())
+}
+
 /// One of the C++ declarations that share a path: its importer name,
 /// whether a method's receiver is `const`, and its parameters' types after
 /// the receiver. A head at the path names the one whose constness and
@@ -1475,6 +1569,9 @@ struct Parser {
     /// Each crate trait method implementation read, by name, with the
     /// interface it inherits.
     rust_trait_implementations: Vec<(String, String)>,
+    /// Each crate trait method implementation the import declares, a generic
+    /// one's instances included, with its interface.
+    rust_declared_implementations: BTreeMap<String, String>,
     /// See [`ProgramLayouts::rust_bodies`].
     rust_bodies: BTreeSet<String>,
     cpp_dispatches: BTreeSet<String>,
@@ -2145,7 +2242,7 @@ impl Parser {
 
     fn with_program_layouts_and_catalog(
         source: &str,
-        layouts: ProgramLayouts,
+        mut layouts: ProgramLayouts,
         container: Option<&crate::source::SourceContainer>,
         catalog: Option<&str>,
         imported_models: &ObjectModels,
@@ -2208,6 +2305,11 @@ impl Parser {
         parser.locals_by_function = layouts.function_locals;
         parser.closure_captures = layouts.closure_captures;
         parser.rust_generic_instances = layouts.rust_generic_instances;
+        if parser.language == SourceLanguage::Rust {
+            parser.rust_declared_implementations = std::mem::take(&mut layouts.virtual_overrides)
+                .into_iter()
+                .collect();
+        }
         parser.cpp_overloads = layouts.cpp_overloads;
         parser.cpp_signatures = layouts.cpp_signatures;
         // A generic function's instances are written out at their types.
@@ -2227,6 +2329,13 @@ impl Parser {
             {
                 impl_instances
                     .entry(ImplKey::Inherent(record))
+                    .or_default()
+                    .insert(arguments);
+            } else if let Some((implementation, arguments)) =
+                parser.rust_trait_instance(instance, generic)
+            {
+                impl_instances
+                    .entry(ImplKey::Trait(implementation))
                     .or_default()
                     .insert(arguments);
             }
@@ -2376,6 +2485,19 @@ impl Parser {
             parser.record_spellings = layouts.record_spellings;
         }
         Ok(parser)
+    }
+
+    /// The generic trait implementation whose method `generic` is, as
+    /// `ImplKey::Trait` names it, and the trait's type arguments at its
+    /// instance `instance`.
+    fn rust_trait_instance(&self, instance: &str, generic: &str) -> Option<(String, Vec<String>)> {
+        use crate::languages::rust::names::{generic_interface_method, interface_instance};
+        let interface = |name: &str| self.rust_declared_implementations.get(name);
+        let ((_, method), _) = generic_interface_method(interface(generic)?)?;
+        let (_, arguments) = interface_instance(interface(instance)?)?;
+        let mut implementation = generic.strip_suffix(method.as_str())?.to_string();
+        crate::languages::rust::names::push_path_segment(&mut implementation, "");
+        Some((implementation, arguments))
     }
 
     fn new_with_layouts_and_aggregate_objects(
@@ -2573,6 +2695,7 @@ impl Parser {
             rust_written_instances: BTreeSet::new(),
             cpp_generic_instances: BTreeMap::new(),
             rust_trait_implementations: Vec::new(),
+            rust_declared_implementations: BTreeMap::new(),
             rust_bodies: BTreeSet::new(),
             cpp_dispatches: BTreeSet::new(),
             cpp_receiver_calls: BTreeMap::new(),
@@ -3203,27 +3326,23 @@ impl Parser {
                     })?;
             }
         }
-        // A generic function's instance the sidecar does not state has the
-        // generic function's contract at its types.
-        for (instance, generic, parameter_types, return_type, _, _) in
-            std::mem::take(&mut self.rust_generic_instances)
-        {
-            if function_blocks
+        let instances = std::mem::take(&mut self.rust_generic_instances);
+        let implementations = std::mem::take(&mut self.rust_declared_implementations);
+        if !instances.is_empty() {
+            let imported = imported_callees
                 .iter()
-                .any(|block| block.signature().name() == instance)
-            {
-                continue;
-            }
-            let Some(block) = function_blocks
-                .iter()
-                .find(|block| !block.is_external() && block.signature().name() == generic)
-            else {
-                continue;
-            };
-            let alias = block
-                .generic_instance_alias(&instance, &parameter_types, return_type)
-                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
-            function_blocks.push(alias);
+                .filter_map(|callee| match callee {
+                    ImportedCallee::Function(block) => Some((block.signature().name(), *block)),
+                    _ => None,
+                })
+                .collect::<BTreeMap<_, _>>();
+            complete_generic_instances(
+                instances,
+                &implementations,
+                &imported,
+                &mut function_blocks,
+                &mut override_contracts,
+            )?;
         }
         // A virtual call without an object interface uses the method's contract.
         if !self.cpp_dispatches.is_empty() {

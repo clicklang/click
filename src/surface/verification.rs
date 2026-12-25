@@ -6942,7 +6942,10 @@ fn check_trait_method_implementations(
         // no interface may stand for it.
         // A C++ override another source defines, which no source here
         // verifies, is assumed by its `extern` contract as any function is.
-        let declared_only = !rust && function.prelowered_kernel_function().is_none();
+        // A generic implementation's method at an instance's types has the
+        // generic method's contract, verified once for every type.
+        let declared_only = function.generic_instance().is_some()
+            || (!rust && function.prelowered_kernel_function().is_none());
         if !function_blocks.iter().any(|block| {
             (declared_only || !block.is_external())
                 && block.signature().name() == function.source_name()
@@ -7026,11 +7029,18 @@ fn check_trait_method_implementations(
                 }
                 crate::kernel::OverrideRefusal::Incompatible => String::new(),
             };
+            // A generic implementation is proved once, against the generic
+            // interface, so what an instance's block adds must follow.
+            let guarantees = if function.generic_instance().is_some() {
+                "its contract, the generic implementation's at these types, must imply each of \
+                 the interface's guarantees"
+            } else {
+                "it inherits the interface's guarantees"
+            };
             return Err(ClickError::new(format!(
                 "`{name}` does not refine {interface}: its contract must accept every call the \
-                 interface allows; it inherits the interface's guarantees, and its `requires` \
-                 must follow from the interface's, each clause read exactly or decided as a \
-                 bare comparison{detail}"
+                 interface allows; {guarantees}, and its `requires` must follow from the \
+                 interface's, each clause read exactly or decided as a bare comparison{detail}"
             ))
             .with_proof_refusal(ProofRefusal::Contract)
             .at_declaration(function.name()));
