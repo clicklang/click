@@ -9106,7 +9106,7 @@ impl SymbolicMemory {
         &self,
         other: &Self,
         pointer: &Address,
-        bytes: u32,
+        extent: AccessExtent,
     ) -> Vec<Address> {
         let differing = self.cells.differing_cells(&other.cells);
         let mut pointers = differing.pointers.into_iter().collect::<BTreeSet<_>>();
@@ -9114,7 +9114,9 @@ impl SymbolicMemory {
             crate::instrumentation::record_deterministic_work(1);
             match crate::kernel::reasoning::memory_resolution::run_access(&run, pointer) {
                 crate::kernel::reasoning::memory_resolution::RunAccess::DistinctBlock => {}
-                crate::kernel::reasoning::memory_resolution::RunAccess::Shift(shift) => {
+                crate::kernel::reasoning::memory_resolution::RunAccess::Shift(shift)
+                    if let Some(bytes) = extent.bytes() =>
+                {
                     let (low, high) =
                         crate::kernel::reasoning::memory_resolution::run_elements_meeting(
                             &run,

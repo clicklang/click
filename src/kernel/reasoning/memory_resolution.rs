@@ -2876,9 +2876,11 @@ pub(in crate::kernel) fn read_pair_access_width(
     right: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
-) -> u32 {
-    crate::kernel::load_term_access_width_at(left, pointer, kind).max(
-        crate::kernel::load_term_access_width_at(right, pointer, kind),
+) -> AccessExtent {
+    kind.access_extent(
+        crate::kernel::load_term_access_width_at(left, pointer, kind).max(
+            crate::kernel::load_term_access_width_at(right, pointer, kind),
+        ),
     )
 }
 
@@ -2888,7 +2890,7 @@ fn memory_states_match_for_resolution(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: AccessExtent,
     assumptions: &PureFactContext,
 ) -> bool {
     if memories_match_for_pointer_load(left, right, pointer) {
@@ -3001,7 +3003,7 @@ pub(in crate::kernel) fn differing_cell_bytes_miss_the_load(
     right: &SymbolicMemory,
     cell_pointer: &Address,
     load_pointer: &Address,
-    load_bytes: u32,
+    load_bytes: AccessExtent,
     assumptions: &PureFactContext,
 ) -> bool {
     let misses = |cell: crate::kernel::AccessExtent| {
@@ -3149,9 +3151,10 @@ pub(in crate::kernel) fn memory_states_proven_equal_for_read(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: impl Into<AccessExtent>,
     assumptions: &PureFactContext,
 ) -> bool {
+    let load_bytes = load_bytes.into();
     memory_states_match_for_resolution(left, right, pointer, load_bytes, assumptions)
 }
 
@@ -3159,7 +3162,7 @@ fn memory_has_materialized_load_from(
     source: &SymbolicMemory,
     materialized: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: AccessExtent,
     assumptions: &PureFactContext,
 ) -> bool {
     let Some(ProgramValue::Int32(word)) = materialized.known_value(pointer) else {
@@ -3172,7 +3175,7 @@ fn memory_has_materialized_load_from(
     };
     // The cell holds four bytes of the source; it answers for the read at
     // this address only when the read is no wider.
-    load_bytes <= 4
+    load_bytes.bytes().is_some_and(|bytes| bytes <= 4)
         && pointers_proven_equal_for_memory_resolution(load_pointer, pointer, assumptions)
         && memory_states_match_for_resolution(
             source,
@@ -5526,9 +5529,10 @@ pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: impl Into<AccessExtent>,
     assumptions: &PureFactContext,
 ) -> bool {
+    let load_bytes = load_bytes.into();
     if memories_match_for_pointer_load(left, right, pointer) {
         return true;
     }
