@@ -32,5 +32,3 @@ with the `click` binary `BIN` named in `lib.py`'s directory `S`.
 - `z.py`, `q2.py`, `reuse.c`: Click proves that a new box differs from a freed
   one, which an allocator that reuses addresses makes false. Rust programs
   cannot observe it; for `reuse.c`, which can, Click refuses the false claim.
-- `count/`: master, too, cannot read back eight facts about `log.entries` after a
-  push into a local struct's vector (`click audit raise-lower m.click`).
