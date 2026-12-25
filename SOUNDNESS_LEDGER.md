@@ -2479,3 +2479,4 @@ generated in resource bodies. Speed not measured.
 - 07:04 (real, 12-25): lane 4 YES on #7959 2023f144a9; designs row 343; rechecks #7919 attacks in own target folder.
 - 07:07 (real, 12-25): lane 3 on #7710 bd417b2d9b: 1,072 programs, 172 false on master, 0 on PR; 4 NEW LOSSES not in list (with(parent), hiding resource in parent with field, ensuring arm, break-only loop) -> lane 14 sizes repair; HOLD; TELL USER.
 - 07:08 (real, 12-25): row 343 WITHDRAWN (lane 4), the #7959 'regression' too; 336 probably the same, lane 28 tests with address(...). Found = rows - 1 = 344. List for user: docs sentence on == vs address(); 'did not classify this verifier failure' on contradictory facts.
+- 07:09 (real, 12-25): lane 15: work-count text saved (pr-work-count.md, title 'Charge an application lookup the same whatever other threads hold'); bisecting a_symbolic_sizeof test (492694f3e9 ok, 5e1a9ab2b9 bad).
