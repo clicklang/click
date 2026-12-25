@@ -8096,6 +8096,13 @@ impl ContractSegment {
             })
     }
 
+    /// Whether the segment is the whole object of an abstract type, `*p`.
+    /// The parser refuses the range spelling of one: `p[0..sizeof(T)]` counts
+    /// `T`s, not bytes, once an instance gives `T` a size.
+    pub(crate) fn is_abstract_object(&self) -> bool {
+        matches!(self.element_type, Some(ProgramType::Parameter(_))) && self.spans_symbolic_object()
+    }
+
     /// The width of the elements this range steps by, where its surface
     /// form or the elaboration of its base gives one: a field's width, a
     /// struct range's struct size, or the width of the cell type a plain
@@ -11128,12 +11135,15 @@ fn memory_independent_click_functions(
         .collect::<BTreeSet<_>>();
     for definition in definitions {
         // An opaque operation may observe any array passed to it.
-        // With no body, there is no way to prove those inputs unused.
+        // With no body, there is no way to prove those inputs unused,
+        // unless lowering reads the call as the kernel's slice operation,
+        // which computes with the slice's data pointer and length alone.
         let Some(body) = definition.body() else {
-            if definition
-                .parameters()
-                .iter()
-                .any(parameter_carries_click_memory_state)
+            if !lowering::AnnotationLowerer::is_slice_operation(definition.name())
+                && definition
+                    .parameters()
+                    .iter()
+                    .any(parameter_carries_click_memory_state)
             {
                 dependent.push(definition.name());
             } else if mode == MemoryScan::Reads {

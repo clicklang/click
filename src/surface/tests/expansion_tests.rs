@@ -42,6 +42,34 @@ int32 compare_keys(int32 a, int32 b, uint32* calls) {
 }
 
 #[test]
+fn unfolding_over_a_constructor_searches_from_the_goal_replay_reaches() {
+    // The recorded definition of `entry` over `Cons` keeps its `match`, and
+    // the written one lowers to the arm. Searching from the former chose a
+    // rewrite of `xs`, absent from the goal, only because it reduced the
+    // `match`; replay then refused that rewrite.
+    let source = r#"import click::list;
+function entry(xs: List<Integer>, i: Integer) -> Integer
+    decreases xs
+{
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, tail) => if i == 0 { x } else { entry(tail, i - 1) },
+    }
+}
+theorem second(xs: List<Integer>, a: Integer, b: Integer) {
+    requires xs == List<Integer>::Cons(5 + a, List<Integer>::Cons(5 + b, List<Integer>::Nil));
+    ensures entry(xs, 1) == 5 + b by {
+        rewrite(xs, List<Integer>::Cons(5 + a, List<Integer>::Cons(5 + b, List<Integer>::Nil)));
+        close();
+    }
+}
+"#;
+    let claim = crate::surface::claim_labels::claim(source, &[], "ensures entry(xs, 1)");
+    let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
+    replay_expanded_theorem(source, &expanded, &claim).unwrap();
+}
+
+#[test]
 fn expanded_rewrite_preserves_the_signed_byte_view_of_an_allocation() {
     let sources = [(
         "cast.c",
@@ -27778,6 +27806,46 @@ fn loop_owned_view_call_expands_and_replays() {
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
+/// After `p` is reassigned, its earlier value is written `old(p)`, and an
+/// array argument written `old(p)` is read at entry. Bytes read after a store
+/// name the point they are read at, with `p` as it was there.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_87")]
+fn an_array_argument_of_a_reassigned_pointer_expands_at_its_own_point() {
+    let sources = [(
+        "f.c",
+        "int f(unsigned char *p) { int i = 0; while (i < 3) { p[1] = 7; i = i + 1; } p = p + 1; return i; }",
+    )];
+    let source = r#"verifying "f.c";
+        function first(p: uint8[]) -> Integer { to_integer(p[0]) }
+        int32 f(uint8* p) {
+            owns p[0..2];
+            requires first(p) == 5;
+            ensures result == 3;
+        } by {
+            step_until(loop(0).entry);
+            loop {
+                decreases 3 - i;
+                invariant 0 <= i and i <= 3;
+                invariant p == old(p);
+                invariant p[0] == 5u8;
+                initialize by { have p[0] == 5u8 by { reveal(first(p)); close(); } close(); }
+            }
+            let after = statement(2).entry;
+            have first(p) == 5 by { reveal(first(p)); close(); }
+            step();
+            have at(after, first(p)) + 1 == 6;
+            step_until(function.exit);
+            close();
+        }"#;
+    let expanded = expand_function_proof_source(source, &sources, "f").unwrap();
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by {"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
 /// An invariant that is itself an implication is a member stated whole. On a
 /// path whose facts refute its antecedent, its consequent alone is false.
 #[test]
@@ -28786,6 +28854,7 @@ test_batches! {
     ],
     expansion_batch_87: [
         saved_word_equality_expansion_cold_replay,
+        an_array_argument_of_a_reassigned_pointer_expands_at_its_own_point,
         an_implication_invariant_expands_with_the_antecedent_its_path_refutes,
         structural_invariant_bundles_expand_as_ordered_member_haves,
         explicit_and_implicit_existential_requirements_expand_without_search,

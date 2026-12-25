@@ -7236,7 +7236,11 @@ pub(super) fn unabstracted_loop_write(
     }
     // The head forgets values, never that their bytes were initialized.
     if !state.memory().keeps_initialization_of(head.body.memory())
-        || !state.memory().keeps_written_padding_of(head.body.memory())
+        || crate::kernel::functions::loop_body_loses_written_padding(
+            &head.body,
+            state.memory(),
+            assumptions,
+        )
     {
         return Some(
             "the loop body leaves memory uninitialized that was initialized at the loop head"
@@ -7282,15 +7286,16 @@ pub(super) fn unabstracted_loop_write(
     let outside = |pointer: &Address| {
         is_loop_effect_relevant_pointer(pointer) && !recorded.created.contains(&pointer.base)
     };
+    let joined = super::functions::JoinedFootprint::new(forgotten, head.entry.memory());
     let accesses = recorded
         .accesses
         .iter()
-        .filter(|(pointer, bytes)| {
+        .filter(|(pointer, extent)| {
             outside(pointer)
-                && !bytes.bytes().is_some_and(|bytes| {
+                && !extent.bytes().is_some_and(|bytes| {
                     forgotten.iter().any(|range| {
                         loop_effect_segment_contains_pointer(range, pointer, bytes, assumptions)
-                    })
+                    }) || joined.covers(&MemoryRange::of_access(pointer, *extent), assumptions)
                 })
         })
         .collect::<Vec<_>>();

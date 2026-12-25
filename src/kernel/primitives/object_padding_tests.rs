@@ -122,16 +122,46 @@ fn a_join_keeps_what_every_arm_wrote() {
 }
 
 #[test]
-fn a_loop_body_may_not_forget_a_written_gap() {
-    let (mut head, start) = opened(None);
-    head.write_padding(&start.offset_by_bytes(1), 1);
-    let mut more = head.clone();
-    more.write_padding(&start.offset_by_bytes(2), 1);
-    assert!(more.keeps_written_padding_of(&head));
-    let mut less = head.clone();
-    less.forget_written_padding(&start.offset_by_bytes(1), 1);
-    assert!(!less.keeps_written_padding_of(&head));
-    assert!(head.keeps_written_padding_of(&less));
+fn an_index_in_the_start_alone_moves_the_gaps_by_whole_objects() {
+    let (memory, start) = opened(None);
+    let moved = memory.with_object_padding(&indexed(&start, 8), Some(1), &record());
+    for byte in 0..16 {
+        let at = start.offset_by_bytes(byte);
+        assert_eq!(meets(&moved, &at, 1), matches!(byte % 8, 1..=3), "{byte}");
+    }
+}
+
+#[test]
+fn objects_inside_a_named_run_share_its_record() {
+    let (mut memory, start) = opened(Some(4));
+    for object in 0..4 {
+        memory.write_padding(&start.offset_by_bytes(8 * object + 1), 3);
+    }
+    let memory = memory.with_object_padding(&start.offset_by_bytes(16), Some(1), &record());
+    let held = memory.heap.padded_objects.get(&start).expect("one record");
+    assert_eq!(held.len(), 1);
+    for object in 0..4 {
+        let gap = start.offset_by_bytes(8 * object + 1);
+        assert_eq!(meets(&memory, &gap, 3), object == 2);
+    }
+}
+
+#[test]
+fn an_indexed_local_loses_its_gaps_and_keeps_its_fields() {
+    let start = SymbolicMemory::local_pointer("a");
+    let at = indexed(&start, 8);
+    let mut memory = SymbolicMemory::new();
+    let record_of = &mut Arc::make_mut(&mut memory.heap).initialized;
+    record_of.record(&start, 16);
+    record_of.record(&at, 8);
+    let memory = memory.with_object_padding(&at, Some(1), &record());
+    let holds = |at: &Address, width| memory.heap.initialized.covers(at, width);
+    for start in [&start, &start.offset_by_bytes(8), &at] {
+        assert!(holds(start, 1));
+        assert!(!holds(&start.offset_by_bytes(1), 1));
+        assert!(!holds(&start.offset_by_bytes(3), 1));
+        assert!(holds(&start.offset_by_bytes(4), 4));
+    }
 }
 
 mod scaling_tests {

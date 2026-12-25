@@ -25,7 +25,7 @@ and superseded proposals in Git.
 | [Kernel term operations](kernel-term-operations.md) | Implemented | Typed operand order, scopes, checked reconstruction, fact keys and congruence |
 | [Kernel pure functions](kernel-pure-functions.md) | Proposed | Representation of logical functions |
 | [Typed Surface](typed-surface.md) | Proposed | Stages between parsing and kernel terms |
-| [Typeclasses](typeclasses.md) | Proposed | Bounds with proved laws, integer families and contracts for Rust traits, C callbacks and C++ concepts |
+| [Typeclasses](typeclasses.md) | Implemented | Bounds with proved laws, integer families and contracts for Rust traits, C callbacks and C++ concepts |
 | [Machine integers](machine-integers.md) | Implemented | Width-independent rules and conversions |
 | [Abstract types](abstract-types.md) | Accepted | Layout, ownership and verification over a type parameter |
 | [Tuples](tuples.md) | Accepted | Logical tuples, program values and library results |

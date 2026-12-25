@@ -1,10 +1,11 @@
 # Typeclasses in Click
 
-**Proposed.** Let a Click bound declare pure operations and laws that each
-implementation proves. Let program contracts relate actual calls to those
-operations. Keep one proof of an algorithm over the model, even when the
-code obtains a comparison from a Rust trait, a C function pointer or a
-C++ template argument. The new syntax below is illustrative.
+**Implemented.** A Click bound declares pure operations and laws.
+Each instance supplies definitions and names a proof of every law.
+Program contracts relate actual calls to the pure operations. The
+[ordered keys example](../examples/ordered-keys/README.md) shares one
+proof across a Rust trait, a C callback and two C++ interfaces. See the
+[supported cases and limits](#implementation-and-acceptance).
 
 ## Verifier design check
 
@@ -17,12 +18,11 @@ C++ template argument. The new syntax below is illustrative.
   arguments, or a callback contract by the selected symbolic pointer and
   contract application. Visit only written inputs and constructed results.
   Never scan implementations, laws, possible callees or facts at a use.
-- **Scaling** — In `bound_lookup`, measure deterministic work for a hit,
-  miss and conflict at 16, 64 and 256 unrelated instances, then that many
-  members of one bound. In `bound_forwarding`, vary the number of written
-  applications and, independently, the number of unrelated contracts.
-  Charge construction to the declarations and new nodes, and expect
-  indexed access per use, including on failure.
+- **Scaling** — The [bound scaling tests](../src/scaling_tests/surface/bounds.rs)
+  count deterministic work for hits, misses, conflicts and member lookup
+  at 16, 64 and 256. They vary the written applications independently of
+  unrelated instances. Charge construction to declarations and new nodes.
+  Require indexed access per use, including on failure.
 - **Slow** — No instance search. Existing smart tactics retain their
   [2,000,000-unit budget](../src/instrumentation.rs) and exhaustion diagnostic.
   Expansion writes qualified calls, type arguments, `apply`, `reveal`,
@@ -64,8 +64,8 @@ at arbitrary types and lets a theorem take [functions with stated
 premises](../docs/reference/language/grammar.md#function-parameters-in-pure-theorems).
 An explicit function argument is a good fit when a caller chooses a policy.
 A bound earns its place when many clients need the same operations and
-proofs at an arbitrary type. Today `Packable` and `uintn` are built in.
-User declarations and `intn` are proposals.
+proofs at an arbitrary type. The compiler controls `Packable`, `uintn`
+and `intn`. Other bounds, including `IntRange`, admit user instances.
 
 ## Declaring a bound
 
@@ -89,7 +89,7 @@ bound IntRange<T> {
         ensures lo() <= hi();
     }
     law read(n: Integer) {
-        ensures value(clamp(n)) == clip(n, lo(), hi());
+        ensures value(clamp(n)) == int_range::clip(n, lo(), hi());
     }
     law rebuild(x: T) {
         ensures clamp(value(x)) == x;
@@ -97,7 +97,7 @@ bound IntRange<T> {
 }
 ```
 
-Here `clip(n, l, h)` is an ordinary Click function returning `l` below the
+Here `int_range::clip(n, l, h)` is an ordinary Click function returning `l` below the
 interval, `h` above it and `n` inside. The total `clamp` lets a client
 define checked, saturating and exact conversions without a new rule for
 partial functions. Use short member names inside a bound. Outside it,
@@ -147,7 +147,9 @@ for `rebuild` is `select_direction(displacement(x)) == x` for arbitrary
 ordinary binding and substitution. Use a wrapper theorem to derive it
 from a stronger result. Extra premises require proofs of their own.
 
-Keep the candidate instance unavailable until all obligations succeed.
+Check the named proofs in theorem declaration order. Use the instance's
+laws only after the last witness. This rule also applies to an explicit
+application of a generic theorem with that bound on the concrete type.
 A proof can use the concrete functions and already established lemmas.
 Reject cycles, including one through a generic theorem that needs the
 instance under construction. A contradictory bound can have no verified
@@ -172,11 +174,11 @@ theorem next_increases<T: IntRange>(x: T) {
     let n: Integer = IntRange::value(x);
     requires n < IntRange::hi<T>();
     ensures IntRange::value(IntRange::clamp<T>(n + 1)) > n by {
-        apply(range<T>(x));
+        apply(range::observed(x));
         have IntRange::lo<T>() <= n + 1;
         have n + 1 <= IntRange::hi<T>();
         apply(IntRange::read<T>(n + 1));
-        apply(clip_inside(n + 1, IntRange::lo<T>(), IntRange::hi<T>()));
+        apply(int_range::clip_inside(n + 1, IntRange::lo<T>(), IntRange::hi<T>()));
         close();
     }
 }
@@ -226,34 +228,42 @@ by timestamp does not change `type(Entry)`.
 
 ## The machine integer families
 
-Keep `T: uintn` and introduce `T: intn` as sealed bounds. Click supplies
-their members. Both imply `IntRange` and `Packable`. The latter retains
+`T: uintn` and `T: intn` are sealed bounds. The parser reserves their
+declarations and instances for the built-in library. The compiler
+supplies the width operation. The [library](../library/int_range.click)
+proves the laws at all ten types. Both imply `IntRange` and `Packable`. The latter retains
 its [structural admissibility check](type-values-and-any.md#admissible-values-and-termination).
 Proving integer laws cannot make a user type a native word or a function
 value packable.
 
 ```text
-sealed bound uintn<T> extends IntRange<T>, Packable<T> {
+bound uintn<T> extends IntRange<T>, Packable<T> {
     function bits() -> Integer;
+    law width() {
+        ensures bits() == 8 or bits() == 16 or bits() == 32 or bits() == 64 or bits() == 128;
+    }
     law endpoints() {
         ensures IntRange::lo<T>() == 0;
-        ensures IntRange::hi<T>() + 1 == pow2(bits());
+        ensures IntRange::hi<T>() + 1 == 2 * int_range::half_range(bits());
     }
 }
 
-sealed bound intn<T> extends IntRange<T>, Packable<T> {
+bound intn<T> extends IntRange<T>, Packable<T> {
     function bits() -> Integer;
+    law width() {
+        ensures bits() == 8 or bits() == 16 or bits() == 32 or bits() == 64 or bits() == 128;
+    }
     law endpoints() {
-        ensures IntRange::lo<T>() == -pow2(bits() - 1);
-        ensures IntRange::hi<T>() + 1 == pow2(bits() - 1);
+        ensures IntRange::lo<T>() == -int_range::half_range(bits());
+        ensures IntRange::hi<T>() + 1 == int_range::half_range(bits());
     }
 }
 ```
 
-These excerpts show the endpoint laws. Each family also guarantees
-a width W in {8, 16, 32, 64, 128}. Here `pow2(k)` denotes the mathematical
-power of two at a nonnegative integer exponent. The modulus M = 2^W
-is an `Integer`. Each occurrence of T in one application has one width.
+For a supported width W, `int_range::half_range(W)` returns 2^(W−1).
+Its definition is total and returns zero at other inputs. The width
+law justifies restricting to the five cases. The modulus M = 2^W is an
+`Integer`. Each occurrence of T in one application has one width.
 
 | Guarantee | `uintn` | `intn` |
 | --- | --- | --- |
@@ -289,10 +299,10 @@ One definition now covers both families. It need not know their widths.
 ```text
 function checked_add<T: IntRange>(x: T, y: T) -> Option<T> {
     let s: Integer = IntRange::value(x) + IntRange::value(y);
-    if IntRange::lo<T>() <= s and s <= IntRange::hi<T>() {
-        Option<T>::Some(IntRange::clamp<T>(s))
-    } else {
-        Option<T>::None
+    if s < IntRange::lo<T>() { Option<T>::None } else {
+        if s > IntRange::hi<T>() { Option<T>::None } else {
+            Option<T>::Some(IntRange::clamp<T>(s))
+        }
     }
 }
 ```
@@ -306,6 +316,12 @@ starts from the same exact sum s.
 | Saturating addition | `clamp(s)` | 127 |
 | Wrapping addition | `clamp(L + mod_euclid(s - L, N))` | −128 |
 | Exact addition returning T | Require L ≤ s ≤ H, then return `clamp(s)` | Range obligation fails |
+
+The [range library](../library/range.click) keeps pure functions total.
+The exact operation is a theorem, `range::exact_add`. At an in-range
+sum it proves that the checked result contains the saturating result
+and that the observation equals the sum. Outside the interval the
+[exact proof fails](../mdtests/range_exact_outside.md).
 
 Use the least nonnegative residue, including for negative inputs.
 Derive the range and cancellation theorems once. For example, adding y
@@ -484,7 +500,7 @@ and exception rules. For a callable object, include the receiver and
 its state. For example, two objects of the same comparison type may
 choose opposite orders with a constructor argument.
 
-A proposed constrained template may require
+A constrained template may require
 `std::strict_weak_order<Cmp&, const Entry&, const Entry&>`. Clang checks
 the constraint expressions and selects the actual overload, conversions
 and specialization. Successful constraint checking alone cannot prove
@@ -508,32 +524,45 @@ or from one successful instantiation.
 
 ## Implementation and acceptance
 
-1. **Pure bounds.** Start with `IntRange<Direction>` outside the standard
-   library. Check unused declarations, explicit and inferred calls,
-   forwarding, nullary operations and `next_increases`. Refuse a lossy
-   encoding, a law with an extra premise, a circular proof, a duplicate
-   through an alias and a bound inferred only from a type equality.
-2. **Native instances.** Supply both families at all five widths.
-   Reuse the [unsigned tests](../mdtests/uintn_bound.md) and
-   [word laws](../mdtests/uintn_word_laws.md). Test one shared checked
-   addition at both endpoints and beyond each, negative wrapping,
-   independent binders instantiated alike and differently, and the
-   distinction between `Integer` and a machine result after extraction
-   into a typed `let`. Keep existing signed program proofs unchanged.
-3. **Order and callbacks.** Prove the prefix lemma and use it through a
-   named C callback and a C++ function pointer. Accept duplicate keys.
-   Refuse a cyclic comparison, an unproved stronger input requirement,
-   a changed projection and a write to the searched keys.
-4. **Rust and C++ selection.** Try a crate trait with a model operation
-   before taking on the full `Ord` hierarchy. Check a default, an override
-   and a stateful call through a supported trait object. For a constrained
-   C++ template compare two instantiations, one selecting an overload
-   that violates the required operation. A successful first proof must
-   leave the second obligation intact.
+- **Bounds.** [Direction](../mdtests/bound_direction.md) implements
+  `IntRange` and applies `next_increases`. The
+  [forwarding proof](../mdtests/bound_law_forwarding.md) uses declared
+  parents. Refuse [loss of information](../mdtests/bound_lossy.md),
+  [stronger premises](../mdtests/bound_law_premise.md),
+  [circular justification](../mdtests/bound_law_cycle.md),
+  [conflicting instances](../mdtests/bound_conflicting_instances.md) and
+  [evidence from a type equality](../mdtests/bound_evidence.md).
+- **Native integers.** Check [shared addition](../mdtests/range_add.md)
+  at and beyond the endpoints and [wrapping cancellation](../mdtests/range_wrap.md)
+  with independent parameters. Keep the [unsigned word laws](../mdtests/uintn_word_laws.md).
+  [Signed literals](../mdtests/intn_literal.md) have the same range in a
+  typed `let` and an inline annotation. A signed machine-result infix
+  policy for arbitrary T remains open. The kernel also still refuses a
+  concrete nested pure call returning `int128` or `uint128`; the generic
+  wrapping cancellation theorem is proved, but a nested 128-bit call
+  cannot yet be lowered at an instantiation.
+- **Callbacks.** The [shared prefix lemma](../examples/ordered-keys/order.click)
+  allows duplicate keys. The [C client](../examples/ordered-keys/search.click)
+  separates key views from mutable callback state. The
+  [C++ pointer client](../examples/ordered-keys/boolean.click) checks a
+  Boolean result in both directions. The negative examples reject a
+  [cyclic comparison](../mdtests/ordered_keys_cyclic.md), a
+  [stronger precondition](../mdtests/ordered_keys_stronger.md), a
+  [changed projection](../mdtests/ordered_keys_changed.md) and a
+  [write to a borrowed key](../mdtests/ordered_keys_writes.md).
+- **Program selection.** The [Rust crate trait](../examples/ordered-keys/compare.click)
+  checks a default method, an override and a stateful `dyn` call against
+  the same abstract method contract. The
+  [constrained C++ example](../examples/ordered-keys/configured.click)
+  checks both selected specializations. Giving them the same direction
+  [fails on the second](../mdtests/cpp_concept_selected_overload.md).
+  This covers a crate-local trait and concrete overload selection.
+  General `Ord` supertraits and proving a dependent constrained C++ body
+  once still need importer support.
 
-At each stage run the affected proof fixtures, scaling checks and
-expansion and raise-lower audits. Compare `scripts/audit.sh fact-stability`
-before and after changes to lowering. Require no new `differs` entries and
+For changes to lowering, run the affected fixtures, scaling tests,
+expansion replay and raise-lower audits. Compare `scripts/audit.sh fact-stability`
+before and after. Require no new `differs` entries and
 review changes to refusals and path counts. Keep
 [trust reporting](../docs/concepts/trust.md) explicit for clients of
 imported program interfaces.
