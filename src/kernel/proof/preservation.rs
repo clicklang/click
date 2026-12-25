@@ -155,11 +155,39 @@ pub fn compares_observations(result: &Proposition) -> bool {
     read_type(result).is_some()
 }
 
-/// A call can return a resource named by an algebraic read at its effect
-/// and release storage before the caller reads it at exit. Compare the
-/// same whole cell across one separate transition. For a type parameter,
-/// the input may already name the value stored in that cell.
+/// Compare the same whole cell across one separate transition of a call.
+/// A call can also return a resource named by an algebraic read at its
+/// effect and release storage before the caller reads it at exit.
 pub(super) fn separate_call_read(goal: &Proposition, facts: &PureFactContext) -> bool {
+    if let Proposition::ConditionIs(condition, true) = goal {
+        // A field access can be narrower than its owner. Use only the
+        // actual load on each side, with its full width and signedness.
+        let Some((format, CompareRelation::Equal, [left, right])) =
+            condition.operand_view().comparison()
+        else {
+            return false;
+        };
+        let (Some((a, cell, kind)), Some((b, other, other_kind))) =
+            (left.written_read_parts(), right.written_read_parts())
+        else {
+            return false;
+        };
+        if cell != other
+            || kind != other_kind
+            || Some(kind) != LoadKind::of_type(format.program_type())
+        {
+            return false;
+        }
+        let object = MemoryRange::access(cell.clone(), format.program_type());
+        let preserved = |after: &ProgramPoint, before: &ProgramPoint| {
+            after
+                .before_separate_call_transition(&object, facts)
+                .is_some_and(|input| {
+                    names_value_at(before, cell, ReadType::Integer(format), None, &input)
+                })
+        };
+        return preserved(a, b) || preserved(b, a);
+    }
     let Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) = goal else {
         return false;
     };

@@ -4844,6 +4844,19 @@ fn charon_vector_loans_require_authority_and_restore_one_slot() {
             "if result == other",
         ),
         ("update", "=> (*b == x)", "=> (*b != x)", "if *b != x"),
+        (
+            "read_right",
+            "result == old(p.right)",
+            "result == old(p.left)",
+            "old(p.left)",
+        ),
+        ("write_right", "p.right == x", "p.left == x", "p.left"),
+        (
+            "write_right",
+            "p.left == old(p.left)",
+            "p.right == old(p.right)",
+            "old(p.right)",
+        ),
         // The nested box moved to the callee. Preserving the vector
         // header cannot give the caller back a second owner of x.
         (
@@ -4934,6 +4947,9 @@ fn charon_vector_loan_proofs_expand_and_replay() {
             "set_flag",
             "replace_word",
             "replace_copy",
+            "replace_marker",
+            "read_right",
+            "write_right",
         ],
     );
 }

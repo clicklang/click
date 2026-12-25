@@ -28,7 +28,7 @@ mod rust_syntax;
 mod rust_trait_objects;
 mod spec_arithmetic;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
-pub(super) use spec_arithmetic::{IntegerParameters, written_integer_parameters};
+pub(super) use spec_arithmetic::{SignaturePositions, written_signature_positions};
 pub(in crate::surface) use spec_arithmetic::{
     has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic, wide_literal_results,
 };
@@ -907,7 +907,7 @@ pub(super) fn parse_file_items_for_module(
     imported_integer_functions: &BTreeSet<String>,
     imported_proposition_functions: &BTreeSet<String>,
     imported_pointer_functions: &BTreeSet<String>,
-    imported_integer_parameters: &BTreeMap<String, IntegerParameters>,
+    imported_signature_positions: &BTreeMap<String, SignaturePositions>,
     imported_c_library_values: BTreeMap<String, CLibraryValue>,
     layouts: ProgramLayouts,
     catalog: Option<&str>,
@@ -940,8 +940,8 @@ pub(super) fn parse_file_items_for_module(
     parser
         .pointer_result_functions
         .extend(imported_pointer_functions.iter().cloned());
-    parser.integer_parameter_positions.extend(
-        imported_integer_parameters
+    parser.signature_positions.extend(
+        imported_signature_positions
             .iter()
             .map(|(name, positions)| (name.clone(), positions.clone())),
     );
@@ -1624,6 +1624,12 @@ struct Parser {
         AlgebraicTypeApplication,
         Option<crate::kernel::TypeParameterName>,
     >,
+    /// The imported carrier of T for each unambiguous K<T>. Calls use
+    /// the interned key even when the element is itself deeply nested.
+    rust_element_types: std::collections::HashMap<
+        crate::kernel::TypeParameterName,
+        crate::kernel::TypeParameterName,
+    >,
     union_layouts: BTreeMap<String, syntax::CUnionLayout>,
     object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
     /// See [`ProgramLayouts::boolean_objects`].
@@ -1651,10 +1657,8 @@ struct Parser {
     /// is a pointer operand, so arithmetic on it is pointer arithmetic and
     /// a comparison of it keeps its C meaning.
     pointer_result_functions: BTreeSet<String>,
-    /// The positions of the `Integer` parameters of each pure function and
-    /// theorem this module declares or imports, where an argument's
-    /// arithmetic is exact.
-    integer_parameter_positions: BTreeMap<String, IntegerParameters>,
+    /// Signature positions for arithmetic contexts and generic results.
+    signature_positions: BTreeMap<String, SignaturePositions>,
     /// What each `let` in scope is as an arithmetic operand, so a later
     /// binding's arithmetic on it has a meaning.
     let_operands: spec_arithmetic::LetOperands,
@@ -2291,6 +2295,15 @@ impl Parser {
                     .or_insert(Some(ty));
             }
         }
+        for (application, &carrier) in &parser.rust_load_types {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(carrier) = carrier
+                && let [ClickType::Algebraic(element)] = application.arguments()
+                && let Some(&Some(ty)) = parser.rust_load_types.get(element)
+            {
+                parser.rust_element_types.insert(carrier, ty);
+            }
+        }
         parser.rust_layout_names = layout_names.into();
         parser.rust_copy_parameters = layouts.rust_copy_parameters;
         parser.rust_bodies = layouts.rust_bodies;
@@ -2717,6 +2730,7 @@ impl Parser {
             rust_enum_types: BTreeMap::new(),
             rust_layout_names: Default::default(),
             rust_load_types: Default::default(),
+            rust_element_types: Default::default(),
             union_layouts,
             loop_name_context: None,
             loop_proof_value_names: Default::default(),
@@ -2752,7 +2766,7 @@ impl Parser {
             integer_function_names: BTreeSet::new(),
             proposition_function_names: BTreeSet::new(),
             pointer_result_functions: BTreeSet::new(),
-            integer_parameter_positions: BTreeMap::new(),
+            signature_positions: BTreeMap::new(),
             let_operands: Default::default(),
             address_casts: std::collections::HashSet::new(),
             address_terms: std::collections::HashSet::new(),
@@ -2883,21 +2897,19 @@ impl Parser {
                     if names::declares_pointer_result(&self.tokens, parameters) {
                         self.pointer_result_functions.insert(name.clone());
                     }
-                    if let Some(positions) = spec_arithmetic::written_integer_parameters(
+                    if let Some(positions) = spec_arithmetic::written_signature_positions(
                         &self.tokens,
                         declaration.at + 1,
                     ) {
-                        self.integer_parameter_positions
-                            .insert(name.clone(), positions);
+                        self.signature_positions.insert(name.clone(), positions);
                     }
                 }
                 names::DeclarationKind::Theorem | names::DeclarationKind::Predicate => {
-                    if let Some(positions) = spec_arithmetic::written_integer_parameters(
+                    if let Some(positions) = spec_arithmetic::written_signature_positions(
                         &self.tokens,
                         declaration.at + 1,
                     ) {
-                        self.integer_parameter_positions
-                            .insert(declaration.name, positions);
+                        self.signature_positions.insert(declaration.name, positions);
                     }
                 }
                 _ => {}
@@ -16061,10 +16073,14 @@ impl Parser {
                     break;
                 }
             }
+            // Expansion spells a fieldless record as `crate_name::Marker {}`.
+            // The layout below still requires every declared field.
             if segments.len() < 2
                 || self.tokens.get(index) != Some(&Token::LBrace)
-                || !matches!(self.tokens.get(index + 1), Some(Token::Ident(_)))
-                || self.tokens.get(index + 2) != Some(&Token::Colon)
+                || !matches!(
+                    self.tokens.get(index + 1..),
+                    Some([Token::RBrace, ..] | [Token::Ident(_), Token::Colon, ..])
+                )
             {
                 return Ok(None);
             }
@@ -16316,6 +16332,9 @@ impl Parser {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => self.contract_place_type(inner),
+            SyntaxTerm::Call { name, arguments } if self.verifies_rust() => {
+                self.rust_call_value_type(name, arguments)
+            }
             // `p + i` and `p - i` point where `p` does, to the same record.
             SyntaxTerm::Add(pointer, index) | SyntaxTerm::Subtract(pointer, index)
                 if self.contract_expression_struct_name(pointer).is_some()
@@ -22326,6 +22345,29 @@ mod exact_syntax_tests {
 mod layout_query_syntax_tests {
     use super::*;
     use crate::languages::interface::RecordLayout;
+
+    #[test]
+    fn a_rust_record_literal_may_be_empty_only_for_a_fieldless_layout() {
+        let name = crate::languages::rust::names::qualified_name(["sample", "Item"]);
+        let parse = |layout| {
+            let mut parser = Parser::new("sample::Item {}").unwrap();
+            parser.language = SourceLanguage::Rust;
+            parser.struct_layouts.insert(name.clone(), layout);
+            let expression = parser.parse_contract_expression()?;
+            assert!(parser.peek().is_none());
+            Ok::<_, ClickError>(expression)
+        };
+        let empty = RecordLayout::from_explicit_fields(vec![], 0, 1).unwrap();
+        assert!(matches!(
+            parse(empty).unwrap(),
+            SyntaxTerm::AlgebraicConstructor { variant, arguments, .. }
+                if variant == name && arguments.is_empty()
+        ));
+        let fields = vec![("id".into(), InterfaceType::UInt32, 0, 4)];
+        let nonempty = RecordLayout::from_explicit_fields(fields, 4, 4).unwrap();
+        let error = parse(nonempty).unwrap_err();
+        assert!(error.message().contains("no field `id`"));
+    }
 
     #[test]
     fn generic_member_offset_round_trips_through_the_selected_layout() {
