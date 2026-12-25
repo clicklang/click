@@ -2428,3 +2428,4 @@ generated in resource bodies. Speed not measured.
 - 05:36 (real, 12-25): expanded_roundtrip_marginal... flaky on master 23ad8152 (2 of 5, counts vary) -> lane 15 work-count fix. Lane 29 next: attack narrow 327.
 - 05:37 (real, 12-25): lane 11 combined d2f9a34436: 929 programs clean; full Rust ~06:00. Row 335 also: fold(box(q)) over memory handed back unwritten (needs assumed contract) -> lane 3. 327 head fd2b537cda pushed (~60 src); lane 29 attacks it.
 - 05:38 (real, 12-25): lane 11 full Rust suite on combined: 585/588, only the 3 Stack::pop fail; adler2+rust_slice repaired by #7950.
+- 05:46 (real, 12-25): row 340 = #7955 (0327fe4705, 2 lines), auto-merge ON (standing approval; lane 3: 4 false now refused, 0 true lost). 338: lane 11 found mirror case (storing a T over a known byte past 8), lane 22 fixing, +~60 lines; also removes 4 Clippy borrows from #7942's generic_layouts.rs.
