@@ -2395,3 +2395,4 @@ generated in resource bodies. Speed not measured.
 - 04:46 (real, 12-25): D (#7869): CORRECTION: master already passes the 2 raise-lower cases; D only fixes observe scaling (744/792/984 -> 722 flat) + 8-11% at 128 owners; ASK USER again. #7929 in queue ~04:45.
 - 04:49 (real, 12-25): row 340 NEW (334 found, 298 fixed, 1 documented).
 - 04:53 (real, 12-25): 295 new commit 1a14634caf (claude/soundness-23-passed-records, src +484/-86): by-value struct loss closed; checks ~05:20; lanes 1/11/19 must recheck; 4 programs from lane 11 being classified. #7944 in queue. #7945 clash with IntRange witness check: fix built locally in wt-pr (witness check moved to own test).
+- 04:55 (real, 12-25): #7938 candidate b5367f3009 (third commit; whole object >= 2 GiB); total +295/-59. Waits lane 9 gate + lane 6.
