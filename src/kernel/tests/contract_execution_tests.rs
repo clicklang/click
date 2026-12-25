@@ -822,13 +822,6 @@ fn local_declaration_allocates_stack_object_for_address_of() {
 fn only_addressed_fixed_width_datatypes_get_parameter_cells() {
     use crate::kernel::{AlgebraicType, TypeApplication, TypeParameterName};
     let fixed = AlgebraicType::primitive(TypeApplication::new("Container".into(), vec![]));
-    let layout = crate::kernel::ValueLayout {
-        size: 8,
-        alignment: 8,
-    };
-    let _layouts = crate::kernel::ValueLayouts::new([(fixed.clone(), layout)])
-        .unwrap()
-        .enter();
     let abstract_type = AlgebraicType::parameter("T".into());
     for (ty, stored) in [(fixed, true), (abstract_type, false)] {
         let ty = ProgramType::Parameter(TypeParameterName::of(&ty));

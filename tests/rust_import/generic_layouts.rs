@@ -110,6 +110,45 @@ fn borrow::peek<T>(x: &Option<T>) { views *x; views held<T>(*x); }
     );
 }
 
+/// A parameter whose size is unknown can be borrowed, and a write to it may
+/// reach every byte after its first: `Option<u64>` has 16. Taking it for eight
+/// bytes proved that the write keeps the ninth.
+#[test]
+fn a_borrowed_rust_parameter_of_unknown_size_is_written_whole() {
+    let p = project(
+        "pub fn put<T: Copy>(mut x: Option<T>, y: Option<T>, n: &mut u32) {
+    let p = &mut x;
+    *p = y;
+    *n = 2;
+}",
+        &["borrow::put".to_string()],
+    );
+    let verify = |claim: &str| {
+        let sidecar = format!(
+            "verifying \"borrow.rs\";
+fn borrow::put<T>(x: Option<T>, y: Option<T>, n: &mut u32) {{
+    ensures *n == 2u32;
+}} by {{
+    step_until(statement(1).entry);
+    let before = statement(1).entry;
+    step_until(statement(2).entry);
+    have {claim} by {{ close(); }}
+    step_until(function.exit);
+    close();
+}}
+"
+        );
+        fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
+        ProgramVerificationSession::new_program_prepared(&sidecar, &p.prepared().unwrap())
+            .map(|_| ())
+            .map_err(|error| format!("{error:?} {error}"))
+    };
+    verify("*p == y").unwrap();
+    let kept = "(p as (uint8 *))[8] == at(before, (p as (uint8 *))[8])";
+    let error = verify(kept).unwrap_err();
+    assert!(error.contains("may have written it"), "{error}");
+}
+
 /// A vector is three words with the standard allocator alone: this one also
 /// holds its allocator's address, and takes 32 bytes.
 #[test]
