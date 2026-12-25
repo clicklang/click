@@ -2525,3 +2525,4 @@ generated in resource bodies. Speed not measured.
 - 08:02 (real, 12-25): row 338 full Rust 587/588 (1 = master's). Only cJSON left (lane 1) + lane 25 combined.
 - 08:03 (real, 12-25): row 322: lane 20 finds one false program left open (moves_out block of unknown identity freed, next malloc proved different); lane 16 estimates. All other false C shapes refused.
 - 08:03 (real, 12-25): lane 26 FINAL TABLE on lane 5's 3a0006b256: false accepted new: 0 anywhere (3,489 random: 0 vs master 267; index 6,082: 0 vs 66). Correct 3,787 random: 178 lost (154 one line, 2 more, 22 none), 298 gained; index 1,918: 43 lost (18 none), 340 gained; padded 26 (now recovered by +3 lines). Row 347 wider: memcpy through the linked name. Row 345 fix refuses all 18.
+- 08:04 (real, 12-25): #7956: fifth open shape (comparison stored in a variable; <= with >=), text + c.md; 241 false programs otherwise clean; no more correct losses. USER told at 08:05.
