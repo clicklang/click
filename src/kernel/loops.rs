@@ -3249,7 +3249,13 @@ fn abstract_loop_exit_memory(
         if held[1..].iter().all(|value| *value == held[0]) {
             continue;
         }
-        if no_binders || !assumptions.ranges_proven_disjoint_from_pointer(declared_memory, &pointer)
+        let bytes = held.iter().map(|value| value.byte_width()).max();
+        if no_binders
+            || !assumptions.ranges_proven_disjoint_from_access(
+                declared_memory,
+                &pointer,
+                crate::kernel::reasoning::nonzero_cell_access_width(bytes.unwrap_or(0)),
+            )
         {
             return Err(format!(
                 "the cell in `{}` that the exits write differently is owned by no loop binder",
@@ -5754,12 +5760,11 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
+        let bytes =
+            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width());
         let is_stable = summaries.iter().any(|mutable_ranges| {
-            assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
-        }) || kept_by_function(
-            pointer,
-            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width()),
-        );
+            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
+        }) || kept_by_function(pointer, bytes);
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.cells)
                 .insert_retained(pointer.clone(), value.clone());
@@ -5769,8 +5774,9 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
+        let bytes = crate::kernel::reasoning::nonzero_cell_access_width(program_type.byte_width());
         let is_stable = summaries.iter().any(|mutable_ranges| {
-            assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
+            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
         });
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.union_cells).insert(
@@ -7321,9 +7327,17 @@ pub(super) fn unabstracted_loop_write(
                     range == *owned || loop_effect_segment_contains_range(range, owned, assumptions)
                 })
         }) {
-            let may_reach = accesses.iter().any(|(pointer, _)| {
-                !assumptions
-                    .ranges_proven_disjoint_from_pointer(std::slice::from_ref(gained), pointer)
+            let may_reach = accesses.iter().any(|(pointer, bytes)| {
+                !bytes.bytes().map_or_else(
+                    || gained.base().blocks_proven_distinct(pointer),
+                    |bytes| {
+                        assumptions.ranges_proven_disjoint_from_access(
+                            std::slice::from_ref(gained),
+                            pointer,
+                            bytes,
+                        )
+                    },
+                )
             }) || ranges
                 .iter()
                 .any(|written| !written.base().blocks_proven_distinct(gained.base()));
@@ -7362,12 +7376,19 @@ pub(super) fn collect_loop_effect_check_obligations(
         .filter(|pointer| {
             // Only a cell every recorded write range misses can still hold
             // its value; the memory walk below decides whether it does.
+            let bytes = [after_state, before_state]
+                .iter()
+                .filter_map(|state| state.memory().known_value(pointer))
+                .map(|value| value.byte_width())
+                .max();
+            let bytes = crate::kernel::reasoning::nonzero_cell_access_width(bytes.unwrap_or(0));
             let has_disjoint_effect_summary = recorded.as_ref().is_some_and(|writes| {
                 !writes.ranges.is_empty()
                     && writes.ranges.iter().all(|(range, _)| {
-                        effective_assumptions.ranges_proven_disjoint_from_pointer(
+                        effective_assumptions.ranges_proven_disjoint_from_access(
                             std::slice::from_ref(range),
                             pointer,
+                            bytes,
                         )
                     })
             });
