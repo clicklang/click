@@ -327,13 +327,8 @@ fn project_config_selects_pthread_without_sidecar_profile_directives() {
         1,
     );
     fs::write(&path, &conflicting).unwrap();
-    let project = read_click_project(&path, &conflicting).unwrap();
-    assert!(
-        crate::surface::selected_project_c_target(&project)
-            .unwrap_err()
-            .message()
-            .contains("project config")
-    );
+    let refusal = read_click_project(&path, &conflicting).unwrap_err();
+    assert!(refusal.contains("project config"), "{refusal}");
     fs::remove_dir_all(root).unwrap();
 }
 

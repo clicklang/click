@@ -5412,8 +5412,12 @@ impl SymbolicMemory {
 
     /// Record an unwritten object footprint without declaring or resizing its
     /// containing allocation. Proof-entry ownership supplies its storage
-    /// authority and liveness separately; this marker supplies neither.
+    /// authority and liveness separately; this marker supplies neither. Two
+    /// clauses can name one address, such as `p[0..1]` beside `p[m..4]`, so the
+    /// longer footprint stays.
     pub fn with_uninitialized_object(mut self, pointer: Address, size: u32) -> Self {
+        let recorded = self.heap.uninitialized_objects.get(&pointer);
+        let size = recorded.map_or(size, |recorded| size.max(*recorded));
         let diagnostic_base = self.clone();
         std::sync::Arc::make_mut(&mut self.heap)
             .uninitialized_objects
@@ -9205,8 +9209,14 @@ impl SymbolicMemory {
         if !self.heap.deallocated_allocations.is_empty() || self.is_ended_local_address(pointer) {
             return false;
         }
-        if !self.heap.uninitialized_allocations.is_empty()
-            || !self.heap.zeroed_prefix_allocations.is_empty()
+        // Only fresh heap blocks enter the unwritten allocation indexes.
+        // A caller's argument object predates them. Its exact typed cells
+        // below remain usable, but an opaque pointer can name a fresh block.
+        if !matches!(
+            pointer.base,
+            AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
+        ) && (!self.heap.uninitialized_allocations.is_empty()
+            || !self.heap.zeroed_prefix_allocations.is_empty())
         {
             // The allocation can still have an unwritten tail. Require the
             // exact stored type and initialization of the entire selected

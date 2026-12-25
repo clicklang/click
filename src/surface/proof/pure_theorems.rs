@@ -4315,7 +4315,7 @@ mod tests {
     // Supply a primitive through the environment, as an imported
     // library does. There is no body or theorem to reason from.
     fn verify_mixed_function(source: &str) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
-        let mut file = crate::surface::parser::parse_file_items(source)?;
+        let mut file = crate::surface::parser::parse_file_items_with_library(source)?;
         let parameters = file.theorem_definitions()[0].parameters()[..4].to_vec();
         file.click_function_definitions
             .push(crate::surface::ClickFunctionDefinition {

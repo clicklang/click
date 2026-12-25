@@ -61,6 +61,23 @@ impl Elaborator<'_> {
         if definition.body().is_some() {
             return None;
         }
+        if definition.name() == "intn::bits" {
+            if let Err(message) =
+                self.instantiate_click_function_for_call(definition, arguments, typing)
+            {
+                return Some(SurfaceTerm::Refused { message });
+            }
+            // A rigid signed width remains an opaque function of its
+            // binder. Clients can specialize the width and endpoint laws.
+            let [ClickType::Program(ty)] = arguments.types.as_ref() else {
+                return None;
+            };
+            let destination = MachineIntegerType::from_program_type(ty.to_kernel_type())?;
+            return Some(SurfaceTerm::IntegerLiteral {
+                text: destination.bits().to_string(),
+                ty: LeafType::Integer,
+            });
+        }
         let op = integer_conversions::unsigned_primitive(definition.name())?;
         if let Err(message) =
             self.instantiate_click_function_for_call(definition, arguments, typing)

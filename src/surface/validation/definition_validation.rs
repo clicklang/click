@@ -3833,7 +3833,9 @@ fn constant_segment_covers_index(
     start <= index && index < end
 }
 
-fn constant_program_expression_i64(expression: &ProgramExpression) -> Option<i64> {
+pub(in crate::surface) fn constant_program_expression_i64(
+    expression: &ProgramExpression,
+) -> Option<i64> {
     match expression {
         ProgramExpression::Value(value) => match value.value().written_machine()? {
             (crate::kernel::MachineIntegerType::Int32, word) => {
@@ -4291,7 +4293,7 @@ mod contract_name_tests {
             ("ensures forall (k: int32) { k == absent };", "absent"),
         ] {
             let source = format!("int32 f(int32 x) {{ {clause} }} by {{ close(); }}");
-            let file = crate::surface::parser::parse_file_items(&source).unwrap();
+            let file = crate::surface::parser::parse_file_items_with_library(&source).unwrap();
             let error = validate_click_definitions(&file).unwrap_err();
             assert!(
                 error.message().contains(&format!("unknown name `{name}`")),
@@ -4318,7 +4320,7 @@ mod contract_name_tests {
             ("ensures result == 1 or flag != true;", true),
         ] {
             let source = format!("int32 f(int32 x, bool flag) {{ {clause} }} by {{ close(); }}");
-            let file = crate::surface::parser::parse_file_items(&source).unwrap();
+            let file = crate::surface::parser::parse_file_items_with_library(&source).unwrap();
             let result = validate_click_definitions(&file);
             if accepted {
                 result.unwrap_or_else(|error| panic!("{clause}: {}", error.message()));
@@ -4341,13 +4343,13 @@ mod contract_name_tests {
     #[test]
     fn a_c_parameter_spelled_true_keeps_its_c_meaning() {
         let source = "int32 f(int32 true) { ensures result == true + 1; } by { close(); }";
-        let file = crate::surface::parser::parse_file_items(source).unwrap();
+        let file = crate::surface::parser::parse_file_items_with_library(source).unwrap();
         validate_click_definitions(&file).unwrap();
     }
 
     #[test]
     fn contract_names_respect_parameters_lets_and_quantifier_scope() {
-        let file = crate::surface::parser::parse_file_items(
+        let file = crate::surface::parser::parse_file_items_with_library(
             r#"
 int32 f(int32 x) {
     let saved = x;

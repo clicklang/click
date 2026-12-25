@@ -2859,7 +2859,7 @@ impl AlgebraicValidator<'_> {
                     && !self
                         .type_bounds
                         .get(parameter)
-                        .is_some_and(|set| set.contains("uintn"))
+                        .is_some_and(|set| set.contains("uintn") || set.contains("intn"))
                 {
                     return Err(ClickError::new(format!(
                         "Integer context cannot observe an operand of type parameter `{parameter}`"
