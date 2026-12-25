@@ -351,6 +351,9 @@ struct FunctionResourceTransfer {
     /// dependent addresses have been checked.  It is the sole memory-effect
     /// projection used by modular call havoc and its effect fact.
     memory_effects: Vec<MemoryRange>,
+    /// The part of `memory_effects` the call consumes, where its contract
+    /// returns bytes `uninitialized`: writes there say nothing afterwards.
+    consumed_footprint: Vec<MemoryRange>,
     /// Entry resources that bound a written call's effects before the entry
     /// facts decide which members of their footprints can be written.
     written_write_bounds: Option<Vec<(Resource, Option<Proposition>)>>,
@@ -1536,6 +1539,8 @@ pub(crate) struct FunctionMemoryEffectProjection {
     /// this only to recover an effect's caller-side source occurrence and never to
     /// widen or narrow the ranges themselves.
     range_sources: Vec<(MemoryRange, ResourceFact)>,
+    /// The projected ranges the call consumes rather than borrows.
+    consumed_ranges: Vec<MemoryRange>,
 }
 
 impl FunctionMemoryEffectProjection {
@@ -4082,14 +4087,18 @@ fn execute_verified_function_applications_with_suspension(
                 && interface.construction_parameter().is_none())
             .then(|| transfer.resource_effect_bound.clone().map(Arc::new))
             .flatten();
-            entry_state.memory().clone().with_bounded_call_memory_havoc(
-                memory_identity,
-                &transfer.memory_effects,
-                &effective_assumptions,
-                Some(&kept),
-                initialization.as_ref(),
-                resource_bound,
-            )
+            entry_state
+                .memory()
+                .clone()
+                .with_bounded_call_memory_havoc(
+                    memory_identity,
+                    &transfer.memory_effects,
+                    &effective_assumptions,
+                    Some(&kept),
+                    initialization.as_ref(),
+                    resource_bound,
+                )
+                .forgetting_writes_in_unnamed(&transfer.consumed_footprint)
         };
         let mut exceptional_path = if let Some(payload_identity) = exceptional_payload_identity {
             Some(exceptional_direct_function_path(
@@ -5311,6 +5320,7 @@ fn execute_verified_function_applications_with_suspension(
             &entry_resource_state,
             &output_resource_state,
             interface,
+            &transfer.consumed_footprint,
             &mut post_state,
             &effective_assumptions,
             budget,
@@ -8171,6 +8181,9 @@ fn prepare_verified_function_call<'a>(
         }
     }
     transfer.memory_effects = mutable_ranges.clone();
+    if returns_unwritten_bytes(contract_interface) {
+        transfer.consumed_footprint = projection.consumed_ranges;
+    }
     // A consumed owner can carry the very view protected by the ledger.
     // Asking for separation of the whole owner from that view would
     // include the read-only child itself. Check each projected write
@@ -9313,6 +9326,7 @@ fn project_explicit_memory_segments(
         ranges: ranges.into_iter().collect(),
         evidence_facts: evidence_facts.into(),
         range_sources: Vec::new(),
+        consumed_ranges: Vec::new(),
     }))
 }
 
@@ -10644,6 +10658,7 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
     let mut ranges = BTreeSet::new();
     let mut evidence_facts = Vec::new();
     let mut range_sources = Vec::new();
+    let mut consumed_ranges = Vec::new();
     if let Some(resources) = transition_resources {
         for checked in resources {
             // Borrowing is a boundary role, not an access-mode rewrite:
@@ -10670,6 +10685,9 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
                 // whatever depth it came from, so the requirement is the
                 // source recorded for each of its ranges.
                 range_sources.push((range.clone(), checked.fact.clone()));
+                if checked.role == ResourceTransferRole::Consume {
+                    consumed_ranges.push(range.clone());
+                }
                 if interface.resource_derived_mutable_frame() {
                     ranges.insert(range);
                 }
@@ -10702,6 +10720,7 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
         ranges: ranges.into_iter().collect(),
         evidence_facts: evidence_facts.into(),
         range_sources,
+        consumed_ranges,
     }))
 }
 
@@ -13530,6 +13549,7 @@ fn prepare_contract_resource_transfer_unexplained(
             ),
             caller_resources_after_requirements: caller_state.resources().clone(),
             memory_effects: Vec::new(),
+            consumed_footprint: Vec::new(),
             written_write_bounds: None,
             unbounded_write_source: None,
             resource_effect_bound: None,
@@ -14722,6 +14742,7 @@ fn prepare_contract_resource_transfer_unexplained(
         callee_resources: with_private_parameter_owners(callee_resources, callee_state, interface),
         caller_resources_after_requirements: return_resources,
         memory_effects: Vec::new(),
+        consumed_footprint: Vec::new(),
         written_write_bounds: None,
         unbounded_write_source: None,
         resource_effect_bound: None,
@@ -14734,6 +14755,17 @@ fn prepare_contract_resource_transfer_unexplained(
     }))
 }
 
+/// Whether the contract hands the caller bytes it says nothing about.
+fn returns_unwritten_bytes(interface: &FunctionContractInterface) -> bool {
+    interface.resource_ensures().iter().any(|resource| {
+        resource.role() == ResourceTransferRole::Produce
+            && resource
+                .term()
+                .memory_segment()
+                .is_some_and(|segment| segment.is_uninitialized())
+    })
+}
+
 /// A produced memory clause sets the initialization of the bytes it returns.
 /// `produces p[a..b]` returns them initialized, which the callee's exit
 /// checked, so the caller holds them written. `produces uninitialized(p[a..b])`
@@ -14744,6 +14776,7 @@ fn initialize_produced_memory(
     entry_state: &ExecutionState,
     output_resource_state: &ExecutionState,
     interface: &FunctionContractInterface,
+    consumed_footprint: &[MemoryRange],
     post_state: &mut ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -14757,7 +14790,16 @@ fn initialize_produced_memory(
     let mut symbolic_initialized_bytes = Vec::new();
     // Every range whose initialization this sets, conservatively.
     let mut produced_ranges = Vec::new();
-    for resource in interface.resource_ensures() {
+    // Unwritten ranges first: one of unknown length also drops what a written
+    // clause of the same call establishes past its end.
+    for resource in [true, false].into_iter().flat_map(|unwritten| {
+        interface.resource_ensures().iter().filter(move |resource| {
+            resource
+                .term()
+                .memory_segment()
+                .is_some_and(|segment| segment.is_uninitialized() == unwritten)
+        })
+    }) {
         let Some(segment) = resource.term().memory_segment() else {
             continue;
         };
@@ -14808,10 +14850,32 @@ fn initialize_produced_memory(
             .equality_graph
             .storage_address(&range.start_pointer());
         if segment.is_uninitialized() {
-            memory = memory.with_uninitialized_object(
-                start,
-                byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN),
-            );
+            // The evidence may sit under any address stated equal to it.
+            let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
+            let spellings = unwritten_overlap::spellings_on_its_line(&start, assumptions);
+            let consumed_here = |spelling: &Address| {
+                let object = spelling.object_base();
+                consumed_footprint
+                    .iter()
+                    .any(|range| range.base().object_base() == object)
+            };
+            // A pointer of the call's own, such as its result: only its
+            // `ensures` can relate it to the memory the call consumed.
+            if !spellings.iter().any(consumed_here) {
+                for range in consumed_footprint {
+                    let taken = range.start_pointer();
+                    let span = range
+                        .constant_byte_count()
+                        .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
+                    for spelling in unwritten_overlap::spellings_on_its_line(&taken, assumptions) {
+                        memory = memory.without_written_record(&spelling, span);
+                    }
+                }
+            }
+            for spelling in &spellings {
+                memory = memory.without_written_record(spelling, span);
+            }
+            memory = memory.with_uninitialized_object(start, span);
             continue;
         }
         let Some(byte_span) = byte_span else {
@@ -18130,10 +18194,13 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         operation,
         InstanceBodyOperation::UnfoldNamingCells | InstanceBodyOperation::Destroy
     ) {
-        let named = state.naming_resource_cells(evaluated.iter().filter_map(|checked| {
-            let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
-            Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
-        }));
+        let named = state.naming_resource_cells(
+            evaluated.iter().filter_map(|checked| {
+                let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
+                Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
+            }),
+            entry_assumptions,
+        );
         next.keep_memory_of(&named);
     }
     Ok(ResourceInstanceRewriteResult {
@@ -18628,7 +18695,8 @@ fn construct_composite_resource_body_with_source(
             && let (Some(layout), Some(range)) =
                 (contained.cell_layout.as_deref(), child.memory_range())
         {
-            **named = named.naming_resource_cells_at(point, [(layout, range)]);
+            **named =
+                named.naming_resource_cells_at(point, [(layout, range)], &evaluation_assumptions);
             state.keep_memory_of(named);
         }
         state.resources = state
@@ -25613,9 +25681,10 @@ mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
-pub use call_initialization::memory_range_is_initialized;
+pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
 pub(in crate::kernel) use unwritten_overlap::{
-    bytes_are_written_through_an_alias, read_may_meet_unwritten_object,
+    bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
+    cell_is_unwritten_through_an_alias, read_may_meet_unwritten_object,
     read_meets_unwritten_storage_through_an_alias,
 };
 

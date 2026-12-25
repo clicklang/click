@@ -2499,6 +2499,26 @@ fresh local's are, so a read needs a store before it or `defined` evidence
 A callee states the bytes it initialized with `ensures defined(...)`, and the
 caller may read those after the call; owning a range never says by itself
 that the callee wrote it.
+Naming a byte is not writing it either: folding and unfolding a resource
+through an equal pointer leaves its unwritten bytes unwritten
+(`mdtests/unfolding_through_an_equal_pointer_does_not_write_its_bytes.md`).
+
+Lending a range with `owns uninitialized` takes no initialization away unless
+the callee also borrows a [raw view](#uninitialized-memory), as `memcpy` does:
+what the caller wrote before the call it may still read after it. Consuming the
+range and producing it `uninitialized` does take it away. The caller then needs
+a store after the call
+(`mdtests/memory_returned_unwritten_forgets_an_earlier_store.md`). When the call
+consumes a named resource, this takes away every write to memory the resource
+owns, through stored pointers and nested resources too
+(`mdtests/a_call_forgets_writes_behind_a_stored_pointer.md`). No range names the
+memory of a recursive resource such as a list. Consuming one takes away every
+earlier write that may lie in it, except where the caller still knows the value
+(`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Whichever
+way the bytes are lost, they are lost under every pointer equal to theirs
+(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). A function
+that lends out memory it holds as `owns` and gets it back unwritten must store
+to it before returning.
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
 ```click

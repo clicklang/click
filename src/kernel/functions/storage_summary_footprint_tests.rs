@@ -18,6 +18,7 @@ fn outside(owned: Vec<MemoryRange>, required: MemoryRange) -> Vec<StorageWriteOu
         ranges: owned,
         evidence_facts: ExecutionFacts::new(),
         range_sources: Vec::new(),
+        consumed_ranges: Vec::new(),
     };
     storage_writes_outside_owned_footprint(
         &function,
