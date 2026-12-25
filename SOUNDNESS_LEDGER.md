@@ -2902,3 +2902,4 @@ generated in resource bodies. Speed not measured.
 - 22:06 (real, 12-25): #7996 cJSON no cost; waits only lane 26's attack.
 - 22:08 (real, 12-25): #7989 MERGED (speed).
 - 22:09 (real, 12-25): #7992 two-valued if = DOCUMENTED rule on master (index.md ~1447), not a hole; corrected with user. n==1 loss stays -> ASK USER with repairs' size. Lane 27 repairs written, tests/gate next.
+- 22:12 (real, 12-25): #7996 attack 0/887 false (master 125); two unlisted losses (constant-empty range; same range at 2 types) -> ASKED USER, with #7992's n==1 loss.
