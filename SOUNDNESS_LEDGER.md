@@ -435,6 +435,7 @@ local libc++ copy, which is not included.
 | 329 | 21, 5 | NEW with user's #7917: `copied_padding` looks for unwritten memory only under the source's own name, so memcpy into a padded struct from `s` with `s == r; owns uninitialized(r[0..8])` is accepted and unwritten bytes are returned; before #7917 refused | regression in #7917 bfcdfb6dd5 | OPEN, told its author 00:53; lane 21 fixes in #7902's merge |
 | 330 | 3 | a C body may form a byte pointer any distance outside an object of unknown size with no requirement: `(unsigned char *)(void *)y + i`, also `- 1000`; undefined pointer arithmetic only, no wrong value or bad access found; `int *q = y + i` is refused | old, also 1c5aa7f82e | OPEN, lane 9 with 326 |
 | 331 | 3, 11 | unwritten memory of VARIABLE length reached through two stored names or a 64-bit signed index still counts as written when returned or read: `oo == o; o[0] == p; q == oo[0]; consumes uninitialized(p[0..n]); produces q[0..n]` with an empty body (also q[0..1]) | old, on master 56e7021f; left over from 305/323 | OPEN, lane 5's change "117" refuses it, but also four correct twins; with 308 |
+| 332 | 9 | `address_base_bounds` claims no bound when the offset or the block is not a whole number of elements: `char gc[6];` `requires i == 100; ensures defined((gc as (int32*)) + i);` accepted; likely real C too: `int *p = (int*)(void*)(gs + i); int *q = p + j;` with j == 100, struct of three shorts | old, also 1c5aa7f82e | OPEN, lane 9 with 326 and 330 |
 
 ## Large findings
 
@@ -2278,3 +2279,4 @@ generated in resource bodies. Speed not measured.
 - 01:24 (real, 12-25): 331 NEW (325 found). 305+323 lane 11 CLEAN (Rust 564/576, 722 attacks). #7920 left: lane 19, lane 5 gate, CI.
 - 01:26 (real, 12-25): row 72 9c42351e cJSON 30/30. #7903 new head c01504de98 CI green, waiting for lane 24 size report. Left for 72: lane 17 full run, lane 11 (01:45).
 - 01:28 (real, 12-25): 305+323 + 100 lane 19 PASS, no slowdown. #7920 left: lane 5 gate, CI. Lane 19: #7903 c01504de98 then audits on master.
+- 01:29 (real, 12-25): 332 NEW (326 found). 325 = NEW FINAL 633a4dd789 (+246/-49, 16 mdtests, gate 11,045+5 ok; loses `not defined(&g1 - &g2)`) replaces 2a9f49b6ab: rerun lanes 3, 1, 19; lane 9 merges master, v116; USER to be re-asked.
