@@ -2909,3 +2909,4 @@ generated in resource bodies. Speed not measured.
 - 22:26 (real, 12-25): 94b15b92b2 WITHDRAWN (3 leaks at exit master refuses). Asked lane 14: merge with #7710 into one PR? Lane 1 -> 8fafa+master 4162852cd9.
 - 22:27 (real, 12-25): nightly on master: only a_call_result_is_refused_in_a_definition_opened_at_entry left (from user's #7973; no false claim) -> USER's choice: restore refusal or drop enum half of the test. Lane 7: 328 onto 8fafa+master w/ audit+cost, then #7942 loss.
 - 22:28 (real, 12-25): 319 ready on lane 13's branch: 14c31368ba (+52/-44, 3 lost, one shape; Rust suite owed) -> after 46/95. Lane 21 on 3a3e48a452: 0 false in 1,500 random, +174 correct.
+- 22:31 (real, 12-25): 322 at 9490abd917: drop(v);d[i] works w/o hand step; 6 of 13 back, 7 with way round, Rust &[u32;4] after drop has none; merging newer master; gate/cost next. 328 merged local 14ce985741, checks running.
