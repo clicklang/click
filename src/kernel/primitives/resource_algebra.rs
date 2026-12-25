@@ -11843,6 +11843,7 @@ fn exact_resources_proven_equal(
                 && left.name == right.name
                 && left.schema == right.schema
                 && left.resource_arguments == right.resource_arguments
+                && left.arguments.same_moment(&right.arguments)
                 && left.arguments.len() == right.arguments.len()
                 && left.fields.len() == right.fields.len()
                 && left

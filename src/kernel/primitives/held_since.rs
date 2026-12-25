@@ -95,7 +95,7 @@ impl HeldSince {
                 ended.push(occurrence);
                 continue;
             }
-            let Some(resource @ Resource::Composite { .. }) =
+            let Some(resource @ (Resource::Composite { .. } | Resource::Instance(_))) =
                 resources.resource_of_occurrence(occurrence)
             else {
                 continue;
@@ -211,6 +211,41 @@ impl std::hash::Hash for HeldRecord {
     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
+/// The compiled definitions of the file a specification is written in. Not part
+/// of the specification's identity.
+#[derive(Clone, Default)]
+pub struct DescriptionDefinitions(pub Arc<std::sync::OnceLock<Vec<CompositeResourceDefinition>>>);
+
+impl DescriptionDefinitions {
+    pub(in crate::kernel) fn get(&self) -> &[CompositeResourceDefinition] {
+        self.0.get().map_or(&[], |definitions| definitions)
+    }
+}
+impl PartialEq for DescriptionDefinitions {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for DescriptionDefinitions {}
+impl PartialOrd for DescriptionDefinitions {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for DescriptionDefinitions {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
+}
+impl std::hash::Hash for DescriptionDefinitions {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+impl std::fmt::Debug for DescriptionDefinitions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("DescriptionDefinitions")
+    }
+}
+
 /// The state a specification describes a resource in.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SpecResourceMoment {
@@ -249,7 +284,22 @@ impl Resource {
                     None => self.clone(),
                 }
             }
+            Self::Instance(instance) if instance.arguments.moment().is_none() => {
+                match CompositeResourceDefinition::footprint_moment(definitions, instance.name()) {
+                    Some(while_held) => self.with_moment(Some(state.moment_of(self, while_held))),
+                    None => self.clone(),
+                }
+            }
             _ => self.clone(),
+        }
+    }
+
+    /// The state this named resource is described in.
+    pub fn moment(&self) -> Option<&ResourceMoment> {
+        match self {
+            Self::Composite { arguments, .. } => arguments.moment(),
+            Self::Instance(instance) => instance.arguments.moment(),
+            _ => None,
         }
     }
 
@@ -257,7 +307,7 @@ impl Resource {
     /// where its definition is not at hand. At most two.
     pub(in crate::kernel) fn descriptions_in(&self, state: &StateDescription) -> Vec<Self> {
         match self {
-            Self::Composite { arguments, .. } if arguments.moment().is_none() => [true, false]
+            Self::Composite { .. } | Self::Instance(_) if self.moment().is_none() => [true, false]
                 .map(|while_held| self.with_moment(Some(state.moment_of(self, while_held))))
                 .into(),
             _ => vec![self.clone()],
@@ -266,10 +316,13 @@ impl Resource {
 
     /// Whether this description names the resource of `state`.
     pub fn names_resource_of(&self, state: &StateDescription) -> bool {
-        matches!(self, Self::Composite { arguments, .. }
-            if arguments
-                .moment()
-                .is_some_and(|moment| state.is_described_by(&self.with_moment(None), moment)))
+        self.moment()
+            .is_some_and(|moment| state.is_described_by(&self.with_moment(None), moment))
+    }
+
+    /// This resource as a state holds it, described in none.
+    pub fn undescribed(&self) -> Self {
+        self.with_moment(None)
     }
 
     pub(in crate::kernel) fn with_moment(&self, moment: Option<ResourceMoment>) -> Self {
@@ -278,6 +331,11 @@ impl Resource {
                 name: name.clone(),
                 arguments: arguments.with_moment(moment),
             },
+            Self::Instance(instance) => {
+                let mut described = instance.clone();
+                described.arguments = instance.arguments.with_moment(moment);
+                Self::Instance(described)
+            }
             _ => self.clone(),
         }
     }
@@ -477,7 +535,8 @@ fn declared_first_states(
     let mut first = PersistentMap::default();
     for fact in body.resources().facts() {
         crate::instrumentation::record_deterministic_work(1);
-        if let ResourceFact::Own(resource @ Resource::Composite { .. }, _) = fact
+        if let ResourceFact::Own(resource @ (Resource::Composite { .. } | Resource::Instance(_)), _) =
+            fact
             && let Some((occurrence, _)) = body.resources().unique_owned_occurrence_for_fact(fact)
             && let Some(moment) = record.first_state(resource)
         {
