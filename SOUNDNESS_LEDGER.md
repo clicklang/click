@@ -433,6 +433,7 @@ local libc++ copy, which is not included.
 | 327 | 3 | a global that a call consumed and left unwritten may still be read by the caller (reading a global needs no permission outside threaded mode): `f(){mess(g);}` with `consumes g[0..4]`, then `return g[0]`; valgrind reports the read; no false VALUE is proved | old, also 1c5aa7f82e; extern used, verified f | OPEN, follow-up to #7902 (lane 21) |
 | 328 | 29, 7 | Rust: a borrowed local or parameter whose size is unknown gets a storage block of 8 bytes: `viewable((p as (uint8 *))[2..3])` is proved for an `Option<T>` with `sizeof(Option<T>) == 2`; not turned into a false contract or a bad read so far | also on master 54e171eb | OPEN, lane 7 after 281+311 |
 | 329 | 21, 5 | NEW with user's #7917: `copied_padding` looks for unwritten memory only under the source's own name, so memcpy into a padded struct from `s` with `s == r; owns uninitialized(r[0..8])` is accepted and unwritten bytes are returned; before #7917 refused | regression in #7917 bfcdfb6dd5 | OPEN, told its author 00:53; lane 21 fixes in #7902's merge |
+| 330 | 3 | a C body may form a byte pointer any distance outside an object of unknown size with no requirement: `(unsigned char *)(void *)y + i`, also `- 1000`; undefined pointer arithmetic only, no wrong value or bad access found; `int *q = y + i` is refused | old, also 1c5aa7f82e | OPEN, lane 9 with 326 |
 
 ## Large findings
 
@@ -2254,3 +2255,4 @@ generated in resource bodies. Speed not measured.
 - 00:56 (real, 12-25): 313 now ~+164/-15, 1 moved line in 1 mdtest, tests running (lane 17). 325 cJSON 30/30.
 - 00:57 (real, 12-25): #7917 REMOVED FROM QUEUE 00:51:58 (author session, for 329). #7902 0d77e639 again FIRST, all checks done, only USER YES (by ~01:45). Lane 21 told not to push; lane 26 revert back to plain master.
 - 00:57 (real, 12-25): USER YES to #7902 (combination). Ready + auto-merge ON, v114.
+- 00:59 (real, 12-25): #7902 IN QUEUE (~01:07). 330 NEW (324 found). 325 v2 strictly better than master (lane 3, 1,700 programs); 139 #7918 attack CLEAN (384). USER still to answer 325 size + items 2-9.
