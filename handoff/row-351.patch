@@ -1,7 +1,8 @@
 From 1dec5bd758e57293f94fda54946f44386699aca2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 13:33:41 +0000
-Subject: [PATCH] Ask for evidence before moving a pointer that equals a member
+Subject: [PATCH 1/2] Ask for evidence before moving a pointer that equals a
+ member
 
 `requires q == n->z` gives `q` the bounds of member z. The clause only names
 z, so nobody has shown that the object at `n` holds it, yet C could move `q`
@@ -526,6 +527,160 @@ index 8d42ac3548..8a2bcf6d33 100644
 +        );
 +    }
 +}
+-- 
+2.43.0
+
+
+From 877a9e1c462f97828c276865a2f427657d26041d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 16:39:53 +0000
+Subject: [PATCH 2/2] Let a known block's size show a selected member
+
+The check of an equality's member bounds asked only about symbolic layouts,
+so a global's declared size never counted as evidence and `q + 6` was refused
+after a call returned the member's address.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43Jy2UvXTEtckuHQe8S
+---
+ ...ber_does_not_pass_a_global_end_rejected.md | 27 ++++++++++++++++
+ ...equal_to_a_shown_member_reaches_its_end.md | 32 +++++++++++++++++--
+ src/kernel/eval/operators.rs                  | 15 ++-------
+ 3 files changed, 59 insertions(+), 15 deletions(-)
+ create mode 100644 mdtests/a_pointer_equal_to_a_member_does_not_pass_a_global_end_rejected.md
+
+diff --git a/mdtests/a_pointer_equal_to_a_member_does_not_pass_a_global_end_rejected.md b/mdtests/a_pointer_equal_to_a_member_does_not_pass_a_global_end_rejected.md
+new file mode 100644
+index 0000000000..877046aad6
+--- /dev/null
++++ b/mdtests/a_pointer_equal_to_a_member_does_not_pass_a_global_end_rejected.md
+@@ -0,0 +1,27 @@
++# A pointer equal to a member does not pass the end of a smaller global
++
++The global at `n` is shorter than the member, so `q + 6` leaves it.
++
++```c filename=run.c
++struct b { int x; int z[6]; int w; };
++int G;
++
++int f(struct b *n, int *q) {
++    int *y = q + 6;
++    return 0;
++}
++```
++
++```click
++verifying "run.c";
++
++int32 f(struct b* n, int32* q) {
++    requires (n as (uint8*)) == (&G as (uint8*));
++    requires q == n->z;
++    ensures result == 0;
++}
++```
++
++```expect
++fail: pointer arithmetic left the pointed-to object
++```
+diff --git a/mdtests/a_pointer_equal_to_a_shown_member_reaches_its_end.md b/mdtests/a_pointer_equal_to_a_shown_member_reaches_its_end.md
+index 017e9bf503..68f722601d 100644
+--- a/mdtests/a_pointer_equal_to_a_shown_member_reaches_its_end.md
++++ b/mdtests/a_pointer_equal_to_a_shown_member_reaches_its_end.md
+@@ -1,10 +1,13 @@
+ # A pointer equal to a member the state knows reaches its end
+ 
+-The evidence may be a claim about the member, a claim about the pointer, or
+-memory held.
++The evidence may be a claim about the member, a claim about the pointer, memory
++held, or a global whose size the declaration gives.
+ 
+ ```c filename=run.c
+ struct b { int x; int z[6]; int w; };
++struct o { int t; struct b in; };
++struct b G;
++struct o H;
+ 
+ int claimed(struct b *n, int *q) {
+     int *y = q + 6;
+@@ -20,6 +23,22 @@ int held(struct b *n, int *q) {
+     int *y = q + 6;
+     return 0;
+ }
++
++int *member(struct b *n) {
++    return n->z;
++}
++
++int global(void) {
++    int *q = member(&G);
++    int *y = q + 6;
++    return 0;
++}
++
++int nested(void) {
++    int *q = member(&H.in);
++    int *y = q + 6;
++    return 0;
++}
+ ```
+ 
+ ```click
+@@ -42,6 +61,15 @@ int32 held(struct b* n, int32* q) {
+     views n->z;
+     ensures result == 0;
+ }
++
++int32* member(struct b* n) {
++    requires defined(n->z);
++    ensures result == n->z;
++}
++
++int32 global() { ensures result == 0; }
++
++int32 nested() { ensures result == 0; }
+ ```
+ 
+ ```expect
+diff --git a/src/kernel/eval/operators.rs b/src/kernel/eval/operators.rs
+index 91c5b50aea..b99e396179 100644
+--- a/src/kernel/eval/operators.rs
++++ b/src/kernel/eval/operators.rs
+@@ -7836,7 +7836,7 @@ fn subobject_formation_guards(
+ /// carries the bounds itself. An equality such as `q == n->z` gives `q` the
+ /// bounds of a member that a specification only named, so there the state must
+ /// know it: from a claim about `q`, from one about the object the member was
+-/// selected from, or from memory held.
++/// selected from, from memory held, or from the size of a known block.
+ fn selected_bounds_are_shown(
+     value: &Pointer,
+     bounds: &SubobjectBounds,
+@@ -7849,7 +7849,6 @@ fn selected_bounds_are_shown(
+         return true;
+     }
+     let start = bounds.start();
+-    let block = Address::new(start.base.clone(), AddressOffset::constant(0));
+     bounds
+         .width_operand()
+         .word32_constant()
+@@ -7861,17 +7860,7 @@ fn selected_bounds_are_shown(
+                 || state
+                     .resources()
+                     .permits_designated_storage_read(start, None, width, context)
+-                || state
+-                    .memory()
+-                    .block_allocation_size(&start.base)
+-                    .is_some_and(|size| {
+-                        symbolic_field_within_bounds(
+-                            start,
+-                            &block,
+-                            size.byte_operand(),
+-                            width.into(),
+-                        )
+-                    })
++                || state.memory().access_extent_in_bounds(start, width.into())
+         })
+         || state.resources().permits_designated_pointer_position(
+             position,
 -- 
 2.43.0
 

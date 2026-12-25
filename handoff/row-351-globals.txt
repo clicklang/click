@@ -1,0 +1,122 @@
+=== T_glob true
+struct b { int x; int z[6]; int w; }; struct b G;
+int *zp(struct b *n) { return n->z; }
+int f(void) { int *q = zp(&G); int *e = q + 6; return 0; }
+---
+int32* zp(struct b* n) { requires defined(n->z); ensures result == n->z; }
+int32 f() { ensures result == 0; }
+
+=== T_loc true
+struct b { int x; int z[6]; int w; };
+int *zp(struct b *n) { return n->z; }
+int f(void) { struct b G; G.x = 1; int *q = zp(&G); int *e = q + 6; return 0; }
+---
+int32* zp(struct b* n) { requires defined(n->z); ensures result == n->z; }
+int32 f() { ensures result == 0; }
+
+=== T_static true
+struct b { int x; int z[6]; int w; };
+int *zp(struct b *n) { return n->z; }
+int f(void) { static struct b G; int *q = zp(&G); int *e = q + 6; return 0; }
+---
+int32* zp(struct b* n) { requires defined(n->z); ensures result == n->z; }
+int32 f() { ensures result == 0; }
+
+=== F_glob7 false
+struct b { int x; int z[6]; int w; }; struct b G;
+int *zp(struct b *n) { return n->z; }
+int f(void) { int *q = zp(&G); int *e = q + 7; return 0; }
+---
+int32* zp(struct b* n) { requires defined(n->z); ensures result == n->z; }
+int32 f() { ensures result == 0; }
+
+=== F_globsmall false
+struct b { int x; int z[6]; int w; }; int G;
+int *zp(struct b *n) { return n->z; }
+int f(void) { int *q = zp((struct b *)(void *)&G); int *e = q + 6; return 0; }
+---
+int32* zp(struct b* n) { requires defined(n->z); ensures result == n->z; }
+int32 f() { ensures result == 0; }
+
+=== F_globsmall_eq false
+struct b { int x; int z[6]; int w; }; int G;
+int f(struct b *n, int *q) { int *e = q + 6; return 0; }
+---
+int32 f(struct b* n, int32* q) { requires q == n->z; requires (n as (uint8*)) == (&G as (uint8*)); ensures result == 0; }
+
+=== T_init true
+struct b { int x; int z[6]; int w; }; struct b G = {1,{2,3,4,5,6,7},8};
+int *zp(struct b *n) { return n->z; }
+int f(void) { int *q = zp(&G); int *e = q + 6; return 0; }
+---
+int32* zp(struct b* n) { requires defined(n->z); ensures result == n->z; }
+int32 f() { ensures result == 0; }
+
+=== T_nest true
+struct b { int x; int z[6]; int w; }; struct o { int t; struct b in; }; struct o G;
+int *zp(struct b *n) { return n->z; }
+int f(void) { int *q = zp(&G.in); int *e = q + 6; return 0; }
+---
+int32* zp(struct b* n) { requires defined(n->z); ensures result == n->z; }
+int32 f() { ensures result == 0; }
+
+=== T_arr true
+struct b { int x; int z[6]; int w; }; struct b G[3];
+int *zp(struct b *n) { return n->z; }
+int f(void) { int *q = zp(&G[2]); int *e = q + 6; return 0; }
+---
+int32* zp(struct b* n) { requires defined(n->z); ensures result == n->z; }
+int32 f() { ensures result == 0; }
+
+=== F_eq_last false
+struct b { int x; int z[6]; int w; }; int G[6];
+int f(int *q) { int *e = q + 6; return 0; }
+---
+int32 f(int32* q) { requires q == (((&G as (uint8*)) as (struct b*)))->z; ensures result == 0; }
+
+=== F_param false
+struct b { int x; int z[6]; int w; }; struct b G;
+int f(struct b *n, int *q) { int *e = q + 6; return 0; }
+---
+int32 f(struct b* n, int32* q) { requires q == n->z; ensures result == 0; }
+
+=== T_param_g true
+struct b { int x; int z[6]; int w; }; struct b G;
+int f(int *q) { int *e = q + 6; return 0; }
+---
+int32 f(int32* q) { requires q == G.z; ensures result == 0; }
+
+=== T_param_ng true
+struct b { int x; int z[6]; int w; }; struct b G;
+int f(struct b *n, int *q) { int *e = q + 6; return 0; }
+---
+int32 f(struct b* n, int32* q) { requires n == &G; requires q == n->z; ensures result == 0; }
+
+=== F_neg false
+struct b { int x; int z[6]; int w; }; int G[9];
+int f(struct b *n, int *q) { int *e = q + 5; return 0; }
+---
+int32 f(struct b* n, int32* q) { requires (n as (int32*)) == G - 2; requires q == n->z; ensures result == 0; }
+
+=== F_dead false
+struct b { int x; int z[6]; int w; };
+int *zp(struct b *n) { return n->z; }
+int f(void) { int *q; { struct b G; q = zp(&G); } int *e = q + 6; return 0; }
+---
+int32* zp(struct b* n) { requires defined(n->z); ensures result == n->z; }
+int32 f() { ensures result == 0; }
+
+=== F_dead_direct false
+struct b { int x; int z[6]; int w; };
+int f(void) { int *q; { struct b G; q = G.z; } int *e = q + 6; return 0; }
+---
+int32 f() { ensures result == 0; }
+
+=== F_freed false
+#include <stdlib.h>
+struct b { int x; int z[6]; int w; };
+int *zp(struct b *n) { return n->z; }
+int f(void) { struct b *m = malloc(sizeof(struct b)); if (m == 0) return 0; int *q = zp(m); free(m); int *e = q + 6; return 0; }
+---
+int32* zp(struct b* n) { requires defined(n->z); ensures result == n->z; }
+int32 f() { ensures result == 0; }
