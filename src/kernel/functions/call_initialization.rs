@@ -227,6 +227,7 @@ pub(super) fn call_input_initialization<'a>(
     state: &ExecutionState,
     // The state that still holds what the call lends or gives away.
     holder: &ExecutionState,
+    caller: Option<&ResourceContext>,
     interface: &FunctionContractInterface,
     inputs: impl Iterator<Item = &'a CheckedResourceFact>,
     assumptions: &PureFactContext,
@@ -262,12 +263,13 @@ pub(super) fn call_input_initialization<'a>(
         {
             continue;
         }
-        if memory_range_is_initialized(
+        if check_range_initialization(
             state.memory(),
             &state.memory_point(),
             range,
             segment.and_then(MemorySegment::value_runs),
             assumptions,
+            Asked::Lent(caller),
         ) {
             continue;
         }
@@ -312,43 +314,6 @@ fn symbolic_range_is_defined(
             .is_some_and(|fact| assumptions.settles_exactly(&fact))
 }
 
-/// Whether a read of all of `range` would owe evidence that it is written
-/// that the state does not have. The held entry that supplies it may be named
-/// from a pointer the facts relate to it only through what memory holds.
-fn owner_may_hold_unwritten(
-    state: &ExecutionState,
-    range: &MemoryRange,
-    assumptions: &PureFactContext,
-) -> bool {
-    let memory = state.memory();
-    if !memory.has_unwritten_objects() {
-        return false;
-    }
-    let Some(bytes) = range.constant_byte_count().filter(|bytes| *bytes != 0) else {
-        return false;
-    };
-    let start = range.start_pointer();
-    // An address the marks name is asked about by its own spelling.
-    if memory
-        .unwritten_objects_in_block(&start.base)
-        .any(|(object, _)| object.object_base() == start.object_base())
-    {
-        return false;
-    }
-    let authority = state
-        .resources()
-        .designated_memory_read(&start, None, bytes, assumptions);
-    read_may_meet_unwritten_object(memory, &start, bytes, authority, assumptions)
-        && !bytes_are_initialized(
-            memory,
-            &state.memory_point(),
-            &start,
-            bytes,
-            range.element_width(),
-            assumptions,
-        )
-}
-
 /// The first memory clause of a resource body that claims initialized bytes
 /// the state has not written. Folding such a body would hide them from the
 /// checks at calls and returns, which see only the folded resource. `children`
@@ -367,14 +332,15 @@ pub(in crate::kernel) fn unwritten_body_range<'a>(
             .get(index)
             .and_then(|spec| spec.term().memory_segment());
         (!segment.is_some_and(MemorySegment::is_uninitialized)
-            && (owner_may_hold_unwritten(state, range, assumptions)
-                || !returned_range_is_initialized(
-                    state,
-                    state,
-                    range,
-                    segment.and_then(MemorySegment::value_runs),
-                    assumptions,
-                ))
+            // A fold takes these bytes from the holder as a call takes its input.
+            && !check_range_initialization(
+                state.memory(),
+                &state.memory_point(),
+                range,
+                segment.and_then(MemorySegment::value_runs),
+                assumptions,
+                Asked::Lent(Some(state.resources())),
+            )
             && !segment.is_some_and(|segment| {
                 symbolic_range_is_defined(state, names, segment, range, assumptions)
             })
@@ -781,21 +747,24 @@ pub(in crate::kernel) fn new_marks_touch_only_folded_memory(
         .filter_map(ResourceFact::memory_range)
         .all(|range| {
             crate::instrumentation::record_deterministic_work(1);
-            !super::unwritten_overlap::range_may_meet_unwritten_object(after, range, assumptions)
-                || memory_range_is_initialized(
-                    after,
-                    &back_edge.memory_point(),
-                    range,
-                    None,
-                    assumptions,
-                )
-                || !memory_range_is_initialized(
-                    before,
-                    &head.memory_point(),
-                    range,
-                    None,
-                    assumptions,
-                )
+            !super::unwritten_overlap::range_may_meet_unwritten_object(
+                after,
+                range,
+                None,
+                assumptions,
+            ) || memory_range_is_initialized(
+                after,
+                &back_edge.memory_point(),
+                range,
+                None,
+                assumptions,
+            ) || !memory_range_is_initialized(
+                before,
+                &head.memory_point(),
+                range,
+                None,
+                assumptions,
+            )
         })
 }
 
@@ -951,7 +920,14 @@ pub fn memory_range_is_initialized(
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, value_runs, assumptions, Asked::Lent)
+    check_range_initialization(
+        memory,
+        point,
+        range,
+        value_runs,
+        assumptions,
+        Asked::Lent(None),
+    )
 }
 
 /// The same for a range a function hands back at `state`. What it owns there
@@ -976,7 +952,8 @@ pub fn returned_range_is_initialized(
 /// What a range is asked about for.
 #[derive(Clone, Copy)]
 enum Asked<'a> {
-    Lent,
+    /// A call's input, with what the caller holds where that is known.
+    Lent(Option<&'a ResourceContext>),
     /// Handed back by a function that holds the first resources and held the
     /// second at its entry.
     Returned([&'a ResourceContext; 2]),
@@ -1041,22 +1018,56 @@ fn check_range_initialization(
     // `realloc` grows a zeroed block by unwritten bytes, so a range that starts
     // in the zeroed prefix may still end past it.
     let heap_width = widest_span(range);
-    let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || if let Asked::Returned(held) = asked {
-            super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+    // A call's input is apart from unwritten bytes as a read of it would be:
+    // by the caller's clause that supplies it.
+    let meets_unwritten = || {
+        let (Some(bytes @ 1..), Asked::Lent(Some(resources))) = (bytes, asked) else {
+            return if bytes.is_none() && start.base == AddressBase::ExternalArgument {
+                // The range question below places the objects of this block.
+                memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
+            } else {
+                memory.may_read_uninitialized_object(&start, tracked_width)
+            };
+        };
+        let meets = |&(offset, length): &(u32, u32)| {
+            let at = start.offset_by_bytes(offset);
+            let authority = resources.designated_memory_read(&at, None, length, assumptions);
+            super::unwritten_overlap::read_may_meet_unwritten_object(
                 memory,
-                held,
-                range,
+                &at,
+                length,
+                authority,
                 assumptions,
             )
-        } else if bytes.is_none() && start.base == AddressBase::ExternalArgument {
-            // The range question below places the objects of this block.
-            memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
-        } else {
-            memory.may_read_uninitialized_object(&start, tracked_width)
+        };
+        // The fields are asked one by one only when the whole may meet some.
+        memory.has_unwritten_objects()
+            && meets(&(0, bytes))
+            && value_runs.is_none_or(|runs| runs.iter().any(meets))
+    };
+    let returned_by = match asked {
+        Asked::Returned(held) => Some(held),
+        Asked::Lent(_) | Asked::Copied => None,
+    };
+    let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
+        || match asked {
+            Asked::Returned(resources) => {
+                super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+                    memory,
+                    resources,
+                    range,
+                    assumptions,
+                )
+            }
+            Asked::Lent(_) | Asked::Copied => meets_unwritten(),
         }
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
-        || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
+        || super::unwritten_overlap::range_may_meet_unwritten_object(
+            memory,
+            range,
+            returned_by,
+            assumptions,
+        )
         || super::unwritten_overlap::base_spellings(&start, assumptions)
             .iter()
             .skip(1)

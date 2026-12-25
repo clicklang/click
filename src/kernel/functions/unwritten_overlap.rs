@@ -8,14 +8,16 @@
 
 use super::*;
 use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
-use crate::kernel::primitives::{ReadAuthority, exact_shifted_range};
+use crate::kernel::primitives::{ReadAuthority, exact_shifted_range, indexed_byte_bounds};
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
-/// Objects rooted elsewhere are held by resources of their own.
+/// Objects rooted elsewhere are held by resources of their own, which a
+/// function that returns the range has to show: `returned_by` is what it holds.
 pub(super) fn range_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     range: &MemoryRange,
+    returned_by: Option<[&ResourceContext; 2]>,
     assumptions: &PureFactContext,
 ) -> bool {
     let mut objects = memory
@@ -25,12 +27,33 @@ pub(super) fn range_may_meet_unwritten_object(
         return false;
     }
     let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
+    let mut apart = returned_by.map(|held| apart_by_owners(held, range, assumptions));
     objects.any(|(object, size)| {
         // An equality that places the object settles it, as for a read.
         inner
             .put_unwritten(memory, range, object, size, assumptions)
+            .or_else(|| {
+                InnerSpellings::placed_by_index(&inner.bases, object, assumptions).put_unwritten(
+                    memory,
+                    range,
+                    object,
+                    size,
+                    assumptions,
+                )
+            })
             .unwrap_or_else(|| {
-                object_may_meet(&inner.bases, range, object, size, assumptions)
+                let meets = if same_root(&inner.bases, object).next().is_some() {
+                    object_may_meet(&inner.bases, range, object, size, assumptions)
+                } else {
+                    // An object of unknown length has no range to show separate.
+                    i32::try_from(size).is_ok()
+                        && apart.as_mut().is_some_and(|apart| {
+                            // The owners of a length that varies are often not found.
+                            let unknown = || range.constant_byte_count().is_none();
+                            !apart(object, size).unwrap_or_else(unknown)
+                        })
+                };
+                meets
                     // One written whole since is unwritten nowhere.
                     && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
             })
@@ -47,16 +70,28 @@ pub(super) fn returned_range_may_meet_unwritten_object_elsewhere(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    let mut owners = [None, None];
+    let mut apart = apart_by_owners(held, range, assumptions);
     memory.any_unwritten_object_elsewhere(&range.base().base, |object, size| {
-        let apart = held.iter().zip(&mut owners).any(|(resources, owners)| {
-            owners
-                .get_or_insert_with(|| resources.owners_of_range(range, assumptions))
-                .as_ref()
-                .is_some_and(|owners| owners.are_apart_from(object, size, assumptions))
-        });
-        !apart && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
+        apart(object, size) != Some(true)
+            && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
     })
+}
+
+/// Whether owners of `range` in one of `held` hold none of an object's bytes,
+/// or `None` when no owner is found. Each is looked up once.
+fn apart_by_owners<'a>(
+    held: [&'a ResourceContext; 2],
+    range: &'a MemoryRange,
+    assumptions: &'a PureFactContext,
+) -> impl FnMut(&Address, u32) -> Option<bool> + 'a {
+    let mut owners = held.map(|held| (held, None));
+    move |object, size| {
+        let found = owners.iter_mut().filter_map(|(held, owners)| {
+            let owners = owners.get_or_insert_with(|| held.owners_of_range(range, assumptions));
+            Some(owners.as_ref()?.are_apart_from(object, size, assumptions))
+        });
+        found.reduce(|one, other| one || other)
+    }
 }
 
 /// Where the equalities about addresses of one pointer put other pointers:
@@ -106,6 +141,37 @@ impl InnerSpellings {
             }
         }
         Self { bases, inner }
+    }
+
+    /// The places the facts give `object` on the line of `bases` by an index
+    /// whose value they know, as `r == q + i` with `i == 1` does. The other
+    /// direction would search every address `q + i` a fact names.
+    fn placed_by_index(bases: &[Address], object: &Address, assumptions: &PureFactContext) -> Self {
+        let mut inner = Vec::new();
+        for spelling in base_spellings(object, assumptions).iter().skip(1) {
+            for base in same_root(bases, spelling) {
+                let Some(displacement) = spelling.offset_from_base(base) else {
+                    continue;
+                };
+                let Some((at, end)) =
+                    indexed_byte_bounds(&base.with_offset(displacement), 0, assumptions)
+                else {
+                    continue;
+                };
+                if at == end {
+                    let at = AddressOffset::constant(at);
+                    inner.push(InnerSpelling {
+                        base: base.clone(),
+                        on_line: base.with_offset(AddressOffset::add(base.offset.clone(), at)),
+                        alias: object.clone(),
+                    });
+                }
+            }
+        }
+        Self {
+            bases: bases.to_vec(),
+            inner,
+        }
     }
 
     /// Whether they put unwritten bytes of `object` in `range`, or `None` when
@@ -219,6 +285,10 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
         if placed.peek().is_some() {
             return !placed.any(|base| proven_apart(base, range, object, size, assumptions));
         }
+        // Contract text that names another pointer only names a value there.
+        if authority.is_contract_text {
+            return false;
+        }
         // Missing an equality is no proof that two pointers differ, so only
         // separate storage keeps the read out. An object of unknown length
         // has no range to show separate.
@@ -226,7 +296,6 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
             return by_spelling;
         }
         !separate_from_object(object, size, pointer, width, assumptions)
-            && (by_spelling || !authority.is_contract_text)
     })
 }
 

@@ -7902,6 +7902,7 @@ fn prepare_verified_function_call<'a>(
     let initialization = match call_initialization::call_input_initialization(
         &entry_contract_state,
         caller_state,
+        Some(caller_state.resources()),
         contract_interface,
         transfer
             .borrowed_inputs

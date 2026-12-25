@@ -169,6 +169,7 @@ pub(super) fn refinement_preserves_initialization(
     if call_initialization::call_input_initialization(
         &entry,
         &entry,
+        None,
         function,
         inputs.iter().filter(|input| {
             input
