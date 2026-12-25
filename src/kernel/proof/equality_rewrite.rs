@@ -1307,7 +1307,7 @@ fn pointer_congruence_rewrite(
     goal: &Proposition,
     left: &Address,
     right: &Address,
-) -> Option<Proposition> {
+) -> Result<Option<Proposition>, AtomicRewriteRefusal> {
     let rewrite = if let AddressBase::Symbolic(variable) = left.base
         && matches!(left.offset.view(), OffsetView::Constant(0))
     {
@@ -1327,7 +1327,7 @@ fn pointer_offset_congruence_rewrite(
     goal: &Proposition,
     left: &AddressOffset,
     right: &AddressOffset,
-) -> Option<Proposition> {
+) -> Result<Option<Proposition>, AtomicRewriteRefusal> {
     let rewrite = super::term_rewrite::TermRewrite::for_pointer_offset_exact(left, right);
     rewrite_pointer_inputs(goal, rewrite)
 }
@@ -1335,7 +1335,7 @@ fn pointer_offset_congruence_rewrite(
 fn rewrite_pointer_inputs(
     goal: &Proposition,
     mut rewrite: super::term_rewrite::TermRewrite<'_>,
-) -> Option<Proposition> {
+) -> Result<Option<Proposition>, AtomicRewriteRefusal> {
     rewrite.enable_registered_load_resolution();
     // Preserve an equation as an equation for either storage form. Let
     // the same occurrence selector handle pattern shadowing, pointer
@@ -1346,7 +1346,12 @@ fn rewrite_pointer_inputs(
         }
         _ => rewrite.proposition(goal),
     };
-    (rewrite.refusal().is_none() && &rewritten != goal).then_some(rewritten)
+    if rewrite.refusal().is_some() {
+        return Err(AtomicRewriteRefusal::Refused(
+            "pointer rewrite exceeded its supported scope".into(),
+        ));
+    }
+    Ok((&rewritten != goal).then_some(rewritten))
 }
 
 /// Why one atomic proposition was not rewritten by an equality.
@@ -2013,7 +2018,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 child: Box::new(rewrite_resource_offset(child, left, right)?),
             },
             _ => {
-                return pointer_offset_congruence_rewrite(goal, left, right).ok_or_else(|| {
+                return pointer_offset_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                     AtomicRewriteRefusal::Absent(
                         "`rewrite` pointer-offset equality does not occur in this goal".to_string(),
                     )
@@ -2021,7 +2026,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             }
         };
         if &rewritten == goal {
-            return pointer_offset_congruence_rewrite(goal, left, right).ok_or_else(|| {
+            return pointer_offset_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                 AtomicRewriteRefusal::Absent(
                     "`rewrite` equality does not occur in the current goal".to_string(),
                 )
@@ -2268,7 +2273,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                         .then_some(condition)
                         .is_some() =>
             {
-                return pointer_congruence_rewrite(goal, left, right).ok_or_else(|| {
+                return pointer_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                     AtomicRewriteRefusal::Absent(
                         "`rewrite` pointer equality does not occur in this goal".to_string(),
                     )
@@ -2284,12 +2289,25 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 goal.clone()
             }
             _ => {
-                return pointer_congruence_rewrite(goal, left, right)
-                    .ok_or_else(|| "`rewrite` pointer equality expects a condition goal".into());
+                return pointer_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
+                    // An algebraic equation can be stored directly or as a
+                    // condition. Either way, a missing occurrence here leaves
+                    // the other parts of a compound goal available to rewrite.
+                    if matches!(
+                        goal,
+                        Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_))
+                    ) {
+                        AtomicRewriteRefusal::Absent(
+                            "`rewrite` pointer equality does not occur in this goal".into(),
+                        )
+                    } else {
+                        "`rewrite` pointer equality expects a condition goal".into()
+                    }
+                });
             }
         };
         if &rewritten == goal {
-            return pointer_congruence_rewrite(goal, left, right).ok_or_else(|| {
+            return pointer_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                 AtomicRewriteRefusal::Absent(
                     "`rewrite` equality does not occur in the current goal".to_string(),
                 )

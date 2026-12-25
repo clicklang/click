@@ -4113,3 +4113,34 @@ fn a_stored_heap_byte_is_defined_without_checking_other_allocations() {
     }
     assert_constant_plus_log_growth("heap cell definedness", &samples, 32.0);
 }
+
+#[test]
+fn a_seeded_argument_cell_stays_defined_beside_fresh_allocations() {
+    let mut samples = Vec::new();
+    for size in HEAP_SIZES {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(910_000)),
+        );
+        let mut memory = SymbolicMemory::new().with_seeded_cells(
+            base.clone(),
+            4,
+            ProgramType::UInt32,
+            0,
+            1,
+            crate::kernel::intern_memory(SymbolicMemory::new()),
+        );
+        for identity in 0..size as u64 {
+            memory = with_initialized_allocation(memory, identity, 0);
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory.indexed_read_is_defined(&base, ProgramType::UInt32));
+            assert!(!memory.indexed_read_is_defined(&base, ProgramType::UInt64));
+            assert!(!memory.indexed_read_is_defined(&base.offset_by_bytes(4), ProgramType::UInt32));
+            assert!(!memory.indexed_read_is_defined(&heap_cell(0, 4), ProgramType::UInt32));
+        });
+        samples.push((size, work));
+    }
+    assert_constant_plus_log_growth("argument cell definedness", &samples, 32.0);
+}

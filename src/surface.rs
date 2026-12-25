@@ -357,6 +357,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "type",
     "type_of",
     "uint8",
+    "intn",
     "uintn",
     "unfold",
     "unpack",
@@ -737,9 +738,13 @@ pub(crate) fn is_click_value_name(name: impl Into<crate::kernel::BindingName>) -
 
 /// Whether `name` is a loop's pass count as the parser spells it.
 pub(crate) fn is_loop_iterations_spelling(name: &str) -> bool {
-    name.strip_prefix("loop(")
-        .and_then(|rest| rest.strip_suffix(").iterations"))
-        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+    loop_iterations_digits(name).is_some()
+}
+
+fn loop_iterations_digits(name: &str) -> Option<&str> {
+    name.strip_prefix("loop(")?
+        .strip_suffix(").iterations")
+        .filter(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// All Click library modules as `(identity, source)` pairs in declaration
@@ -780,6 +785,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         "library/integer.click",
         include_str!("../library/integer.click"),
     ),
+    (
+        "library/range.click",
+        include_str!("../library/range.click"),
+    ),
     ("library/utf8.click", include_str!("../library/utf8.click")),
     ("library/fold.click", include_str!("../library/fold.click")),
     (
@@ -813,10 +822,6 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/cpp/vector_state.click",
         include_str!("../library/cpp/vector_state.click"),
-    ),
-    (
-        "library/cpp/span_state.click",
-        include_str!("../library/cpp/span_state.click"),
     ),
     (
         "library/rust/i8.click",
@@ -5647,7 +5652,6 @@ impl RecordedStates {
 
     /// Records the pass count `iterations` of loop `loop_index`'s head,
     /// which the facts of a path past the loop state over.
-    #[cfg(test)]
     pub(crate) fn record_loop_iterations(
         &mut self,
         loop_index: usize,
@@ -5681,6 +5685,17 @@ impl RecordedStates {
         let index = *self.loop_iteration_variables.get(&variable)?;
         matches!(self.loop_iterations.get(&index).map(|root| root.node()), Some(crate::kernel::KernelTermNode::Variable(held)) if *held == variable)
             .then_some(index)
+    }
+
+    /// Resolve just the pass count a written proof argument names.
+    fn loop_iterations_named(&self, name: &str) -> Option<crate::kernel::SharedIntegerTerm> {
+        let index = loop_iterations_digits(name)?.parse::<usize>().ok()?;
+        let root = self.loop_iterations.get(&index)?;
+        Some(
+            crate::kernel::KernelTermExport::default()
+                .integer(root)
+                .expect("recorded Integer output"),
+        )
     }
 
     /// Selected diagnostic output; retained loop counts remain common roots.
@@ -10811,7 +10826,7 @@ impl<'a> SpecDefinitions<'a> {
                     && self.stand_in_elements.contains(parameter.name())) =>
             {
                 let name = parameter.name();
-                return Err(if parameter.has_abstract_size() {
+                return Err(if parameter.is_type_parameter() {
                     format!(
                         "a pointer to the type parameter `{name}` has no known step: the size of `{name}` differs between its instances"
                     )
@@ -11113,12 +11128,15 @@ fn memory_independent_click_functions(
         .collect::<BTreeSet<_>>();
     for definition in definitions {
         // An opaque operation may observe any array passed to it.
-        // With no body, there is no way to prove those inputs unused.
+        // With no body, there is no way to prove those inputs unused,
+        // unless lowering reads the call as the kernel's slice operation,
+        // which computes with the slice's data pointer and length alone.
         let Some(body) = definition.body() else {
-            if definition
-                .parameters()
-                .iter()
-                .any(parameter_carries_click_memory_state)
+            if !lowering::AnnotationLowerer::is_slice_operation(definition.name())
+                && definition
+                    .parameters()
+                    .iter()
+                    .any(parameter_carries_click_memory_state)
             {
                 dependent.push(definition.name());
             } else if mode == MemoryScan::Reads {

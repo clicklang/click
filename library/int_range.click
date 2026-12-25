@@ -549,3 +549,373 @@ instance IntRange<uint128> {
     law read = int_range::read_uint128;
     law rebuild = int_range::rebuild_uint128;
 }
+
+// Half the number of values at a native width. Other arguments return zero.
+function half_range(w: Integer) -> Integer {
+    if w == 8 { 128 } else {
+        if w == 16 { 32768 } else {
+            if w == 32 { 2147483648 } else {
+                if w == 64 { 9223372036854775808 } else {
+                    if w == 128 { 170141183460469231731687303715884105728 } else {
+                        0
+                    }
+                }
+            }
+        }
+    }
+}
+
+bound intn<T> extends IntRange<T>, Packable<T> {
+    function bits() -> Integer;
+    law width() {
+        ensures bits() == 8 or bits() == 16 or bits() == 32 or bits() == 64 or bits() == 128;
+    }
+    law endpoints() {
+        ensures IntRange::lo<T>() == -int_range::half_range(bits());
+        ensures IntRange::hi<T>() + 1 == int_range::half_range(bits());
+    }
+}
+
+theorem width_int8() {
+    ensures intn::bits<int8>() == 8 or
+            intn::bits<int8>() == 16 or
+            intn::bits<int8>() == 32 or
+            intn::bits<int8>() == 64 or
+            intn::bits<int8>() == 128 by {
+        have intn::bits<int8>() == 8;
+        close();
+    }
+}
+
+theorem endpoints_int8() {
+    ensures int_range::lo_int8() == -int_range::half_range(intn::bits<int8>()) by {
+        reveal(int_range::lo_int8());
+        have intn::bits<int8>() == 8;
+        rewrite(intn::bits<int8>(), (8 : Integer));
+        reveal(int_range::half_range(8));
+        close();
+    }
+    ensures int_range::hi_int8() + 1 == int_range::half_range(intn::bits<int8>()) by {
+        reveal(int_range::hi_int8());
+        have intn::bits<int8>() == 8;
+        rewrite(intn::bits<int8>(), (8 : Integer));
+        reveal(int_range::half_range(8));
+        close();
+    }
+}
+
+instance intn<int8> {
+    law width = int_range::width_int8;
+    law endpoints = int_range::endpoints_int8;
+}
+
+theorem width_int16() {
+    ensures intn::bits<int16>() == 8 or
+            intn::bits<int16>() == 16 or
+            intn::bits<int16>() == 32 or
+            intn::bits<int16>() == 64 or
+            intn::bits<int16>() == 128 by {
+        have intn::bits<int16>() == 16;
+        close();
+    }
+}
+
+theorem endpoints_int16() {
+    ensures int_range::lo_int16() == -int_range::half_range(intn::bits<int16>()) by {
+        reveal(int_range::lo_int16());
+        have intn::bits<int16>() == 16;
+        rewrite(intn::bits<int16>(), (16 : Integer));
+        reveal(int_range::half_range(16));
+        close();
+    }
+    ensures int_range::hi_int16() + 1 == int_range::half_range(intn::bits<int16>()) by {
+        reveal(int_range::hi_int16());
+        have intn::bits<int16>() == 16;
+        rewrite(intn::bits<int16>(), (16 : Integer));
+        reveal(int_range::half_range(16));
+        close();
+    }
+}
+
+instance intn<int16> {
+    law width = int_range::width_int16;
+    law endpoints = int_range::endpoints_int16;
+}
+
+theorem width_int32() {
+    ensures intn::bits<int32>() == 8 or
+            intn::bits<int32>() == 16 or
+            intn::bits<int32>() == 32 or
+            intn::bits<int32>() == 64 or
+            intn::bits<int32>() == 128 by {
+        have intn::bits<int32>() == 32;
+        close();
+    }
+}
+
+theorem endpoints_int32() {
+    ensures int_range::lo_int32() == -int_range::half_range(intn::bits<int32>()) by {
+        reveal(int_range::lo_int32());
+        have intn::bits<int32>() == 32;
+        rewrite(intn::bits<int32>(), (32 : Integer));
+        reveal(int_range::half_range(32));
+        close();
+    }
+    ensures int_range::hi_int32() + 1 == int_range::half_range(intn::bits<int32>()) by {
+        reveal(int_range::hi_int32());
+        have intn::bits<int32>() == 32;
+        rewrite(intn::bits<int32>(), (32 : Integer));
+        reveal(int_range::half_range(32));
+        close();
+    }
+}
+
+instance intn<int32> {
+    law width = int_range::width_int32;
+    law endpoints = int_range::endpoints_int32;
+}
+
+theorem width_int64() {
+    ensures intn::bits<int64>() == 8 or
+            intn::bits<int64>() == 16 or
+            intn::bits<int64>() == 32 or
+            intn::bits<int64>() == 64 or
+            intn::bits<int64>() == 128 by {
+        have intn::bits<int64>() == 64;
+        close();
+    }
+}
+
+theorem endpoints_int64() {
+    ensures int_range::lo_int64() == -int_range::half_range(intn::bits<int64>()) by {
+        reveal(int_range::lo_int64());
+        have intn::bits<int64>() == 64;
+        rewrite(intn::bits<int64>(), (64 : Integer));
+        reveal(int_range::half_range(64));
+        close();
+    }
+    ensures int_range::hi_int64() + 1 == int_range::half_range(intn::bits<int64>()) by {
+        reveal(int_range::hi_int64());
+        have intn::bits<int64>() == 64;
+        rewrite(intn::bits<int64>(), (64 : Integer));
+        reveal(int_range::half_range(64));
+        close();
+    }
+}
+
+instance intn<int64> {
+    law width = int_range::width_int64;
+    law endpoints = int_range::endpoints_int64;
+}
+
+theorem width_int128() {
+    ensures intn::bits<int128>() == 8 or
+            intn::bits<int128>() == 16 or
+            intn::bits<int128>() == 32 or
+            intn::bits<int128>() == 64 or
+            intn::bits<int128>() == 128 by {
+        have intn::bits<int128>() == 128;
+        close();
+    }
+}
+
+theorem endpoints_int128() {
+    ensures int_range::lo_int128() == -int_range::half_range(intn::bits<int128>()) by {
+        reveal(int_range::lo_int128());
+        have intn::bits<int128>() == 128;
+        rewrite(intn::bits<int128>(), (128 : Integer));
+        reveal(int_range::half_range(128));
+        close();
+    }
+    ensures int_range::hi_int128() + 1 == int_range::half_range(intn::bits<int128>()) by {
+        reveal(int_range::hi_int128());
+        have intn::bits<int128>() == 128;
+        rewrite(intn::bits<int128>(), (128 : Integer));
+        reveal(int_range::half_range(128));
+        close();
+    }
+}
+
+instance intn<int128> {
+    law width = int_range::width_int128;
+    law endpoints = int_range::endpoints_int128;
+}
+
+bound uintn<T> extends IntRange<T>, Packable<T> {
+    function bits() -> Integer;
+    law width() {
+        ensures bits() == 8 or bits() == 16 or bits() == 32 or bits() == 64 or bits() == 128;
+    }
+    law endpoints() {
+        ensures IntRange::lo<T>() == 0;
+        ensures IntRange::hi<T>() + 1 == 2 * int_range::half_range(bits());
+    }
+}
+
+theorem width_uint8() {
+    ensures uintn::bits<uint8>() == 8 or
+            uintn::bits<uint8>() == 16 or
+            uintn::bits<uint8>() == 32 or
+            uintn::bits<uint8>() == 64 or
+            uintn::bits<uint8>() == 128 by {
+        have uintn::bits<uint8>() == 8;
+        close();
+    }
+}
+
+theorem endpoints_uint8() {
+    ensures int_range::lo_uint8() == 0 by {
+        reveal(int_range::lo_uint8());
+        close();
+    }
+    ensures int_range::hi_uint8() + 1 == 2 * int_range::half_range(uintn::bits<uint8>()) by {
+        reveal(int_range::hi_uint8());
+        have uintn::bits<uint8>() == 8;
+        rewrite(uintn::bits<uint8>(), (8 : Integer));
+        reveal(int_range::half_range(8));
+        close();
+    }
+}
+
+instance uintn<uint8> {
+    law width = int_range::width_uint8;
+    law endpoints = int_range::endpoints_uint8;
+}
+
+theorem width_uint16() {
+    ensures uintn::bits<uint16>() == 8 or
+            uintn::bits<uint16>() == 16 or
+            uintn::bits<uint16>() == 32 or
+            uintn::bits<uint16>() == 64 or
+            uintn::bits<uint16>() == 128 by {
+        have uintn::bits<uint16>() == 16;
+        close();
+    }
+}
+
+theorem endpoints_uint16() {
+    ensures int_range::lo_uint16() == 0 by {
+        reveal(int_range::lo_uint16());
+        close();
+    }
+    ensures int_range::hi_uint16() + 1 == 2 * int_range::half_range(uintn::bits<uint16>()) by {
+        reveal(int_range::hi_uint16());
+        have uintn::bits<uint16>() == 16;
+        rewrite(uintn::bits<uint16>(), (16 : Integer));
+        reveal(int_range::half_range(16));
+        close();
+    }
+}
+
+instance uintn<uint16> {
+    law width = int_range::width_uint16;
+    law endpoints = int_range::endpoints_uint16;
+}
+
+theorem width_uint32() {
+    ensures uintn::bits<uint32>() == 8 or
+            uintn::bits<uint32>() == 16 or
+            uintn::bits<uint32>() == 32 or
+            uintn::bits<uint32>() == 64 or
+            uintn::bits<uint32>() == 128 by {
+        have uintn::bits<uint32>() == 32;
+        close();
+    }
+}
+
+theorem endpoints_uint32() {
+    ensures int_range::lo_uint32() == 0 by {
+        reveal(int_range::lo_uint32());
+        close();
+    }
+    ensures int_range::hi_uint32() + 1 == 2 * int_range::half_range(uintn::bits<uint32>()) by {
+        reveal(int_range::hi_uint32());
+        have uintn::bits<uint32>() == 32;
+        rewrite(uintn::bits<uint32>(), (32 : Integer));
+        reveal(int_range::half_range(32));
+        close();
+    }
+}
+
+instance uintn<uint32> {
+    law width = int_range::width_uint32;
+    law endpoints = int_range::endpoints_uint32;
+}
+
+theorem width_uint64() {
+    ensures uintn::bits<uint64>() == 8 or
+            uintn::bits<uint64>() == 16 or
+            uintn::bits<uint64>() == 32 or
+            uintn::bits<uint64>() == 64 or
+            uintn::bits<uint64>() == 128 by {
+        have uintn::bits<uint64>() == 64;
+        close();
+    }
+}
+
+theorem endpoints_uint64() {
+    ensures int_range::lo_uint64() == 0 by {
+        reveal(int_range::lo_uint64());
+        close();
+    }
+    ensures int_range::hi_uint64() + 1 == 2 * int_range::half_range(uintn::bits<uint64>()) by {
+        reveal(int_range::hi_uint64());
+        have uintn::bits<uint64>() == 64;
+        rewrite(uintn::bits<uint64>(), (64 : Integer));
+        reveal(int_range::half_range(64));
+        close();
+    }
+}
+
+instance uintn<uint64> {
+    law width = int_range::width_uint64;
+    law endpoints = int_range::endpoints_uint64;
+}
+
+theorem width_uint128() {
+    ensures uintn::bits<uint128>() == 8 or
+            uintn::bits<uint128>() == 16 or
+            uintn::bits<uint128>() == 32 or
+            uintn::bits<uint128>() == 64 or
+            uintn::bits<uint128>() == 128 by {
+        have uintn::bits<uint128>() == 128;
+        close();
+    }
+}
+
+theorem endpoints_uint128() {
+    ensures int_range::lo_uint128() == 0 by {
+        reveal(int_range::lo_uint128());
+        close();
+    }
+    ensures int_range::hi_uint128() + 1 == 2 * int_range::half_range(uintn::bits<uint128>()) by {
+        reveal(int_range::hi_uint128());
+        have uintn::bits<uint128>() == 128;
+        rewrite(uintn::bits<uint128>(), (128 : Integer));
+        reveal(int_range::half_range(128));
+        close();
+    }
+}
+
+instance uintn<uint128> {
+    law width = int_range::width_uint128;
+    law endpoints = int_range::endpoints_uint128;
+}
+
+// Every native signed format includes all the signed bytes.
+theorem half_range_minimum(w: Integer) {
+    requires w == 8 or w == 16 or w == 32 or w == 64 or w == 128;
+    ensures 128 <= int_range::half_range(w) by {
+        reveal(int_range::half_range(w));
+        if w == 8 { close(); } else {
+            if w == 16 { close(); } else {
+                if w == 32 { close(); } else {
+                    if w == 64 { close(); } else {
+                        have w == 128;
+                        close();
+                    }
+                }
+            }
+        }
+    }
+}

@@ -23,11 +23,11 @@
         "sources": {
           "ranges.rs": {
             "artifact": {
-              "bytes": 241509,
+              "bytes": 241940,
               "path": ".click/captures/ranges/ranges.rs.ullbc",
-              "sha256": "2eb3c1ea3bc49f67c29009077eb0b333d4ca782d4bd2fc76058339270ead11f9"
+              "sha256": "836067041dd927a1f69c81cdff226bdcbfd80791f73eeac9c58a2e57144a1eaa"
             },
-            "identity": "a450877947fcba33b9b4812b81753e81f454d05691d0f85210c83eb1f055ecce",
+            "identity": "519dcb60eef03185d587dad046d60539e4ae9d292561e4f5f74d723087234513",
             "inputs": {
               "ranges.rs": "675dbd426eff1891ff95ad65670c4979973bbf8c3b7cd97ffe8c9dfa48a4e612"
             }
