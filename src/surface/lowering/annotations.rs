@@ -2216,6 +2216,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     retained_states: &RecordedStates,
     parameter_binding: ParameterBinding<'_>,
     spec_definitions: SpecDefinitions<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     elaborated: &ElaboratedProofClause,
 ) -> Result<SpecProposition, ClickError> {
     let _timing = crate::instrumentation::OperationTiming::new(
@@ -2259,7 +2260,13 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     // The fact was elaborated with the C names in scope where the arms
     // rejoin, so its C locals are typed from those.
     lowerer
-        .lower_elaborated_proof_clause(elaborated, &SpecElaborationContext::default())
+        .lower_elaborated_proof_clause(
+            elaborated,
+            &SpecElaborationContext {
+                integer_values: integer_values.clone(),
+                ..Default::default()
+            },
+        )
         .map_err(ClickError::new)
 }
 
@@ -3456,7 +3463,7 @@ fn function_contract_summary_with_source(
             local_types: parsed_function.shared_local_types(),
             spec_definitions,
             entry_state: &entry_state,
-            result_type: parsed_function.return_type().to_kernel_type(),
+            result_type: parsed_function.return_type().kernel_result_type(),
             entry_values: Default::default(),
             aggregate_parameters: Default::default(),
             program_parameter_types: parsed_function
@@ -3561,6 +3568,7 @@ fn function_contract_summary_with_source(
                 .all(|(_, body)| proposition_supported_in_opaque_contract(body))
         {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         }
         let (surface, elaboration_failure) =
@@ -3616,6 +3624,7 @@ fn function_contract_summary_with_source(
                 .all(|(_, body)| proposition_supported_in_opaque_contract(body))
         {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         }
         let (surface, elaboration_failure) =
@@ -3661,10 +3670,12 @@ fn function_contract_summary_with_source(
     for clause in function_block.exceptional_ensures() {
         let Ensure::Proposition(proposition) = clause.ensure() else {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         };
         if !proposition_supported_in_opaque_contract(proposition) {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         }
         let (surface, elaboration_failure) =
@@ -4051,12 +4062,10 @@ fn elaborate_loop_invariants(
                 layout.site(head)?.source_bindings()
             });
         let context = SpecElaborationContext::for_loop_invariant(loop_index);
-        for (item_index, item) in clauses
-            .for_loop(loop_index)
-            .into_iter()
-            .flat_map(StructuralClause::items)
-            .enumerate()
-        {
+        let Some(clause) = clauses.for_loop(loop_index) else {
+            continue;
+        };
+        for (item_index, item) in clause.items().iter().enumerate() {
             elaborated.insert(
                 (loop_index, item_index),
                 elaborate_proof_clause(
@@ -4064,7 +4073,7 @@ fn elaborate_loop_invariants(
                     parsed_function,
                     bindings,
                     &context.integer_values,
-                    &Default::default(),
+                    &clause.algebraic_scope,
                     &Default::default(),
                     false,
                     None,
@@ -5424,13 +5433,16 @@ impl AnnotationLowerer<'_> {
         &mut self,
         loop_index: usize,
     ) -> Result<Vec<LoopInvariantCheck>, ClickError> {
-        self.structural_clauses
-            .for_loop(loop_index)
-            .into_iter()
-            .flat_map(StructuralClause::items)
+        let Some(structural) = self.structural_clauses.for_loop(loop_index) else {
+            return Ok(Vec::new());
+        };
+        let mut context = SpecElaborationContext::for_loop_invariant(loop_index);
+        context.algebraic_values = structural.algebraic_scope.clone();
+        structural
+            .items()
+            .iter()
             .enumerate()
             .map(|(item_index, item)| {
-                let context = SpecElaborationContext::for_loop_invariant(loop_index);
                 // Every invariant was elaborated where it is written before
                 // the function was lowered (`elaborate_loop_invariants`).
                 let clause = self
@@ -5854,6 +5866,9 @@ impl AnnotationLowerer<'_> {
                 .elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
             return self.lower_inlined_predicate(definition, arguments, &body, environment);
         }
+        let whole_state = self
+            .spec_definitions
+            .predicate_reads_whole_state(definition.name());
         let mut lowered_arguments = Vec::with_capacity(arguments.len());
         for (parameter, argument) in definition.parameters().iter().zip(arguments) {
             lowered_arguments.push(match argument {
@@ -5868,6 +5883,7 @@ impl AnnotationLowerer<'_> {
                     SpecPredicateArgument::ArrayRef {
                         point: array_ref.point,
                         pointer,
+                        whole_state,
                     }
                 }
                 crate::surface::SurfaceArgument::Native(term) => {
@@ -8517,7 +8533,7 @@ fn algebraic_kernel_type_arguments(
         .collect()
 }
 
-fn click_type_to_algebraic_value_type(
+pub(in crate::surface) fn click_type_to_algebraic_value_type(
     click_type: &ClickType,
 ) -> Result<AlgebraicValueType, String> {
     match click_type {
@@ -8850,14 +8866,31 @@ fn note_opaque_contract_refusal(function: &str, error: ClickError) {
     });
 }
 
+/// Notes a clause no call can use, such as one
+/// `proposition_supported_in_opaque_contract` refuses.
+fn note_clause_unusable_at_a_call(function: &str) {
+    note_opaque_contract_refusal(
+        function,
+        ClickError::new(
+            "a clause uses `at(...)`, a type test or another form that a call cannot take from a contract",
+        ),
+    );
+}
+
 /// Preserve the first clause's cause and add the opaque-use site.
 pub(in crate::surface) fn opaque_contract_refusal(function: &str, message: String) -> ClickError {
-    OPAQUE_CONTRACT_REFUSALS
-        .with(|refusals| match refusals.borrow().get(function) {
-            Some(reason) => reason.clone().with_context(message),
-            None => ClickError::new(message),
-        })
-        .at_declaration(function)
+    let error = OPAQUE_CONTRACT_REFUSALS.with(|refusals| match refusals.borrow().get(function) {
+        Some(reason) => reason.clone().with_context(message),
+        None => ClickError::new(message),
+    });
+    // A clause's own classified error keeps its kind.
+    let error = match (error.kind(), error.proof_refusal()) {
+        (crate::surface::ClickErrorKind::Proof, None) => {
+            error.with_kind(crate::surface::ClickErrorKind::Unsupported)
+        }
+        _ => error,
+    };
+    error.at_declaration(function)
 }
 
 /// One step of a read through a call's parameter, `R.parameter(v).f[i]`.

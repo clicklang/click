@@ -3972,28 +3972,49 @@ impl PureFactContext {
         else {
             return;
         };
-        self.equality_graph.admitted.provenance_graph.insert(
-            left.provenance(),
-            right.provenance(),
-            |a, _| a.clone(),
-        );
+        self.join_provenances(left.provenance(), right.provenance());
         for pointer in [left, right] {
-            self.equality_graph.admitted.nonnull_allocations = self
-                .equality_graph
-                .admitted
-                .nonnull_allocations
-                .with_value(pointer.provenance().object_identity());
+            self.mark_allocation_nonnull(pointer.provenance());
         }
     }
 
-    /// Whether a stated `same_allocation` names this allocation, so that a
-    /// pointer derived from it is not null. One indexed lookup.
-    pub(in crate::kernel) fn allocation_known_nonnull(&self, allocation: &Address) -> bool {
-        crate::instrumentation::record_deterministic_work(1);
+    /// Joins two provenance classes. A class known to be an allocation keeps
+    /// that under its new representative.
+    fn join_provenances(&mut self, left: &Address, right: &Address) {
+        let nonnull = [left, right]
+            .into_iter()
+            .any(|provenance| self.allocation_known_nonnull(provenance));
         self.equality_graph
             .admitted
-            .nonnull_allocations
-            .contains(&allocation.object_identity())
+            .provenance_graph
+            .insert(left, right, |a, _| a.clone());
+        if nonnull {
+            self.mark_allocation_nonnull(left);
+        }
+    }
+
+    fn mark_allocation_nonnull(&mut self, provenance: &Address) {
+        let admitted = &mut self.equality_graph.admitted;
+        let class = admitted.provenance_graph.representative(provenance);
+        for address in [provenance, &class] {
+            admitted.nonnull_allocations = admitted
+                .nonnull_allocations
+                .with_value(address.object_identity());
+        }
+    }
+
+    /// Whether a stated `same_allocation` names this allocation, or one stated
+    /// to be the same, so that a pointer derived from it is not null. Two
+    /// indexed lookups.
+    pub(in crate::kernel) fn allocation_known_nonnull(&self, allocation: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let admitted = &self.equality_graph.admitted;
+        let nonnull = |address: &Address| {
+            admitted
+                .nonnull_allocations
+                .contains(&address.object_identity())
+        };
+        nonnull(allocation) || nonnull(&admitted.provenance_graph.representative(allocation))
     }
 
     /// `same_allocation(p, q)` holds: both pointers are not null and their
@@ -4017,9 +4038,8 @@ impl PureFactContext {
             Proposition::Equal(
                 term_source_0 @ Term::ProgramValue(_),
                 term_source_1 @ Term::ProgramValue(_),
-            ) if let Some(ProgramValue::Pointer(left)) = term_source_0.program_value_native()
-                && let Some(ProgramValue::Pointer(right)) =
-                    term_source_1.program_value_native() =>
+            ) if let Some(left) = term_source_0.pointer_value()
+                && let Some(right) = term_source_1.pointer_value() =>
             {
                 (left, right)
             }
@@ -4038,11 +4058,7 @@ impl PureFactContext {
             .admitted
             .pointer_equalities
             .with_value(key);
-        self.equality_graph.admitted.provenance_graph.insert(
-            left.provenance(),
-            right.provenance(),
-            |a, _| a.clone(),
-        );
+        self.join_provenances(left.provenance(), right.provenance());
         if left.bounds().is_none()
             && right.bounds().is_none()
             && !left.bounds_are_known()
@@ -4593,6 +4609,15 @@ impl PureFactContext {
     /// The pointers with at least one exact alias, in pointer order.
     pub(crate) fn exactly_aliased_pointers(&self) -> impl ExactSizeIterator<Item = &Address> {
         self.equality_graph.exactly_aliased_pointers()
+    }
+
+    /// The pointers a constant displacement from `pointer`, itself included,
+    /// that a fact states equal to another. Visits those alone.
+    pub(in crate::kernel) fn aliased_pointers_on_line_of(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<Item = &Address> {
+        self.equality_graph.aliased_pointers_on_line_of(pointer)
     }
 
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
@@ -6905,7 +6930,39 @@ impl PureFactContext {
             .contains(ReasoningPolicy::ASSUME_ENTRY_CLAUSE_SPANS)
     }
 
+    /// Evaluate the address `defined(&p->f)` claims. A specification's member
+    /// selection owes nothing as a term; as this claim it owes that `p`'s
+    /// bounds cover the member, the fact an entry requirement assumes.
+    pub(crate) fn claim_member_coverage(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::CLAIM_MEMBER_COVERAGE)
+    }
+
+    pub(in crate::kernel) fn assume_clause_places(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::ASSUME_CLAUSE_PLACES)
+    }
+
+    pub(in crate::kernel) fn assumes_clause_places(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::ASSUME_CLAUSE_PLACES)
+    }
+
+    /// Check the place of a resource clause that is not already established.
+    pub(in crate::kernel) fn owe_clause_places(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::OWE_CLAUSE_PLACES)
+    }
+
+    pub(in crate::kernel) fn owes_clause_places(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::OWE_CLAUSE_PLACES)
+    }
+
+    pub(crate) fn claims_member_coverage(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::CLAIM_MEMBER_COVERAGE)
+    }
+
     /// Project a held resource's body using the domains its fold established.
+    /// They include that every cell an operand of the body reads was written.
     /// Ordinary entry requirements and new folds keep their domain obligations.
     pub fn assume_held_resource_domains(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
@@ -7417,9 +7474,8 @@ impl PureFactContext {
             Proposition::Equal(
                 term_source_0 @ Term::ProgramValue(_),
                 term_source_1 @ Term::ProgramValue(_),
-            ) if let Some(ProgramValue::Pointer(left)) = term_source_0.program_value_native()
-                && let Some(ProgramValue::Pointer(right)) =
-                    term_source_1.program_value_native() =>
+            ) if let Some(left) = term_source_0.pointer_value()
+                && let Some(right) = term_source_1.pointer_value() =>
             {
                 self.equality_graph
                     .admitted
@@ -7440,6 +7496,7 @@ impl PureFactContext {
             }
             Proposition::Predicate { .. } => {
                 self.equality_graph.knows_pointer_predicate(proposition)
+                    || self.knows_member_coverage(proposition)
                     || same_allocation_pointers(proposition)
                         .is_some_and(|(left, right)| self.knows_same_allocation(left, right))
                     || pointer_distance_pointers(proposition).is_some_and(|(left, right)| {
@@ -16280,9 +16337,7 @@ fn pointer_pair_of<'a>(
     let [_, left, right] = arguments.as_slice() else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(left)), Some(ProgramValue::Pointer(right))) =
-        (left.program_value_native(), right.program_value_native())
-    else {
+    let (Some(left), Some(right)) = (left.pointer_value(), right.pointer_value()) else {
         return None;
     };
     Some((left, right))

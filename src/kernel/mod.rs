@@ -47,6 +47,7 @@ mod functions;
 mod integer_exclusions;
 pub use functions::call_supplier_selection;
 mod owned_footprint_reach;
+pub use owned_footprint_reach::strongly_connected_components;
 mod pointer_provenance;
 mod population_access;
 // Population authority: checked anchor lifetimes, registrations and the C
@@ -60,7 +61,6 @@ mod thread_confinement;
 pub use functions::ResourceBodyClauseRecord;
 pub use functions::check_produced_view_source;
 pub use functions::interface_join_instance_fields;
-pub use functions::memory_range_is_initialized;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::rewrite_resource_instance_selecting_children;
@@ -73,6 +73,7 @@ pub use functions::{
     instantiate_private_member_body_facts, lower_composite_resource_condition,
     lower_composite_resource_contained, lower_composite_resource_required_facts,
 };
+pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;
 mod iterated;
@@ -150,7 +151,6 @@ mod spec;
 pub use spec::LOOP_ITERATIONS_VARIABLE;
 pub(crate) use spec::LoweredTermPath;
 pub use spec::SpecCaptureRefusal;
-pub use spec::predicate_array_read_point;
 #[cfg(any(test, feature = "test-support"))]
 pub use spec::pure_slice_application_value;
 pub use spec::required_constructions::is_required_construction;
@@ -158,6 +158,7 @@ pub use spec::{
     algebraic_argument_evaluation_guards, capture_spec_algebraic_value, capture_spec_integer_value,
     capture_spec_integer_value_with_guards, refine_object_pointer_argument_using_facts,
 };
+pub use spec::{array_ref_read_point, predicate_array_read_point};
 pub use spec::{retained_sequence_equality_view, sequence_membership_view};
 mod termination;
 pub use termination::StatementProofInput;

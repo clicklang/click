@@ -6139,14 +6139,18 @@ fn lower_spec_predicate_proposition_at_state_in(
                 )?,
                 None,
             ),
-            SpecPredicateArgument::ArrayRef { point, pointer } => (
+            SpecPredicateArgument::ArrayRef {
+                point,
+                pointer,
+                whole_state,
+            } => (
                 evaluate_spec_expression_paths_with_algebraic_bindings_in(
                     scope,
                     pointer,
                     assumptions,
                     budget,
                 )?,
-                Some(point),
+                Some((point, *whole_state)),
             ),
         };
         let mut next_paths = Vec::new();
@@ -6173,7 +6177,7 @@ fn lower_spec_predicate_proposition_at_state_in(
                 else {
                     unreachable!("predicate lowering should carry predicate propositions")
                 };
-                if let Some(source) = memory {
+                if let Some((source, whole_state)) = memory {
                     let source = match source {
                         SpecPoint::Current => state.program_point(),
                         SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
@@ -6185,7 +6189,11 @@ fn lower_spec_predicate_proposition_at_state_in(
                         }
                         SpecPoint::At(point) => point.clone(),
                     };
-                    let point = predicate_array_read_point(source, argument_path.value.pointer());
+                    let point = if whole_state {
+                        source.for_whole_state_read()
+                    } else {
+                        predicate_array_read_point(source, argument_path.value.pointer())
+                    };
                     arguments.push(Term::ArrayReadPoint(point));
                 }
                 arguments.push(Term::ProgramValue(argument_path.value.clone().into()));
@@ -8941,7 +8949,12 @@ fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> Program
     let Some(pointer) = pointer else {
         return source.clone();
     };
-    let block = pointer.node().address.atom();
+    array_ref_read_point(source, pointer.node().address.atom())
+}
+
+/// The version a memory-dependent pure function observes for an array
+/// argument. Stores and raising use the same selection as lowering.
+pub fn array_ref_read_point(source: &ProgramPoint, block: &AddressBase) -> ProgramPoint {
     if let Some(version) = indexed_array_version(source, block) {
         return version;
     }

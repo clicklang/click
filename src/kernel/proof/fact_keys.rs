@@ -719,9 +719,7 @@ pub(in crate::kernel) fn pointer_predicate_selector(proposition: &Proposition) -
     let mut bindings = fold_keys::bindings();
     let mut next_binder = 0;
     for argument in arguments {
-        if let Term::ProgramValue(_) = argument
-            && let Some(ProgramValue::Pointer(pointer)) = argument.program_value_native()
-        {
+        if let Some(pointer) = argument.pointer_value() {
             // A wide pointer has no thin null value to stand in for it.
             // Its count is an equality operand and may be symbolic.
             // Thin pointers compare across compatible casts. Wide values

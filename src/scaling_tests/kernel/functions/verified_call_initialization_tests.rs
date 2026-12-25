@@ -15,6 +15,7 @@ fn aliased_byte_output_lookup_ignores_unrelated_memory_and_alias_history() {
                 &state,
                 &state,
                 function.contract_interface(),
+                &[],
                 &mut post_state,
                 &assumptions,
                 &mut budget,
@@ -85,10 +86,54 @@ fn unwritten_overlap_work(elsewhere: u32, siblings: u32, chain: u32, unrelated: 
         4,
     );
     let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
-        super::unwritten_overlap::range_may_meet_unwritten_object(&memory, &range, &assumptions)
+        super::unwritten_overlap::range_may_meet_unwritten_object(
+            &memory,
+            &range,
+            None,
+            &assumptions,
+        )
     });
     assert!(!meets);
     work
+}
+
+/// A returned global beside unwritten parameters asks for its own owner once
+/// and for each parameter's by an indexed lookup.
+#[test]
+fn returning_a_global_is_linear_in_the_unwritten_objects() {
+    let work = |objects: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let owned = |at: Address| {
+            let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+            MemoryRange::new_with_element_width(at, &first, &end, 4)
+        };
+        let range = owned(Address::new(
+            AddressBase::Concrete("global:gg".into()),
+            AddressOffset::constant(0),
+        ));
+        let mut memory = SymbolicMemory::new();
+        let mut owners =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone()));
+        for index in 0..objects {
+            let object = parameter_address(1_000_000 + u64::from(index));
+            memory = memory.with_uninitialized_object(object.clone(), 4);
+            owners = owners.unchecked_with_fact(ResourceFact::own_memory(owned(object)));
+        }
+        let assumptions = PureFactContext::new();
+        let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+                &memory,
+                [&ResourceContext::new(), &owners],
+                &range,
+                &assumptions,
+            )
+        });
+        assert!(!meets);
+        work
+    };
+    let work = [32, 64, 128].map(work);
+    assert!(work[1] > work[0], "{work:?}");
+    assert!(work[2] - work[1] <= 2 * (work[1] - work[0]) + 8, "{work:?}");
 }
 
 #[test]
@@ -343,7 +388,11 @@ fn unknown_length_work(objects: u32, beside: u32) -> [usize; 2] {
         MemoryRange::new_with_element_width(base.clone(), &start, end, 1)
     };
     let lent = range(&parameter_address(990_000), 0, &length);
-    let first = range(&parameter_address(990_001), 0, &KernelTerm::int32_literal(4));
+    let first = range(
+        &parameter_address(990_001),
+        0,
+        &KernelTerm::int32_literal(4),
+    );
     let mut memory = SymbolicMemory::new();
     let mut held = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_memory(lent.clone()))
@@ -352,8 +401,7 @@ fn unknown_length_work(objects: u32, beside: u32) -> [usize; 2] {
         let object = parameter_address(1_000_000 + u64::from(index));
         memory = memory
             .with_uninitialized_object(object.clone(), SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
-        held =
-            held.unchecked_with_fact(ResourceFact::own_memory(range(&object, 0, &length)));
+        held = held.unchecked_with_fact(ResourceFact::own_memory(range(&object, 0, &length)));
         for cell in 0..beside {
             let end = KernelTerm::int32_literal(1_001 + 2 * cell);
             let cell = range(&object, 1_000 + 2 * cell, &end);
@@ -369,7 +417,12 @@ fn unknown_length_work(objects: u32, beside: u32) -> [usize; 2] {
     });
     assert_eq!(meets, undecided, "read, {objects} objects, {beside} beside");
     let (meets, call) = crate::instrumentation::measure_deterministic_work(|| {
-        super::super::unwritten_overlap::input_may_meet_unwritten_object(&memory, &lent, &held, &assumptions)
+        super::super::unwritten_overlap::input_may_meet_unwritten_object(
+            &memory,
+            &lent,
+            &held,
+            &assumptions,
+        )
     });
     assert_eq!(meets, undecided, "call, {objects} objects, {beside} beside");
     [read, call]
@@ -384,5 +437,88 @@ fn unwritten_ranges_of_unknown_length_are_checked_by_their_own_clauses() {
         }
     }
     let crowded = [8, 16, 32, 64].map(|beside| unknown_length_work(1, beside));
-    assert!(crowded.iter().all(|work| *work == crowded[0]), "{crowded:?}");
+    assert!(
+        crowded.iter().all(|work| *work == crowded[0]),
+        "{crowded:?}"
+    );
+}
+
+/// One equality puts an object inside the element. Every read beside many
+/// other unwritten objects still asks the facts once.
+#[test]
+fn reads_with_an_equality_inside_the_element_add_the_same_work_beside_any_objects() {
+    let pointer = parameter_address(990_000);
+    let inside = parameter_address(990_001);
+    let samples = [1u32, 64, 512].map(|objects| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new().with_uninitialized_object(inside.clone(), 2);
+        for index in 0..objects {
+            let other = parameter_address(1_200_000 + u64::from(index));
+            memory = memory.with_uninitialized_object(other, 4);
+        }
+        let assumptions = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_equal(&pointer.offset_by_bytes(2), &inside),
+            true,
+        );
+        [1u32, 16].map(|reads| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                for _ in 0..reads {
+                    assert!(super::read_may_meet_unwritten_object(
+                        &memory,
+                        &pointer,
+                        4,
+                        false.into(),
+                        &assumptions
+                    ));
+                }
+            })
+            .1
+        })
+    });
+    for ([one, many], objects) in samples.into_iter().zip([1usize, 64, 512]) {
+        assert!(one <= samples[0][0] + objects, "{samples:?}");
+        assert!(many <= 16 * one, "{samples:?}");
+    }
+}
+
+/// A call that consumes memory no range names drops each written record that
+/// may lie in it, so the next such call finds none to visit.
+#[test]
+fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
+    let unnamed = [MemoryRange::unnamed_footprint()];
+    let named = [MemoryRange::new_with_element_width(
+        parameter_address(990_000),
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(1),
+        4,
+    )];
+    let work = |records: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        for index in 0..records {
+            let object = parameter_address(1_000_000 + u64::from(index));
+            memory = memory
+                .with_uninitialized_object(object.clone(), 4)
+                .with_initialized_object(&object, 4);
+        }
+        let mut forget = |consumed: &[MemoryRange]| {
+            let before = memory.clone();
+            let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+                before.forgetting_writes_in_unnamed(consumed)
+            });
+            memory = after;
+            work
+        };
+        [forget(&named), forget(&unnamed), forget(&unnamed)]
+    };
+    let small = work(8);
+    for records in [32, 128, 512] {
+        let [named, first, second] = work(records);
+        assert_eq!(named, small[0], "{records}");
+        assert!(
+            first <= small[1] * (records as usize / 8) + 8,
+            "{records}: {first}"
+        );
+        assert_eq!(second, small[2], "{records}");
+    }
 }

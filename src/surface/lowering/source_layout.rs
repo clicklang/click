@@ -216,6 +216,14 @@ struct SourceExecutionLayoutData {
     loop_region_count: std::sync::OnceLock<usize>,
 }
 
+/// Whether a raised selector gives the position of a call of `function`,
+/// `call(j)`, because no Rust path a sidecar writes is its whole name.
+fn rust_call_needs_position(function: &str) -> bool {
+    use crate::languages::rust::names;
+    (function.starts_with('<') || function.contains("__rust_q"))
+        && !names::call_path_is_whole(function)
+}
+
 #[derive(Debug, Default)]
 struct NamedCalls {
     in_function: BTreeMap<String, Vec<usize>>,
@@ -2700,6 +2708,9 @@ impl SourceExecutionLayout {
             }
             let earlier = data.calls.range(..region);
             let steps = vec![match data.call_targets.get(&region) {
+                Some(function) if rust_call_needs_position(function) => {
+                    SourcePathStep::AnyCall(earlier.count())
+                }
                 Some(function) => match &data.named_calls {
                     Some(named) => named.source_step(None, function, region)?,
                     None => SourcePathStep::Call(
@@ -2722,13 +2733,19 @@ impl SourceExecutionLayout {
             let position = own.iter().position(|own| *own == region)?;
             steps.push(match data.call_targets.get(&region) {
                 None if data.loop_tests.contains(&region) => SourcePathStep::Test,
-                // A call through a function pointer names no function.
-                None if data.calls.contains(&region) => SourcePathStep::AnyCall(
-                    own[..position]
-                        .iter()
-                        .filter(|earlier| data.calls.contains(earlier))
-                        .count(),
-                ),
+                // A call through a function pointer names no function, and a
+                // Rust path may leave out part of the function's name.
+                target
+                    if data.calls.contains(&region)
+                        && target.is_none_or(|name| rust_call_needs_position(name)) =>
+                {
+                    SourcePathStep::AnyCall(
+                        own[..position]
+                            .iter()
+                            .filter(|earlier| data.calls.contains(earlier))
+                            .count(),
+                    )
+                }
                 None if let Some(kind) = data.operator_regions.get(&region) => {
                     SourcePathStep::Operator(
                         *kind,

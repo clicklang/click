@@ -2212,6 +2212,7 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
     )
     .expect("pointer substitution preserves resource validity")
     .with_resource_arguments(resource.resource_arguments().to_vec());
+    substituted.intact_transfer = resource.intact_transfer;
     substituted.view_iteration = resource.view_iteration.as_deref().map(|(index, lo, hi)| {
         Box::new((
             index.clone(),
@@ -5569,8 +5570,7 @@ fn rewrite_integer_memory_loadable_with_walker(
         )) else {
             unreachable!("pointer rewrite changed its carrier")
         };
-        let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),)
-        else {
+        let Some(pointer) = term_source_0.pointer_value() else {
             unreachable!("pointer rewrite changed its carrier")
         };
         integer_substitution_refusal(walker.refusal())?;
@@ -5598,7 +5598,7 @@ fn rewrite_integer_memory_loadable_with_walker(
     else {
         unreachable!("pointer rewrite changed its carrier")
     };
-    let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),) else {
+    let Some(pointer) = term_source_0.pointer_value() else {
         unreachable!("pointer rewrite changed its carrier")
     };
     if walker.work_exhausted() {
@@ -8776,7 +8776,9 @@ fn substitute_pointer_variable_in_spec_proposition(
                     SpecPredicateArgument::ArrayRef {
                         point: memory,
                         pointer,
+                        whole_state,
                     } => SpecPredicateArgument::ArrayRef {
+                        whole_state: *whole_state,
                         point: substitute_pointer_variable_in_spec_point(memory, from, to),
                         pointer: substitute_pointer_variable_in_spec_expression(pointer, from, to),
                     },

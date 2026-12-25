@@ -439,6 +439,21 @@ impl PureFactContext {
                 .is_some_and(|(source, kind)| *kind == value_type && evidence_at(source))
     }
 
+    /// Whether a live cell cached at `pointer` holds a value of `value_type`.
+    pub(in crate::kernel) fn holds_written_cell(
+        &self,
+        memory: &SymbolicMemory,
+        pointer: &Address,
+        value_type: ProgramType,
+    ) -> bool {
+        memory
+            .known_value(pointer)
+            .is_some_and(|value| value_type.read_cell(&value).is_some())
+            && !memory.is_ended_local_address(pointer)
+            && !memory.is_deallocated_heap_address(pointer, self)
+            && !memory.is_uninitialized_heap_address(pointer, value_type.byte_width(), self)
+    }
+
     /// Typed read validity requires initialization as well as a live range.
     /// Specification evaluation and value equalities alone cannot initialize bytes.
     pub(crate) fn proves_memory_read_defined(
@@ -451,15 +466,7 @@ impl PureFactContext {
         if self.has_memory_read_defined_evidence(memory, point, pointer, value_type) {
             return true;
         }
-        let initialized_cell = |address: &Address| {
-            memory
-                .known_value(address)
-                .is_some_and(|value| value_type.read_cell(&value).is_some())
-                && !memory.is_ended_local_address(address)
-                && !memory.is_deallocated_heap_address(address, self)
-                && !memory.is_uninitialized_heap_address(address, value_type.byte_width(), self)
-        };
-        if initialized_cell(pointer) {
+        if self.holds_written_cell(memory, pointer, value_type) {
             return true;
         }
         // The equality index selects one concrete storage anchor, including
@@ -539,9 +546,12 @@ impl PureFactContext {
                 && path.facts.iter().all(|fact| fact.is_logical_read_equation()
                     || self.proves_exact(fact.proposition())
                     || crate::kernel::is_load_variable_defining_fact(fact.proposition()))
+                // The evaluation owing that the bytes are written is this
+                // question left open, so nothing answers it.
                 && path.obligations.iter().all(|obligation|
-                    self.proves_exact(obligation.proposition())
-                    || self.proves_atomic_memory_or_resource(obligation.proposition())))
+                    !matches!(obligation.proposition(), Proposition::MemoryReadDefined { .. })
+                    && (self.proves_exact(obligation.proposition())
+                    || self.proves_atomic_memory_or_resource(obligation.proposition()))))
     }
 
     #[cfg(test)]
@@ -5144,6 +5154,31 @@ impl PureFactContext {
         self.opaque_domain_covers(origin, value.address(), position, bytes)
     }
 
+    /// A member's coverage claim, `defined(&p->f)`, from the coverage the
+    /// state already has of the same bounds: a held range publishes its own.
+    /// C's member selection reads the same evidence (`subobject_paths`).
+    pub(in crate::kernel) fn knows_member_coverage(&self, claim: &Proposition) -> bool {
+        let Proposition::Predicate { arguments, .. } = claim else {
+            return false;
+        };
+        let Some(origin) = arguments
+            .first()
+            .and_then(|argument| argument.pointer_value())
+        else {
+            return false;
+        };
+        if let Some([from, to]) = SubobjectBounds::claimed_position(claim) {
+            return self.opaque_domain_covers(origin.address(), from, to, 0);
+        }
+        let Some((start, count, 1)) = SubobjectBounds::covered_range(claim) else {
+            return false;
+        };
+        let Some(bytes) = count.operand_view().word32_constant() else {
+            return false;
+        };
+        self.opaque_domain_covers(origin.address(), &start, &start, bytes)
+    }
+
     /// Coverage evidence that the opaque domain `origin` contains the
     /// `bytes` at `position`, for a pointer at `address` in that domain.
     pub(in crate::kernel) fn opaque_domain_covers(
@@ -5163,15 +5198,15 @@ impl PureFactContext {
                 let Some(term_source_0 @ Term::ProgramValue(_)) = arguments.first() else {
                     return false;
                 };
-                let (Some(ProgramValue::Pointer(source)),) =
-                    (term_source_0.program_value_native(),)
-                else {
+                let Some(source) = term_source_0.pointer_value() else {
                     return false;
                 };
                 if !self.bounds_owners_equal(origin, source.address()) {
                     return false;
                 }
-                let covered = if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
+                let covered = if let Some([_, to]) = SubobjectBounds::claimed_position(fact) {
+                    bytes == 0 && (position == to || self.pointers_known_equal(position, to))
+                } else if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
                     // A field of the symbolic object these bounds cover is
                     // inside it, by the layout's rule.
                     if crate::kernel::primitives::symbolic_object_covers_field(

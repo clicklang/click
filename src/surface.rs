@@ -76,6 +76,7 @@ mod datatype_declarations;
 mod diagnostics;
 mod expansion;
 pub use call_arguments::CallArguments;
+mod bounds;
 mod generics;
 mod integer_conversions;
 mod integer_inference;
@@ -246,6 +247,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "auto",
     "back_edge",
     "both",
+    "bound",
     "branch",
     "outcomes",
     "by",
@@ -278,6 +280,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "execute_until",
     "exists",
     "exit",
+    "extends",
     "fact",
     "false",
     "field",
@@ -294,11 +297,13 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "in",
     "induct",
     "initialize",
+    "instance",
     "instantiate",
     "int32",
     "intro",
     "invariant",
     "known",
+    "law",
     "let",
     "load",
     "loop",
@@ -306,6 +311,8 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "match",
     "memory",
     "mode",
+    "moves_in",
+    "moves_out",
     "normalize",
     "not",
     "object",
@@ -383,6 +390,10 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
 pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "algebraic-constructor",
     "algebraic-declaration",
+    "bound-declaration",
+    "bound-instance",
+    "bound-operation",
+    "bound-law",
     "all",
     "and",
     "any",
@@ -483,7 +494,7 @@ fn library_module_path(identity: &str) -> String {
 /// `uint32` is to the kernel: each has no definition, only the library's
 /// bodyless functions over it and the axioms relating them. Only a library
 /// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type", "any"];
+pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type", "any", "Representation"];
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -920,6 +931,7 @@ pub struct ClickFile {
     /// Explicit trusted thread-runtime profile. Absent means ordinary C
     /// verification grants no create/join semantics.
     thread_runtime: crate::languages::c::thread_runtime::CThreadRuntime,
+    bounds: std::sync::Arc<bounds::Catalog>,
     algebraic_type_definitions: Vec<AlgebraicTypeDefinition>,
     predicate_definitions: Vec<PredicateDefinition>,
     click_function_definitions: Vec<ClickFunctionDefinition>,
@@ -946,6 +958,9 @@ pub struct ClickFile {
     /// Where the parser read the entry module's declarations and proofs, so
     /// a tool addresses the source through what the parser read.
     source_spans: std::sync::Arc<parser::SourceSpans>,
+    /// The declarations whose address this file or a module it imports writes,
+    /// however it spells it. A proof can instantiate a pointer there.
+    addressed_names: BTreeSet<crate::kernel::BindingName>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1318,13 +1333,9 @@ pub struct AlgebraicMatchArm {
     body: SyntaxTerm,
 }
 
-/// Formation rules on lexical type parameters. Each bound implies
-/// Packable. Bounds never participate in the identity of an instance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TypeBound {
-    Packable,
-    Uintn,
-}
+/// Each binder has one slot per distinct requirement, including its
+/// declared parents. Evidence never participates in type identity.
+type TypeBound = BTreeSet<String>;
 
 type TypeBounds = BTreeMap<String, TypeBound>;
 
@@ -1448,6 +1459,8 @@ impl ResourceWitness {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TheoremKind {
     Proved,
+    /// A conditional schema. Every concrete instance must supply a proof.
+    BoundLaw,
     /// A built-in axiom about the library's primitive operations.
     Axiom,
     /// A claim published by a library for its callers to assume.
@@ -1876,6 +1889,10 @@ pub struct FunctionBlock {
     /// Empty when the block was built without a source (tests), in which
     /// case each requirement counts as its own clause.
     requirement_source_clauses: Vec<usize>,
+    /// Source clauses of an assumed interface that transfer a resource
+    /// intact. Indices precede expansion, as for the diagnostic positions.
+    moves_in: BTreeSet<usize>,
+    moves_out: BTreeSet<usize>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
     decreases: Option<FunctionDecrease>,
@@ -2274,6 +2291,9 @@ pub struct StructuralClauseData {
     /// binders. The clause keeps its written spelling, which expansion
     /// prints; every lowering reads it through [`StructuralClause::resolved`].
     scope: BinderMap<SyntaxTerm>,
+    /// Obtained algebraic witnesses have no program-expression spelling.
+    /// Preserve their checked identities alongside the lexical names.
+    algebraic_scope: PersistentBinderMap<SpecAlgebraicExpression>,
     /// Resource clauses declared beside the invariants. They give the region
     /// the write and read authority of a callee contract: the body executes
     /// owning exactly these resources, and the loop's write footprint is the
@@ -5107,6 +5127,17 @@ impl RecordedStates {
             .is_some_and(lowering::SourceExecutionLayout::snapshots_step_results)
     }
 
+    fn result_uses_snapshot(&self, index: usize) -> bool {
+        self.records_call_snapshots()
+            && self.source_layout.as_ref().is_some_and(|layout| {
+                layout.call_number(index).is_some()
+                    || layout
+                        .call_result_local(index)
+                        .and_then(crate::kernel::BindingName::local_id)
+                        .is_some_and(crate::kernel::LocalBindingId::is_return_place)
+            })
+    }
+
     fn region_result_value_at(
         &self,
         region: &CodeRegionRef,
@@ -5132,14 +5163,7 @@ impl RecordedStates {
         }
         let index = self.result_region_index(region)?;
         if let Some(selector) = selector
-            && self.records_call_snapshots()
-            && self.source_layout.as_ref().is_some_and(|layout| {
-                layout.call_number(index).is_some()
-                    || layout
-                        .call_result_local(index)
-                        .and_then(crate::kernel::BindingName::local_id)
-                        .is_some_and(crate::kernel::LocalBindingId::is_return_place)
-            })
+            && self.result_uses_snapshot(index)
         {
             return self
                 .call_results_at(selector)
@@ -10481,6 +10505,8 @@ fn binding_pointer_type(
 /// its Click functions, and the sizes of the C structs its pointers step over.
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
+    /// Proof being checked, including for selected verification.
+    proving: Option<&'a str>,
     /// Lexical type parameters in the proof currently checked at rigid types.
     /// These bounds do not participate in type identity.
     type_bounds: &'a TypeBounds,
@@ -10505,6 +10531,31 @@ static NO_TYPE_BOUNDS: TypeBounds = TypeBounds::new();
 static NO_STAND_IN_ELEMENTS: BTreeSet<String> = BTreeSet::new();
 
 impl<'a> SpecDefinitions<'a> {
+    /// See [`validation::predicates_reading_whole_state`].
+    fn predicates_reading_whole_state(self) -> &'a BTreeSet<String> {
+        self.predicates.whole_state.get_or_init(|| {
+            validation::predicates_reading_whole_state(&self.predicates.definitions, self.functions)
+        })
+    }
+
+    /// Whether the body of this predicate reads memory that no parameter
+    /// carries, so that its application stands at the whole state.
+    fn predicate_reads_whole_state(self, name: &str) -> bool {
+        self.predicates_reading_whole_state()
+            .contains(generic_instance_source_name(name))
+    }
+
+    /// Whether this predicate reads memory while no parameter of it can
+    /// carry a state. Its applications before and after a store would be
+    /// one fact, so each is inlined and reads where it is written.
+    fn predicate_reads_no_carried_state(self, definition: &PredicateDefinition) -> bool {
+        !definition
+            .parameters()
+            .iter()
+            .any(parameter_carries_click_memory_state)
+            && self.predicate_reads_whole_state(definition.name())
+    }
+
     /// Check the domain before instantiating an explicit or inferred call.
     fn check_type_arguments(
         self,
@@ -10518,6 +10569,7 @@ impl<'a> SpecDefinitions<'a> {
             bounds,
             substitution,
             self.functions.datatypes()?,
+            &self.functions.bounds,
             self.type_bounds,
         )
     }
@@ -10532,6 +10584,7 @@ impl<'a> SpecDefinitions<'a> {
         record_sizes: &'a BTreeMap<ProgramType, u32>,
     ) -> Self {
         Self {
+            proving: None,
             type_bounds: &NO_TYPE_BOUNDS,
             stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
@@ -10556,6 +10609,7 @@ impl<'a> SpecDefinitions<'a> {
     #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
+            proving: None,
             type_bounds: &NO_TYPE_BOUNDS,
             stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
@@ -10669,6 +10723,9 @@ struct PredicateEnvironment {
     contract_signatures: BTreeMap<String, InterfaceType>,
     contract_definitions: BTreeMap<String, ContractDefinition>,
     contract_value_parameters: Option<std::sync::Arc<ContractValueParameters>>,
+    /// See [`validation::predicates_reading_whole_state`]. Computed once,
+    /// from the definitions alone.
+    whole_state: std::sync::OnceLock<BTreeSet<String>>,
 }
 
 // Named argument maps print in the same declaration order used by lowering.
@@ -10701,6 +10758,7 @@ impl PredicateEnvironment {
             contract_signatures: BTreeMap::new(),
             contract_definitions: BTreeMap::new(),
             contract_value_parameters: None,
+            whole_state: std::sync::OnceLock::new(),
         }
     }
 
@@ -10786,6 +10844,7 @@ impl FunctionEntry {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionEnvironment {
+    bounds: std::sync::Arc<bounds::Catalog>,
     datatypes: std::sync::Arc<Result<crate::kernel::DatatypeDeclarations, String>>,
     definitions: std::sync::Arc<BTreeMap<String, FunctionEntry>>,
     algebraic_type_definitions: std::sync::Arc<BTreeMap<String, AlgebraicTypeDefinition>>,
@@ -10798,6 +10857,11 @@ struct ClickFunctionEnvironment {
 }
 
 impl ClickFunctionEnvironment {
+    fn with_bounds(mut self, file: &ClickFile) -> Self {
+        self.bounds = file.bounds.clone();
+        self
+    }
+
     fn datatypes(&self) -> Result<&crate::kernel::DatatypeDeclarations, String> {
         self.datatypes.as_ref().as_ref().map_err(Clone::clone)
     }
@@ -10849,6 +10913,7 @@ impl ClickFunctionEnvironment {
                 MemoryScan::Conservative,
             )
             .into(),
+            bounds: Default::default(),
             theorem_callbacks: BTreeMap::new(),
             pointer_results: pointer_results.into(),
         };
@@ -10926,9 +10991,16 @@ fn memory_independent_click_functions(
         .map(|definition| definition.name())
         .collect::<BTreeSet<_>>();
     for definition in definitions {
-        // A library primitive operation has no body and reads no memory.
+        // An opaque operation may observe any array passed to it.
+        // With no body, there is no way to prove those inputs unused.
         let Some(body) = definition.body() else {
-            if mode == MemoryScan::Reads {
+            if definition
+                .parameters()
+                .iter()
+                .any(parameter_carries_click_memory_state)
+            {
+                dependent.push(definition.name());
+            } else if mode == MemoryScan::Reads {
                 candidates.insert(definition.name().to_string());
             }
             continue;
@@ -11285,8 +11357,10 @@ impl TheoremEnvironment {
     }
 
     fn insert(&mut self, definition: TheoremDefinition) {
-        self.definition_conclusions
-            .insert(&definition, self.definitions.len());
+        if !definition.is_bound_law() {
+            self.definition_conclusions
+                .insert(&definition, self.definitions.len());
+        }
         self.definitions
             .insert(definition.name().to_string(), definition);
     }
@@ -11958,7 +12032,7 @@ impl ClickFile {
     }
 
     fn theorem_is_selected(&self, theorem: &TheoremDefinition) -> bool {
-        if theorem.is_interface_export() {
+        if theorem.is_interface_export() || theorem.is_bound_law() {
             return false;
         }
         match &self.entry_module {
@@ -12217,6 +12291,10 @@ impl TheoremDefinition {
     /// Whether this statement is assumed through a library interface.
     pub fn is_interface_export(&self) -> bool {
         self.kind == TheoremKind::InterfaceExport
+    }
+
+    pub fn is_bound_law(&self) -> bool {
+        self.kind == TheoremKind::BoundLaw
     }
 
     /// Where the parser read this theorem's clauses.
