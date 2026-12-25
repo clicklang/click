@@ -1,4 +1,4 @@
-From f03b6ff4b34dd24a02fe99477115bf457def2bdf Mon Sep 17 00:00:00 2001
+From 2c1951c3c06cf919aa4c11a9e8b1c299c1175653 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 05:24:45 +0000
 Subject: [PATCH] Name the state a separation of a resource with fields
@@ -629,7 +629,7 @@ index e5612566e9..b763474ef7 100644
              })
          }
 diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
-index a973f1ac87..6fc9d82e05 100644
+index 148aab0aa0..62481bfa3c 100644
 --- a/src/surface/proof/surface_synthesis.rs
 +++ b/src/surface/proof/surface_synthesis.rs
 @@ -10489,6 +10489,81 @@ pub(super) fn synthesize_surface_resource_subject(
