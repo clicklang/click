@@ -21,7 +21,7 @@ The value is two bytes, so byte 2 is past its end. Without the `requires`, `[0..
 
 The block is now `sizeof` the type, which is what the value's ownership already covered.
 
-A call that lends such a value has to know that it is initialized. A value of unknown size is written whole or not at all, so it counts as initialized when the block was declared for that type and holds a recorded write or a known value of it.
+A call that lends such a value has to know that it is initialized. It counts as initialized when its block was declared for that type, holds a recorded write or a known value of it, and has no bytes recorded as unwritten. A store of the whole value clears those records.
 
 ## What stops verifying
 
@@ -34,27 +34,31 @@ True claims about individual bytes of a borrowed value whose size is known only 
 
 ## Size
 
-Source: 3 files, +33 −1. Tests: +65.
+Source: 3 files, +63 −1. Tests: +160.
 
 ## Tests
 
-`a_borrowed_rust_value_of_unknown_size_has_no_assumed_bytes` in `tests/rust_import/generic_layouts.rs` covers a parameter, a local, a control of known size, and calls that borrow the value. No existing test was changed.
+- `a_borrowed_rust_value_of_unknown_size_has_no_assumed_bytes`: a parameter, a local, a control of known size, and calls that borrow the value.
+- `a_partly_unwritten_value_of_unknown_size_is_not_whole`: eight written bytes do not make a value whole while others are unwritten. This is a kernel test because no program is known to reach the case.
+- `a_value_of_unknown_size_reads_only_its_own_unwritten_objects`: scaling, with 4, 32 and 256 unwritten objects elsewhere.
+
+No existing test was changed.
 
 ## Checks
 
-- Gate on 8c8726b0ee: 11,125 of 11,126 pass. `rewriting_a_pointer_cell_address_names_the_complete_read` hit its 30 s limit. Alone it passes in 21–22 s here and in 25–27 s on master 86c7faf888, the master this branch includes.
-- Fact-stability audit of design/charon-trial and examples, before merging current master: 0 failing, with the same counts as without this change.
-- 50 byte-range and result claims compared with the previous version: 24 false claims that verified are refused, 4 true claims are lost as described above, and the other 22 are unchanged.
-- Nightly `rust_import` on 7e71a409cd, which includes master 9e636dcb2b: 585 of 589 pass. `charon_generic_trait_instances_refine_their_interfaces` fails the same way on that master. The other three are the known `Stack<T>::pop` failures: `charon_generic_stack_verifies_once_for_every_type`, `charon_generic_container_verifies_through_a_dyn_container` and `charon_stack_transport_repairs_expand_and_replay`.
-- Clippy on 7e71a409cd refused one line of `src/surface/tests/expansion_tests.rs`, which came from master. Before that merge it was clean. It was not run again on 8c8726b0ee.
+On 890361be9c, which includes 443d0b9f7a (`claude/soundness-05-returned-by-a-call`):
 
-Not run: the other nightly suites, and a speed comparison.
+- Gate: 11,130 of 11,131 passed. `charon_core_methods_verify_against_their_library_contracts` timed out at 30 s; alone it passes in 12.5 s and 16.1 s.
+- Nightly `rust_import`: 583 of 589 passed. Of the six failures, three are the known `Stack<T>::pop` ones. `charon_generic_trait_instances_refine_their_interfaces` fails the same way on master 9e636dcb2b. The two `parity` failures are a syntax error in `examples/ordered-keys/compare.click`, and fail the same way on master 86c7faf888.
+- Clippy refuses one line, in `src/surface/tests/expansion_tests.rs`, which this change does not touch. It stops that crate's lint there.
+
+Not run: the other nightly suites, the fact-stability audit on this head, and a speed comparison. An earlier head without the unwritten-bytes check had the same audit counts as its base, with 0 failing.
 
 ## Design check
 
 - Part: memory (fast).
 - Why this part: a block's size is fixed when the block is declared.
-- Fast: declaring a block reads only its type. The initialization check looks up the block and the cell by address and compares at most eight bytes. Nothing is scanned, so no scaling test was added.
+- Fast: declaring a block reads only its type. The initialization check looks up the block and the cell by address, and seeks to the block's first unwritten object. A store of a whole value visits the unwritten objects of its own block, and removes them. Scaling test as above.
 - Slow: not touched.
 - Fact-stable: reads no facts.
 - Failure: the existing "no checked source proof was constructed for `viewable(...)`".
