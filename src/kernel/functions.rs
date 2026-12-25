@@ -9086,7 +9086,8 @@ pub(crate) fn storage_writes_outside_owned_footprint(
     Ok(Some(outside))
 }
 
-/// The union of a footprint's ranges, one for each block: separate objects
+/// The union of a footprint's ranges, one for each block a range names or the
+/// facts place it in, as a parameter equal to a global is: separate objects
 /// do not join, whatever addresses the facts give them, since no pointer into
 /// one reaches the other. Most writes fit one range, so it is built only when
 /// one crosses adjacent fields; it grants no new resources.
@@ -9108,12 +9109,19 @@ impl<'a> JoinedFootprint<'a> {
         range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> bool {
+        let block_of = |range: &MemoryRange| {
+            assumptions
+                .equality_graph
+                .storage_address(&range.start_pointer())
+                .base
+                .clone()
+        };
         self.joined
             .get_or_init(|| {
                 let mut blocks = std::collections::BTreeMap::<_, Vec<_>>::new();
                 for range in self.ranges {
                     blocks
-                        .entry(range.base().base.clone())
+                        .entry(block_of(range))
                         .or_default()
                         .push(ResourceFact::own_memory(range.clone()));
                 }
@@ -9124,7 +9132,7 @@ impl<'a> JoinedFootprint<'a> {
                     })
                     .collect()
             })
-            .get(&range.base().base)
+            .get(&block_of(range))
             .is_some_and(|joined| {
                 joined.satisfies_fact(&ResourceFact::own_memory(range.clone()), assumptions)
             })
