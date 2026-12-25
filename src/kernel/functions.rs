@@ -11833,6 +11833,14 @@ fn apply_verified_heap_allocation_delta(
         if input.satisfies_fact(fact, &allocation_assumptions) {
             continue;
         }
+        // A block still inside the returned resource, at a pointer that
+        // resource hides, stays the resource's to account for. Its name here
+        // is this opening's, so a record of it would outlive the resource.
+        if crate::kernel::primitives::resource_witness_pointer(base).is_some()
+            && !output_resources.contains_exact_representation(fact)
+        {
+            continue;
+        }
         if memory.live_heap_block_size(base).is_some() {
             // The block this call claimed with its value effects
             // (`fresh_result_claim`) states its size at that point. The
