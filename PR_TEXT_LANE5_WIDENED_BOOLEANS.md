@@ -1,6 +1,6 @@
 Title: Convert a boolean cast to unsigned long on to long, and show narrowed wide sums
 
-Two ordinary C shapes were refused with a message about Click itself instead of the program. Neither gave a false result. Both were listed as not fixed when the crashes on conditional and `_Bool` operands were fixed.
+Two ordinary C shapes were refused with a message about Click itself instead of the program. Neither gave a false result. The pull request that fixes crashes on conditional and `_Bool` operands lists both as not fixed; the two are independent.
 
 ```c
 long g(_Bool c) { return (unsigned long)c; }             // refused: "a value that does not match its declared type"
