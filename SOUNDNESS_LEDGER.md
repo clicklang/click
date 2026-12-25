@@ -2548,3 +2548,4 @@ generated in resource bodies. Speed not measured.
 - 08:32 (real, 12-25): row 347 real on master 86e7443cde; lane 4 prototype ~100 lines (index in equality graph, base_spellings), closes 347 + padding hole 3, 0 lost of 635; finishing locally; may replace row 345's follow-up. Hole 4 (z == d+i, i==1): 120-180 lines, paper only. -> USER when done.
 - 08:33 (real, 12-25): row 337: SIX refusal tests change wording (3 from #7959), USER told; merge with 86c7faf888 in gate. Row 339 lane 28, on master.
 - 08:39 (real, 12-25): internal error on _Bool to integer casts (master): cause found, <50 lines, lane 29 finishes locally -> next USER list. Next list so far: #7902 audit fix, #7948 repair (+29/-3), _Bool error, loop invariant on T, memory growth (lane 10), 347 (lane 4).
+- 08:40 (real, 12-25): lane 5's 443d0b9f7a passes cJSON 33/33; cost ~09:15.
