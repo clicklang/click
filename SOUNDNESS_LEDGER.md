@@ -2546,3 +2546,4 @@ generated in resource bodies. Speed not measured.
 - 08:30 (real, 12-25): #7938 new frozen head ed28584d6d (+371/-96): malloc arrays repaired, new must-pass test; row 332 only PARTLY closed -> stays with 326/330. Gate, Clippy, audits, lane 6 rerun -> USER.
 - 08:31 (real, 12-25): row 345 fix: 0 of 2,942 false (74 without), but loses one shape with no repair (unrelated unwritten buffer blocks a return through two names) -> lane 5 repairs first, after main fix.
 - 08:32 (real, 12-25): row 347 real on master 86e7443cde; lane 4 prototype ~100 lines (index in equality graph, base_spellings), closes 347 + padding hole 3, 0 lost of 635; finishing locally; may replace row 345's follow-up. Hole 4 (z == d+i, i==1): 120-180 lines, paper only. -> USER when done.
+- 08:33 (real, 12-25): row 337: SIX refusal tests change wording (3 from #7959), USER told; merge with 86c7faf888 in gate. Row 339 lane 28, on master.
