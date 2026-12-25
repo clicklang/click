@@ -118,7 +118,7 @@ fn returning_a_global_is_linear_in_the_unwritten_objects() {
         let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
             super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                 &memory,
-                &owners,
+                [&ResourceContext::new(), &owners],
                 &range,
                 &assumptions,
             )

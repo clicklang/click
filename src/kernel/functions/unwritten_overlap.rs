@@ -39,20 +39,23 @@ pub(super) fn range_may_meet_unwritten_object(
 
 /// The same for a range a function returns and unwritten objects of other
 /// blocks, such as a parameter's beside a global. Only what the function owns
-/// tells the two apart: another name for the range proves nothing.
+/// tells the two apart: another name for the range proves nothing. Holding
+/// both at once, at its return or at its entry, shows them apart for good.
 pub(super) fn returned_range_may_meet_unwritten_object_elsewhere(
     memory: &SymbolicMemory,
-    resources: &ResourceContext,
+    held: [&ResourceContext; 2],
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    let mut owners = None;
+    let mut owners = [None, None];
     memory.any_unwritten_object_elsewhere(&range.base().base, |object, size| {
-        let owners = owners.get_or_insert_with(|| resources.owners_of_range(range, assumptions));
-        !owners
-            .as_ref()
-            .is_some_and(|owners| owners.are_apart_from(object, size, assumptions))
-            && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
+        let apart = held.iter().zip(&mut owners).any(|(resources, owners)| {
+            owners
+                .get_or_insert_with(|| resources.owners_of_range(range, assumptions))
+                .as_ref()
+                .is_some_and(|owners| owners.are_apart_from(object, size, assumptions))
+        });
+        !apart && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
     })
 }
 

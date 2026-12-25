@@ -321,8 +321,9 @@ pub fn memory_range_is_initialized(
 }
 
 /// The same for a range a function hands back at `state`. What it owns there
-/// tells unwritten memory of another block apart from the range.
+/// or owned at `entry` tells unwritten memory of another block apart from it.
 pub fn returned_range_is_initialized(
+    entry: &ExecutionState,
     state: &ExecutionState,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
@@ -334,7 +335,7 @@ pub fn returned_range_is_initialized(
         range,
         value_runs,
         assumptions,
-        Asked::Returned(state.resources()),
+        Asked::Returned([state.resources(), entry.resources()]),
     )
 }
 
@@ -342,8 +343,9 @@ pub fn returned_range_is_initialized(
 #[derive(Clone, Copy)]
 enum Asked<'a> {
     Lent,
-    /// Handed back by a function that holds these resources.
-    Returned(&'a ResourceContext),
+    /// Handed back by a function that holds the first resources and held the
+    /// second at its entry.
+    Returned([&'a ResourceContext; 2]),
     /// The source of a copy, unwritten bytes included.
     Copied,
 }
@@ -385,10 +387,10 @@ fn check_range_initialization(
         u32::MAX - offset.unwrap_or(0)
     });
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || if let Asked::Returned(resources) = asked {
+        || if let Asked::Returned(held) = asked {
             super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                 memory,
-                resources,
+                held,
                 range,
                 assumptions,
             )

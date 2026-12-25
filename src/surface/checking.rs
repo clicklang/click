@@ -92,7 +92,7 @@ fn produced_range_left_uninitialized(
     resource: &ResourceClause,
     expected: &[ResourceFact],
     parameter_binding: ParameterBinding<'_>,
-    post_state: &ExecutionState,
+    [entry_state, post_state]: [&ExecutionState; 2],
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let segments = match resource {
@@ -116,6 +116,7 @@ fn produced_range_left_uninitialized(
             })
             .flatten();
         (!crate::kernel::returned_range_is_initialized(
+            entry_state,
             post_state,
             range,
             runs.as_deref(),
@@ -294,7 +295,7 @@ pub(super) fn prove_ensure_resource<'e>(
                 resource,
                 &expected,
                 parameter_binding,
-                post_state,
+                [entry_state, post_state],
                 &assumptions,
             ) {
                 requirement = Some(uninitialized.clone());
