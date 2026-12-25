@@ -32,28 +32,31 @@ With `resource vec(n: int32*, d: int32*) { field tag: int32; owns *n; owns d[0..
 - A fact about a resource with fields now names the state it was proved in, as #7927 does for the others. The plain spelling keeps working across a write while the resource stays folded and held, provided its body owns every cell its extent is read from.
 - The record of how long a resource has covered the same bytes now follows open scopes. While a resource is open, any write ends the stretch, except a write to a local whose address is never taken. A new stretch starts when the scope closes.
 - A state's ownership partition marks the resources that are open, and the two-owners rule does not count a marked one.
-- "Its body owns every cell its extent is read from" is now also decided through `match` arms and named children, once per definition. Without this, any write would end every separation of a list or tree.
+- "Its body owns every cell its extent is read from" is now also decided through `match` arms and named children, once per definition. Without this, any write would end every separation of a list or tree. A clause that owns a whole struct, `owns *p`, counts as owning each of its fields.
 
 ## Existing proofs that changed
 
-One line in `mdtests/cpp_record_pointers.md`: a separation is proved before the step to the function's exit instead of after it. No C and no contract changed.
+None.
 
 ## Known limits
 
 These true claims were accepted before and are now refused. No checked-in proof is affected.
 
-Carrying a separation past one of these. The repair is to name the earlier state in the claim, as in `separate(at(function.entry, v), memory(*y))`, or to state the separation of the memory itself, as in `separate(memory(d[0..*n]), memory(*slot))`:
+Carrying a separation past one of these. The repair is to prove it before the write, and to name that earlier state in later claims, as in `separate(at(function.entry, v), memory(*y))`, or to state the separation of the memory itself, as in `separate(memory(d[0..*n]), memory(*slot))`:
 
 - a write to a local while the resource, one with fields, is open;
 - a write to an element, or one that stores the same length again, while the resource is open;
 - a write to a local while the resource is folded inside another one, which is then unfolded;
-- any write, when the resource's length is read through a cell it only views.
+- any write, when the resource's length is read through a cell it only views;
+- any write, when the length is read by index from an owned array, as in `owns p[0..4]; owns d[0..p[2]];`.
 
 Naming an open resource inside its own scope: `with (vec(n, d)) { have separate(vec(n, d), memory(*q)) by close(); }`, while also owning `*q`. The repair is to prove it before or after the scope, or to name the memory inside it, as in `memory(*n)` or `memory(d[0..1])`.
 
 ## Testing
 
-Thirteen new mdtests: ten must-fail and three must-verify. New scaling tests cover the open scopes, the marked partition and the per-definition judgement.
+Fifteen new mdtests: eleven must-fail and four must-verify. New scaling tests cover the open scopes, the marked partition and the per-definition judgement.
+
+RESULTS PENDING: every check is being rerun on 120abfcdbb. The numbers below are from the version before it (686a2fc0f7).
 
 On master 86e7443cde:
 

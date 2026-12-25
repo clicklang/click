@@ -1,0 +1,167 @@
+From 120abfcdbbb718060be29f70fa1ec898cdf7fec3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 17:09:04 +0000
+Subject: [PATCH] Count a field of a struct owned whole as owned when judging
+ an extent
+
+A resource that owns `*p` and reads its extent from a later field of it was
+judged to read a cell it does not own, so any write ended its separations,
+even one proved of the resource as an earlier point held it. An owned range
+now covers every read inside it, not only one at its first byte.
+
+This restores master's version of cpp_record_pointers.md.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...d_struct_survives_writes_to_other_cells.md | 33 +++++++++++++++++++
+ ...oes_not_outlive_a_struct_field_it_views.md | 26 +++++++++++++++
+ mdtests/cpp_record_pointers.md                |  2 +-
+ src/kernel/owned_footprint_reach.rs           | 27 ++++++++++-----
+ 4 files changed, 79 insertions(+), 9 deletions(-)
+ create mode 100644 mdtests/a_separation_of_a_held_struct_survives_writes_to_other_cells.md
+ create mode 100644 mdtests/a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.md
+
+diff --git a/mdtests/a_separation_of_a_held_struct_survives_writes_to_other_cells.md b/mdtests/a_separation_of_a_held_struct_survives_writes_to_other_cells.md
+new file mode 100644
+index 0000000000..6928bf2e03
+--- /dev/null
++++ b/mdtests/a_separation_of_a_held_struct_survives_writes_to_other_cells.md
+@@ -0,0 +1,33 @@
++# A separation of a held struct survives writes to other cells
++
++The resource owns its struct with one clause, `owns *p`, and reads its extent
++from a later field of it. No store to another cell can change that field, so a
++separation can also be proved of the resource as an earlier point held it.
++
++```c filename=a_separation_of_a_held_struct_survives_writes_to_other_cells.c
++struct node { int value; struct node *next; };
++void eat(struct node *n) { }
++void f(struct node *n, int *q, int *z) { *q = 1; *q = 2; eat(n); }
++```
++
++```click
++verifying "a_separation_of_a_held_struct_survives_writes_to_other_cells.c";
++resource pair(p: struct node*) { field tag: int32; owns *p; owns (p->next)[0..1]; }
++void eat(struct node* n) { consumes v: pair(n); } by { step_until(function.exit); close(); }
++void f(struct node* n, int32* q, int32* z) {
++    consumes v: pair(n);
++    owns *q;
++    requires separate(v, memory(*z));
++} by {
++    step_until(call(eat, 0).entry);
++    have separate(v, memory(*z)) by close();
++    have separate(at(function.entry, v), memory(*q)) by close();
++    step_until(function.exit);
++    have separate(at(call(eat, 0).entry, v), memory(*q)) by close();
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.md b/mdtests/a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.md
+new file mode 100644
+index 0000000000..718c856b50
+--- /dev/null
++++ b/mdtests/a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.md
+@@ -0,0 +1,26 @@
++# A separation of a resource does not outlive a struct field it views
++
++`v` covers `d[0..p->len]` but only views `*p`, which the caller owns through
++`p->len`. After `bump` sets the length to 2, `v` covers `d[1]`.
++
++```c filename=a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.c
++struct h { int cap; int len; };
++void bump(struct h *p) { p->len = 2; }
++void f(struct h *p, int *d) { bump(p); }
++```
++
++```click
++verifying "a_separation_of_a_resource_does_not_outlive_a_struct_field_it_views.c";
++resource vec(p: struct h*, d: int32*) { field tag: int32; views *p; owns d[0..p->len]; }
++void bump(struct h* p) { owns p->len; ensures p->len == 2; } by { step_until(function.exit); close(); }
++void f(struct h* p, int32* d) {
++    owns v: vec(p, d);
++    owns p->len;
++    requires separate(v, memory(d[1..2]));
++    ensures separate(v, memory(d[1..2]));
++} by { step_until(function.exit); close(); }
++```
++
++```expect
++fail: did not retain a complete proof
++```
+diff --git a/mdtests/cpp_record_pointers.md b/mdtests/cpp_record_pointers.md
+index 56ca1644a5..fa8b9d5e79 100644
+--- a/mdtests/cpp_record_pointers.md
++++ b/mdtests/cpp_record_pointers.md
+@@ -124,8 +124,8 @@ int relink(Node* first, Node* second) {
+     let empty = fold(list_at(first->next), { items: List<int32>::Nil });
+     step_until(call(first_or, 0).entry);
+     have first->next == second;
+-    have separate(memory(first->next), empty) by { close(); }
+     step_until(function.exit);
++    have separate(memory(first->next), at(call(first_or, 0).entry, empty)) by { close(); }
+     have contains(at(call(first_or, 0).entry, empty), call(first_or, 0).footprint) by { close(); }
+     have separate(memory(first->next), call(first_or, 0).footprint) by { close(); }
+     have at(region(11).exit, first->next) == at(region(11).entry, first->next) by {
+diff --git a/src/kernel/owned_footprint_reach.rs b/src/kernel/owned_footprint_reach.rs
+index 4078ec449d..a04fe8b0a0 100644
+--- a/src/kernel/owned_footprint_reach.rs
++++ b/src/kernel/owned_footprint_reach.rs
+@@ -42,13 +42,13 @@ pub(super) fn propagate_footprint_reads(
+     }
+ }
+ 
+-/// The cells a body owns whenever its clauses hold, by root pointer and
+-/// constant byte offset, with the constant width owned there. Empty for a
++/// The bytes a body owns whenever its clauses hold, by root pointer: the end
++/// of each constant range, by its first byte offset. Empty for a
+ /// term that must be the same in every state. An arm of a `match` also owns
+ /// the `outer` cells of the clauses outside it.
+ #[derive(Default)]
+ struct OwnedCells<'a, 'outer> {
+-    cells: HashMap<(&'a super::ProgramExpression, u64), u64>,
++    cells: HashMap<&'a super::ProgramExpression, BTreeMap<u64, u64>>,
+     outer: Option<&'outer OwnedCells<'a, 'outer>>,
+ }
+ 
+@@ -61,17 +61,28 @@ impl<'a> OwnedCells<'a, '_> {
+         let width = u64::from(segment.element_width);
+         if start < end {
+             self.cells
+-                .insert((root, offset + start * width), (end - start) * width);
++                .entry(root)
++                .or_default()
++                .insert(offset + start * width, offset + end * width);
+         }
+     }
+ 
++    /// Whether one owned range holds the `width` bytes at `pointer`, such as a
++    /// field of a struct owned whole. One ordered lookup in each body.
+     fn cover(&self, pointer: &'a super::ProgramExpression, width: u32) -> bool {
+         crate::instrumentation::record_deterministic_work(1);
+-        let cell = root_and_offset(pointer);
++        let (root, offset) = root_and_offset(pointer);
++        self.holds(root, offset, offset + u64::from(width))
++            || self
++                .outer
++                .is_some_and(|outer| outer.holds(root, offset, offset + u64::from(width)))
++    }
++
++    fn holds(&self, root: &'a super::ProgramExpression, start: u64, end: u64) -> bool {
+         self.cells
+-            .get(&cell)
+-            .or_else(|| self.outer?.cells.get(&cell))
+-            .is_some_and(|owned| u64::from(width) <= *owned)
++            .get(root)
++            .and_then(|ranges| ranges.range(..=start).next_back())
++            .is_some_and(|(_, owned_end)| end <= *owned_end)
+     }
+ }
+ 
+-- 
+2.43.0
+
