@@ -15,6 +15,7 @@ impl ResourceContext {
         Self {
             instance_consumptions: self.instance_consumptions.clone(),
             retired_instances: self.retired_instances.clone(),
+            held_when_unwritten: self.held_when_unwritten.clone(),
             memory_equalities: std::sync::Mutex::new(pairings),
             observable_projection: Default::default(),
             storage,

@@ -524,6 +524,56 @@ fn a_length_only_the_facts_bound_is_checked_by_direct_lookups() {
     }
 }
 
+/// Work of recording what is held as a call leaves a range unwritten, and of
+/// joining that with an arm that made no such call, among `unrelated` clauses
+/// and as many ranges recorded before.
+fn recorded_holdings_work(unrelated: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let zero = KernelTerm::int32_literal(0);
+    let length = crate::kernel::test_terms::int32_var(Variable(980_000));
+    let mut held = ResourceContext::new();
+    let mut starts = Vec::new();
+    for index in 0..u64::from(unrelated) {
+        let base = parameter_address(1_000_000 + index);
+        let range = MemoryRange::new_with_element_width(base.clone(), &zero, &length, 1);
+        held = held.unchecked_with_fact(ResourceFact::own_memory(range));
+        starts.push(base);
+    }
+    let before = held.recording_unwritten_holdings(starts);
+    // The flat list that some callers ask for is not copied with a record.
+    assert_eq!(before.facts().len(), unrelated as usize);
+    let object = parameter_address(990_000);
+    let (returned, call) = crate::instrumentation::measure_deterministic_work(|| {
+        let after = before
+            .clone()
+            .recording_unwritten_holdings(vec![object.clone()]);
+        let mut returned = before.clone();
+        returned.retake_unwritten_holdings(&before, &after);
+        returned
+    });
+    assert!(returned.shares_storage_with(&before));
+    assert!(returned.records_unwritten_holdings_of(&object));
+    let (joined, join) = crate::instrumentation::measure_deterministic_work(|| {
+        let mut joined = before.clone();
+        joined.join_unwritten_holdings(&returned);
+        joined
+    });
+    assert!(joined.shares_storage_with(&before));
+    assert!(joined.records_unwritten_holdings_of(&object));
+    [call, join]
+}
+
+#[test]
+fn recording_what_is_held_beside_an_unwritten_range_copies_no_facts() {
+    let samples = [16, 64, 256, 1_024].map(recorded_holdings_work);
+    for sizes in samples.windows(2) {
+        for (before, after) in sizes[0].iter().zip(sizes[1]) {
+            // One path of a balanced map, which grows by a level or two.
+            assert!(after <= before + 64, "{samples:?}");
+        }
+    }
+}
+
 /// One equality puts an object inside the element. Every read beside many
 /// other unwritten objects still asks the facts once.
 #[test]
