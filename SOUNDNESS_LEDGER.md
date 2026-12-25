@@ -2299,3 +2299,4 @@ generated in resource bodies. Speed not measured.
 - 01:52 (real, 12-25): lane 19: #7903 c01504de98 + 325 633a4dd789 PASS projects, no slowdown. 325 left: lane 3 rerun, lane 9 gate/audits/body. Audits on master from 02:15.
 - 01:53 (real, 12-25): 327 new design: reading a WRITABLE global needs `views s;`/`owns` (one changed line; already the rule under pthread runtime); lane 21 counts proof edits -> USER. Row 72 Rust 565/577 ok (12 known).
 - 01:55 (real, 12-25): lane 26 random runs on merged #7902 DONE: 0 new false; false accepted 517 -> 62 of 4,662 (43 variable length, 19 closed by #7920); correct 18 lost / 138 gained of 4,245; split-entry 160 -> 0.
+- 01:57 (real, 12-25): #7923 in queue; #7922 CI green. Random work count CAUSE: SharedPureApplication::intern_identity (primitives/integer.rs) charges comparison depending on other threads; fix ~5 lines + test (ask USER once built). Lane 15 tests with scrambled ids whether verdicts can differ.
