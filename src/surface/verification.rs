@@ -681,6 +681,17 @@ fn verify_click_file_theorems_with_environment(
 /// function's contract. This is the entry point that proves them, against the
 /// standard library alone, and the gate runs it.
 pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError> {
+    let theorems = standard_library_theorem_definitions()?;
+    verify_standard_library_range(0..theorems.len())
+}
+
+/// Proves the standard-library theorems at these declaration positions, given
+/// the ones declared before them. Ranges that cover the library prove what
+/// [`verify_standard_library`] does: no proof can cite a later theorem.
+pub(in crate::surface) fn verify_standard_library_range(
+    range: std::ops::Range<usize>,
+) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
+    let theorems = standard_library_theorem_definitions()?;
     let mut empty = parse("")?;
     empty.library_imports = CLICK_LIBRARY_MODULES
         .iter()
@@ -721,8 +732,8 @@ pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError>
         &combined_external_function_blocks(&empty)?,
     )?);
     verify_theorem_definitions(
-        TheoremEnvironment::new(&[]),
-        standard_library_theorem_definitions()?,
+        TheoremEnvironment::new(&theorems[..range.start]),
+        &theorems[range],
         SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
         None,
         &ResourceEnvironment::new(&combined_resource_definitions(&empty)?),

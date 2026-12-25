@@ -134,7 +134,7 @@ call to one is checked against its [library interface](#library-interfaces). See
 
 The built-in Click modules declare 310 theorems. `verify_standard_library`
 checks each one, in one of two ways; the gate runs it
-(`standard_library_theorems_are_proved_by_their_own_entry_point`):
+(in parts, as `standard_library_theorems_are_proved_by_their_own_entry_point_1` to `_4`):
 
 - **271 are proved.** Their written or default proofs are checked like any
   other proof. They include the `int32` increment, predecessor, order and
