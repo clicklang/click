@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
 /// artifacts.  This is deliberately separate from source and compiler
 /// identities: changing the authority interpretation must invalidate an old
 /// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 119;
+pub const RESOURCE_SEMANTICS_VERSION: u32 = 121;
 
 pub mod assumptions;
 mod difference_graph;

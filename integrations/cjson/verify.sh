@@ -92,7 +92,7 @@ PYTHON
 
 verify_build ON types-null types-tag byte-cursors parse-string-empty parse-string-unescaped \
     parse-string-nonquote parse-string-unterminated parse-string-scan-failure \
-    escape-bytes parse-string-escape-run parse-string-simple-escape parse-string-prefixed-escape \
+    escape-bytes parse-string-escape-run parse-string-mixed parse-string-simple-escape parse-string-prefixed-escape \
     parse-string-unicode parse-string-unicode-truncated parse-string-prefixed-unicode \
     parse-string-unicode-{one-byte,two-byte,three-byte,pair,lone-surrogate,invalid-pair} \
     parse-string-invalid-escape parse-string-partial-cleanup parse-string-allocation-failure \

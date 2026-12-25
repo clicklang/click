@@ -195,9 +195,13 @@ resource. Opening a root checks the retained allocation and byte range
 against indexed live borrows. Ambiguous coordinates require a separation
 proof at call entry. Worker reborrows use the selected existing binding.
 Read-only storage retains intrinsic read authority and is neither
-lent nor recovered. So does a view of a composite whose checked one-level
+lent nor recovered. No owner bounds such a view, so the call checks it against
+the block's storage (`block_storage_covers` in `src/kernel/borrows.rs`), as it does a
+local's. A pointer that only equals one into permanent constant storage takes
+the authority of the view the caller holds there, whose range bounds it. A function holds a view of each of its string literals, and
+of those of the functions it calls directly, never ownership. So does a view of a composite whose checked one-level
 expansion is only string-literal bytes and whose body facts those bytes
-decide (`string_literal_composite_holds` in `src/kernel/functions.rs`), such
+decide or the caller has established (`string_literal_composite_view` in `src/kernel/functions.rs`), such
 as `cstr_at` of a literal; a contract value parameter such as its `len` takes
 the one value the bytes leave (`string_literal_instance_values`). An argument
 is a literal pointer when its written address is a literal's, or when a

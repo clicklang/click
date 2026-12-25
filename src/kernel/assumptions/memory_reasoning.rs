@@ -3858,9 +3858,10 @@ impl PureFactContext {
 
     /// Project one selected separation from the live ownership partition.
     /// Each operand must be a different exact owned member, or a memory
-    /// range fully contained in a different owned member; views and two
-    /// slices of the same member provide no such evidence, and neither do two
-    /// string literals, which may share storage.
+    /// range fully contained in a different owned member; two slices of the
+    /// same member provide no such evidence, and neither do views, except of a
+    /// string literal beside an owned member. Two string literals may share
+    /// storage.
     /// Member lookup uses exact resources or the queried bases and aliases,
     /// without publishing or scanning the whole frame.
     pub(crate) fn proves_held_resources_separate(
@@ -3889,10 +3890,36 @@ impl PureFactContext {
         {
             return true;
         }
+        // A folded resource the state owns exactly is separate from a range
+        // inside a memory member it also owns: they are two members. The
+        // folded one can hide a string literal, which may share its storage
+        // with another.
+        if let (folded @ Resource::Composite { .. }, Resource::Memory(range))
+        | (Resource::Memory(range), folded @ Resource::Composite { .. }) = (left, right)
+        {
+            return resources
+                .exact_resource_facts(folded)
+                .iter()
+                .any(ResourceFact::is_own)
+                && self
+                    .held_member_covering_range(resources, range)
+                    .is_some_and(|(_, owner)| !owner.is_string_literal());
+        }
         // Finding an operand inside a larger owned member is a memory rule.
         let (Resource::Memory(left_range), Resource::Memory(right_range)) = (left, right) else {
             return false;
         };
+        // Nothing owns a string literal's bytes, so what the state owns is
+        // separate from every part of a literal.
+        for (literal, owned) in [(left, right_range), (right, left_range)] {
+            if self.is_within_string_literal(resources, literal) {
+                return resources
+                    .exact_resource_facts(&Resource::Memory(owned.clone()))
+                    .iter()
+                    .any(ResourceFact::is_own)
+                    || self.held_member_covering_range(resources, owned).is_some();
+            }
+        }
         let (Some((left_entry, left_owner)), Some((right_entry, right_owner))) = (
             self.held_member_covering_range(resources, left_range),
             self.held_member_covering_range(resources, right_range),
@@ -3904,6 +3931,25 @@ impl PureFactContext {
         left_entry != right_entry
             && !(left_owner.is_string_literal() && right_owner.is_string_literal())
             && !self.resource_separation_conflicts_with_equalities(&left_owner, &right_owner)
+    }
+
+    /// Whether `resource` is memory inside a string literal: at the literal,
+    /// or at a pointer that equals one the state views.
+    fn is_within_string_literal(&self, resources: &ResourceContext, resource: &Resource) -> bool {
+        if let Resource::Memory(range) = resource
+            && let AddressBase::StringLiteral { bytes, .. } = &range.base().base
+        {
+            let literal = MemoryRange::object(
+                range.base().with_offset(AddressOffset::constant(0)),
+                crate::kernel::LayoutSize::Bytes(bytes.len() as u32),
+            );
+            return crate::kernel::memory_range_covers(&literal, range, self);
+        }
+        resources
+            .view_occurrences_for_fact(&ResourceFact::View(resource.clone()), self)
+            .into_iter()
+            .filter_map(|view| resources.view_fact_for_occurrence(view))
+            .any(|view| view.resource().is_string_literal())
     }
 
     fn held_member_covering_range<'a>(
