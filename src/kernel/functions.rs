@@ -9450,14 +9450,22 @@ fn forget_produced_memory(
             AddressBase::Load(_) | AddressBase::SliceData(_)
         )
     };
-    let known = if clauses.iter().flatten().any(loaded) {
-        produced_memory_ranges(entry, entry, interface, assumptions, budget)?
-    } else {
-        Vec::new()
-    };
-    settle_loaded_ranges(&mut clauses, &known, &held);
-    let known = known
+    let mut at_entry = None;
+    if clauses.iter().flatten().any(loaded) {
+        at_entry = Some(produced_memory_ranges(
+            entry,
+            entry,
+            interface,
+            assumptions,
+            budget,
+        )?);
+    }
+    if let Some(at_entry) = &at_entry {
+        settle_loaded_ranges(&mut clauses, at_entry, &held);
+    }
+    let known = at_entry
         .iter()
+        .flatten()
         .flatten()
         .map(MemoryRange::base)
         .collect::<BTreeSet<_>>();
@@ -9559,10 +9567,15 @@ fn forget_produced_memory(
         .filter_map(|value| value.pointer())
         .map(|pointer| pointer.address())
         .collect::<Vec<_>>();
+    let at_entry = match at_entry {
+        Some(at_entry) => at_entry,
+        None => produced_memory_ranges(entry, entry, interface, assumptions, budget)?,
+    };
     let places = produced_places_by_contract(
         post_state,
         probe,
         entry,
+        &at_entry,
         interface,
         transfer,
         argument_values,
@@ -9602,12 +9615,13 @@ fn known_cells_of<'a>(
 /// the contract's ensures prove there holds in whatever memory the call
 /// leaves. An output range then lies inside an input, which is forgotten
 /// already, or is one the caller could name before the call: the same clause's
-/// earlier range, or a fixed-size range at a pointer it passed.
+/// `earlier` range, or a fixed-size range at a pointer it passed.
 #[allow(clippy::too_many_arguments)]
 fn produced_places_by_contract(
     post_state: &ExecutionState,
     probe: SymbolicMemory,
     entry: &ExecutionState,
+    earlier: &[Vec<MemoryRange>],
     interface: &FunctionContractInterface,
     transfer: &FunctionResourceTransfer,
     argument_values: &VerifiedCallArguments,
@@ -9623,7 +9637,7 @@ fn produced_places_by_contract(
         .clone()
         .with_resource_context(transfer.callee_resources.clone());
     let mut facts = ExecutionFacts::new();
-    add_verified_function_ensure_facts_selected_with_interface(
+    let (mut stated, admitted) = add_verified_function_ensure_facts_selected_with_interface(
         &mut facts,
         &[],
         &after,
@@ -9636,12 +9650,13 @@ fn produced_places_by_contract(
         assumptions,
         budget,
     )?;
-    let stated = assumptions_with_path_context(assumptions, &facts, &[]);
+    for fact in facts.facts_from(admitted) {
+        stated = stated.assume_execution_pure_fact(fact);
+    }
     let outputs = produced_memory_ranges(entry, &after, interface, &stated, budget)?;
-    let earlier = produced_memory_ranges(entry, entry, interface, assumptions, budget)?;
     let mut places = BTreeSet::new();
     let mut at_passed_pointers = Vec::new();
-    for (clause, earlier) in outputs.iter().zip(&earlier) {
+    for (clause, earlier) in outputs.iter().zip(earlier) {
         for (index, range) in clause.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
             if range.is_unnamed_footprint() {
@@ -11494,10 +11509,10 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     lowering: EnsureLowering,
     effective_assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<()> {
+) -> ExecutionResult<(PureFactContext, usize)> {
     let mut ensures = ensures.peekable();
     if ensures.peek().is_none() {
-        return Ok(());
+        return Ok((effective_assumptions.clone(), 0));
     }
     // Every ensure is lowered under the call's context plus the facts
     // published so far, the earlier ensures' among them. Build that context
@@ -11521,6 +11536,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     let entry_contract_state = opened_entry_state.as_ref().unwrap_or(entry_contract_state);
     let mut ensure_assumptions =
         assumptions_with_path_context(effective_assumptions, facts, obligations);
+    let mut admitted = facts.len();
     while let Some(crate::kernel::primitives::MarkedEnsure {
         ensure,
         identity: registered_identity,
@@ -11682,9 +11698,10 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
                 ensure_assumptions =
                     ensure_assumptions.assume_proposition(fact.proposition().clone());
             }
+            admitted = facts.len();
         }
     }
-    Ok(())
+    Ok((ensure_assumptions, admitted))
 }
 
 /// No fixture in either harness reaches the refutation below; the kernel
