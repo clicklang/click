@@ -1679,11 +1679,9 @@ impl CellStore {
                 continue;
             }
             let value = self.concrete.get(&key).expect("changed cell exists");
-            if let Some(base) = assumptions.parameter_partition_cell_base(
-                resources,
-                &key,
-                value.cell_extent(),
-            ) {
+            if let Some(base) =
+                assumptions.parameter_partition_cell_base(resources, &key, value.cell_extent())
+            {
                 let mut cells = index.known.get(&base).cloned().unwrap_or_default();
                 cells.insert(key.clone(), ());
                 index.known.insert(base.clone(), cells);

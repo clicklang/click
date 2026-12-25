@@ -6953,6 +6953,9 @@ fn a_value_of_abstract_type_is_separate_only_as_a_whole_object() {
                 .is_some(),
             holds
         );
-        assert_eq!(facts.access_held_by_owned_member(&kept, &object, value), holds);
+        assert_eq!(
+            facts.access_held_by_owned_member(&kept, &object, value),
+            holds
+        );
     }
 }
