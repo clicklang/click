@@ -24,7 +24,6 @@ use c_frontend::file_scope_object_names;
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ProofArtifactIdentity {
     digest: [u8; 32],
-    pub resource_semantics_version: u32,
 }
 
 impl ProofArtifactIdentity {
@@ -33,18 +32,13 @@ impl ProofArtifactIdentity {
     }
 
     fn for_components(input_digest: [u8; 32], click_digest: [u8; 32], target: &str) -> Self {
-        let version = crate::kernel::RESOURCE_SEMANTICS_VERSION.to_be_bytes();
         let digest = digest_framed_parts([
             b"click-c-proof-artifact-v3".as_slice(),
             &input_digest,
             &click_digest,
             target.as_bytes(),
-            &version,
         ]);
-        Self {
-            digest,
-            resource_semantics_version: crate::kernel::RESOURCE_SEMANTICS_VERSION,
-        }
+        Self { digest }
     }
 }
 
@@ -1889,7 +1883,7 @@ fn ensure_environment_identity(
         return Ok(());
     }
     Err(ClickError::new(format!(
-        "verification session identity mismatch: inputs, view semantics, or resource semantics version changed (expected {:?}, got {:?})",
+        "verification session identity mismatch: the inputs, target or runtime changed (expected {:?}, got {:?})",
         expected, actual
     )))
 }
@@ -2604,11 +2598,14 @@ fn verify_program_in_context(
             )
             .with_modeled_mutex_definitions(modeled_mutex_definitions)
             .with_byte_order(selected_target.byte_order());
-        // Contracts are declaration interfaces. A selected function receives
-        // every well-formed callee contract as a scoped assumption, while its
-        // own contract hypothesis supports the existing checked-recursion
-        // rule. Only rules for proofs completed below escape the transaction.
-        for function_block in file.function_blocks() {
+        // Only a body can supply a scoped hypothesis of the frame rule.
+        // An extern already has its description-only rule, even when the
+        // selection contains only a caller (including trace and expansion).
+        for function_block in file
+            .function_blocks()
+            .iter()
+            .filter(|block| !block.is_external())
+        {
             // A header `static inline` helper's body, and so its contract
             // interface, is keyed by its executing name. Looking it up by the
             // sidecar spelling would leave its callers without its contract
@@ -2720,7 +2717,9 @@ fn verify_program_in_context(
     let unselected_function_names = selected_functions.as_ref().map(|selected| {
         file.function_blocks()
             .iter()
-            .filter(|function| !selected.contains(function.signature().name()))
+            .filter(|function| {
+                !function.is_external() && !selected.contains(function.signature().name())
+            })
             .map(|function| function.signature().name().to_string())
             .collect::<Vec<_>>()
     });
@@ -7342,7 +7341,10 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                 spec = spec.with_state_source(ResourceStateSource::Post);
             }
             if let Some(source) = ensure.view_source {
-                let input = view_inputs.get(&source).ok_or_else(|| {
+                use crate::kernel::ResourceViewSource;
+                let (ResourceViewSource::Covered(index) | ResourceViewSource::Projection(index)) =
+                    source;
+                let input = view_inputs.get(&index).ok_or_else(|| {
                     ClickError::new(
                         "the selected borrow source must lower to one memory range or composite",
                     )
@@ -7354,7 +7356,21 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                         "`from` requires a produced view or an unnamed composite resource",
                     ));
                 }
-                spec = spec.with_view_source(*input);
+                spec = match source {
+                    ResourceViewSource::Covered(_) => spec.with_view_source(*input),
+                    ResourceViewSource::Projection(_) => {
+                        if !function_block.is_external() {
+                            return Err(ClickError::new(
+                                "projects requires an assumed function interface",
+                            )
+                            .with_kind(ClickErrorKind::Type));
+                        }
+                        spec.with_projected_view_source(*input, &requires[*input]).ok_or_else(|| {
+                            ClickError::new("projects requires a composite from a view of an abstract resource")
+                                .with_kind(ClickErrorKind::Type)
+                        })?
+                    }
+                };
             } else if !ensure.borrowed() && matches!(resource, ResourceClause::ViewMemory(_)) {
                 let input = direct_view_inputs
                     .as_ref()
@@ -9105,13 +9121,7 @@ int32 answer() {
             verify_c_sources_at(CLICK, &sources, line, column).expect("targeted verification");
         assert_eq!(direct.len(), targeted.len());
         assert_eq!(direct[0].artifact_identity, targeted[0].artifact_identity);
-        assert_eq!(
-            direct[0]
-                .artifact_identity
-                .unwrap()
-                .resource_semantics_version,
-            crate::kernel::RESOURCE_SEMANTICS_VERSION
-        );
+        assert!(direct[0].artifact_identity.is_some());
         assert!(
             std::mem::size_of::<ProofArtifactIdentity>() <= 64,
             "artifact identity must remain a fixed-size comparison token"
@@ -9870,30 +9880,6 @@ int32 f(int32 n) {
                 error.message()
             );
         }
-    }
-
-    #[test]
-    fn a_surface_proof_carries_the_current_resource_semantics_version() {
-        let click = r#"
-verifying "reader.c";
-
-int32 reader(int32 p[]) {
-    owns p[0..1];
-    ensures result == p[0];
-}
-"#;
-        let source = "int reader(int *p) { return p[0]; }";
-        let sources = ProgramSourceContext::bundle(&[("reader.c", source)]);
-        let verified = verify_program_with_context(click, &sources, None, None, None, None)
-            .expect("the surface route should use the kernel's stable view semantics");
-        assert!(!verified.0.is_empty());
-        assert_eq!(
-            verified.0[0]
-                .artifact_identity
-                .unwrap()
-                .resource_semantics_version,
-            crate::kernel::RESOURCE_SEMANTICS_VERSION
-        );
     }
 
     /// A one-call execution theorem whose conclusion is `goal`, proved from

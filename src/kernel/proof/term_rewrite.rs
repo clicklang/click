@@ -5182,7 +5182,7 @@ impl<'a> TermRewrite<'a> {
                     let bytes =
                         crate::kernel::AccessExtent::of_algebraic(&term.algebraic_type).bytes();
                     AlgebraicTermNode::MemoryLoad {
-                        point: point.reread_at_site(&pointer, bytes),
+                        point: point.reread_at_site(&pointer, bytes.map(Into::into)),
                         pointer: Box::new(pointer),
                     }
                 }
@@ -5206,7 +5206,7 @@ impl<'a> TermRewrite<'a> {
                         let bytes =
                             crate::kernel::AccessExtent::of_algebraic(&term.algebraic_type).bytes();
                         AlgebraicTermNode::MemoryLoad {
-                            point: memory.reread_at_site(&moved_pointer, bytes),
+                            point: memory.reread_at_site(&moved_pointer, bytes.map(Into::into)),
                             pointer: moved_pointer,
                         }
                     }
@@ -8999,7 +8999,7 @@ impl<'a> TermRewrite<'a> {
             && let Some(version) = (bytes == kind.byte_width())
                 .then(|| origin.point_for_read(&rewritten, kind))
                 .flatten()
-                .or_else(|| origin.unchanged_since(&rewritten, bytes))
+                .or_else(|| origin.unchanged_since_extent(&rewritten, kind.access_extent(bytes)))
         {
             return Some(exact(&version, &rewritten, kind, bytes));
         }
@@ -9042,7 +9042,7 @@ impl<'a> TermRewrite<'a> {
         {
             // The new cell is read where the original read was made.
             return Some(exact(
-                &memory.reread_at_site(&rewritten, Some(bytes)),
+                &memory.reread_at_site(&rewritten, Some(kind.access_extent(bytes))),
                 &rewritten,
                 kind,
                 bytes,

@@ -333,6 +333,59 @@ fn separate_from_object(
     .is_some()
 }
 
+/// Whether a loop body that ends in `end` left padding unwritten that a read
+/// at the loop's `head` could take: the head stands for every pass, so a read
+/// after the loop would still take it. The body reopens an object under the
+/// name it lends or unfolds, and the head may hold the bytes under another.
+/// Only what the head owns can change, found by the object's root pointer.
+pub(in crate::kernel) fn loop_body_loses_written_padding(
+    head: &ExecutionState,
+    end: &SymbolicMemory,
+    assumptions: &PureFactContext,
+) -> bool {
+    let memory = head.memory();
+    let readable = |at: &Address| !read_may_meet_unwritten_padding(memory, at, 1, assumptions);
+    end.padded_objects_changed_since(memory).any(|objects| {
+        base_spellings(&objects.start, assumptions)
+            .iter()
+            .any(|start| {
+                let ranges = || head.resources().owned_memory_ranges_from_root(start);
+                let lined_up = memory.leaves_padding_of_unwritten(start, objects);
+                ranges().any(|range| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    // None of the range's own padding was readable. A
+                    // range beside it may hold the same bytes as plain.
+                    if lined_up
+                        && memory.names_padded_objects_as(range)
+                        && ranges()
+                            .filter(|other| other.start_pointer() == range.start_pointer())
+                            .count()
+                            == 1
+                    {
+                        return false;
+                    }
+                    let gaps = range
+                        .start_pointer()
+                        .offset_from_base(start)
+                        .and_then(|offset| offset.as_const())
+                        .and_then(|offset| {
+                            let bytes = range.constant_byte_count().unwrap_or(u32::MAX);
+                            objects.unwritten_bytes_in(offset, bytes)
+                        });
+                    // Gaps that cannot be placed in the range may be its.
+                    gaps.is_none_or(|mut unwritten| {
+                        unwritten.any(|byte| {
+                            readable(&start.with_offset(AddressOffset::add(
+                                start.offset.clone(),
+                                AddressOffset::constant(byte),
+                            )))
+                        })
+                    })
+                })
+            })
+    })
+}
+
 /// Whether the facts place a read at `pointer` in a local or heap block that
 /// never had those bytes written. A pointer a call returned has a block of
 /// its own, so the storage it names is found only through its other spellings.
@@ -350,17 +403,37 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
     if written.has_initialized_bytes_under(pointer, width, assumptions) {
         return false;
     }
-    base_spellings(pointer, assumptions)
+    // So are those kept at the storage a store through it reaches: `q[i] = 1`
+    // is kept under `a + i`. Asked only of a read about to be refused.
+    let stored_through_it = || {
+        let storage = assumptions.equality_graph.storage_address(pointer);
+        [pointer, &storage].into_iter().any(|at| {
+            written.has_initialized_bytes_under(at, width, assumptions)
+                || assumptions.holds_written_cell(written, at, value_type)
+        })
+    };
+    // `q + 2 == a + 2` places `q + 3` as well.
+    spellings_on_its_line(pointer, assumptions)
         .iter()
         .skip(1)
         .any(|alias| {
             // An exact lookup: proving a containment here could evaluate a
             // read, which would ask this question again.
-            memory.written_storage_may_be_uninitialized(alias, width)
-                && !written.has_initialized_bytes_under(alias, width, assumptions)
+            let (skipped, length) = memory.part_in_unwritten_parameter_object(alias, width);
+            let part_is_written = |name: &Address| {
+                let at = name.offset_by_bytes(skipped);
+                let cell_covers = |value: ProgramValue| value.byte_width() >= length;
+                written.has_initialized_bytes_under(&at, length, assumptions)
+                    || (length < width && written.known_value(&at).is_some_and(cell_covers))
+            };
+            length != 0
+                && memory.written_storage_may_be_uninitialized(alias, width)
+                && !part_is_written(alias)
+                && !(length < width && part_is_written(pointer))
                 && !assumptions
                     .has_memory_read_defined_evidence(written, read_point, alias, value_type)
         })
+        && !stored_through_it()
 }
 
 /// Whether a stated equality places the cell at `pointer` in storage not known
@@ -464,6 +537,14 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
         }
     }
     spellings
+}
+
+/// Every name the facts give an address in padded objects.
+pub(in crate::kernel) fn padded_object_spellings(
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    base_spellings(address, assumptions)
 }
 
 /// `base_spellings`, and the pointer as spelled from any pointer a constant

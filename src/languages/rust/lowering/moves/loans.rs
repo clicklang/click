@@ -1,0 +1,405 @@
+//! Scoped loans returned by library operations. Rust has already checked
+//! the borrow. Preserve the evaluated arguments and the returned pointer
+//! for the companion call, independently of any subsequent reassignment.
+use super::*;
+use crate::languages::rust::{
+    borrow_frontiers::MirPoint,
+    charon::{expression_children, statement_expressions, terminator_expressions},
+    standard_library,
+};
+
+/// One open loan, keyed by the MIR block whose terminator produced it.
+struct Loan {
+    // DFS postorder puts each dependent loan before its inputs at expiry.
+    order: usize,
+    parents: BTreeSet<usize>,
+    inputs: Vec<u32>,
+    slot: u32,
+    before: Option<u32>,
+    expiry: String,
+}
+
+#[derive(Default)]
+pub(super) struct Loans {
+    opened: BTreeMap<usize, Loan>,
+    ending: BTreeMap<MirPoint, Vec<usize>>,
+    edges: BTreeMap<(usize, usize), Vec<usize>>,
+}
+
+fn operand(step: u32) -> ProgramExpression {
+    ProgramExpression::StepResult {
+        step,
+        origin: StepOrigin::Value("Rust operand"),
+        ends: true,
+    }
+}
+
+impl Loan {
+    fn finish(&self) -> ProgramStatement {
+        let arguments = self
+            .inputs
+            .iter()
+            .copied()
+            .chain([self.slot])
+            .chain(self.before)
+            .map(operand)
+            .collect();
+        program_call(&self.expiry, arguments)
+    }
+}
+
+impl Loans {
+    pub(super) fn analyze(
+        cx: &mut Context<'_>,
+        mir: &MirBody,
+        flow: &flow::Flow,
+        local_types: &BTreeMap<&MirLocalId, &Type>,
+    ) -> Result<Self, String> {
+        let mut plan = Self::default();
+        let mut aliases = BTreeMap::new();
+        for (order, &block) in flow.order.iter().enumerate() {
+            let node = &mir.blocks[block];
+            let T::Call {
+                function: MirCallee::Direct(function),
+                destination,
+                ..
+            } = &node.terminator
+            else {
+                continue;
+            };
+            let callee = cx.callee(function)?;
+            let Some(expiry) = standard_library::on_expiry(callee) else {
+                continue;
+            };
+            let local = destination
+                .as_ref()
+                .ok_or("missing Rust loan destination")?;
+            if aliases.insert(local, block).is_some() {
+                return Err(
+                    "unsupported Rust construct: multiple loans assigned to the same local".into(),
+                );
+            }
+            let slot = cx.result_step();
+            if mir.unnamed_locals.contains(local) {
+                let ty = scalar_type(&callee.return_type)?.to_kernel_type();
+                cx.scalar_operands.insert(local.clone(), (slot, None, ty));
+            }
+            plan.opened.insert(
+                block,
+                Loan {
+                    order,
+                    parents: BTreeSet::new(),
+                    inputs: callee.parameters.iter().map(|_| cx.result_step()).collect(),
+                    before: standard_library::expiry_snapshot(callee).map(|_| cx.result_step()),
+                    expiry,
+                    slot,
+                },
+            );
+        }
+        if plan.opened.is_empty() {
+            return Ok(plan);
+        }
+        // Follow reference copies and reborrows by local identity. A read
+        // through a reference uses the loan but a scalar read does not carry
+        // it forward. Only uses and definitions are visited, never all live
+        // loans at each instruction.
+        let mut uses = vec![Vec::new(); mir.blocks.len()];
+        for &block in flow.order.iter().rev() {
+            let node = &mir.blocks[block];
+            let last = &mut uses[block];
+            for (index, statement) in node.statements.iter().enumerate() {
+                let target = match statement {
+                    S::Assign { target, .. } => Some(target),
+                    _ => None,
+                };
+                let uses = statement_expressions(statement)
+                    .chain(target.filter(|target| !matches!(target, E::Local { .. })));
+                let sources = Self::record_uses(uses, index + 1, &aliases, last);
+                if let Some(E::Local { name }) = target
+                    && matches!(local_types.get(name), Some(Type::Reference { .. }))
+                {
+                    bind(&mut aliases, name, &sources)?;
+                    // In `if let Some(x) = &v[i]` the compiler reborrows
+                    // the result before testing the tag and reuses that
+                    // reference inside the arm. Keep its value at the
+                    // definition, just as for the original loan. The same
+                    // local cannot be reassigned (checked by bind).
+                    if !sources.is_empty()
+                        && mir.unnamed_locals.contains(name)
+                        && let S::Assign {
+                            value: E::Borrow { place, value_type },
+                            ..
+                        } = statement
+                        && !value_type.is_wide_reference()
+                        && matches!(place.as_ref(), E::Deref { reference, .. }
+                            if matches!(reference.as_ref(), E::Local { .. }))
+                    {
+                        let ty = scalar_type(value_type)?.to_kernel_type();
+                        cx.scalar_operands
+                            .insert(name.clone(), (cx.result_step(), None, ty));
+                    }
+                }
+            }
+            if let T::Call {
+                function: MirCallee::Direct(function),
+                arguments,
+                ..
+            } = &node.terminator
+                && plan.opens(block)
+            {
+                let end = node.statements.len() + 1;
+                let callee = cx.callee(function)?;
+                let mut parents = BTreeSet::new();
+                for (arg, param) in arguments.iter().zip(&callee.parameters) {
+                    let sources = Self::record_uses(std::iter::once(arg), end, &aliases, last);
+                    // A reference passed to the companion must remain live.
+                    // A scalar argument, including an index read through a
+                    // reference, has already been captured by value.
+                    if matches!(param.value_type, Type::Reference { .. }) {
+                        parents.extend(sources);
+                    }
+                }
+                if parents
+                    .iter()
+                    .any(|p| plan.opened[p].order <= plan.opened[&block].order)
+                {
+                    return Err(
+                        "unsupported Rust construct: reference loan crosses its origin".into(),
+                    );
+                }
+                plan.opened.get_mut(&block).unwrap().parents = parents;
+                // Even a result that is immediately discarded must be returned.
+                last.push((block, end));
+                continue;
+            }
+            let sources = Self::record_uses(
+                terminator_expressions(&node.terminator),
+                node.statements.len() + 1,
+                &aliases,
+                last,
+            );
+            if let T::Call {
+                destination: Some(local),
+                ..
+            } = &node.terminator
+                && matches!(local_types.get(local), Some(Type::Reference { .. }))
+            {
+                bind(&mut aliases, local, &sources)?;
+            }
+        }
+        plan.place_endings(mir, flow, &uses)?;
+        Ok(plan)
+    }
+
+    /// Only the first live use needs to activate the loan's parents. In
+    /// particular, N nested reborrows mark N loans, not N chains of ancestors.
+    fn activate(&self, live: &mut imbl::OrdSet<usize>, origin: usize) -> Vec<usize> {
+        if live.contains(&origin) {
+            return Vec::new();
+        }
+        live.insert(origin);
+        let mut added = vec![origin];
+        let mut next = 0;
+        while let Some(&child) = added.get(next) {
+            crate::instrumentation::record_deterministic_work(1);
+            for &parent in &self.opened[&child].parents {
+                crate::instrumentation::record_deterministic_work(1);
+                if !live.contains(&parent) {
+                    live.insert(parent);
+                    added.push(parent);
+                }
+            }
+            next += 1;
+        }
+        added
+    }
+
+    /// A loan is live on entry if it has a use here or on some successor,
+    /// unless this block opens it. Persistent sets let straight paths share
+    /// the whole continuation and branch merges visit only changed subtrees.
+    /// End a loan at its last instruction, or just inside an arm that no
+    /// longer needs it. A condition must be evaluated before those endings.
+    fn place_endings(
+        &mut self,
+        mir: &MirBody,
+        flow: &flow::Flow,
+        uses: &[Vec<(usize, usize)>],
+    ) -> Result<(), String> {
+        use imbl::{OrdSet, ordset::DiffItem};
+        let mut entry = vec![OrdSet::new(); mir.blocks.len()];
+        for &block in &flow.order {
+            let node = &mir.blocks[block];
+            let mut targets = node.terminator.successors(None);
+            targets.sort_unstable();
+            targets.dedup();
+            let mut live = OrdSet::new();
+            if let Some((&first, others)) = targets.split_first() {
+                live = entry[first].clone();
+                for &target in others {
+                    for change in entry[first].diff(&entry[target]) {
+                        crate::instrumentation::record_deterministic_work(1);
+                        if let DiffItem::Add(&origin) = change {
+                            live.insert(origin);
+                        }
+                    }
+                }
+            }
+            let mut last = uses[block].iter().rev().copied().peekable();
+            if matches!(node.terminator, T::If { .. } | T::Switch { .. }) {
+                // A use by the test itself must stay live up to every edge.
+                while let Some((origin, _)) =
+                    last.next_if(|&(_, statement)| statement > node.statements.len())
+                {
+                    self.activate(&mut live, origin);
+                }
+                for target in targets {
+                    for change in entry[target].diff(&live) {
+                        crate::instrumentation::record_deterministic_work(1);
+                        if let DiffItem::Add(&origin) = change {
+                            self.edges.entry((block, target)).or_default().push(origin);
+                        }
+                    }
+                }
+            }
+            // Later uses of a parent can keep it live beyond its child.
+            for (origin, statement) in last {
+                let added = self.activate(&mut live, origin);
+                if !added.is_empty() {
+                    self.ending
+                        .entry(MirPoint { block, statement })
+                        .or_default()
+                        .extend(added);
+                }
+            }
+            if self.opens(block) {
+                live.remove(&block);
+            }
+            entry[block] = live;
+        }
+        for ends in self.ending.values_mut().chain(self.edges.values_mut()) {
+            ends.sort_unstable_by_key(|loan| self.opened[loan].order);
+        }
+        // A backedge sees an empty entry in the acyclic pass. Accept that
+        // assumption only for loans contained within one iteration.
+        if !entry[0].is_empty() || flow.loops.keys().any(|&header| !entry[header].is_empty()) {
+            return Err(
+                "unsupported Rust construct: reference loan crosses a loop or its origin".into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn enter(
+        &self,
+        from: usize,
+        target: usize,
+        site: Option<u32>,
+        body: Sited,
+    ) -> Sited {
+        match self.edges.get(&(from, target)) {
+            Some(origins) => Sited::at(site, self.finish(origins)).then(body),
+            None => body,
+        }
+    }
+
+    fn record_uses<'a>(
+        expressions: impl Iterator<Item = &'a E>,
+        statement: usize,
+        aliases: &BTreeMap<&MirLocalId, usize>,
+        last: &mut Vec<(usize, usize)>,
+    ) -> BTreeSet<usize> {
+        let mut sources = BTreeSet::new();
+        let mut pending = expressions.collect::<Vec<_>>();
+        while let Some(expr) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let E::Local { name } = expr
+                && let Some(&loan) = aliases.get(name)
+                && sources.insert(loan)
+            {
+                last.push((loan, statement));
+            }
+            pending.extend(expression_children(expr));
+        }
+        sources
+    }
+
+    pub(super) fn opens(&self, block: usize) -> bool {
+        self.opened.contains_key(&block)
+    }
+
+    pub(super) fn begin(
+        &self,
+        cx: &mut Context<'_>,
+        block: usize,
+        function: &str,
+        arguments: &[E],
+        destination: &MirLocalId,
+    ) -> Result<ProgramStatement, String> {
+        let loan = &self.opened[&block];
+        let callee = cx.callee(function)?;
+        let (mut prefix, values) = cx.prepared_arguments(callee, arguments)?;
+        let mut inputs = Vec::new();
+        for ((value, parameter), &step) in
+            values.into_iter().zip(&callee.parameters).zip(&loan.inputs)
+        {
+            let (capture, saved) = cx.capture_operand_at(step, value, &parameter.value_type)?;
+            prefix = program_seq(prefix, capture);
+            inputs.push(observe_operand(saved));
+        }
+        if let Some(step) = loan.before {
+            let ty = standard_library::expiry_snapshot(callee).expect("mutable receiver");
+            let value = crate::kernel::program_expression::typed_load(
+                inputs[0].clone(),
+                scalar_type(ty)?.to_kernel_type(),
+            );
+            let (capture, _) = cx.capture_operand_at(step, value, ty)?;
+            prefix = program_seq(prefix, capture);
+        }
+        let (call, result) = cx.call_value(function, inputs);
+        let (capture, saved) = cx.capture_operand_at(loan.slot, result, &callee.return_type)?;
+        let open = program_seq(prefix, program_seq(call, capture));
+        if cx.scalar_operands.contains_key(destination) {
+            Ok(open)
+        } else {
+            Ok(program_seq(
+                open,
+                program_assign(cx.binding(destination)?, observe_operand(saved)),
+            ))
+        }
+    }
+
+    pub(super) fn end(&self, block: usize, statement: usize) -> Option<ProgramStatement> {
+        self.ending
+            .get(&MirPoint { block, statement })
+            .map(|origins| self.finish(origins))
+    }
+
+    fn finish(&self, origins: &[usize]) -> ProgramStatement {
+        origins
+            .iter()
+            .map(|origin| self.opened[origin].finish())
+            .reduce(program_seq)
+            .expect("at least one loan ends here")
+    }
+}
+
+fn bind<'a>(
+    aliases: &mut BTreeMap<&'a MirLocalId, usize>,
+    local: &'a MirLocalId,
+    sources: &BTreeSet<usize>,
+) -> Result<(), String> {
+    if sources.len() > 1 || aliases.contains_key(local) {
+        return Err(
+            "unsupported Rust construct: ambiguous loan through a reference assignment".into(),
+        );
+    }
+    if let Some(&loan) = sources.first() {
+        aliases.insert(local, loan);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../../scaling_tests/languages/rust/lowering/moves/loans.rs");
+}

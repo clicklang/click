@@ -22,12 +22,6 @@ pub use source_access::{
 };
 pub use source_access::{StatementAssignSource, StatementStoreSource};
 
-/// Version of the resource and stable-view semantics used by proof
-/// artifacts.  This is deliberately separate from source and compiler
-/// identities: changing the authority interpretation must invalidate an old
-/// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 121;
-
 pub mod assumptions;
 mod difference_graph;
 pub mod effective_type;
@@ -200,7 +194,6 @@ pub use eval::is_load_variable;
 pub use eval::is_load_variable_defining_fact;
 #[cfg(any(test, feature = "test-support"))]
 pub use eval::is_store_fact;
-pub use eval::load_term_access_width_at;
 #[cfg(any(test, feature = "test-support"))]
 pub use eval::load_variable_fact_census;
 #[cfg(any(test, feature = "test-support"))]
@@ -229,6 +222,7 @@ pub use eval::{ScalarReadObservation, scalar_read_observation};
 pub use eval::{
     UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
 };
+pub use eval::{load_term_access_extent_at, load_term_access_width_at};
 pub use eval::{registered_load_for_variable, registered_load_point_for_variable};
 pub use eval::{registered_load_kind_for_variable, registered_load_read_for_variable};
 pub use functions::ResourceModelArmDecision;

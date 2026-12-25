@@ -988,33 +988,44 @@ impl WitnessNames {
 /// the function, so a transition from such a link stays at the entry point
 /// and views the memory it produced (`design/point-named-reads.md`, F2).
 ///
-/// Every read term holds a link inline, so the three cases share one word: a
-/// view's index is stored after the two that have none.
+/// Every read term holds a link inline, so the cases share one word. A
+/// storage's arena index is stored above a bit that says setup is open; the
+/// two smallest words are the cases that have no storage.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct EntrySetup(u32);
 
 impl EntrySetup {
     const CLOSED: Self = Self(0);
+    /// Setup is open and has no view yet.
     const OPEN: Self = Self(1);
 
-    /// The entry view after setup, indexed in the materialized view's
-    /// arena. Loadability uses this view, including the input objects.
-    /// Reads still resolve at the node, before its own reads were seeded.
-    fn seeded(view: u32) -> Self {
-        Self(view.checked_add(2).expect("too many memory states"))
+    /// The storage of a setup view, indexed in the materialized view's
+    /// arena: its blocks and objects, with only the cells the entry point
+    /// recorded. Loadability quotes it, so a fact holds the input objects
+    /// but no cell per owner.
+    fn with_storage(storage: u32, open: bool) -> Self {
+        let word = storage
+            .checked_add(1)
+            .and_then(|index| index.checked_mul(2))
+            .expect("too many memory states");
+        Self(word | u32::from(open))
     }
 
-    fn seeded_view(self) -> Option<u32> {
-        self.0.checked_sub(2)
+    fn is_open(self) -> bool {
+        self.0 & 1 == 1
+    }
+
+    fn storage(self) -> Option<u32> {
+        (self.0 >> 1).checked_sub(1)
     }
 }
 
 impl std::fmt::Debug for EntrySetup {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.seeded_view() {
-            Some(view) => write!(f, "Seeded({view})"),
-            None if *self == Self::OPEN => f.write_str("Open"),
-            None => f.write_str("Closed"),
+        let state = if self.is_open() { "Open" } else { "Closed" };
+        match self.storage() {
+            Some(storage) => write!(f, "{state}({storage})"),
+            None => f.write_str(state),
         }
     }
 }
@@ -1215,9 +1226,10 @@ impl PathLink {
                 .is_some_and(|point| { point.predecessors.is_empty() && point.steps.is_none() })
         );
         self.1 = IndexedView::Materialized(view.arena_id());
-        if !self.is_entry_setup() {
-            self.2 = EntrySetup::seeded(view.arena_id().1);
-        }
+        let recorded = self.node().expect("an entry root has a node");
+        let storage = view.memory().with_cells_of(recorded.memory.memory());
+        let storage = super::intern_memory(storage).arena_id().1;
+        self.2 = EntrySetup::with_storage(storage, self.is_entry_setup());
         self
     }
 
@@ -1260,9 +1272,9 @@ impl PathLink {
     /// the completed entry's storage until the first execution step.
     pub(super) fn closing_entry_setup(mut self) -> Self {
         assert!(self.is_entry_setup(), "only an open entry setup closes");
-        self.2 = match self.1 {
-            IndexedView::Materialized((_, id)) => EntrySetup::seeded(id),
-            _ => EntrySetup::CLOSED,
+        self.2 = match self.2.storage() {
+            Some(storage) => EntrySetup::with_storage(storage, false),
+            None => EntrySetup::CLOSED,
         };
         self
     }
@@ -1293,13 +1305,14 @@ impl PathLink {
     }
 
     pub(crate) fn is_entry_setup(&self) -> bool {
-        self.2 == EntrySetup::OPEN
+        self.2.is_open()
     }
 
     /// The entry point viewing `memory`, when this link is at an entry whose
     /// setup is open: setup names the entry's contents and reaches no point.
     fn entry_setup_view(&self, memory: &SharedMemory) -> Option<Self> {
-        (self.2 == EntrySetup::OPEN).then(|| self.clone().with_entry_view(memory))
+        self.is_entry_setup()
+            .then(|| self.clone().with_entry_view(memory))
     }
 
     pub(super) fn function_entry(memory: SharedMemory) -> Self {
@@ -1811,19 +1824,16 @@ impl PathLink {
         }
         // Setup can add blocks and loadable cells after the globals were
         // recorded. A verified unfold may name more cells, but cannot
-        // change that storage. Carry the setup view through such unfolds
+        // change that storage. Quote the setup's storage through such unfolds
         // without consulting the chain of earlier materializations.
-        if let Some(entry) = self.2.seeded_view()
+        if let Some(storage) = self.2.storage()
             && let IndexedView::Materialized((arena, view)) = self.1
             && (arena, view) == shared.arena_id()
         {
-            if view == entry {
-                return memory.clone();
-            }
             return super::C_MEMORY_ARENA.with(|current| {
                 let current = current.borrow();
                 debug_assert_eq!(arena, current.0);
-                current.1.memories[entry as usize].as_ref().clone()
+                current.1.memories[storage as usize].as_ref().clone()
             });
         }
         match shared.occurrence() {
@@ -2528,6 +2538,40 @@ impl Ord for ProgramPoint {
 }
 
 impl ProgramPoint {
+    /// The input to this one call effect, when its complete recorded
+    /// writes miss the selected cell. A call may reserve input bytes and
+    /// publish writable output bytes in separate updates of the same log.
+    pub(in crate::kernel) fn before_separate_call(
+        &self,
+        object: &MemoryRange,
+        facts: &crate::kernel::PureFactContext,
+    ) -> Option<Self> {
+        let node = self.path.node()?;
+        if !node.call_effect || self.seen_memory() != node.memory {
+            return None;
+        }
+        let [previous] = node.predecessors.as_ref() else {
+            return None;
+        };
+        let input = previous.node()?;
+        let last = node.steps.as_deref()?;
+        if !last.contiguous || last.first_base != input.memory || last.produced != node.memory {
+            return None;
+        }
+        let mut cursor = Some(last);
+        while let Some(change) = cursor {
+            crate::instrumentation::record_deterministic_work(1);
+            let MemoryDerivation::CallHavoc { mutable_ranges, .. } = change.step.as_ref() else {
+                return None;
+            };
+            if !crate::kernel::memory_history::writes_miss_object(mutable_ranges, object, facts) {
+                return None;
+            }
+            cursor = change.previous.as_deref();
+        }
+        Some(Self::of_node(&input, ReadSelection::Unselected))
+    }
+
     /// The point `node` recorded, read with `read`.
     fn of_node(node: &PointNode, read: ReadSelection) -> Self {
         Self {
@@ -2824,7 +2868,7 @@ impl ProgramPoint {
         };
         kind.scalar_read_type()
             .and_then(|value_type| at.read_version(pointer, value_type))
-            .or_else(|| self.unchanged_since(pointer, kind.byte_width()))
+            .or_else(|| self.unchanged_since_extent(pointer, kind.access_extent(kind.byte_width())))
     }
 
     /// The version of the complete pointer cell, including its upper bytes.
@@ -2833,11 +2877,15 @@ impl ProgramPoint {
             .unwrap_or_else(|| self.clone().for_exact_read())
     }
 
-    /// A read of `bytes` at `pointer` made at the site this read was made at:
+    /// A read of `extent` at `pointer` made at the site this read was made at:
     /// the version the touch index names there, or this read's own version
     /// when the site or the width is unknown. Rewriting a read's address
     /// moves it this way rather than walking memory.
-    pub(crate) fn reread_at_site(&self, pointer: &Address, bytes: Option<u32>) -> Self {
+    pub(crate) fn reread_at_site(
+        &self,
+        pointer: &Address,
+        extent: Option<crate::kernel::AccessExtent>,
+    ) -> Self {
         let Some((site, node)) = self
             .read_site()
             .and_then(|site| site.node().map(|node| (site, node)))
@@ -2849,8 +2897,8 @@ impl ProgramPoint {
             path: site,
             read: ReadSelection::Unselected,
         };
-        bytes
-            .and_then(|bytes| at.unchanged_since(pointer, bytes))
+        extent
+            .and_then(|extent| at.unchanged_since_extent(pointer, extent))
             .unwrap_or_else(|| self.clone())
     }
 

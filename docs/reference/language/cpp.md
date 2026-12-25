@@ -1115,6 +1115,19 @@ The importer retains the class and method identities from Clang. The artifact
 contains no allocator layout, object fields, or library body
 (`tests/cpp_import.rs::byte_vector_size_uses_a_layout_free_catalog_contract`).
 
+### Constrained templates at concrete types
+
+For a comparison that depends on overload resolution, export the calling
+function with its concrete specializations. Check a separate method
+contract at each specialization. In [ordered keys](https://github.com/clicklang/click/blob/master/examples/ordered-keys/configured.cpp),
+`KeyOrder` requires a well-formed nonthrowing comparison expression.
+[The sidecar](https://github.com/clicklang/click/blob/master/examples/ordered-keys/configured.click) checks that the signed policy orders
+inputs in one direction and the unsigned policy in the other. Inferring
+direction from concept satisfaction alone would give the wrong answer
+for one of them. See `mdtests/cpp_concept_selected_overload.md` for that
+failed obligation. This approach uses concrete instantiations, outside
+the uniform-body `templates` mode below.
+
 ### Class templates verified once
 
 A class template a source lists in `templates`, `Cell<T>`, is also exported at
@@ -1153,19 +1166,27 @@ class; that field and each after it lie at `offsetof(Node<T>, value)`, and
 the record's size is `sizeof(Node<T>)`, terms that are each instance's own
 numbers. Two fields of one object are apart by the layout, whatever their
 offsets, and each lies inside the object's `sizeof(Node<T>)` bytes. So
-`*p` for a `Node<T>* p` is `p[0u64..sizeof(Node<T>)]`, `new Node<T>`
+`*p` for a `Node<T>* p` owns `sizeof(Node<T>)` bytes, `new Node<T>`
 allocates `sizeof(Node<T>)` bytes, `owns allocation(p, sizeof(Node<T>))`
 states that allocation, and a `T&` parameter owns `sizeof(T)` bytes. A claim
 that a size is one number, `sizeof(Pair<T>) == 16`, does not hold for every
 `T` and fails
 ([`mdtests/cpp_class_template_size_depends_on_its_arguments.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_class_template_size_depends_on_its_arguments.md)).
+A range counts the elements its base points to, and an instance reads the
+clause at its own types, so a range on a `T*` or `Node<T>*` is refused: write
+`*p` for the whole object, or a range from a pointer to bytes,
+`(p as (uint8 *))[0u64..sizeof(T)]`
+([`mdtests/cpp_a_generic_range_does_not_grow_at_an_instance.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_generic_range_does_not_grow_at_an_instance.md)).
 
 A resource takes type parameters as a method does, `resource nodes<T>(p:
 Node<T>*) { field items: List<T>; ... }`, and each use names its arguments,
 `nodes<T>(this->head)` in a generic method and `nodes<int>(stack.head)` in a
 caller. The sidecar writes the resource out at its own parameters, checked
 once for every `T`, and at each argument list a use names, the written
-instance methods' included, each laid out at its types. A generic spec
+instance methods' included, each laid out at its types. An integer argument may
+be written `int` or `int32`: both name one instance
+([`mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md)).
+A generic spec
 function, `function length<T>(xs: List<T>) -> Integer`, may compute with
 Integer, and a contract or proof unfolds it at a list of abstract values
 ([`mdtests/cpp_generic_resource_checked_once.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_resource_checked_once.md)).

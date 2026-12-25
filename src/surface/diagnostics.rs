@@ -54,8 +54,8 @@ use cpp_model::describe_model_accessor;
 pub(in crate::surface) use cpp_model::{CapturedModelAccessors, ModelAccessorScope};
 pub(in crate::surface) use object_fields::CapturedObjectFields;
 pub(crate) use object_fields::{clear_ambient_object_fields, enter_ambient_object_fields};
-pub(in crate::surface) use rust_spelling::CapturedRustSpelling;
 use rust_spelling::rust_scalar_spelling;
+pub(in crate::surface) use rust_spelling::{CapturedRustSpelling, source_layout_term};
 pub(crate) use rust_spelling::{
     LoopPhaseSpelling, citable_local_spelling, enter_rust_spelling, has_surface_iterator_binding,
     record_slice_result_function, rust_binding_spelling, rust_spelling, rust_variable_spelling,
@@ -6574,9 +6574,9 @@ pub(super) fn describe_execution_value(
         return format!("{bits}u32");
     }
     if let Some((name, arguments)) = word.word_call()
-        && let Some(spelling) = crate::kernel::layout_term_spelling(name, arguments.len())
+        && let Some(spelling) = source_layout_term(name, arguments.len())
     {
-        return crate::languages::display_source_names(&spelling).into_owned();
+        return spelling;
     }
     let spelled = describe_machine_word(word, format, parameter_binding);
     let suffix = match format {
@@ -7040,6 +7040,17 @@ pub(in crate::surface) fn describe_contract_segment(segment: &ContractSegment) -
             && *end == int32(1) =>
         {
             referent
+        }
+        ContractSegmentSurface::Range { base, .. } if segment.is_abstract_object() => {
+            // A reference names what it refers to.
+            reference_referent_place(base).unwrap_or_else(|| {
+                let base = describe_contract_expression(base);
+                if is_place_spelling(&base) || is_parenthesized(&base) {
+                    format!("*{base}")
+                } else {
+                    format!("*({base})")
+                }
+            })
         }
         ContractSegmentSurface::Range { base, start, end }
         | ContractSegmentSurface::RecordRange {
@@ -9673,8 +9684,8 @@ pub(super) fn describe_machine_operand(
         );
     }
     if let Some((name, words)) = operand.word_call() {
-        if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
-            return crate::languages::display_source_names(&layout).into_owned();
+        if let Some(layout) = source_layout_term(name, words.len()) {
+            return layout;
         }
         return format!(
             "{}({})",

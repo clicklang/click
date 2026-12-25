@@ -1552,13 +1552,18 @@ fn memory_footprint_for_fact(fact: &ResourceFact) -> ResourceMemoryFootprint {
             &mut uncertain,
             &mut source_memory_state,
         );
-        let (start, end) = range.retained_bounds();
-        collect_memory_load_work(
-            [start, end].map(|bound| MemoryLoadFootprintWork::Shared(bound.operand_root(), 0)),
-            &mut ranges,
-            &mut uncertain,
-            &mut source_memory_state,
-        );
+        // A whole abstract object has the fixed bounds 0 and sizeof(T).
+        // The latter is a layout query with no arguments. Only the base
+        // can depend on a load. Keep other written calls opaque.
+        if range.parameter_object().is_none() {
+            let (start, end) = range.retained_bounds();
+            collect_memory_load_work(
+                [start, end].map(|bound| MemoryLoadFootprintWork::Shared(bound.operand_root(), 0)),
+                &mut ranges,
+                &mut uncertain,
+                &mut source_memory_state,
+            );
+        }
         if uncertain {
             return ResourceMemoryFootprint::Unknown;
         }
@@ -1816,6 +1821,10 @@ fn memory_load_cell_footprint(
         return None;
     };
     *source_memory_state = Some(retained_state);
+    let extent = kind.access_extent(width);
+    if extent.bytes().is_none() {
+        return Some(MemoryRange::of_access(address, extent));
+    }
     Some(MemoryRange::from_bound_operands(
         address.clone(),
         0u32.into(),
@@ -2080,6 +2089,20 @@ impl ResourceContext {
         &self,
     ) -> &HashedOrdMap<ResourceFact, ()> {
         &self.storage.index.owned_non_memory_facts
+    }
+
+    /// The owned ranges whose base shares `pointer`'s root: one index lookup.
+    pub(in crate::kernel) fn owned_memory_ranges_from_root(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<Item = &MemoryRange> {
+        self.storage
+            .index
+            .owned_memory_by_root
+            .get(&memory_base_root(pointer))
+            .into_iter()
+            .flat_map(|entries| entries.iter())
+            .filter_map(|entry| self.fact(*entry).memory_own_range())
     }
 
     pub(in crate::kernel) fn flat_owned_memory_ranges(&self) -> &HashedOrdMap<MemoryRange, ()> {
@@ -4594,6 +4617,40 @@ impl ResourceContext {
         Some((self.occurrence(entry), self.fact(entry)))
     }
 
+    /// A read-only lend of a borrowing head temporarily removes its published
+    /// observations along with the head. The live hold protects them through
+    /// the call. Reattach just those observations to the recovered occurrence,
+    /// with their original identities and memory dependencies.
+    pub(in crate::kernel) fn with_recovered_held_views(
+        mut self,
+        caller: &Self,
+        support: ResourceOccurrenceId,
+    ) -> Self {
+        if let Some(views) = caller
+            .storage
+            .projections_by_support_occurrence
+            .get(&support)
+        {
+            for &entry in views.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                let owner = caller
+                    .storage
+                    .supported_by
+                    .get(&entry)
+                    .expect("supported view");
+                let view = caller.supported_projection_pair(entry, owner);
+                self.insert_fact_with_support_occurrence_and_metadata_at(
+                    view.projection,
+                    Some(view.support),
+                    Some(support),
+                    view.metadata,
+                    Some(view.occurrence),
+                );
+            }
+        }
+        self
+    }
+
     /// The occurrence that holds `resource` as a whole: its one owner, or a
     /// view of it no owner here publishes. This state cannot write the cells
     /// of either while it holds it.
@@ -5359,6 +5416,24 @@ impl ResourceContext {
                 let fact = self.fact(*entry);
                 (fact.is_view() && resource_fact_entails(fact, required, assumptions))
                     .then_some(self.occurrence(*entry))
+            })
+            .collect()
+    }
+
+    /// Select the body's already published views once, by the exact head.
+    /// Looking up each view by value could visit many equal sibling loans.
+    pub(in crate::kernel) fn projected_views_of(
+        &self,
+        support: ResourceOccurrenceId,
+    ) -> BTreeSet<&ResourceFact> {
+        self.storage
+            .projections_by_support_occurrence
+            .get(&support)
+            .into_iter()
+            .flat_map(ResourceEntryIds::iter)
+            .map(|entry| {
+                crate::instrumentation::record_deterministic_work(1);
+                self.fact(*entry)
             })
             .collect()
     }
@@ -8925,6 +9000,11 @@ impl ResourceContext {
         {
             return false;
         }
+        // An object range holds its size as an `int32`: from 2 GiB on it would
+        // be a range of no bytes, which any resource entails.
+        if i32::try_from(bytes).is_err() {
+            return assumptions.pointer_access_in_held_range(&address, bytes, range);
+        }
         let required = ResourceFact::view_memory(
             MemoryRange::object(address, crate::kernel::LayoutSize::Bytes(bytes))
                 .with_carrier_of(range),
@@ -9111,6 +9191,15 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> bool {
         let pointer = required.base();
+        // A contract's evaluation frame can hold several views at p
+        // alongside the returned owner while reading T(*p). For a read,
+        // exact membership suffices. No occurrence is transferred.
+        if !write
+            && (self.contains_exact_representation(&ResourceFact::view_memory(required.clone()))
+                || self.contains_exact_representation(&ResourceFact::own_memory(required.clone())))
+        {
+            return true;
+        }
         // A field of abstract type inside an object of symbolic layout is
         // held by the whole object, found at the object's own base.
         if self
@@ -16208,6 +16297,21 @@ mod support_removal_tests {
                 .iter()
                 .any(|range| range.base() == &wide_pointer && range.element_width() == 8)
         );
+    }
+
+    #[test]
+    fn a_whole_type_parameter_has_no_memory_dependent_bounds() {
+        use crate::kernel::{ProgramType, TypeParameterName};
+        let _session = crate::kernel::VerificationSession::enter();
+        let object = MemoryRange::access(
+            Address::symbolic(Variable(1_081_404)),
+            ProgramType::Parameter(TypeParameterName::intern("T")),
+        );
+        let fact = ResourceFact::view_memory(object.clone());
+        let ResourceMemoryFootprint::Exact(ranges) = memory_footprint_for_fact(&fact) else {
+            panic!("sizeof(T) reads no memory");
+        };
+        assert_eq!(&*ranges, &[object]);
     }
 
     #[test]

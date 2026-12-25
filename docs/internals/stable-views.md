@@ -265,7 +265,11 @@ arms cannot disagree about a protected byte, and the join keeps the cells the
 borrow protects and forgets the others
 ([`a_branch_join_under_a_view_owes_no_separation.md`](https://github.com/clicklang/click/blob/master/mdtests/a_branch_join_under_a_view_owes_no_separation.md)).
 A join with active memory borrows still requires the arms to agree on
-allocation and block state.
+allocation and block state (`SymbolicMemory::declares_same_storage_as`). The
+markers that calls, loops and inner joins leave in the block map, and the heap's
+records of which bytes were written, are not storage: the arms may differ in
+them, and the join merges them
+([`a_branch_join_under_a_view_accepts_a_call_on_one_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/a_branch_join_under_a_view_accepts_a_call_on_one_arm.md)).
 
 Population member exchanges and opening or closing a private body or an
 authority wrapper check each owned memory range in the selected body against
@@ -343,6 +347,36 @@ A head with a `views` of its own (`has_a_view`) whose guard is undecided at the
 call is refused for the same reason: its body stays folded and shows no view. Consuming a composite releases its hold unless
 the call transfers it to a returned head. Recovery restores the owner after
 the last hold for its borrow ends.
+
+An assumed `projects S(...) from input;` uses a named view of a token.
+The interface supplies the one fact hidden by abstraction, coverage of
+these read-only children by this input. `ResourceViewSource::Projection`
+retains its normalized requirement index through substitution and
+interface comparison. The call selects that stable view by index and
+uses the same escaping hold and recovery as for a covered return.
+If an already held composite publishes the selected token, the call
+borrows that composite. Recovery retains its original hold and gives
+the new head a separate hold on the same borrow. Either head can then
+be consumed while the other keeps the backing live.
+A missing view, a transferred hold in its place, an owned child or an
+undecided frontier cannot supply this operation. Body certification
+refuses the extra assumption.
+
+A helper can reborrow a projected cell. Its support index selects the
+held composite that published the cell. Expand that head once and lend
+the whole head in a single escrow, including any checked child views the
+helper requests. The caller recovers that same head with its hold and
+the observations it published on entry. The reverse support index
+selects those observations by occurrence. Each keeps its identity and
+memory dependencies. A local assignment may already have invalidated
+an observation of the payload. The checked expansion can still lend
+that payload, but recovery only restores observations present at entry.
+
+When observing a held head, select its published children by the same
+reverse index. A child can name the input view itself. If the caller
+already holds that view, the return omits a duplicate. In this case
+the active binding identifies the original input occurrence. An equal
+view from an unrelated occurrence cannot supply a missing child.
 
 ## Footprints and storage
 
@@ -446,10 +480,7 @@ out of an owned resource the body opened
 Borrow transitions are part of the proof object; expansion, profile, and
 audit run under the same rules and agree with verification. Refusals carry
 a category, the operation, a bounded subject, identifiers, and the origin;
-proven overlap is distinguished from unproved separation. Artifacts carry a
-resource-semantics version so no artifact minted under the retired
-interpretation certifies a claim. Version 3 includes checked implicit-local
-borrows and automatic lifetime retirement.
+proven overlap is distinguished from unproved separation.
 
 Shares, borrows, and support are indexed by identity; memory by allocation
 and range; dependencies by their immediate parent. Persistent edits are

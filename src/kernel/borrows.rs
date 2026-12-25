@@ -544,6 +544,15 @@ impl BorrowBindings {
         self.state.by_hold.get(&hold).map_or(0, PersistentSet::len)
     }
 
+    pub(crate) fn has_holds(&self) -> bool {
+        !self.state.by_hold.is_empty()
+    }
+
+    pub(crate) fn holds(&self, occurrence: ResourceOccurrenceId) -> bool {
+        self.get(&occurrence)
+            .is_some_and(|binding| binding.hold.is_some())
+    }
+
     pub(crate) fn contains_binding(&self, binding: &BorrowBinding) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         self.state.by_binding.contains_key(binding)
@@ -3595,7 +3604,19 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
     // Ambiguous descriptions do not nominate an arbitrary occurrence.
     let mut adapter_sources = BTreeMap::<ResourceFact, Option<ResourceOccurrenceId>>::new();
     for (support, backing) in composite_backings {
-        for adapted in &backing.adapted {
+        // A borrowing head keeps its checked view children live even
+        // where the caller has discarded a cached observation of one.
+        // Only children of the selected, held occurrence may participate.
+        let children = if parent_view_bindings.holds(*support) {
+            backing.pieces.as_slice()
+        } else {
+            &[]
+        };
+        for adapted in backing
+            .adapted
+            .iter()
+            .chain(children.iter().filter(|p| p.is_view()))
+        {
             adapter_sources
                 .entry(adapted.clone())
                 .and_modify(|source| {
@@ -3710,10 +3731,10 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             }
             Resource::Memory(_) | Resource::Token { .. } => {}
         }
-        if requirement
-            .fact
-            .memory_range()
-            .is_some_and(|range| range.constant_start().is_none() || range.constant_end().is_none())
+        if !matches!(owned.resource(), Resource::Composite { .. })
+            && requirement.fact.memory_range().is_some_and(|range| {
+                range.constant_start().is_none() || range.constant_end().is_none()
+            })
         {
             // A symbolic view range is plannable exactly when one owned
             // occurrence already covers it: the entailment above is the
@@ -3870,6 +3891,12 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             )?;
             continue;
         }
+        // Children of a held composite share one indivisible escrow,
+        // including when the requested descriptions mix a symbolic cell
+        // and the resource of its contents.
+        let held = composite_backings
+            .get(&origin_support)
+            .filter(|_| parent_view_bindings.holds(origin_support));
         let mut clusters: Vec<Vec<(usize, CheckedResourceFact)>> = Vec::new();
         // Keep the union beside each memory cluster.  Recomputing it by
         // walking the whole cluster on every merge made a chain of
@@ -3878,6 +3905,14 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         let mut memory_items = Vec::new();
         let mut non_memory_clusters = BTreeMap::<Resource, usize>::new();
         for item in group {
+            if held.is_some() {
+                if clusters.is_empty() {
+                    clusters.push(Vec::new());
+                    cluster_unions.push(None);
+                }
+                clusters[0].push(item);
+                continue;
+            }
             if let Resource::Composite { .. } = item.1.fact.resource() {
                 let resource = item.1.fact.resource().clone();
                 let cluster_index = *non_memory_clusters.entry(resource).or_insert_with(|| {
@@ -3938,7 +3973,9 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         }
 
         for (cluster, cluster_union) in clusters.into_iter().zip(cluster_unions) {
-            let selected = if cluster
+            let selected = if let Some(backing) = held {
+                backing.head.clone()
+            } else if cluster
                 .first()
                 .and_then(|(_, item)| item.fact.memory_range())
                 .is_some()
