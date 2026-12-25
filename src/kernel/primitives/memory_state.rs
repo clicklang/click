@@ -7334,6 +7334,7 @@ impl SymbolicMemory {
             None,
             false,
             None,
+            &[],
             None,
         )
     }
@@ -7354,6 +7355,7 @@ impl SymbolicMemory {
             None,
             false,
             None,
+            &[],
             Some(resource_bound),
         )
     }
@@ -7388,6 +7390,7 @@ impl SymbolicMemory {
             assumptions,
             kept,
             initialization,
+            &[],
             None,
         )
     }
@@ -7401,6 +7404,7 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
         initialization: Option<&CallInitialization>,
+        taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         self.with_memory_havoc(
@@ -7410,6 +7414,7 @@ impl SymbolicMemory {
             kept,
             true,
             initialization,
+            taken_statics,
             resource_bound,
         )
     }
@@ -7423,6 +7428,7 @@ impl SymbolicMemory {
         kept: Option<&CallKeptOwnership>,
         preserve_local_slots: bool,
         initialization: Option<&CallInitialization>,
+        taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         let base = Some(intern_derivation_base(&mut self));
@@ -7488,6 +7494,9 @@ impl SymbolicMemory {
                 }
             },
         );
+        for object in taken_statics {
+            self.require_read_authority_for_static(object);
+        }
         let (opened, initialization) = match initialization {
             Some(CallInitialization::Padding { objects, rest }) => {
                 (objects.as_slice(), rest.as_deref())

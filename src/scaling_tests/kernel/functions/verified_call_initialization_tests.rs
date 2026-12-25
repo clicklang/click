@@ -487,7 +487,11 @@ fn marking_taken_statics_ignores_other_objects_and_equalities() {
             })
             .collect();
         let (memory, work) = crate::instrumentation::measure_deterministic_work(|| {
-            requiring_owners_of_taken_statics(memory, &ranges, &assumptions)
+            let mut memory = memory;
+            for object in taken_static_objects(&ranges, &assumptions) {
+                memory.require_read_authority_for_static(&object);
+            }
+            memory
         });
         for index in 0..others + taken {
             let object = block(format!("global:object-{index}"));
@@ -547,7 +551,11 @@ fn marking_statics_at_compared_addresses_follows_their_own_chain() {
         let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
         let range = MemoryRange::new_with_element_width(parameter(0), &first, &end, 4);
         let (memory, work) = crate::instrumentation::measure_deterministic_work(|| {
-            requiring_owners_of_taken_statics(memory, &[range], &assumptions)
+            let mut memory = memory;
+            for object in taken_static_objects(&[range], &assumptions) {
+                memory.require_read_authority_for_static(&object);
+            }
+            memory
         });
         for index in 0..=others {
             assert_eq!(

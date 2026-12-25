@@ -1858,6 +1858,8 @@ that gives the global back is enough
 (`mdtests/a_global_given_back_by_a_call_is_read.md`), and so is one that gives it
 back in the only arm that took it
 (`mdtests/a_global_taken_and_returned_in_one_arm_is_read_after_the_branch.md`).
+A global handed back in a named resource on a pointer inside a returned struct
+needs that resource unfolded before the read.
 The caller is not asked for
 an owner when the read is in a function it calls, or when the call took the
 global inside a list or through a pointer not known, at that call, to be its
