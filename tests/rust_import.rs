@@ -178,6 +178,22 @@ impl Project {
             _ => Err("expected a prepared Rust unit".into()),
         }
     }
+    /// The project's one unit, whose source the sidecar names `spelling`.
+    fn prepared_as(&self, spelling: &str) -> click::languages::rust::PreparedRustImport {
+        let (project, unit) = self.project_json();
+        let sources = project["units"][&unit]["sources"].as_object().unwrap();
+        let path = fs::canonicalize(self.root.join(sources.keys().next().unwrap())).ok();
+        let prepared = click::project::Project::load(&self.project_file())
+            .unwrap()
+            .prepared_sources(&[(spelling.into(), path)])
+            .unwrap();
+        match prepared {
+            Some(click::project::UnitSelection::Program(
+                click::languages::PreparedProgram::Rust(import),
+            )) => import,
+            _ => panic!("expected a prepared Rust unit"),
+        }
+    }
     /// Whether a unit of the project lists the source at `path`.
     fn lists(&self, path: &Path) -> bool {
         let Ok(path) = fs::canonicalize(path) else {
@@ -274,29 +290,35 @@ impl Drop for Project {
 /// proved for one is used in the other only when the captures agree.
 #[test]
 fn an_import_is_compared_between_two_rust_programs() {
-    let verify = |theirs: (&str, &str), ours: (&str, &str)| -> Result<(), String> {
-        let prepare = |(fixture, sidecar): (&str, &str)| {
-            let project = Project::from_fixture(fixture);
-            fs::write(project.root.join("borrow.click"), sidecar).unwrap();
-            let prepared = project.prepared().unwrap();
-            (project, prepared)
+    let verify_copy =
+        |copy: Option<&str>, theirs: (&str, &str), ours: (&str, &str)| -> Result<(), String> {
+            let prepare = |(fixture, sidecar): (&str, &str)| {
+                let project = Project::from_fixture(fixture);
+                fs::write(project.root.join("borrow.click"), sidecar).unwrap();
+                let prepared = project.prepared().unwrap();
+                (project, prepared)
+            };
+            let (their_project, mut their_import) = prepare(theirs);
+            if let Some(copy) = copy {
+                their_import = their_project.prepared_as(copy);
+            }
+            let (project, our_import) = prepare(ours);
+            fs::create_dir(project.root.join("other")).unwrap();
+            fs::write(project.root.join("other/theirs.click"), theirs.1).unwrap();
+            let entry = format!("import \"other/theirs.click\";\n{}", ours.1);
+            let path = project.root.join("borrow.click");
+            let project =
+                click::cli::read_click_project(&path, &entry)?.with_imported_captures([(
+                    "other/theirs.click".to_string(),
+                    Ok(click::project::UnitSelection::Program(
+                        (&their_import).into(),
+                    )),
+                )]);
+            click::surface::verify_program_prepared_project(&project, &our_import)
+                .map(|_| ())
+                .map_err(|error| error.message().to_string())
         };
-        let (_, their_import) = prepare(theirs);
-        let (project, our_import) = prepare(ours);
-        fs::create_dir(project.root.join("other")).unwrap();
-        fs::write(project.root.join("other/theirs.click"), theirs.1).unwrap();
-        let entry = format!("import \"other/theirs.click\";\n{}", ours.1);
-        let path = project.root.join("borrow.click");
-        let project = click::cli::read_click_project(&path, &entry)?.with_imported_captures([(
-            "other/theirs.click".to_string(),
-            Ok(click::project::UnitSelection::Program(
-                (&their_import).into(),
-            )),
-        )]);
-        click::surface::verify_program_prepared_project(&project, &our_import)
-            .map(|_| ())
-            .map_err(|error| error.message().to_string())
-    };
+    let verify = |theirs, ours| verify_copy(None, theirs, ours);
     let states = (
         "design/charon-trial/array-states",
         "verifying \"states.rs\";\ntheorem size() { ensures sizeof(struct Packet) == 24u64; }\n",
@@ -332,6 +354,32 @@ fn an_import_is_compared_between_two_rust_programs() {
     let error = verify((loops, count), (shadowed, rebind)).unwrap_err();
     assert!(error.contains("define `count` differently"), "{error}");
     verify((loops, count), (loops, accumulate)).unwrap();
+
+    // Their crate can sit at another path, which their locals and literals name.
+    let copy = Some("copy.rs");
+    let error = verify_copy(copy, (loops, count), (shadowed, rebind)).unwrap_err();
+    assert!(error.contains("define `count` differently"), "{error}");
+    verify_copy(copy, (loops, count), (loops, accumulate)).unwrap();
+    let refs = "design/charon-trial/generic-refs";
+    verify_copy(
+        copy,
+        (
+            refs,
+            "verifying \"refs.rs\";\nfn generic_refs::peek<T: Copy>(value: &T) -> T { views *value; ensures result == *value; }\n",
+        ),
+        (refs, "verifying \"refs.rs\";\ntheorem t() { ensures 0 == 0; }\n"),
+    )
+    .unwrap();
+    let literal = "design/charon-trial/expression-temporaries";
+    verify_copy(
+        copy,
+        (
+            literal,
+            "verifying \"temporaries.rs\";\nfn checked_message(o: Option<u32>, a: u32, b: u32) -> u32 { requires o != Option<u32>::None; requires b <= a; ensures o == Option<u32>::Some(result); }\n",
+        ),
+        (literal, "verifying \"temporaries.rs\";\ntheorem t() { ensures 0 == 0; }\n"),
+    )
+    .unwrap();
 }
 
 const CHARON_SOURCE: &str = include_str!("../design/charon-trial/trial.rs");
@@ -6446,19 +6494,53 @@ fn borrow::f() -> u32 {
             "    unfold(",
             "    instantiate(forall (v: Box<u32>) { v == at(statement(2).call(0).entry, v) }, b);\n    unfold(",
         );
-    // A `Copy` bound the Rust source does not have changes nothing.
+    // A `Copy` bound the Rust source does not have is refused for itself.
     let bounded = invalid.replace("fn borrow::g<T>", "fn borrow::g<T: Copy>");
     assert_ne!(bounded, invalid);
-    for invalid in [invalid, bounded] {
+    for (invalid, expected) in [
+        (invalid, "reads a quantified value at another program point"),
+        (
+            bounded,
+            "`T: Copy` is not a bound of `borrow::g` in the Rust source",
+        ),
+    ] {
         let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
             .err()
             .expect("a generic function cannot keep every value unchanged");
         let report = error.report();
-        assert!(
-            report.contains("reads a quantified value at another program point"),
-            "{report}"
-        );
+        assert!(report.contains(expected), "{report}");
     }
+
+    // Where the source does have the bound, it does not lift the rule.
+    fs::write(
+        p.root.join("borrow.rs"),
+        "pub fn g<T: Copy>(x: T, y: &mut u32) -> T { *y = 0; x }\n\
+         pub fn f() -> u32 { let mut b = 5u32; let _r = g(1u32, &mut b); b }",
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T: Copy>(x: T, y: &mut u32) -> T {
+    ensures *y == 0u32;
+}
+fn borrow::f() -> u32 { ensures result == 0u32; }
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let invalid = source.replace(
+        "ensures *y == 0u32;",
+        "ensures forall (v: T) { v == old(v) };",
+    );
+    let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+        .err()
+        .expect("a `Copy` bound does not lift the rule");
+    let report = error.report();
+    assert!(
+        report.contains("reads a quantified value at another program point"),
+        "{report}"
+    );
 }
 
 // A call can drop the value `*p` held, and the allocator can give its address
@@ -10168,6 +10250,8 @@ mod array_lengths;
 mod array_values;
 #[path = "rust_import/assignment_order.rs"]
 mod assignment_order;
+#[path = "rust_import/bool_references.rs"]
+mod bool_references;
 #[path = "rust_import/capturing_closures.rs"]
 mod capturing_closures;
 #[path = "rust_import/closures.rs"]

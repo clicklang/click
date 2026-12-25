@@ -1593,6 +1593,21 @@ impl RecordLayout {
         })
     }
 
+    /// The embedded struct whose bytes contain `offset`, found without
+    /// walking the fields before it.
+    pub fn embedded_struct_at(&self, offset: u32) -> Option<(&str, &RecordField)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let end = self
+            .fields_by_offset
+            .partition_point(|(at, _)| *at <= offset.into());
+        let (at, name) = self.fields_by_offset[..end].last()?;
+        let field = &self.fields[name];
+        (field.struct_name().is_some()
+            && field.array_shape().is_none()
+            && offset - at.bytes()? < field.byte_width())
+        .then_some((name.as_str(), field))
+    }
+
     pub fn embedded_struct_field(&self, offset: u32, target: &str) -> Option<&str> {
         self.fields_from_byte_offset(offset)
             .take_while(|(_, field)| field.offset().bytes() == Some(offset))

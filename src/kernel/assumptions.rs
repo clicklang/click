@@ -4611,6 +4611,15 @@ impl PureFactContext {
         self.equality_graph.exactly_aliased_pointers()
     }
 
+    /// The pointers a constant displacement from `pointer`, itself included,
+    /// that a fact states equal to another. Visits those alone.
+    pub(in crate::kernel) fn aliased_pointers_on_line_of(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<Item = &Address> {
+        self.equality_graph.aliased_pointers_on_line_of(pointer)
+    }
+
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
         self.equality_graph.exact_pointer_aliases(pointer)
     }
@@ -9866,7 +9875,7 @@ pub(in crate::kernel) fn memory_range_shallowly_contained(
 /// This is `memory_range_covers`'s structural arm, so it gates every `owns` and
 /// `views` entailment, contract-effect coverage and `free` span. It concluded
 /// containment from two affine differences of modular terms read as signed
-/// orders, and that is the same misreading `bitvector_index_outside_range_shallow`
+/// orders, and that is the same misreading `bitvector_access_outside_range_shallow_view`
 /// carried, in the direction where it is unsound: a difference of `2^32` is not
 /// "at or after", it is "the same element".
 ///
@@ -10884,31 +10893,35 @@ fn range_count_is_nonnegative(range: &MemoryRange, assumptions: Option<&PureFact
     })
 }
 
-/// Whether an affine constant difference from a range's start places the index
-/// outside a range spanning at most `count_bound` elements.
+/// Whether an affine constant difference from a range's start places the `span`
+/// elements from the index outside a range of at most `count_bound` elements.
 ///
 /// The difference is the true one modulo `2^32`; taking its residue, the index
 /// sits `residue` elements above the start or `residue - 2^32` below it. The
 /// second is negative, so below the start either way; the first is outside once
 /// it reaches the element count. A residue above any bound on that count is
 /// therefore outside the range under both readings, with no no-overflow fact
-/// needed.
-fn affine_offset_from_start_is_outside(difference: i64, count_bound: i64) -> bool {
-    difference.rem_euclid(1i64 << 32) > count_bound
+/// needed. Below the start, the whole span must also end by it.
+fn affine_offset_from_start_is_outside(difference: i64, count_bound: i64, span: i64) -> bool {
+    let residue = difference.rem_euclid(1i64 << 32);
+    residue > count_bound && residue + span <= 1i64 << 32
 }
 
-/// Whether an affine constant difference from a range's *end* places the index
-/// at or above the range, for a range spanning at most `count_bound` elements.
+/// Whether an affine constant difference from a range's *end* places the
+/// `span` elements from the index outside the range, for a range spanning at most `count_bound` elements.
 ///
 /// The index sits `residue` elements above the end, so its offset from the
 /// start is `residue + count`. That stays at or above the count — outside —
 /// unless it wraps, which it cannot while `residue + count` is below `2^32`.
-fn affine_offset_from_end_is_outside(difference: i64, count_bound: i64) -> bool {
-    difference.rem_euclid(1i64 << 32) < (1i64 << 32) - count_bound
+/// Read as below the start, the whole span ends by it under the same bound.
+fn affine_offset_from_end_is_outside(difference: i64, count_bound: i64, span: i64) -> bool {
+    difference.rem_euclid(1i64 << 32) + count_bound + span <= 1i64 << 32
 }
 
-fn bitvector_index_outside_range_shallow_view(
+/// Whether the `span` elements from `index` all lie outside `start..end`.
+fn bitvector_access_outside_range_shallow_view(
     index: MachineOperandView<'_>,
+    span: u32,
     start: RangeBound<'_>,
     end: RangeBound<'_>,
     element_width: u32,
@@ -10919,19 +10932,34 @@ fn bitvector_index_outside_range_shallow_view(
         signed_index_constant(start.view()),
         signed_index_constant(end.view()),
     ) {
-        return index < start || end <= index;
+        return index + i64::from(span) <= start || end <= index;
     }
-    if assumptions.selected_stored_comparison_value(&index_comparison(
-        CompareRelation::LessThan,
-        index,
-        start.view(),
-    )) == Some(true)
-        || assumptions.has_exact_order_path_views(index, start.view(), true)
-        || assumptions.selected_stored_comparison_value(&index_comparison(
-            CompareRelation::LessEqual,
-            end.view(),
-            index,
+    // An access below the range ends there only if its last element does. That
+    // element is named for a constant index alone: `index + span - 1` is a
+    // modular sum, which orders nothing for a symbolic one.
+    let last = if span == 1 {
+        index.try_retain(MachineIntegerType::Int32)
+    } else {
+        signed_index_constant(index)
+            .and_then(|index| i32::try_from(index + i64::from(span) - 1).ok())
+            .and_then(|last| {
+                MachineOperandView::Shared(&KernelTerm::int32_literal(last as u32))
+                    .try_retain(MachineIntegerType::Int32)
+            })
+    };
+    if last.is_some_and(|last| {
+        let last = last.operand_view();
+        assumptions.selected_stored_comparison_value(&index_comparison(
+            CompareRelation::LessThan,
+            last,
+            start.view(),
         )) == Some(true)
+            || assumptions.has_exact_order_path_views(last, start.view(), true)
+    }) || assumptions.selected_stored_comparison_value(&index_comparison(
+        CompareRelation::LessEqual,
+        end.view(),
+        index,
+    )) == Some(true)
         || assumptions.has_exact_order_path_views(end.view(), index, false)
     {
         return true;
@@ -10946,9 +10974,10 @@ fn bitvector_index_outside_range_shallow_view(
         return false;
     };
     affine_bitvector_difference_constant_views(index, start.view())
-        .is_some_and(|offset| affine_offset_from_start_is_outside(offset, count_bound))
-        || affine_bitvector_difference_constant_views(index, end.view())
-            .is_some_and(|offset| affine_offset_from_end_is_outside(offset, count_bound))
+        .is_some_and(|offset| affine_offset_from_start_is_outside(offset, count_bound, span.into()))
+        || affine_bitvector_difference_constant_views(index, end.view()).is_some_and(|offset| {
+            affine_offset_from_end_is_outside(offset, count_bound, span.into())
+        })
 }
 
 /// Whether a pointer addresses one of the cells of `base[start..end)`, from

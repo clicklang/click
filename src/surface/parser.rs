@@ -14892,8 +14892,9 @@ impl Parser {
                 crate::kernel::program_expression::int32_literal(1),
             );
             let Some(layout) = self.record_range_layout(place_type)? else {
+                let element_type = boolean_referent(place_type);
                 return Ok(vec![ContractSegment {
-                    element_type: None,
+                    element_type,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -15075,8 +15076,12 @@ impl Parser {
             start = ProgramExpression::Add(Box::new(offset.clone()), Box::new(start));
             end = ProgramExpression::Add(Box::new(offset), Box::new(end));
         }
+        // `b[0..1]` is `*b`.
+        let constant = super::validation::constant_program_expression_i64;
+        let element_type = boolean_referent(place_type)
+            .filter(|_| constant(&start) == Some(0) && constant(&end) == Some(1));
         Ok(vec![ContractSegment {
-            element_type: None,
+            element_type,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
@@ -20758,6 +20763,12 @@ fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<S
         Requirement::Resource(clause) => out.extend(object_alignment_fact(clause)),
         Requirement::LoadableSegment { .. } | Requirement::Proposition(_) => {}
     }
+}
+
+/// `Bool` for a Rust reference to a `bool`, whose clause carries the fact
+/// about its byte (`object_boolean_facts`).
+fn boolean_referent(place: Option<InterfaceType>) -> Option<ProgramType> {
+    (place?.pointee()? == InterfaceType::Bool).then_some(ProgramType::Bool)
 }
 
 /// `*(base + bytes)` as a byte is at most 1: the `_Bool` there holds a value

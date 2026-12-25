@@ -5,6 +5,25 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The [native range fixture](int_range_native.md) and the
+[Direction instance](bound_direction.md) use the range operations and laws.
+The native instances in [the library](../library/int_range.click) bind the
+following definitions and proofs, verified by the standard library gate.
+`int_range::clip`, `int_range::clip_inside`, `int_range::clip_range`,
+`int_range::lo_uint8`, `int_range::hi_uint8`,
+`int_range::clamp_uint8`, `int_range::limits_uint8`, `int_range::read_uint8`,
+`int_range::rebuild_uint8`, `int_range::lo_uint16`, `int_range::hi_uint16`,
+`int_range::clamp_uint16`, `int_range::limits_uint16`, `int_range::read_uint16`,
+`int_range::rebuild_uint16`, `int_range::lo_uint32`, `int_range::hi_uint32`,
+`int_range::clamp_uint32`, `int_range::limits_uint32`, `int_range::read_uint32`,
+`int_range::rebuild_uint32`, `int_range::lo_uint64`, `int_range::hi_uint64`,
+`int_range::clamp_uint64`, `int_range::limits_uint64`, `int_range::read_uint64`,
+`int_range::rebuild_uint64`, `int_range::lo_uint128`, `int_range::hi_uint128`,
+`int_range::clamp_uint128`, `int_range::limits_uint128`,
+`int_range::read_uint128`, `int_range::rebuild_uint128`, `IntRange`,
+`IntRange::lo`, `IntRange::hi`, `IntRange::value`, `IntRange::clamp`,
+`IntRange::limits`, `IntRange::read`, `IntRange::rebuild`.
+
 The unsigned arithmetic laws `integer::increment_gt`,
 `integer::add_to_integer`, `integer::add_with_carry`,
 `integer::carry_of_add_lt`, `integer::subtract_to_integer`,

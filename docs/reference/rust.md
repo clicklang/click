@@ -569,7 +569,10 @@ In the program, a Rust `bool` is Click's `Bool`. A comparison, `!`, `&&` or
 split: `let c = a < b;` and `match o { Some(b) => !b, None => true }` need no
 written case split, and `a != b` over two `bool`s is their logical
 disequality. `b as u8` and `b as i32` are 1 when `b` holds and 0 otherwise.
-`&bool` parameters and slices of `bool` are not supported.
+Slices of `bool` are not supported. Reading a `bool` through a reference `b`
+owes that its byte is 0 or 1. The clause `views *b;` or `owns *b;`, written or
+derived from the signature, says so. A `loop` block whose body writes `*b` and
+reads it again needs its own `owns *b;`.
 
 ### Integer literals
 

@@ -239,8 +239,9 @@ bound-operation      := "function" identifier parameters "->" type ";"
 bound-law            := "law" identifier parameters "{" ("requires" proposition ";")* ("ensures" proposition ";")+ "}"
 parent               := identifier "<" identifier ">"
 bound-instance       := "instance" identifier "<" type ">" "{" operation-binding* law-binding* "}"
-operation-binding    := "function" identifier "=" identifier ";"
-law-binding          := "law" identifier "=" identifier ";"
+operation-binding    := "function" identifier "=" binding-reference ";"
+law-binding          := "law" identifier "=" binding-reference ";"
+binding-reference    := identifier ("::" identifier)*
 generic-parameters   := "<" parameter ("," parameter)* ">"
 parameter            := identifier (":" identifier ("+" identifier)*)?
 predicate-declaration := "predicate" identifier generic-parameters? parameters proposition-block
