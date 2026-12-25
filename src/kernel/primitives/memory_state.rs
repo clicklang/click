@@ -5284,6 +5284,8 @@ impl SymbolicMemory {
     /// cells are unwritten, forgotten, or accessed through character pointers.
     /// The scalar's declared class is `declared_class`, or what its kernel
     /// type gives (`design/effective-types.md`).
+    /// A value whose size is not known has a block of `sizeof` its type, the
+    /// bytes its owner covers, and not of `size`.
     pub(in crate::kernel) fn with_classed_scalar_block(
         mut self,
         block: AddressBase,
@@ -5292,7 +5294,12 @@ impl SymbolicMemory {
         declared_class: Option<crate::kernel::effective_type::CAccessClass>,
     ) -> Self {
         let base = intern_derivation_base(&mut self);
-        let mut declaration = MemoryBlock::new(size);
+        let mut declaration = match program_type {
+            ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
+                MemoryBlock::with_symbolic_size(AllocationSize::of_type(parameter))
+            }
+            _ => MemoryBlock::new(size),
+        };
         declaration.declared_scalar_type = Some(program_type);
         declaration.declared_class = declared_class
             .or_else(|| crate::kernel::effective_type::CAccessClass::of_kernel_type(program_type));
@@ -10653,6 +10660,22 @@ impl SymbolicMemory {
         block: &AddressBase,
     ) -> Option<&AllocationSize> {
         self.blocks.get(block).map(MemoryBlock::allocation_size)
+    }
+
+    /// Whether the block at `start` was declared to hold one value of a type
+    /// whose size is not known, and holds one. Such a value is written whole
+    /// or not at all, and the record of its write starts at its first byte.
+    pub(in crate::kernel) fn holds_whole_value(&self, start: &Address) -> bool {
+        let declared = self
+            .blocks
+            .get(&start.base)
+            .and_then(|block| block.declared_scalar_type);
+        matches!(declared, Some(ProgramType::Parameter(parameter))
+            if parameter.has_abstract_size()
+                && (self.has_initialized_bytes_at(start, parameter.cell_width())
+                    || self
+                        .known_value(start)
+                        .is_some_and(|value| Some(value.program_type()) == declared)))
     }
 
     pub(in crate::kernel) fn is_loadable_concretely(

@@ -9880,6 +9880,14 @@ impl AllocationSize {
         }
     }
 
+    /// `sizeof(parameter)`, for a type whose size is not known.
+    pub(crate) fn of_type(parameter: crate::kernel::TypeParameterName) -> Self {
+        Self::uint64(
+            StoredMachineTerm::from_root(parameter.size_term())
+                .expect("a type's size is a uint64 term"),
+        )
+    }
+
     /// The byte count as an `int32` or `uint32` literal, when it is one.
     pub(crate) fn constant_bytes(&self) -> Option<u32> {
         self.bytes.as_const()
