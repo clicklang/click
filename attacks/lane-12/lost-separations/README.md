@@ -28,3 +28,8 @@ change what the resource covers, so refusing them is right.
 twin without the claim, which must verify. The `vec__with_elem__*` and
 `vec__with_mix__*` programs are refused by every version, for a reason
 unrelated to separation.
+
+`gen5.py` writes `g5/`: early returns, nested loops, calls, two resources open
+at once and swap-remove, with the same `__FALSE` and `__ok` twins. The master
+before #7927 (bea389dc71) refuses 23 of its true programs, most of them
+because the proof needs more than this generator writes.
