@@ -2793,3 +2793,4 @@ generated in resource bodies. Speed not measured.
 - 17:40 (real, 12-25): 326/330/332 HOLD: 31287b77bd refuses true programs with non-int byte index (unsigned long i on a void* cast), size_t common; lane 9 PAUSED, notes+PR text on claude/soundness-09-row-364-wip 41633e743c wip-lane-9/. 0 false (55 on base). 364 experiment loses 11 true.
 - 17:43 (real, 12-25): #7969, #7971 green, auto-merge ON behind 7970, 7949, 7967, 7968. Left: 7956 (after 7949 lands), 7907 last.
 - 17:44 (real, 12-25): lane 21 PAUSED; 319 text saved (after 46/95). Row 366 filed.
+- 17:46 (real, 12-25): lane 3 PAUSED 5368b43d0f (soundness-patches/README.md). 335 owed: half-buffer shape, rebase onto cad0f7f92e (wip/ on bbdd8f52d9 resolved), gate, text. Lane 21 b44a0039a6 backed up.
