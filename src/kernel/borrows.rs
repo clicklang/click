@@ -2030,6 +2030,31 @@ struct LocalViewBacking {
     block: AddressBase,
 }
 
+/// Whether the storage of the block `range` names holds every cell of it: the
+/// bound on a view that storage backs with no owner or held view to cover it.
+pub(in crate::kernel) fn block_storage_covers(
+    memory: &super::SymbolicMemory,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    if memory_range_is_proven_empty(range, assumptions) {
+        return true;
+    }
+    memory
+        .block_allocation_size(&range.base().base)
+        .is_some_and(|size| {
+            let entire = size
+                .local_storage_range(range.base().with_offset(super::AddressOffset::constant(0)));
+            (!range.typed_carrier
+                || assumptions.access_provenance_matches_range(
+                    range.access_provenance(),
+                    range,
+                    &entire,
+                ))
+                && memory_range_covers(&entire, range, assumptions)
+        })
+}
+
 impl LocalViewBacking {
     fn check(
         memory: &super::SymbolicMemory,
@@ -2043,18 +2068,7 @@ impl LocalViewBacking {
         {
             return None;
         }
-        let entire = memory
-            .block_allocation_size(&range.base().base)?
-            .local_storage_range(range.base().with_offset(super::AddressOffset::constant(0)));
-        if !memory_range_is_proven_empty(range, assumptions)
-            && ((range.typed_carrier
-                && !assumptions.access_provenance_matches_range(
-                    range.access_provenance(),
-                    range,
-                    &entire,
-                ))
-                || !memory_range_covers(&entire, range, assumptions))
-        {
+        if !block_storage_covers(memory, range, assumptions) {
             return None;
         }
         Some(Self {

@@ -1308,7 +1308,7 @@ impl Elaborator<'_> {
         generics::instantiate_click_type(definition.return_type(), &substitution)
     }
 
-    fn function_substitution(
+    pub(super) fn function_substitution(
         &self,
         definition: &ClickFunctionDefinition,
         arguments: &CallArguments,

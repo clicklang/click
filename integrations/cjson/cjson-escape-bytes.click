@@ -82,3 +82,60 @@ theorem simple_escape_choices(c: uint8) {
         }
     }
 }
+
+theorem decode_b(c: uint8) {
+    requires c == 98;
+    ensures simple_escape(c) and decode_simple(c) == 8u8 by {
+        reveal(simple_escape(c));
+        reveal(decode_simple(c));
+        close();
+    }
+}
+
+theorem decode_f(c: uint8) {
+    requires c == 102;
+    ensures simple_escape(c) and decode_simple(c) == 12u8 by {
+        reveal(simple_escape(c));
+        reveal(decode_simple(c));
+        close();
+    }
+}
+
+theorem decode_n(c: uint8) {
+    requires c == 110;
+    ensures simple_escape(c) and decode_simple(c) == 10u8 by {
+        reveal(simple_escape(c));
+        reveal(decode_simple(c));
+        close();
+    }
+}
+
+theorem decode_r(c: uint8) {
+    requires c == 114;
+    ensures simple_escape(c) and decode_simple(c) == 13u8 by {
+        reveal(simple_escape(c));
+        reveal(decode_simple(c));
+        close();
+    }
+}
+
+theorem decode_t(c: uint8) {
+    requires c == 116;
+    ensures simple_escape(c) and decode_simple(c) == 9u8 by {
+        reveal(simple_escape(c));
+        reveal(decode_simple(c));
+        close();
+    }
+}
+
+// Quote, backslash and slash stand for themselves.
+theorem decode_self(c: uint8) {
+    requires c == 34 or c == 92 or c == 47;
+    ensures simple_escape(c) and decode_simple(c) == c by {
+        reveal(simple_escape(c));
+        reveal(decode_simple(c));
+        if c == 34 { close(); } else {
+            if c == 92 { close(); } else { have c == 47 by { close(); } close(); }
+        }
+    }
+}

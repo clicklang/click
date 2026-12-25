@@ -1572,6 +1572,7 @@ fn naming_a_resource_range_visits_its_cells_and_preserves_existing_values() {
         field_count: None,
         fields: None,
         plain_integer: false,
+        padding: None,
     };
     for (length, stride) in [(4, 4), (32, 4), (256, 4), (4, 2048)] {
         let samples = [0u32, 32, 256].map(|unrelated| {

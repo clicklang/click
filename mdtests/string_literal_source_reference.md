@@ -9,7 +9,6 @@ const char* own() { text(); return "own"; }
 ```click
 verifying "literal_reference.c";
 const char* text() {
-    produces result[0..6];
     ensures result == text.string_literal(0);
     ensures result[0] == 104;
 }

@@ -187,11 +187,16 @@ pub(super) fn check_requirements(
     catalog: &bounds::Catalog,
     allowed: &TypeBounds,
 ) -> Result<(), String> {
+    // A missing native guarantee should still point at the written
+    // bound, even though a native parameter also forwards IntRange.
+    if required.contains("uintn") {
+        check_uintn(ty, Some(allowed))?;
+    }
     for name in required {
         crate::instrumentation::record_deterministic_work(1);
         match name.as_str() {
             "Packable" => check_packable(ty, datatypes, allowed)?,
-            "uintn" => check_uintn(ty, Some(allowed))?,
+            "uintn" => {}
             _ => {
                 if let Some(p) = forwarded_parameter(ty) {
                     if !allowed.get(p).is_some_and(|set| set.contains(name)) {
