@@ -2439,3 +2439,4 @@ generated in resource bodies. Speed not measured.
 - 05:59 (real, 12-25): #7956 newly refuses a second correct pattern: put() { consumes s; ensures s == 5; } then caller reads s (repair: owns s in callee). ASK USER; lane 29 counts uses.
 - 06:01 (real, 12-25): #7955 merged (row 340).
 - 06:03 (real, 12-25): user's #7959 (padding follow-up, b8289851, auto-merge) REMOVES RESOURCE_SEMANTICS_VERSION: later merges take the deletion. Lanes 4, 28 recheck it (336 overlap).
+- 06:04 (real, 12-25): design D (#7869) NOT clean: refuses mdtests/stable_view_returned_pointer.md, 2 more nightly fails suspected. Not opened. Lane 2 one look; else drop, USER decides on the speed test.
