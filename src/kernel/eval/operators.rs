@@ -7564,17 +7564,18 @@ fn subobject_bounds_guards(
             },
         ]);
     }
+    let end = assumptions
+        .exact_int32_end(offset.operand_view(), bytes)
+        .or_else(|| {
+            assumptions_with_path_context(assumptions, facts, obligations)
+                .exact_int32_end(offset.operand_view(), bytes)
+        })?;
     Some(vec![
         start,
         PointerFormationGuard {
             condition: crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessEqual,
-                crate::kernel::assumptions::index_binary(
-                    MachineBinaryOp::Add,
-                    offset.operand_view(),
-                    MachineOperandView::Shared(&int32_literal(bytes)),
-                )
-                .operand_view(),
+                end.operand_view(),
                 MachineOperandView::Shared(bounds.width()),
             ),
             value: true,
