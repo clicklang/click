@@ -198,6 +198,9 @@ struct LockedSource {
     /// the SHA-256 of the text it read.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     click_headers: BTreeMap<String, String>,
+    /// The headers `__has_include` was told do not exist.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    absent_headers: BTreeSet<String>,
     /// Project and unit headers the compiler opened through a symbolic link,
     /// by the path it opened, with their digests. `dependencies` names a
     /// link's target, so it cannot tell that the link has moved.
@@ -240,6 +243,9 @@ struct SectionSource {
     unit_dependencies: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     click_headers: BTreeMap<String, String>,
+    /// The headers `__has_include` was told do not exist.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    absent_headers: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     linked_headers: BTreeMap<String, String>,
 }
@@ -273,6 +279,7 @@ fn lock_entry(lock: Lock) -> Entry {
             local_dependencies: locked.local_dependencies,
             unit_dependencies: locked.unit_dependencies,
             click_headers: locked.click_headers,
+            absent_headers: locked.absent_headers,
             linked_headers: locked.linked_headers,
         });
     }
@@ -333,6 +340,7 @@ fn entry_lock(entry: &Entry) -> Result<Lock, String> {
             local_dependencies: part.local_dependencies,
             unit_dependencies: part.unit_dependencies,
             click_headers: part.click_headers,
+            absent_headers: part.absent_headers,
             linked_headers: part.linked_headers,
         });
     }
@@ -366,6 +374,7 @@ struct Preprocessed {
     local_dependencies: BTreeMap<String, String>,
     unit_dependencies: BTreeMap<String, String>,
     click_headers: BTreeMap<String, String>,
+    absent_headers: BTreeSet<String>,
     linked_headers: BTreeMap<String, String>,
     source_sha256: String,
 }
@@ -679,6 +688,7 @@ fn build_lock(config: &Config<'_>) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), St
             local_dependencies: result.local_dependencies,
             unit_dependencies: result.unit_dependencies,
             click_headers: result.click_headers,
+            absent_headers: result.absent_headers,
             linked_headers: result.linked_headers,
         });
         artifacts.push((resolve_artifact(config, &source.artifact)?, result.artifact));
@@ -835,6 +845,7 @@ fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed
         context.click_headers,
     )?;
     check_macro_tests(context, source, &args, &dep_path, &click_headers)?;
+    let absent_headers = check_header_tests(context, source, &source_path, &dependencies, &args)?;
     let artifact = rewrite_click_header_markers(output.stdout, context.click_headers)?;
     let source_sha256 = file_digest(&source_path)?;
     let project_root = fs::canonicalize(context.config.config_directory)
@@ -856,6 +867,7 @@ fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed
         artifact,
         dependencies,
         click_headers,
+        absent_headers,
         linked_headers,
         source_sha256,
     })
@@ -921,6 +933,184 @@ fn check_macro_tests(
         }
     }
     Ok(())
+}
+
+/// Refuses a source that asks `__has_include` for a header neither the project
+/// nor Click has, but the compiler's own system directories do: the program's
+/// build answers yes where the capture answers no. Returns the headers those
+/// directories lack too, for the lock to record. A quoted header is no
+/// different, since GCC seeks it in the system directories last.
+fn check_header_tests(
+    context: &Context<'_>,
+    source: &UnitSource,
+    source_path: &Path,
+    dependencies: &BTreeMap<String, String>,
+    args: &[String],
+) -> Result<BTreeSet<String>, String> {
+    // A kernel build has no headers beyond its own tree either.
+    if context.config.unit.target == CTarget::X86_64LinuxKernel {
+        return Ok(BTreeSet::new());
+    }
+    let refuse = |problem: String| Err(format!("preprocess {}: {problem}", source.path));
+    let working_directory = Path::new(&context.config.working_directory);
+    let mut quote_directories = Vec::new();
+    let mut words = source.args.iter();
+    while let Some(word) = words.next() {
+        if let Some(joined) = word.strip_prefix("-iquote") {
+            let directory = if joined.is_empty() {
+                words.next().map_or("", String::as_str)
+            } else {
+                joined
+            };
+            quote_directories.push(working_directory.join(directory));
+        }
+    }
+    // A `-D` can define another name for the operator.
+    let mut texts = vec![(source_path, source.args.join("\n"))];
+    for path in dependencies.keys().map(Path::new).chain([source_path]) {
+        let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        texts.push((path, String::from_utf8_lossy(&bytes).into_owned()));
+    }
+    let mut asked = BTreeSet::new();
+    for (path, text) in &texts {
+        for test in header_tests(text) {
+            let HeaderTest::Named { name, quoted, next } = test else {
+                return refuse(format!(
+                    "`__has_include` in {} must name its header there, as in `__has_include(<stdio.h>)`",
+                    path.display()
+                ));
+            };
+            // The next header after a project's own is not what a fresh
+            // search finds; Click's are last in the order.
+            if next && !context.click_headers.kinds.contains_key(name.as_str()) {
+                return refuse(format!(
+                    "`__has_include_next` cannot test <{name}>, which Click does not supply"
+                ));
+            }
+            let beside = path.parent().into_iter();
+            let mut quote_only = beside.chain(quote_directories.iter().map(PathBuf::as_path));
+            if !quoted || !quote_only.any(|directory| directory.join(&name).is_file()) {
+                asked.insert(name);
+            }
+        }
+    }
+    let probe_path = unique_temp_path("click-import-probe", ".c")?;
+    let _cleanup = RemoveFile(probe_path.clone());
+    // The names GCC finds in no directory `args` gives it.
+    let absent = |names: &BTreeSet<String>, mut args: Vec<String>| {
+        let tests = names.iter().enumerate();
+        let probe: String = tests
+            .map(|(i, name)| format!("#if !__has_include(<{name}>)\nabsent {i}\n#endif\n"))
+            .collect();
+        fs::write(&probe_path, probe).map_err(|e| format!("write header probe: {e}"))?;
+        args.push(probe_path.to_string_lossy().into_owned());
+        let output = run_compiler(
+            &context.config.compiler,
+            &args,
+            working_directory,
+            &context.config.unit.environment,
+            limits(),
+        )
+        .map_err(|error| format!("preprocess {}: {error}", source.path))?;
+        let output = String::from_utf8_lossy(&output.stdout).into_owned();
+        let absent = |i: usize| output.lines().any(|line| line == format!("absent {i}"));
+        let names = names.iter().enumerate().filter(|(i, _)| absent(*i));
+        Ok::<_, String>(names.map(|(_, name)| name.clone()).collect::<BTreeSet<_>>())
+    };
+    if asked.is_empty() {
+        return Ok(asked);
+    }
+    let mut args = args[..args.len() - 4].to_vec();
+    let missing = absent(&asked, args.clone())?;
+    if missing.is_empty() {
+        return Ok(missing);
+    }
+    // The same search with the compiler's own system directories. Without a C
+    // library there, their lack of a header says nothing.
+    let click_root = &context.click_headers.root_text;
+    let own = args.iter().rposition(|arg| arg == click_root);
+    let own = own.expect("the capture passes Click's headers");
+    args.drain(own - 1..=own);
+    args.retain(|arg| arg != "-nostdinc");
+    let mut sought = missing.clone();
+    sought.insert("stdio.h".into());
+    let nowhere = absent(&sought, args)?;
+    if nowhere.contains("stdio.h") {
+        return refuse(format!(
+            "`__has_include` cannot test {}: Click and the project do not have it, and the compiler has no C library headers to look among",
+            header_list(&missing)
+        ));
+    }
+    let found: BTreeSet<_> = missing.difference(&nowhere).cloned().collect();
+    if !found.is_empty() {
+        return refuse(format!(
+            "`__has_include` cannot test {}: the compiler's system directories have it, but Click does not supply it",
+            header_list(&found)
+        ));
+    }
+    Ok(missing)
+}
+
+fn header_list(names: &BTreeSet<String>) -> String {
+    let names: Vec<_> = names.iter().map(|name| format!("<{name}>")).collect();
+    names.join(", ")
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum HeaderTest {
+    Named {
+        name: String,
+        quoted: bool,
+        next: bool,
+    },
+    /// The operand is not written at the test: a macro names the header, or
+    /// another name for the operator is defined.
+    Unnamed,
+}
+
+/// The headers `text` asks `__has_include` for, wherever it says so.
+fn header_tests(text: &str) -> Vec<HeaderTest> {
+    const OPERATOR: &str = "__has_include";
+    let text = text.replace("\\\r\n", "").replace("\\\n", "");
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut tests = Vec::new();
+    for (start, _) in text.match_indices(OPERATOR) {
+        let (before, rest) = (&text[..start], &text[start + OPERATOR.len()..]);
+        let (rest, next) = match rest.strip_prefix("_next") {
+            Some(rest) => (rest, true),
+            None => (rest, false),
+        };
+        if before.ends_with(word) || rest.starts_with(word) {
+            continue;
+        }
+        let Some(operand) = rest.trim_start_matches([' ', '\t']).strip_prefix('(') else {
+            // `#ifdef __has_include` and `defined(__has_include)` ask GCC
+            // about itself.
+            let before = before.trim_end_matches([' ', '\t', '(']);
+            if !["defined", "ifdef", "ifndef"]
+                .iter()
+                .any(|test| before.ends_with(test))
+            {
+                tests.push(HeaderTest::Unnamed);
+            }
+            continue;
+        };
+        let operand = operand.trim_start_matches([' ', '\t']);
+        let quoted = operand.starts_with('"');
+        let named = operand
+            .strip_prefix(['<', '"'])
+            .and_then(|rest| rest.split_once(if quoted { '"' } else { '>' }))
+            .filter(|(name, _)| !name.contains('\n'));
+        tests.push(match named {
+            Some((name, _)) => HeaderTest::Named {
+                name: name.to_string(),
+                quoted,
+                next,
+            },
+            None => HeaderTest::Unnamed,
+        });
+    }
+    tests
 }
 
 /// Project the recorded paths under a project or external unit root.
@@ -2213,6 +2403,7 @@ pub fn external_unit_lock(
         local_dependencies: BTreeMap::new(),
         unit_dependencies,
         click_headers: BTreeMap::new(),
+        absent_headers: BTreeSet::new(),
         linked_headers: BTreeMap::new(),
     };
     let lock = Lock {
