@@ -504,7 +504,7 @@ fn moved_boxes(
             .iter()
             .filter(|clause| {
                 matches!(clause.first(), Some((Token::Ident(word), _))
-                    if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out"))
+                    if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out"))
             })
             .any(|clause| {
                 clause.iter().enumerate().any(|(at, (token, _))| {

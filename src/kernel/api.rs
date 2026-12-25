@@ -2399,7 +2399,12 @@ fn abstract_execution_state_for_join_across_with_policy(
     if !common_memory {
         if let Some(ledger) = abstract_state.borrow_ledger() {
             for sibling in sibling_states {
-                branch_memory_delta_supported(abstract_state.memory(), sibling.memory(), ledger)?;
+                branch_memory_delta_supported(
+                    abstract_state.memory(),
+                    sibling.memory(),
+                    ledger,
+                    preserve_exact_common_memory,
+                )?;
             }
         }
         if preserve_exact_common_memory {
@@ -2511,18 +2516,26 @@ fn join_variable(
 /// protected byte. Joining still needs the arms' allocations and blocks to
 /// agree, and each changed cell's width, which decides what the borrow
 /// protects; both are structural checks of the arms' states.
+///
+/// `merges_write_history` says the join merges what each arm records of its
+/// writes: the markers its calls, loops and inner joins left, and which bytes
+/// it wrote. Those then may differ, since they are not storage. A join that
+/// keeps one arm's heap instead needs the arms' records to be the same.
 fn branch_memory_delta_supported(
     base: &SymbolicMemory,
     sibling: &SymbolicMemory,
     ledger: &crate::kernel::borrows::BorrowLedger,
+    merges_write_history: bool,
 ) -> Result<(), String> {
     if !ledger.has_active_memory_borrows() {
         return Ok(());
     }
-    if base.blocks != sibling.blocks
-        || base.heap != sibling.heap
-        || base.forgotten.ended_local_blocks != sibling.forgotten.ended_local_blocks
-    {
+    let same_storage = if merges_write_history {
+        base.declares_same_storage_as(sibling)
+    } else {
+        base.blocks == sibling.blocks && base.heap == sibling.heap
+    };
+    if !same_storage || base.forgotten.ended_local_blocks != sibling.forgotten.ended_local_blocks {
         return Err("branch memory join has an unsupported allocation or block delta while a stable-view borrow is active".to_string());
     }
     for pointer in base.differing_cell_pointers(sibling) {

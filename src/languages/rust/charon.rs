@@ -32,6 +32,7 @@ mod str_methods;
 mod temporaries;
 pub(super) use temporaries::{
     children as expression_children, moved_drop_operands, scalar_expression_operands,
+    statement_expressions, terminator_expressions,
 };
 mod traits;
 mod try_flow;
@@ -4333,7 +4334,6 @@ pub(super) fn decode_with_interfaces(
             Adapter::box_free_body,
             |adapter: &Adapter, body: &u::ExprBody| Ok(adapter.box_place_drop_body(body)),
             |adapter: &Adapter, body: &u::ExprBody| Ok(adapter.referent_match_body(body)),
-            Adapter::vec_index_body,
         ] {
             if let Some(rewritten) = rewrite(&adapter, &current).map_err(|e| {
                 format!(
@@ -4728,6 +4728,7 @@ pub(super) fn decode_with_interfaces(
             &temporaries,
             &parameter_types,
         );
+        temporaries::fold_borrowed_field_reads(&mut locals, &mut blocks, &parameter_types);
         let kept: BTreeSet<_> = locals.iter().map(|local| &local.name).collect();
         spellings.retain(|key, _| kept.contains(key));
         temporaries.retain(|key| kept.contains(key));
@@ -4844,6 +4845,30 @@ pub(super) fn decode_with_interfaces(
         let (generic, _) = super::names::split_type_arguments(&name);
         if used_names.contains(&name) || used_names.contains(&generic) {
             return Err(unsupported("colliding proof function names"));
+        }
+        if let Some(expiry) = super::standard_library::on_expiry(&function) {
+            let (generic, _) = super::names::split_type_arguments(&expiry);
+            if used_names.contains(&expiry) || used_names.contains(&generic) {
+                return Err(unsupported("colliding proof function names"));
+            }
+            let inputs = function.parameters.iter().map(|p| {
+                (
+                    p.name.source_name().expect("library parameter"),
+                    p.value_type.clone(),
+                )
+            });
+            functions.push(core_declaration(
+                &expiry,
+                Type::Unit,
+                inputs
+                    .chain([("slot", function.return_type.clone())])
+                    .chain(
+                        super::standard_library::expiry_snapshot(&function)
+                            .map(|ty| ("before", ty.clone())),
+                    ),
+                format!("{}::on_expiry", function.core_method.as_ref().unwrap()),
+                function.span.clone(),
+            ));
         }
         functions.push(function);
     }

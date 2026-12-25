@@ -1,0 +1,60 @@
+{
+  "units": {
+    "borrowed_vectors": {
+      "language": "rust",
+      "sources": {
+        "slots.rs": {}
+      },
+      "crate": {
+        "name": "borrowed_vectors",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "borrowed_vectors::read",
+          "borrowed_vectors::write",
+          "borrowed_vectors::copy",
+          "borrowed_vectors::put",
+          "borrowed_vectors::replace",
+          "borrowed_vectors::occupied",
+          "borrowed_vectors::take",
+          "borrowed_vectors::extract",
+          "borrowed_vectors::flag",
+          "borrowed_vectors::dual",
+          "borrowed_vectors::bypass",
+          "borrowed_vectors::snapshot",
+          "borrowed_vectors::reborrow",
+          "borrowed_vectors::through_helper",
+          "borrowed_vectors::is_full",
+          "borrowed_vectors::shared_then_mut",
+          "borrowed_vectors::exchange",
+          "borrowed_vectors::held",
+          "borrowed_vectors::write_box",
+          "borrowed_vectors::overwrite",
+          "borrowed_vectors::retain",
+          "borrowed_vectors::get_box",
+          "borrowed_vectors::through_box",
+          "borrowed_vectors::read_box",
+          "borrowed_vectors::pick",
+          "borrowed_vectors::borrow_any",
+          "borrowed_vectors::look",
+          "borrowed_vectors::replace_with",
+          "borrowed_vectors::replace_slot",
+          "borrowed_vectors::store_any",
+          "borrowed_vectors::store",
+          "borrowed_vectors::inline_read",
+          "borrowed_vectors::update",
+          "borrowed_vectors::assign",
+          "borrowed_vectors::read_cell",
+          "borrowed_vectors::edit_cell",
+          "borrowed_vectors::pair",
+          "borrowed_vectors::set_flag",
+          "borrowed_vectors::replace_word",
+          "borrowed_vectors::replace_copy"
+        ],
+        "files": [
+          "slots.rs"
+        ]
+      }
+    }
+  }
+}

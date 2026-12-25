@@ -530,11 +530,21 @@ impl Elaborator<'_> {
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => self.enum_program_name_type(name, typing),
+            // A load through a recorded result (including a step binder)
+            // has the same pointee type as a native dereference.
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::Load,
+                operand,
+            } => match self.pointee_element_type(operand, typing)? {
+                ProgramType::Parameter(ty) if crate::surface::holds_spec_value(ty) => Some(ty),
+                _ => None,
+            },
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) => {
                 let value_type = match pointer.as_ref() {
-                    ProgramExpression::Variable(name) => {
-                        self.program_name_type(name, typing)?.pointee_type()?
-                    }
+                    ProgramExpression::Variable(name) => typing
+                        .proof_local_pointee_type(name)
+                        .or_else(|| typing.bound_pointer_pointee_type(name))
+                        .or_else(|| self.program_name_type(name, typing)?.pointee_type())?,
                     _ => self.program_expression_array_element_type(pointer, typing)?,
                 };
                 match value_type {
@@ -1129,6 +1139,30 @@ impl Elaborator<'_> {
         }
     }
 
+    /// A saved range can name a complete datatype at the stride recorded
+    /// for the result. This does not permit arithmetic on a Rust reference.
+    pub(super) fn saved_memory_element_width(
+        &self,
+        base: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<Option<u32>, String> {
+        if let SyntaxTerm::At {
+            selector,
+            expression,
+        } = base
+        {
+            return self.saved_memory_element_width(expression, &typing.at_call(selector));
+        }
+        if matches!(base, SyntaxTerm::RegionResult(_))
+            && let Some(ProgramType::Parameter(name)) =
+                self.contract_pointer_element_type(base, typing)
+            && !name.has_abstract_size()
+        {
+            return Ok(Some(name.cell_width()));
+        }
+        self.contract_pointer_element_width(base, typing)
+    }
+
     /// Physical element widths take precedence over scalar resource carriers.
     pub(super) fn contract_pointer_element_width(
         &self,
@@ -1267,7 +1301,18 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> bool {
-        let SyntaxTerm::Call { name, arguments } = expression else {
+        // Select the comparison using the instantiated result even under
+        // old/at. Inference needs the scope of the named program point,
+        // but only for a call whose result depends on its arguments.
+        let mut call = expression;
+        while let SyntaxTerm::Old(inner)
+        | SyntaxTerm::At {
+            expression: inner, ..
+        } = call
+        {
+            call = inner;
+        }
+        let SyntaxTerm::Call { name, arguments } = call else {
             return false;
         };
         let Some(definition) = self.definitions.functions.get(name) else {
@@ -1275,6 +1320,12 @@ impl Elaborator<'_> {
         };
         if !matches!(definition.return_type(), ClickType::Parameter(_)) {
             return false;
+        }
+        if !matches!(expression, SyntaxTerm::Call { .. }) {
+            return matches!(
+                self.algebraic_argument_click_type(expression, typing),
+                Ok(Some(ClickType::Algebraic(_)))
+            );
         }
         self.call_result_type(definition, arguments, typing)
             .is_ok_and(|ty| matches!(ty, ClickType::Algebraic(_)))
@@ -1462,9 +1513,17 @@ impl Elaborator<'_> {
         match argument {
             // The operand is typed where it is read: a local named in it is
             // one in scope at that point, as lowering reads it there.
-            SyntaxTerm::Old(inner) => {
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::At {
+                selector:
+                    ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                        region: CodeRegionRef::Function,
+                        kind: ProgramPointKind::Entry,
+                    }),
+                expression: inner,
+            } => {
                 let entry = typing.at_entry(&self.point_inputs())?;
-                self.algebraic_argument_click_type(inner, &TypingEnvironment::in_scope(&*entry))
+                self.algebraic_argument_click_type(inner, &typing.over(&*entry))
             }
             SyntaxTerm::At {
                 selector,
@@ -1475,10 +1534,7 @@ impl Elaborator<'_> {
                         "algebraic values at unresolved program points are not supported in this slice"
                             .to_string()
                     })?;
-                self.algebraic_argument_click_type(
-                    expression,
-                    &TypingEnvironment::in_scope(&*retained_state),
-                )
+                self.algebraic_argument_click_type(expression, &typing.over(&*retained_state))
             }
             // A bare name is an algebraic binding or nothing: an Integer or
             // program binding of that name does not make it algebraic.

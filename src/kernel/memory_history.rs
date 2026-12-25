@@ -1933,8 +1933,8 @@ fn call_havoc_version(
     pointer: &Address,
     kind: LoadKind,
 ) -> Option<SharedMemory> {
-    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
-    let version = point.unchanged_since(pointer, bytes)?;
+    let extent = crate::kernel::load_term_access_extent_at(point, pointer, kind);
+    let version = point.unchanged_since_extent(pointer, extent)?;
     matches!(
         version.seen_memory().derivation().as_deref(),
         Some(MemoryDerivation::CallHavoc { .. })
@@ -2670,9 +2670,9 @@ fn version_is_state(
     kind: LoadKind,
 ) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
+    let extent = crate::kernel::load_term_access_extent_at(point, pointer, kind);
     point
-        .unchanged_since(pointer, bytes)
+        .unchanged_since_extent(pointer, extent)
         .is_some_and(|version| version.seen_memory() == other.seen_memory())
 }
 
@@ -2684,8 +2684,8 @@ fn read_cell_version(
     kind: LoadKind,
 ) -> Option<crate::kernel::program_point::ProgramPointId> {
     crate::instrumentation::record_deterministic_work(1);
-    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
-    point.unchanged_since(pointer, bytes)?.id()
+    let extent = crate::kernel::load_term_access_extent_at(point, pointer, kind);
+    point.unchanged_since_extent(pointer, extent)?.id()
 }
 
 // The extended DAG bridging (crossing block-declaration and cell-forgetting
@@ -2827,6 +2827,31 @@ fn separation_index_blocks(pointer: &Address, assumptions: &PureFactContext) -> 
         blocks.push(alias.base.clone());
     }
     blocks
+}
+
+/// Discharge one call's writes against a whole abstract cell. An
+/// explicit separation must cover the exact access on each side. The
+/// prepared span index keys on both addresses and widths, independent
+/// of pointer carriers. One byte cannot stand for sizeof(T).
+pub(in crate::kernel) fn writes_miss_object(
+    writes: &[MemoryRange],
+    object: &MemoryRange,
+    facts: &PureFactContext,
+) -> bool {
+    writes.iter().all(|write| {
+        crate::instrumentation::record_deterministic_work(1);
+        if write.base().blocks_proven_distinct(object.base()) {
+            return true;
+        }
+        let (start, end) = write.retained_bounds();
+        if start == end {
+            return true;
+        }
+        facts.states_prepared_memory_separation(&Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(object.clone())),
+            right: Box::new(Resource::Memory(write.clone())),
+        })
+    })
 }
 
 /// Whether the `bytes` bytes at `pointer` can be shown to miss every byte of
@@ -3797,10 +3822,11 @@ fn version_read_value(
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> Option<ProgramValue> {
-    if let Some(value) = crate::kernel::eval::memory_shown_cell_value(point, address, bytes) {
+    let extent = kind.access_extent(bytes);
+    if let Some(value) = crate::kernel::eval::memory_shown_cell_value(point, address, extent) {
         return kind.read_cell(&value.native());
     }
-    let version = point.unchanged_since(address, bytes)?;
+    let version = point.unchanged_since_extent(address, extent)?;
     let step = version.seen_memory().derivation()?;
     let MemoryDerivation::Store {
         pointer: write,
@@ -3847,7 +3873,7 @@ pub(crate) fn pointer_load_offset_proven_equal(
     let (point, pointer, kind) = read.written_read_parts();
     let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
     let Some(ProgramValue::Pointer(stored)) =
-        crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
+        crate::kernel::eval::memory_shown_cell_value(point, pointer, kind.access_extent(bytes))
             .and_then(|value| kind.read_cell(&value.native()))
     else {
         return false;
@@ -4295,7 +4321,7 @@ fn shown_cell_value(
     crate::kernel::eval::with_memory_shown_cell(
         point,
         pointer,
-        bytes,
+        kind.access_extent(bytes),
         |stored| {
             let carrier = narrow?;
             let read = stored.written_machine_read()?;
@@ -4606,7 +4632,7 @@ fn memory_load_is_directly_unchanged(
     before: &SymbolicMemory,
     after: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: AccessExtent,
     assumptions: &PureFactContext,
 ) -> bool {
     if crate::kernel::assumptions::reasoning_interrupted() {
@@ -4619,9 +4645,10 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
-    load_bytes: u32,
+    load_bytes: impl Into<AccessExtent>,
     assumptions: &PureFactContext,
 ) -> bool {
+    let load_bytes = load_bytes.into();
     if memories_match_for_pointer_load(left, right, pointer) {
         return true;
     }
@@ -4658,11 +4685,11 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
                 || shared_pointer_byte_offset_from_base(&cell, pointer)
                     .and_then(|offset| offset.operand_view().word32_constant())
                     .is_some_and(|offset| offset != 0)
-                || assumptions.ranges_directly_disjoint_from_access(
+                || load_bytes.bytes().is_some_and(|load_bytes| assumptions.ranges_directly_disjoint_from_access(
                     &[MemoryRange::new(cell.clone(), &KernelTerm::int32_literal(0), &KernelTerm::int32_literal(1))],
                     pointer,
                     load_bytes,
-                )
+                ) )
                 // Last: the same composition rule the mutates-only arm above
                 // and the tracker's `Store` arm spend, so the three agree.
                 || owned_composition_store_separated_evidence(&cell, differing_cell_byte_width(left, right, &cell), pointer, load_bytes, assumptions).is_some())
@@ -7231,7 +7258,7 @@ fn framed_atomic_read_target(
                 memory.seen_memory().memory(),
                 after.seen_memory().memory(),
                 pointer,
-                crate::kernel::load_term_access_width_at(memory, pointer, kind),
+                crate::kernel::load_term_access_extent_at(memory, pointer, kind),
                 facts,
             )
         } else {
