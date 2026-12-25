@@ -2265,3 +2265,4 @@ generated in resource bodies. Speed not measured.
 - 01:06 (real, 12-25): lane 19: 325, 321, 72 (+139) together PASS rbtree/json-c/Bitcoin, no slowdown. 325 left: fact-stability, PR text, USER. 321 left: USER only.
 - 01:06 (real, 12-25): row 72 9c42351e04 projects count as PASSED (differs from tested merge only in version, lane 19).
 - 01:07 (real, 12-25): 139 #7918 Rust fix +9 lines parser.rs + test + rust.md doc fix; TWO new refusals (loop over `*b` needs `owns *b;` in the loop; `views b[0..1]` must be `views *b`) -> USER asked again; HOLD.
+- 01:08 (real, 12-25): PATH FIX ready 8d646722a5 (no version bump), text pr-rust-paths.md; needs lane 11 Rust suite + USER. 139 Rust fix is +7/-1.
