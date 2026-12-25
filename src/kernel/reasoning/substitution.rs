@@ -7601,7 +7601,13 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .heap
                 .dropped_objects
                 .iter()
-                .map(|(base, bytes)| (substitution.pointer(base), *bytes))
+                .map(|(base, dropped)| {
+                    let mut dropped = dropped.clone();
+                    dropped.range = dropped
+                        .range
+                        .map(|range| walk_memory_range(&range, &substitution));
+                    (substitution.pointer(base), dropped)
+                })
                 .collect(),
             padded_objects: crate::kernel::primitives::map_padded_objects(
                 &memory.heap.padded_objects,
@@ -8035,10 +8041,14 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .heap
                 .dropped_objects
                 .iter()
-                .map(|(base, bytes)| {
+                .map(|(base, dropped)| {
+                    let mut dropped = dropped.clone();
+                    dropped.range = dropped
+                        .range
+                        .map(|range| walk_memory_range(&range, &substitution));
                     (
                         substitute_pointer_variable_in_pointer(base, from, to),
-                        *bytes,
+                        dropped,
                     )
                 })
                 .collect(),

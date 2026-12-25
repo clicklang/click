@@ -816,6 +816,10 @@ fn reading_storage_named_by_a_neighbour_visits_only_its_own_line() {
     }
 }
 
+fn dropped_bytes(size: u32) -> crate::kernel::primitives::DroppedBytes {
+    crate::kernel::primitives::DroppedBytes { size, range: None }
+}
+
 /// Returning a borrowed range asks only about what calls dropped since entry,
 /// not about the unwritten objects beside it.
 #[test]
@@ -837,7 +841,7 @@ fn returning_a_borrowed_range_visits_only_what_was_dropped() {
         let entry = ExecutionState::new().with_memory(memory.clone());
         for index in 0..dropped {
             let object = at(1_100_000, index);
-            memory = memory.with_dropped_object(object.clone(), 4);
+            memory = memory.with_dropped_object(object.clone(), 4, dropped_bytes(4));
             owners = owners.unchecked_with_fact(ResourceFact::own_memory(owned(object)));
         }
         let state = ExecutionState::new()
@@ -863,6 +867,50 @@ fn returning_a_borrowed_range_visits_only_what_was_dropped() {
     );
 }
 
+/// A lost prefix of unknown length is told from the rest it meets by their own
+/// bounds, whatever other equalities the facts hold.
+#[test]
+fn a_lost_prefix_is_told_from_the_rest_whatever_else_is_known() {
+    let work = |unrelated: u32, dropped: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = parameter_address(990_000);
+        let split = crate::kernel::test_terms::uint64_var(Variable(980_000));
+        let bound = crate::kernel::test_terms::uint64_literal;
+        let prefix = MemoryRange::new_wide(pointer.clone(), &bound(0), &split, 1);
+        let rest = MemoryRange::new_wide(pointer.clone(), &split, &bound(4), 1);
+        let unbounded = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+        let mut assumptions = PureFactContext::new();
+        for index in 0..unrelated {
+            let at = |start: u64| parameter_address(start + u64::from(index));
+            assumptions = assumptions.assume_condition_field(
+                StoredConditionTerm::address_equal(&at(1_000_000), &at(2_000_000)),
+                true,
+            );
+        }
+        let memory = SymbolicMemory::new().with_uninitialized_object(rest.start_pointer(), 4);
+        let entry = ExecutionState::new().with_memory(memory.clone());
+        let mut memory = memory;
+        // The same prefix is dropped once, however often a call takes it.
+        for _ in 0..dropped {
+            let bytes = crate::kernel::primitives::DroppedBytes {
+                size: unbounded,
+                range: Some(prefix.clone()),
+            };
+            memory = memory.with_dropped_object(pointer.clone(), unbounded, bytes);
+        }
+        let state = ExecutionState::new().with_memory(memory);
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            borrowed_range_keeps_initialization(&entry, &state, &rest, None, &assumptions)
+        });
+        assert!(kept);
+        work
+    };
+    let known = [8, 32, 128, 512].map(|unrelated| work(unrelated, 1));
+    assert!(known.iter().all(|&work| work <= known[0] * 2), "{known:?}");
+    let again = [1, 8, 64].map(|dropped| work(8, dropped));
+    assert!(again.iter().all(|&work| work == again[0]), "{again:?}");
+}
+
 /// Asking whether a lost object was written again steps once over each value
 /// stored in it, whatever else is unwritten beside it.
 #[test]
@@ -876,7 +924,7 @@ fn a_rewritten_loss_is_asked_about_once_per_value() {
                 .with_uninitialized_object(parameter_address(1_000_000 + u64::from(index)), 4);
         }
         let head = ExecutionState::new().with_memory(memory.clone());
-        memory = memory.with_dropped_object(object.clone(), values * 4);
+        memory = memory.with_dropped_object(object.clone(), values * 4, dropped_bytes(values * 4));
         for index in 0..values {
             let value = ProgramValue::int32_literal(index);
             memory = memory.store(object.offset_by_bytes(index * 4), value);

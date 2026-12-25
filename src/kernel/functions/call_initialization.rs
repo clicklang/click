@@ -653,11 +653,17 @@ pub fn borrowed_range_keeps_initialization(
     let mut lost = memory
         .objects_dropped_since(entry.memory())
         .into_iter()
-        .filter(|(object, size)| {
-            !dropped_object_is_written_again(memory, &point, object, *size, assumptions)
+        .filter(|(object, dropped)| {
+            !dropped_object_is_written_again(memory, &point, object, dropped.size, assumptions)
         })
-        .filter(|(object, size)| {
-            let dropped = memory.with_only_unwritten_object(object.clone(), *size);
+        // A call that took `p[0..k]` took nothing of `p[k..n]`.
+        .filter(|(_, dropped)| {
+            !dropped.range.as_ref().is_some_and(|dropped| {
+                super::unwritten_overlap::ends_before(dropped, &range.start_pointer(), assumptions)
+            })
+        })
+        .filter(|(object, dropped)| {
+            let dropped = memory.with_only_unwritten_object(object.clone(), dropped.size);
             super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                 &dropped,
                 held,
@@ -715,8 +721,14 @@ pub(in crate::kernel) fn without_drops_written_again(
 ) -> Option<ExecutionState> {
     let point = state.memory_point();
     let mut memory = None;
-    for (object, size) in state.memory().objects_dropped_since(head.memory()) {
-        if dropped_object_is_written_again(state.memory(), &point, &object, size, assumptions) {
+    for (object, dropped) in state.memory().objects_dropped_since(head.memory()) {
+        if dropped_object_is_written_again(
+            state.memory(),
+            &point,
+            &object,
+            dropped.size,
+            assumptions,
+        ) {
             let kept = memory.take().unwrap_or_else(|| state.memory().clone());
             memory = Some(kept.without_dropped_object(&object));
         }
@@ -735,8 +747,14 @@ pub(in crate::kernel) fn dropped_memory_is_written_again(
     end.memory()
         .objects_dropped_since(head.memory())
         .into_iter()
-        .all(|(object, size)| {
-            dropped_object_is_written_again(end.memory(), &point, &object, size, assumptions)
+        .all(|(object, dropped)| {
+            dropped_object_is_written_again(
+                end.memory(),
+                &point,
+                &object,
+                dropped.size,
+                assumptions,
+            )
         })
 }
 

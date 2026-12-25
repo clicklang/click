@@ -4958,18 +4958,43 @@ fn union_of_unwritten_objects<'a>(
     Ok(union)
 }
 
+/// Bytes calls handed back unwritten at one address.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(in crate::kernel) struct DroppedBytes {
+    /// All of them lie in this many bytes from the address.
+    pub(in crate::kernel) size: u32,
+    /// All of them lie in this range too, where one was dropped whose length
+    /// is not a constant.
+    pub(in crate::kernel) range: Option<MemoryRange>,
+}
+
+impl DroppedBytes {
+    /// What either one holds.
+    fn with(&self, other: &Self) -> Self {
+        Self {
+            size: self.size.max(other.size),
+            range: (self.range == other.range)
+                .then(|| self.range.clone())
+                .flatten(),
+        }
+    }
+}
+
 /// What one path dropped is dropped after a join. Visits only what differs.
 pub(in crate::kernel) fn join_dropped_objects<'a>(
-    first: &HashedOrdMap<Address, u32>,
-    others: impl Iterator<Item = &'a HashedOrdMap<Address, u32>>,
-) -> HashedOrdMap<Address, u32> {
+    first: &HashedOrdMap<Address, DroppedBytes>,
+    others: impl Iterator<Item = &'a HashedOrdMap<Address, DroppedBytes>>,
+) -> HashedOrdMap<Address, DroppedBytes> {
     let mut joined = first.clone();
     for other in others {
         for change in first.diff(other) {
             let pointer = change.key();
-            if let Some(&bytes) = other.get(pointer).max(joined.get(pointer)) {
-                joined.insert(pointer.clone(), bytes);
-            }
+            let both = match (other.get(pointer), joined.get(pointer)) {
+                (Some(one), Some(two)) => one.with(two),
+                (Some(one), None) | (None, Some(one)) => one.clone(),
+                (None, None) => continue,
+            };
+            joined.insert(pointer.clone(), both);
         }
     }
     joined
@@ -5527,12 +5552,18 @@ impl SymbolicMemory {
 
     /// The same for memory a call handed back unwritten, on top of what is
     /// recorded: a longer object at the address stays as long as it was.
-    pub(in crate::kernel) fn with_dropped_object(mut self, pointer: Address, size: u32) -> Self {
-        let covers = |objects: &HashedOrdMap<Address, u32>| {
-            objects.get(&pointer).is_some_and(|held| *held >= size)
-        };
-        let unwritten = covers(&self.heap.uninitialized_objects);
-        if covers(&self.heap.dropped_objects) {
+    /// `dropped` bounds the bytes at least as closely as `size` does.
+    pub(in crate::kernel) fn with_dropped_object(
+        mut self,
+        pointer: Address,
+        size: u32,
+        dropped: DroppedBytes,
+    ) -> Self {
+        let objects = &self.heap.uninitialized_objects;
+        let unwritten = objects.get(&pointer).is_some_and(|held| *held >= size);
+        let held = self.heap.dropped_objects.get(&pointer);
+        let dropped = held.map_or_else(|| dropped.clone(), |held| held.with(&dropped));
+        if held == Some(&dropped) {
             return self.with_uninitialized_object(pointer, size);
         }
         // Where the bytes were unwritten already, every load reads what it
@@ -5540,7 +5571,7 @@ impl SymbolicMemory {
         let base = unwritten.then(|| intern_derivation_base(&mut self));
         std::sync::Arc::make_mut(&mut self.heap)
             .dropped_objects
-            .insert(pointer.clone(), size);
+            .insert(pointer.clone(), dropped);
         if let Some(base) = base {
             record_memory_derivation(&mut self, MemoryDerivation::CellsForgotten { base });
             return self;
@@ -5556,18 +5587,17 @@ impl SymbolicMemory {
         self
     }
 
-    /// The objects of which more was dropped than at `earlier`, each with how
-    /// much. Visits what differs between the two.
-    pub(in crate::kernel) fn objects_dropped_since(&self, earlier: &Self) -> Vec<(Address, u32)> {
+    /// The objects of which more was dropped than at `earlier`, each with what
+    /// was. Visits what differs between the two.
+    pub(in crate::kernel) fn objects_dropped_since(
+        &self,
+        earlier: &Self,
+    ) -> Vec<(Address, DroppedBytes)> {
         let (before, after) = (&earlier.heap.dropped_objects, &self.heap.dropped_objects);
         let grown = before.diff(after).filter_map(|change| {
             crate::instrumentation::record_deterministic_work(1);
             let start = change.key();
-            let bytes = *after.get(start)?;
-            before
-                .get(start)
-                .is_none_or(|before| *before < bytes)
-                .then(|| (start.clone(), bytes))
+            Some((start.clone(), after.get(start)?.clone()))
         });
         grown.collect()
     }

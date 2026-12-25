@@ -685,6 +685,17 @@ pub(super) fn spellings_on_its_line(
     spelled.bases
 }
 
+/// Whether the facts place all of `range` before the address `at`.
+pub(super) fn ends_before(
+    range: &MemoryRange,
+    at: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let unbounded = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+    same_root(&base_spellings(range.base(), assumptions), at)
+        .any(|base| proven_apart(base, range, at, unbounded, assumptions))
+}
+
 /// Whether the facts place all of `range` before `object` or after it.
 fn proven_apart(
     base: &Address,
