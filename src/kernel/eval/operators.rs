@@ -4888,11 +4888,25 @@ fn address_base_bounds(
         offset,
         element_count_from_byte_operand(block_size, byte_width),
     ) else {
-        // The offset or the block is not a whole number of elements, or an
-        // `int32` does not hold the offset. The bound is owed all the same.
-        let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, block_size);
-        let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
-        return subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width));
+        // The offset or the size is not spelled in elements. A struct array is
+        // bounded by its count, and a constant offset in bytes. A symbolic
+        // index in another block is not bounded here.
+        if let Some(guards) = strided_block_bounds(&pointer.offset, block_size) {
+            return Some(guards);
+        }
+        return Some(match pointer.offset.as_const().map(u32::try_from) {
+            Some(Ok(offset)) if i32::try_from(offset).is_ok() => vec![PointerFormationGuard {
+                condition: crate::kernel::assumptions::index_comparison(
+                    CompareRelation::LessEqual,
+                    MachineOperandView::Shared(&int32_literal(offset)),
+                    block_size,
+                ),
+                value: true,
+            }],
+            // No `int32` size reaches an offset that no `int32` holds.
+            Some(_) => vec![never_formed()],
+            None => Vec::new(),
+        });
     };
 
     Some(vec![
