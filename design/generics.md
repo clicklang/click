@@ -128,19 +128,28 @@ the first result and keeping its payload. Repeat at `T = Box<u32>`, a
 zero-sized type and a user-defined owner. Repeat with a differently named
 two-variant enum to catch name-based handling.
 
-For `Vec<Option<Box<T>>>`, separate the [logical sequence](../library/rust/vec.click)
-from the buffer and the resources of initialized elements. A push transfers
-one option into the initialized prefix. Reallocation transfers the prefix
-and retires the old storage. A shared index grants a view. The current
-by-value `Vec::index` result cannot convey ownership of a non-copyable
-element. A pop transfers the last element out and shortens the prefix
-before drop. Spare capacity contributes no element resources. Count live
-elements even when their byte ranges are empty. Use a folded range with
-split and join at a selected index so a single access needs no traversal.
+The [vector fixture](charon-trial/owned-vectors/vecs.click) exercises
+`Vec<Option<Box<T>>>`. The [logical sequence](../library/rust/vec.click)
+describes the initialized prefix. An [opaque owner](../library/rust/core.interface.click)
+covers the buffer and the resources of exactly those elements. Push
+transfers one option into the prefix. Pop shortens the prefix and returns
+that option inside `Some`. A pushed `None` and an empty vector give
+different results. Dropping the remaining vector preserves a box already
+popped from it. These operations keep the buffer private and count live
+elements even when their byte ranges are empty.
+
+The current by-value `Vec::index` result cannot convey ownership of a
+non-copyable element. For references into the buffer, expose a folded
+range with split and join at a selected index so a single access needs
+no traversal. Reallocation must then transfer the prefix and retire
+the old storage.
 The [owned range tests](abstract-types.md#borrowing-an-owned-range) cover
 borrowing and storage identity independently of element ownership.
 
 ## Bounds and traits
+
+The [typeclass proposal](typeclasses.md) separates laws that a pure model
+must satisfy from the contract that connects a program call to the model.
 
 Generalize the [Rust trait contract rule](../docs/reference/rust.md#trait-method-interfaces).
 Check the generic body against the bound's interface. At a call, forward
@@ -175,14 +184,17 @@ Dynamic dispatch and associated types need their own selection rules.
 2. Resolve resource applications on typed declarations. Exercise the
    same option equations in pure proofs and C and C++ sidecars. Preserve
    explicit C ownership choices and reject mismatched callback contracts.
-3. Resume the [stored enum case](abstract-types.md#plan) with
-   `Slot { value: Option<u32>, count: u32 }`. Use the imported field extent
-   and alignment independently of the logical value representation. Check
-   a write preserves the adjacent count. Then derive variant ownership
-   and drop. Replace `Type::OptionBox`, the box-field rewrite and the
-   [special take path](../src/languages/rust/charon/option_take.rs) once
-   the ordinary interface passes the two-take test.
-4. Verify borrowing for `Vec<u8>`, then the nested owner case above.
-   Exercise a bound independently with a comparator and a clone that
+3. [Owned options](charon-trial/owned-options/slot.click) now use program
+   enums, variant-derived resources and drop, and the ordinary
+   [`Option::take<T>` contract](../library/rust/core.interface.click).
+   The same fixture checks that `unwrap` returns the original payload,
+   `unwrap_or` takes both arguments and explicit drop behaves like scope
+   exit. The current derivation supports one owning variant per enum.
+   The [generic stack](charon-trial/generic-stack/stack.click) stores the
+   enum beside a length. Continue the [stored enum case](abstract-types.md#plan)
+   for layouts where the compiler's alignment differs from the model width.
+4. Shared and mutable vector slots, push, pop, drop and nested owners
+   now use type resources. Borrowing a backing slice or an individual
+   element remains open. Exercise a bound with a comparator and a clone that
    allocates. Refuse a stronger precondition and a clone that gives away
    the same allocation twice.

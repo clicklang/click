@@ -20,6 +20,7 @@ pub(super) fn check_concrete_branch_interface(
     written_assertions: &[ProofAssertion],
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     available_pure_facts: &PureFactStore,
     result: Option<FixedStateResult<'_>>,
 ) -> Result<(PureFactStore, Vec<Proposition>), ClickError> {
@@ -42,12 +43,13 @@ pub(super) fn check_concrete_branch_interface(
                 let ProofAssertion::Fact(written_fact) = written else {
                     unreachable!("resolved interface assertion retains its written kind");
                 };
-                let fact = lower_fixed_state_proposition_with_assumptions(
+                let fact = lower_fixed_state_proposition_with_integer_values(
                         surface_fact,
                         concrete_facts.assumptions(),
                         parameter_binding,
                         FixedStateFrame::from_result(proof_context.old_reference_state(&execution.core.frontier, state), state, result, &execution.presentation.recorded_states),
-                        proof_context.spec_definitions.without_termination(),
+                        integer_values,
+                    proof_context.spec_definitions.without_termination(),
                     )
                     .map_err(|message| {
                         ClickError::new(format!(
@@ -131,6 +133,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     written_assertions: &[ProofAssertion],
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     available_pure_facts: &mut PureFactStore,
     join_inputs: Option<BranchInterfaceJoinInputs<'_>>,
     // `join_next_kernel_variable` is the counter every sibling arm abstracts
@@ -145,6 +148,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
         written_assertions,
         execution,
         proof_context,
+        integer_values,
         available_pure_facts,
         None,
     )?;
@@ -314,6 +318,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                     &exported_pure_facts,
                     parameter_binding,
                     FixedStateFrame::new(&old_reference, &abstract_state, None, &interface_records),
+                    integer_values,
                     proof_context.spec_definitions.without_termination(),
                 )
                 .map_err(|message| {

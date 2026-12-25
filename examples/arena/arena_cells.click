@@ -79,8 +79,9 @@ resource arena_state(arena: struct arena*) {
 resource arena_region(region: struct region*) {
     field start: int32;
     field end: int32;
+    field data: int32*;
     owns *region;
-    owns uninitialized(region->arena->data[start..end]);
+    owns uninitialized(data[start..end]);
     fact region->start == start;
     fact region->end == end;
     fact 0 <= start;
@@ -423,6 +424,7 @@ spec enum ArenaAllocOutcome {
 
 resource arena_alloc_result(region: struct region*) {
     field model: ArenaAllocOutcome;
+    field data: int32*;
     match model {
         ArenaAllocOutcome::Failure => {
             owns *region;
@@ -431,6 +433,7 @@ resource arena_alloc_result(region: struct region*) {
             owns allocated: arena_region(region);
             fact allocated.start == start;
             fact allocated.end == end;
+            fact allocated.data == data;
         },
     }
 }
@@ -455,6 +458,8 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
     ensures result == 0 implies outcome.model == ArenaAllocOutcome::Failure;
     ensures result == 1 implies outcome.model ==
         ArenaAllocOutcome::Success(region->start, region->end);
+    ensures outcome.data == arena->data;
+    ensures arena->data == old(arena->data);
     ensures result == 1 implies region->arena == arena;
     ensures result == 1 implies region->end == region->start + count;
     ensures result == 1 implies region->end <= arena->capacity;
@@ -486,7 +491,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
         true => {
             step();
             let st = fold(arena_state(arena), { live: n, capacity: arena->capacity });
-            let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Failure() });
+            let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Failure(), data: arena->data });
             have result == 0 by {
                 close();
             }
@@ -619,7 +624,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
         true => {
             step();
             let st = fold(arena_state(arena), { live: n, capacity: arena->capacity });
-            let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Failure() });
+            let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Failure(), data: arena->data });
             have result == 0 by {
                 close();
             }
@@ -1172,7 +1177,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
         fold(arena_cells(arena->data, arena->occupied, arena->capacity));
         step();
         let st = fold(arena_state(arena), { live: n, capacity: arena->capacity });
-        let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Failure() });
+        let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Failure(), data: arena->data });
         have result == 0 by {
             close();
         }
@@ -2191,9 +2196,9 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
             }
         }
         fold(arena_cells(arena->data, arena->occupied, arena->capacity));
-        let allocated = fold(arena_region(region), { start: start, end: end });
+        let allocated = fold(arena_region(region), { start: start, end: end, data: old(arena->data) });
         let st = fold(arena_state(arena), { live: (n + 1), capacity: arena->capacity });
-        let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Success(start, end), allocated: allocated });
+        let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Success(start, end), data: arena->data, allocated: allocated });
         step();
         have result == 1 by {
             close();
@@ -2348,12 +2353,14 @@ verifying "arena_free.c";
 void arena_free(struct region* region) {
     consumes r: arena_region(region);
     consumes st: arena_state(region->arena);
+    requires r.data == region->arena->data;
     requires 1 <= st.live;
     requires r.end <= st.capacity;
     produces *region;
     produces after: arena_state(region->arena);
 
     ensures region->arena == old(region->arena);
+    ensures region->arena->data == old(region->arena->data);
     ensures region->start == old(r.start);
     ensures region->end == old(r.end);
     ensures after.live == old(st.live) - 1;
@@ -3164,10 +3171,12 @@ verifying "arena_write.c";
 void arena_write(struct region* region, int32 index, int32 value) {
     owns r: arena_region(region);
     owns st: arena_state(old(region->arena));
+    requires r.data == region->arena->data;
     requires 0 <= index;
     requires defined(r.start + index) and r.start + index < r.end;
     requires r.end <= st.capacity;
 
+    ensures r.data == region->arena->data;
     ensures r.start == old(r.start);
     ensures r.end == old(r.end);
     ensures st.capacity == old(st.capacity);
@@ -3236,13 +3245,9 @@ void arena_write(struct region* region, int32 index, int32 value) {
     have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(region->arena->data)));
     have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(region->arena->occupied)));
     have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(region->arena->capacity)));
+    have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(region->arena->live_regions)));
+    have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(*region)));
     step();
-    have separate(statement(2).footprint, memory(region->arena->capacity)) by {
-        close();
-    }
-    have region->arena->capacity == at(statement(2).entry, region->arena->capacity) by {
-        close();
-    }
     have separate(statement(2).footprint, memory(region->arena)) by { close(); }
     have region->arena == at(statement(2).entry, region->arena) by {
         close();
@@ -3256,9 +3261,24 @@ void arena_write(struct region* region, int32 index, int32 value) {
         close();
     }
 
+    have separate(statement(2).footprint, memory(region->arena->capacity)) by {
+        close();
+    }
+    have region->arena->capacity == at(statement(2).entry, region->arena->capacity) by {
+        close();
+    }
     have region->arena == old(region->arena);
     have region->arena->data == old(region->arena->data);
     have region->arena->occupied == old(region->arena->occupied);
+    have separate(statement(2).footprint, memory(region->arena->live_regions)) by {
+        close();
+    }
+    have region->arena->live_regions == at(statement(2).entry, region->arena->live_regions) by {
+        close();
+    }
+    have separate(statement(2).footprint, memory(*region)) by { close(); }
+    have region->start == at(statement(2).entry, region->start) by { close(); }
+    have region->end == at(statement(2).entry, region->end) by { close(); }
     have region->arena->capacity == old(region->arena->capacity);
     have separate(memory(region->arena->occupied[0..region->arena->capacity]), memory(region->arena->data[0..region->arena->capacity])) by {
         rewrite(region->arena->occupied, old(region->arena->occupied));
@@ -3331,8 +3351,23 @@ void arena_write(struct region* region, int32 index, int32 value) {
         rewrite(region->arena->data, old(region->arena->data));
         close();
     }
-    let r = fold(arena_region(region), { start: s, end: e });
-    let st = fold(arena_state(region->arena), { live: n, capacity: c });
+    have arena == region->arena by {
+        close();
+    }
+    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->data[0..arena->capacity])) by {
+        rewrite(arena, region->arena);
+        close();
+    }
+    have separate(memory(*arena), memory(arena->data[0..arena->capacity])) by {
+        rewrite(arena, region->arena);
+        close();
+    }
+    have separate(memory(*arena), memory(arena->occupied[0..arena->capacity])) by {
+        rewrite(arena, region->arena);
+        close();
+    }
+    let st = fold(arena_state(arena), { live: n, capacity: c });
+    let r = fold(arena_region(region), { start: s, end: e, data: region->arena->data });
     step_until(function.exit);
     close();
 }
@@ -3342,11 +3377,13 @@ verifying "arena_read.c";
 int32 arena_read(struct region* region, int32 index) {
     owns r: arena_region(region);
     owns st: arena_state(old(region->arena));
+    requires r.data == region->arena->data;
     requires 0 <= index;
     requires defined(r.start + index) and r.start + index < r.end;
     requires r.end <= st.capacity;
     requires defined(region->arena->data[region->start + index]);
 
+    ensures r.data == region->arena->data;
     ensures r.start == old(r.start);
     ensures r.end == old(r.end);
     ensures st.capacity == old(st.capacity);
@@ -3428,8 +3465,8 @@ int32 arena_read(struct region* region, int32 index) {
             }
         }
     }
-    let r = fold(arena_region(region), { start: s, end: e });
     let st = fold(arena_state(region->arena), { live: n, capacity: c });
+    let r = fold(arena_region(region), { start: s, end: e, data: region->arena->data });
     close();
 }
 
@@ -3465,6 +3502,8 @@ verifying "arena_region_length.c";
 int32 arena_region_length(struct region* region) {
     owns r: arena_region(region);
     owns st: arena_state(old(region->arena));
+    requires r.data == region->arena->data;
+    ensures r.data == region->arena->data;
     ensures result == r.end - r.start;
     ensures st.live == old(st.live);
     ensures r.start == old(r.start);
@@ -3475,8 +3514,8 @@ int32 arena_region_length(struct region* region) {
     have region->start == s by close();
     step_until(function.exit);
     have result == e - s;
-    let r = fold(arena_region(region), { start: s, end: e });
     let st = fold(arena_state(region->arena), { live: n, capacity: region->arena->capacity });
+    let r = fold(arena_region(region), { start: s, end: e, data: region->arena->data });
     close();
 }
 
@@ -3691,7 +3730,7 @@ int32 arena_pipeline(
     have separate(s0 * memory(*second), memory(*first)) by {
         apply(separation::separate_star(s0, memory(*second), memory(*first)));
     }
-    let r1 = fold(arena_region(first), { start: retained_first_start, end: retained_first_end }) {
+    let r1 = fold(arena_region(first), { start: retained_first_start, end: retained_first_end, data: first->arena->data }) {
         requires first->start == (retained_first_start as int32) by close();
         requires first->end == (retained_first_end as int32) by close();
         requires 0 <= (retained_first_start as int32) by close();
@@ -3767,6 +3806,9 @@ int32 arena_pipeline(
                     int32) );
         }
         have first->arena == arena by {
+            close();
+        }
+        have r1.data == first->arena->data by {
             close();
         }
         let f1 = statement(10).statement(0).entry;
@@ -4001,7 +4043,7 @@ int32 arena_pipeline(
     have separate(r1 * s0, memory(*second)) by {
         apply(separation::separate_star(r1, s0, memory(*second)));
     }
-    let r2 = fold(arena_region(second), { start: w1_start, end: w1_end });
+    let r2 = fold(arena_region(second), { start: w1_start, end: w1_end, data: second->arena->data });
     step(arena_write, { r: r1, st: s0 }) {
         requires 0 <= 0 by { close(); }
         requires r1.end <= s0.capacity by close();
@@ -4157,7 +4199,10 @@ int32 arena_pipeline(
         close();
     }
     let { live: w2_live, capacity: w2_capacity } = unfold(s0);
-    let { start: w2_start, end: w2_end } = unfold(r1);
+    let { start: w2_start, end: w2_end, data: w2_data } = unfold(r1);
+    have first->arena->data == w2_data by {
+        close();
+    }
     have first->arena->data == at(statement(12).entry, arena->data) by {
         rewrite(first->arena, arena);
         close();
@@ -4170,10 +4215,12 @@ int32 arena_pipeline(
     }
     have separate(r2, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
         rewrite(at(statement(12).entry, arena->data), first->arena->data);
+        rewrite(first->arena->data, w2_data);
         close();
     }
     have separate(s0, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
         rewrite(at(statement(12).entry, arena->data), first->arena->data);
+        rewrite(first->arena->data, w2_data);
         close();
     }
     have separate(r2 * s0, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
@@ -4189,7 +4236,7 @@ int32 arena_pipeline(
     have separate(r2 * s0, memory(at(statement(12).entry, arena->data)[first->start + 0])) by {
         apply(separation::separate_restrict(r2 * s0, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)]), r2 * s0, memory(at(statement(12).entry, arena->data)[first->start + 0])));
     }
-    let r1 = fold(arena_region(first), { start: w2_start, end: w2_end });
+    let r1 = fold(arena_region(first), { start: w2_start, end: w2_end, data: first->arena->data });
     step(arena_write, { r: r2, st: s0 }) {
         requires 0 <= 0 by { close(); }
         requires r2.end <= s0.capacity by close();
@@ -4386,7 +4433,7 @@ int32 arena_pipeline(
         close();
     }
     let { start: framed_start, end: framed_end } = unfold(r1);
-    let r1 = fold(arena_region(first), { start: framed_start, end: framed_end });
+    let r1 = fold(arena_region(first), { start: framed_start, end: framed_end, data: first->arena->data });
     let s0 = fold(arena_state(arena), { live: framed_live, capacity: framed_capacity });
     have r1.start == first->start by {
         close();
@@ -4629,7 +4676,7 @@ int32 arena_pipeline(
         rewrite(at(statement(13).entry, second->start), kept_start);
         close();
     }
-    let r2 = fold(arena_region(second), { start: kept_start, end: kept_end });
+    let r2 = fold(arena_region(second), { start: kept_start, end: kept_end, data: second->arena->data });
     have r2.end <= s0.capacity by {
         close();
     }
@@ -4641,7 +4688,7 @@ int32 arena_pipeline(
     have separate(r2 * s0, memory(*first)) by {
         apply(separation::separate_star(r2, s0, memory(*first)));
     }
-    let r1 = fold(arena_region(first), { start: m4_start, end: m4_end });
+    let r1 = fold(arena_region(first), { start: m4_start, end: m4_end, data: first->arena->data });
     have second->arena == arena by close();
     have forall (k: int32) { 0 <= k and k < arena->capacity implies second->arena->occupied[k] == arena->occupied[k] } by {
         intro() {
@@ -4815,7 +4862,7 @@ int32 arena_pipeline(
     have separate(r2 * s0, memory(*first)) by {
         apply(separation::separate_star(r2, s0, memory(*first)));
     }
-    let r1 = fold(arena_region(first), { start: f2_start, end: f2_end });
+    let r1 = fold(arena_region(first), { start: f2_start, end: f2_end, data: first->arena->data });
     have second->arena == arena by close();
     have second->arena->occupied == arena->occupied by {
         rewrite(second->arena, arena);
@@ -5702,6 +5749,7 @@ int32 arena_reuse(struct region* middle, struct region* reused) {
     consumes r: arena_region(middle);
     consumes st: arena_state(middle->arena);
     consumes *reused;
+    requires r.data == middle->arena->data;
     requires r.start == 2;
     requires r.end == 4;
     requires st.capacity == 6;

@@ -216,6 +216,14 @@ struct SourceExecutionLayoutData {
     loop_region_count: std::sync::OnceLock<usize>,
 }
 
+/// Whether a raised selector gives the position of a call of `function`,
+/// `call(j)`, because no Rust path a sidecar writes is its whole name.
+fn rust_call_needs_position(function: &str) -> bool {
+    use crate::languages::rust::names;
+    (function.starts_with('<') || function.contains("__rust_q"))
+        && !names::call_path_is_whole(function)
+}
+
 #[derive(Debug, Default)]
 struct NamedCalls {
     in_function: BTreeMap<String, Vec<usize>>,
@@ -827,6 +835,21 @@ impl SourceExecutionLayout {
             pointees: BTreeMap<crate::NominalId, AggregateResultFields>,
         }
 
+        impl ResultObjects<'_> {
+            fn pointee_fields(
+                &mut self,
+                value_type: Option<crate::kernel::ProgramType>,
+            ) -> Option<&AggregateResultFields> {
+                let crate::kernel::ProgramType::Struct(tag) = value_type?.pointee()? else {
+                    return None;
+                };
+                let record = self.imported.record_layout(tag.name())?;
+                Some(self.pointees.entry(tag).or_insert_with(|| {
+                    aggregate_result_fields(&record.to_kernel_aggregate_layout())
+                }))
+            }
+        }
+
         fn visit(
             statement: &ProgramStatement,
             next_statement_index: &mut usize,
@@ -1090,6 +1113,15 @@ impl SourceExecutionLayout {
                         layout.call_numbers.insert(statement_index, *call);
                         layout.step_regions.insert(*call, statement_index);
                     }
+                    // A direct call can produce the pointer itself, without
+                    // a separate StepValue to record its field layout.
+                    if let ProgramStatement::CallResult { result_type, .. } = statement
+                        && let Some(fields) = objects.pointee_fields(*result_type)
+                    {
+                        layout
+                            .pointee_results
+                            .insert(statement_index, std::sync::Arc::clone(fields));
+                    }
                     if let ProgramStatement::CallResult { arguments, .. }
                     | ProgramStatement::Call { arguments, .. } = statement
                     {
@@ -1114,16 +1146,7 @@ impl SourceExecutionLayout {
                                 .aggregate_results
                                 .insert(statement_index, fields.clone());
                         }
-                        let fields = if let Some(crate::kernel::ProgramType::Struct(tag)) =
-                            value_type.and_then(crate::kernel::ProgramType::pointee)
-                            && let Some(record) = objects.imported.record_layout(tag.name())
-                        {
-                            Some(objects.pointees.entry(tag).or_insert_with(|| {
-                                aggregate_result_fields(&record.to_kernel_aggregate_layout())
-                            }))
-                        } else {
-                            None
-                        };
+                        let fields = objects.pointee_fields(*value_type);
                         for step in steps {
                             let region = *layout.step_regions.entry(*step).or_insert_with(|| {
                                 layout.call_numbers.entry(statement_index).or_insert(*step);
@@ -2685,6 +2708,9 @@ impl SourceExecutionLayout {
             }
             let earlier = data.calls.range(..region);
             let steps = vec![match data.call_targets.get(&region) {
+                Some(function) if rust_call_needs_position(function) => {
+                    SourcePathStep::AnyCall(earlier.count())
+                }
                 Some(function) => match &data.named_calls {
                     Some(named) => named.source_step(None, function, region)?,
                     None => SourcePathStep::Call(
@@ -2707,13 +2733,19 @@ impl SourceExecutionLayout {
             let position = own.iter().position(|own| *own == region)?;
             steps.push(match data.call_targets.get(&region) {
                 None if data.loop_tests.contains(&region) => SourcePathStep::Test,
-                // A call through a function pointer names no function.
-                None if data.calls.contains(&region) => SourcePathStep::AnyCall(
-                    own[..position]
-                        .iter()
-                        .filter(|earlier| data.calls.contains(earlier))
-                        .count(),
-                ),
+                // A call through a function pointer names no function, and a
+                // Rust path may leave out part of the function's name.
+                target
+                    if data.calls.contains(&region)
+                        && target.is_none_or(|name| rust_call_needs_position(name)) =>
+                {
+                    SourcePathStep::AnyCall(
+                        own[..position]
+                            .iter()
+                            .filter(|earlier| data.calls.contains(earlier))
+                            .count(),
+                    )
+                }
                 None if let Some(kind) = data.operator_regions.get(&region) => {
                     SourcePathStep::Operator(
                         *kind,

@@ -351,6 +351,9 @@ struct FunctionResourceTransfer {
     /// dependent addresses have been checked.  It is the sole memory-effect
     /// projection used by modular call havoc and its effect fact.
     memory_effects: Vec<MemoryRange>,
+    /// The part of `memory_effects` the call consumes, where its contract
+    /// returns bytes `uninitialized`: writes there say nothing afterwards.
+    consumed_footprint: Vec<MemoryRange>,
     /// Entry resources that bound a written call's effects before the entry
     /// facts decide which members of their footprints can be written.
     written_write_bounds: Option<Vec<(Resource, Option<Proposition>)>>,
@@ -1506,6 +1509,16 @@ pub struct CheckedResourceFact {
 }
 
 impl CheckedResourceFact {
+    /// The transfer was checked and spent in the ordinary way. Only the
+    /// effect of this particular input on the callee's footprint differs.
+    fn moves_intact(&self, interface: &FunctionContractInterface) -> bool {
+        self.role == ResourceTransferRole::Consume
+            && self
+                .section_index
+                .and_then(|index| interface.resource_requires().get(index))
+                .is_some_and(|clause| clause.intact_transfer)
+    }
+
     /// Associate a checked memory clause with its source without allowing
     /// callers to replace the fact or change its position in the section.
     pub fn memory_section(&self) -> Option<(usize, &MemoryRange)> {
@@ -1526,6 +1539,8 @@ pub(crate) struct FunctionMemoryEffectProjection {
     /// this only to recover an effect's caller-side source occurrence and never to
     /// widen or narrow the ranges themselves.
     range_sources: Vec<(MemoryRange, ResourceFact)>,
+    /// The projected ranges the call consumes rather than borrows.
+    consumed_ranges: Vec<MemoryRange>,
 }
 
 impl FunctionMemoryEffectProjection {
@@ -2667,7 +2682,6 @@ pub(super) fn execute_external_function_rule(
             framed_rule: rule
                 .is_scoped_unselected()
                 .then_some(FramedCallRule::ScopedHypothesis { _rule: rule }),
-            representation_copy: rule.representation_copy(),
             value_arguments: &[],
             statement_free,
             aggregate_result: execution_context.aggregate_call_result,
@@ -2832,7 +2846,6 @@ fn execute_verified_function_rule(
             storage: Some(&rule.function),
             evidence: Some(&rule.function),
             framed_rule: Some(FramedCallRule::Verified { _rule: rule }),
-            representation_copy: None,
             value_arguments: &[],
             statement_free,
             aggregate_result: execution_context.aggregate_call_result,
@@ -2881,7 +2894,6 @@ pub(super) fn suspend_verified_worker(
             storage: Some(&rule.function),
             evidence: Some(&rule.function),
             framed_rule: Some(FramedCallRule::Verified { _rule: rule }),
-            representation_copy: None,
             value_arguments: &[],
             statement_free: false,
             aggregate_result: None,
@@ -3351,9 +3363,6 @@ struct FunctionContractApplication<'a> {
     /// A theorem or an established contract premise; concrete
     /// declaration storage alone never grants this frame rule.
     framed_rule: Option<FramedCallRule<'a>>,
-    /// The checked representation-copy effect of a recognized byte-copy
-    /// declaration, if this application is one.
-    representation_copy: Option<RepresentationCopyEffect>,
     /// The values a named contract's fact fixed for its value parameters.
     value_arguments: &'a [StoredProgramValue],
     /// A tactic application, which runs no C statement: it reaches no call
@@ -3393,75 +3402,14 @@ fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
     }
 }
 
-/// Either the source is initialized, so an ordinary call transition can
-/// keep old destination initialization, or the transition replaces it using
-/// the exact copied span. Unknown placement cannot establish either rule.
-fn representation_copy_initialization(
-    memory: &SymbolicMemory,
-    point: &crate::kernel::program_point::PathLink,
-    values: &[ProgramValue],
-    effect: RepresentationCopyEffect,
-    inputs: &[CheckedResourceFact],
-    assumptions: &PureFactContext,
-) -> Result<Option<RepresentationCopyRange>, RuntimeError> {
-    let refusal = || {
-        RuntimeError::FunctionContract("memcpy with a possibly uninitialized source requires exact offsets and length and an automatic or heap destination".into())
-    };
-    let (destination, source, count) =
-        representation_copy_arguments(values, effect).ok_or_else(refusal)?;
-    let bytes = constant_representation_copy_count(count);
-    if bytes == Some(0) {
-        return Ok(None);
-    }
-    // A representation copy cannot establish that arbitrary source
-    // bytes represent a valid Boolean. A zero-byte copy above writes none.
-    if memory.has_boolean_cell_type(destination) {
-        return Err(RuntimeError::TypeMismatch);
-    }
-    // The recognized library declaration has exactly one source view. Use
-    // its checked range (including the index kind selected when lending it).
-    let source_view = inputs
-        .iter()
-        .filter(|input| input.fact.is_view())
-        .find_map(|input| input.fact.memory_range())
-        .ok_or_else(refusal)?;
-    if call_initialization::representation_copy_source_is_initialized(
-        memory,
-        point,
-        source_view,
-        assumptions,
-    ) {
-        return Ok(None);
-    }
-    if !destination.base.is_local_block() && !matches!(destination.base, AddressBase::Heap(_)) {
-        return Err(refusal());
-    }
-    let bytes = bytes
-        .and_then(|bytes| u32::try_from(bytes).ok())
-        .ok_or_else(refusal)?;
-    for address in [source, destination] {
-        address
-            .offset
-            .as_const()
-            .and_then(|start| start.checked_add(i64::from(bytes)))
-            .ok_or_else(refusal)?;
-    }
-    Ok(Some(RepresentationCopyRange {
-        destination: destination.clone(),
-        source: source.clone(),
-        bytes,
-    }))
-}
-
-/// Transfers initialized typed cells across a recognized byte-copy call.
+/// Recovers complete initialized cells justified by a snapshot postcondition.
 ///
 /// Only a cell whose complete byte representation lies inside the copied
 /// source range moves, and only when both endpoints are constant so the offset
 /// mapping and the alignment test are exact. A cell the copy would split, a
 /// symbolic range, or a misaligned destination is left alone: the destination
-/// keeps its post-havoc state, so the transfer can only add observations the
-/// copy's `click::bytes::equal` guarantee already justified. An untyped source has no
-/// cells, so a raw byte copy still establishes nothing typed.
+/// keeps its post-havoc state. The representation equality justifies the
+/// transferred observations. Numeric byte equality alone cannot supply them.
 pub(in crate::kernel) fn transfer_representation_copy_cells(
     entry_memory: &SymbolicMemory,
     argument_values: &[ProgramValue],
@@ -4092,31 +4040,23 @@ fn execute_verified_function_applications_with_suspension(
             continue;
         };
         let first_retirement_ordinal = first_mutex_ordinal + mutex_requirement_count;
-        let copy_initialization = if let Some(effect) = application.representation_copy
-            && !transfer.memory_effects.is_empty()
-        {
-            match representation_copy_initialization(
-                entry_state.memory(),
-                &entry_state.memory_point(),
-                argument_values
-                    .native_values()
-                    .expect("representation copy arguments"),
-                effect,
-                &transfer.borrowed_inputs,
-                &effective_assumptions,
-            ) {
-                Ok(copy) => copy,
-                Err(error) => {
-                    paths.push(FunctionPath::new(
-                        FunctionOutcome::RuntimeError(error),
-                        facts,
-                        obligations,
-                    ));
-                    continue;
-                }
+        let initialization = match call_initialization::borrowed_outputs(
+            &entry_state,
+            application.interface,
+            &argument_values,
+            &transfer.borrowed_inputs,
+            environment,
+            &effective_assumptions,
+        ) {
+            Ok(change) => change,
+            Err(error) => {
+                paths.push(FunctionPath::new(
+                    FunctionOutcome::RuntimeError(error),
+                    facts,
+                    obligations,
+                ));
+                continue;
             }
-        } else {
-            None
         };
         let memory = if transfer.memory_effects.is_empty() {
             entry_state.memory().clone()
@@ -4159,15 +4099,19 @@ fn execute_verified_function_applications_with_suspension(
                 && interface.construction_parameter().is_none())
             .then(|| transfer.resource_effect_bound.clone().map(Arc::new))
             .flatten();
-            entry_state.memory().clone().with_bounded_call_memory_havoc(
-                memory_identity,
-                &transfer.memory_effects,
-                &effective_assumptions,
-                Some(&kept),
-                copy_initialization.as_ref(),
-                handed_over.as_ref(),
-                resource_bound,
-            )
+            entry_state
+                .memory()
+                .clone()
+                .with_bounded_call_memory_havoc(
+                    memory_identity,
+                    &transfer.memory_effects,
+                    &effective_assumptions,
+                    Some(&kept),
+                    initialization.as_ref(),
+                    handed_over.as_ref(),
+                    resource_bound,
+                )
+                .forgetting_writes_in_unnamed(&transfer.consumed_footprint)
         };
         let mut exceptional_path = if let Some(payload_identity) = exceptional_payload_identity {
             Some(exceptional_direct_function_path(
@@ -4189,12 +4133,8 @@ fn execute_verified_function_applications_with_suspension(
         } else {
             None
         };
-        // A recognized byte-copy declaration transfers initialized typed
-        // cells across the copy. It runs after the external contract's havoc,
-        // so the copies' `click::bytes::equal` guarantee is what makes the transferred
-        // values the checked ones, and it is the only thing that turns the
-        // destination's freshly owned bytes into typed observations.
-        let memory = if let Some(effect) = application.representation_copy {
+        // Transfer only the typed cells covered by the snapshot equality.
+        let memory = if let Some(effect) = application.interface.representation_copy {
             transfer_representation_copy_cells(
                 entry_state.memory(),
                 argument_values
@@ -4302,7 +4242,6 @@ fn execute_verified_function_applications_with_suspension(
             && evidence.is_none()
             && !application.statement_free
             && application.pointer_result.is_none()
-            && application.representation_copy.is_none()
             && application.aggregate_result.is_none()
             && transfer.memory_effects.is_empty()
             && let Some(pointer) = result.pointer()
@@ -4474,23 +4413,24 @@ fn execute_verified_function_applications_with_suspension(
         {
             post_state.stage_memory(claimed);
         }
-        // Binding a reference runs no program code: it only moves ownership
-        // between the object's forms.
-        let (memory, produced_effects) = if reference_binding.is_some() {
-            (post_state.memory().clone(), Vec::new())
-        } else {
-            forget_produced_memory(
-                &post_state,
-                caller_state,
-                &entry_contract_state,
-                interface,
-                &transfer,
-                result_identity,
-                &effective_assumptions,
-                &mut variables,
-                budget,
-            )?
-        };
+        // Binding a reference or applying a tactic runs no program code: it
+        // only moves ownership between resources, so memory keeps its values.
+        let (memory, produced_effects) =
+            if reference_binding.is_some() || application.statement_free {
+                (post_state.memory().clone(), Vec::new())
+            } else {
+                forget_produced_memory(
+                    &post_state,
+                    caller_state,
+                    &entry_contract_state,
+                    interface,
+                    &transfer,
+                    result_identity,
+                    &effective_assumptions,
+                    &mut variables,
+                    budget,
+                )?
+            };
         if !produced_effects.is_empty() {
             post_state.stage_memory(memory);
             worker_effects.extend(produced_effects.iter().cloned());
@@ -5341,6 +5281,7 @@ fn execute_verified_function_applications_with_suspension(
                 apply_verified_heap_allocation_delta(
                     &entry_state,
                     &transfer.callee_resources,
+                    &transfer.consumed_inputs,
                     &caller_resources_after_requirements,
                     &output_resources,
                     interface,
@@ -5396,11 +5337,11 @@ fn execute_verified_function_applications_with_suspension(
                 &entry_resource_state,
                 &output_resource_state,
                 interface,
-                &transfer.consumed_inputs,
+                &transfer.consumed_footprint,
                 &mut post_state,
                 &effective_assumptions,
                 budget,
-                application.evidence.is_none() && application.representation_copy.is_none(),
+                application.evidence.is_none(),
             )? {
                 Ok(ranges) => ranges,
                 Err(error) => {
@@ -5450,17 +5391,13 @@ fn execute_verified_function_applications_with_suspension(
             ));
             continue;
         }
-        // A representation copy from possibly unwritten storage preserves
-        // just the initialization its source had.
-        if copy_initialization.is_none() {
-            for range in &symbolic_initialized_bytes {
-                let fact = crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact(
-                    &post_state,
-                    range,
-                    ProgramType::UInt8,
-                );
-                facts.push(ExecutionPureFact::certified(fact));
-            }
+        for range in &symbolic_initialized_bytes {
+            let fact = crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact(
+                &post_state,
+                range,
+                ProgramType::UInt8,
+            );
+            facts.push(ExecutionPureFact::certified(fact));
         }
         // The caller continues from a memory that marks what its returned
         // resources hold unwritten, so the ensures quote that memory.
@@ -6875,7 +6812,6 @@ fn prepare_verified_function_call<'a>(
     // Exact shared words need no conversion or pointer/aggregate checks.
     // Keep the native route for interfaces with native argument consumers.
     let retains_words = !parameters.is_empty()
-        && application.representation_copy.is_none()
         && application.pointer_result.is_none()
         && contract_interface
             .object_type_requirements()
@@ -7607,6 +7543,12 @@ fn prepare_verified_function_call<'a>(
                 }
                 established_requirements.push(guarded);
             }
+            // `16 == 0u64 implies destination != 0`: a guard over literals
+            // that is false on its face leaves nothing to prove or assume.
+            // The check reads only the guard's two literal roots.
+            if closed_guard_is_false(&requirement_path.proposition) {
+                continue;
+            }
             // A concrete function's refinement of a named contract consults
             // no path fact, so it is decided even where every consulted fact
             // must be explicit: nothing on the proof side could prove it.
@@ -7965,7 +7907,6 @@ fn prepare_verified_function_call<'a>(
             .borrowed_inputs
             .iter()
             .chain(&transfer.consumed_inputs),
-        application.representation_copy.is_some(),
         &call_entry_assumptions,
         application.name == application.interface_name
             && MemoryStateIdentity::of(entry_contract_state.memory())
@@ -8042,6 +7983,7 @@ fn prepare_verified_function_call<'a>(
         transfer
             .consumed_inputs
             .iter()
+            .filter(|input| !input.moves_intact(contract_interface))
             .filter_map(|input| input.fact.allocation_size())
             .map(|(pointer, _)| pointer.address().base.clone())
             .collect::<BTreeSet<_>>()
@@ -8059,7 +8001,7 @@ fn prepare_verified_function_call<'a>(
         transfer
             .consumed_inputs
             .iter()
-            .filter(|input| !freed_cells(input)),
+            .filter(|input| !freed_cells(input) && !input.moves_intact(contract_interface)),
     );
     let written_write_bounds = if assumptions.retains_written_statement_domains()
         && contract_interface.resource_derived_mutable_frame()
@@ -8320,6 +8262,9 @@ fn prepare_verified_function_call<'a>(
         }
     }
     transfer.memory_effects = mutable_ranges.clone();
+    if returns_unwritten_bytes(contract_interface) {
+        transfer.consumed_footprint = projection.consumed_ranges;
+    }
     // A consumed owner can carry the very view protected by the ledger.
     // Asking for separation of the whole owner from that view would
     // include the read-only child itself. Check each projected write
@@ -8606,7 +8551,6 @@ fn execute_named_contract_applications_paths(
                 storage: None,
                 evidence: None,
                 framed_rule: application.framed_rule,
-                representation_copy: None,
                 value_arguments: contract.value_arguments(),
                 statement_free: false,
                 aggregate_result: execution_context.aggregate_call_result,
@@ -8939,6 +8883,19 @@ fn separation_requirement_parts_are_established(
     }
 }
 
+/// Whether `proposition` is an implication whose guard compares two literals
+/// and is false, so that it holds whatever its consequent says.
+fn closed_guard_is_false(proposition: &Proposition) -> bool {
+    let Proposition::Implies(guard, _) = proposition else {
+        return false;
+    };
+    let Proposition::ConditionIs(condition, expected) = guard.as_ref() else {
+        return false;
+    };
+    crate::kernel::machine_integer::comparison::closed_condition_value(condition.operand_view())
+        .is_some_and(|value| value != *expected)
+}
+
 /// Whether a named-contract requirement holds by the refinement check.
 /// With `consult_facts` false, the argument is read as written: the address
 /// of a function is decided from the two declarations the call names, and a
@@ -8979,8 +8936,7 @@ fn function_contract_requirement_is_proven(
             else {
                 return Ok(false);
             };
-            let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),)
-            else {
+            let Some(pointer) = term_source_0.pointer_value() else {
                 return Ok(false);
             };
             // Contract formation checks the complete value's graph class.
@@ -9451,6 +9407,7 @@ fn project_explicit_memory_segments(
         ranges: ranges.into_iter().collect(),
         evidence_facts: evidence_facts.into(),
         range_sources: Vec::new(),
+        consumed_ranges: Vec::new(),
     }))
 }
 
@@ -9687,11 +9644,12 @@ pub(in crate::kernel) fn produced_memory_ranges(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<(bool, Vec<MemoryRange>)>> {
-    let assumptions = &reading_returned_clauses(assumptions);
+    let assumptions = &reading_returned_clauses(assumptions).assume_entry_clause_spans();
     let mut clauses = Vec::new();
     for clause in interface.resource_ensures() {
         crate::instrumentation::record_deterministic_work(1);
         if clause.role() != ResourceTransferRole::Produce
+            || clause.intact_transfer
             || !matches!(
                 clause.term(),
                 ResourceTerm::Memory(_)
@@ -10203,7 +10161,9 @@ impl<'a> OwnedFootprintDerivation<'a> {
             evaluation_assumptions: assumptions
                 .clone()
                 .allow_symbolic_contract_loads()
-                .prefer_symbolic_external_loads(),
+                .prefer_symbolic_external_loads()
+                // The fact is owned, so its fold showed the body's clauses.
+                .assume_entry_clause_spans(),
             ranges: Vec::new(),
             reaches_unnamed: false,
             undefined_family: false,
@@ -10476,14 +10436,13 @@ impl<'a> OwnedFootprintDerivation<'a> {
         }
         let mut evaluation = self.state.clone();
         evaluation.resources = ResourceContext::new_with_equalities(self.assumptions);
-        if self.mutex_storage_bytes.is_some() {
-            evaluation.locals = LocalEnvironment::default();
-        }
-        if definition.matched.is_some() {
-            // An arm's C names are lexical parameters and constructor
-            // bindings, never incidental locals of the function holding it.
-            evaluation.locals = LocalEnvironment::default();
-        }
+        // A body names its own parameters, fields and bindings, never what the
+        // function holding it calls by the same name. A field with no known
+        // value stays unbound, and a clause that reads it is unnamed memory.
+        evaluation.locals = LocalEnvironment::default();
+        evaluation.instance_field_scope = ResourceContext::new();
+        evaluation.body_field_view = None;
+        evaluation.resource_bindings = None;
         // Interpret logical parent fields without granting body ownership.
         if let Some(values) = fields.iter().cloned().collect::<Option<Vec<_>>>()
             && let Some(view) = ResourceInstance::field_view(
@@ -10493,9 +10452,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 values.into_iter().collect(),
             )
         {
-            evaluation.instance_field_scope = ResourceContext::new();
             evaluation.body_field_view = Some(std::sync::Arc::new(view));
-            evaluation.resource_bindings = None;
         }
         for ((name, _), value) in schema.fields().iter().zip(fields) {
             if let Some(AlgebraicValue::Program(value)) = value {
@@ -10788,12 +10745,13 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
     let mut ranges = BTreeSet::new();
     let mut evidence_facts = Vec::new();
     let mut range_sources = Vec::new();
+    let mut consumed_ranges = Vec::new();
     if let Some(resources) = transition_resources {
         for checked in resources {
             // Borrowing is a boundary role, not an access-mode rewrite:
             // `requires owns p` paired with `ensures borrowed p` still gives
             // the body write authority for the entry-selected range.
-            if !checked.fact.is_own() {
+            if !checked.fact.is_own() || checked.moves_intact(interface) {
                 continue;
             }
             let Some(footprint_ranges) = OwnedFootprintDerivation::new(
@@ -10814,6 +10772,9 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
                 // whatever depth it came from, so the requirement is the
                 // source recorded for each of its ranges.
                 range_sources.push((range.clone(), checked.fact.clone()));
+                if checked.role == ResourceTransferRole::Consume {
+                    consumed_ranges.push(range.clone());
+                }
                 if interface.resource_derived_mutable_frame() {
                     ranges.insert(range);
                 }
@@ -10846,6 +10807,7 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
         ranges: ranges.into_iter().collect(),
         evidence_facts: evidence_facts.into(),
         range_sources,
+        consumed_ranges,
     }))
 }
 
@@ -11602,6 +11564,7 @@ fn preserved_heap_retirement_frontier<'a>(
 fn apply_verified_heap_allocation_delta(
     entry_state: &ExecutionState,
     input_resources: &ResourceContext,
+    consumed_inputs: &[CheckedResourceFact],
     preserved_caller_resources: &ResourceContext,
     output_resources: &ResourceContext,
     interface: &FunctionContractInterface,
@@ -11660,8 +11623,33 @@ fn apply_verified_heap_allocation_delta(
         .fold(assumptions.clone(), |assumptions, fact| {
             assumptions.assume_proposition(fact)
         });
+    // A move may hide an allocation in a new owner. Inspect just those
+    // explicit inputs at entry, separately from the caller's frame. They
+    // contribute continuity but never grant the caller a returned resource.
+    let mut owners = consumed_inputs
+        .iter()
+        .filter(|input| input.moves_intact(interface))
+        .map(|input| input.fact.clone())
+        .peekable();
+    let moved = if input.has_owned_allocation_tokens() && owners.peek().is_some() {
+        let moved = ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(owners);
+        Some(
+            expand_allocations(&moved, mutex_state, entry_state).ok_or_else(|| {
+                VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
+                    "could not inspect moved allocation effects at call".to_string(),
+                ))
+            })?,
+        )
+    } else {
+        None
+    };
     let input_allocations = input
         .owned_allocation_tokens()
+        .filter(|fact| {
+            moved
+                .as_ref()
+                .is_none_or(|m| !m.contains_exact_representation(fact))
+        })
         .filter_map(|fact| {
             fact.allocation_size()
                 .map(|(pointer, bytes)| (fact, pointer, bytes))
@@ -11680,6 +11668,16 @@ fn apply_verified_heap_allocation_delta(
                 .iter()
                 .map(|(_, pointer, _)| &pointer.address().base),
         );
+        // Other inputs still may retire storage. A moved cell must not
+        // become stale, just as a cell retained by the caller must not.
+        let frontier = match moved {
+            Some(moved) => Some(
+                frontier
+                    .unwrap_or_else(|| preserved_caller_resources.clone())
+                    .unchecked_with_facts(moved.iter().cloned()),
+            ),
+            None => frontier,
+        };
         expand_allocations(
             frontier.as_ref().unwrap_or(preserved_caller_resources),
             mutex_state,
@@ -13662,6 +13660,7 @@ fn prepare_contract_resource_transfer_unexplained(
             ),
             caller_resources_after_requirements: caller_state.resources().clone(),
             memory_effects: Vec::new(),
+            consumed_footprint: Vec::new(),
             written_write_bounds: None,
             unbounded_write_source: None,
             resource_effect_bound: None,
@@ -14854,6 +14853,7 @@ fn prepare_contract_resource_transfer_unexplained(
         callee_resources: with_private_parameter_owners(callee_resources, callee_state, interface),
         caller_resources_after_requirements: return_resources,
         memory_effects: Vec::new(),
+        consumed_footprint: Vec::new(),
         written_write_bounds: None,
         unbounded_write_source: None,
         resource_effect_bound: None,
@@ -14866,6 +14866,17 @@ fn prepare_contract_resource_transfer_unexplained(
     }))
 }
 
+/// Whether the contract hands the caller bytes it says nothing about.
+fn returns_unwritten_bytes(interface: &FunctionContractInterface) -> bool {
+    interface.resource_ensures().iter().any(|resource| {
+        resource.role() == ResourceTransferRole::Produce
+            && resource
+                .term()
+                .memory_segment()
+                .is_some_and(|segment| segment.is_uninitialized())
+    })
+}
+
 /// A produced memory clause sets the initialization of the bytes it returns.
 /// `produces p[a..b]` returns them initialized, which the callee's exit
 /// checked, so the caller holds them written. `produces uninitialized(p[a..b])`
@@ -14876,12 +14887,15 @@ fn initialize_produced_memory(
     entry_state: &ExecutionState,
     output_resource_state: &ExecutionState,
     interface: &FunctionContractInterface,
-    consumed: &[CheckedResourceFact],
+    consumed_footprint: &[MemoryRange],
     post_state: &mut ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     opaque_output: bool,
 ) -> ExecutionResult<Result<(Vec<MemoryRange>, Vec<Address>, Vec<MemoryRange>), RuntimeError>> {
+    // The body, or the implementation of a refinement, showed the clauses it
+    // produces.
+    let established = reading_returned_clauses(assumptions).assume_entry_clause_spans();
     let mut memory = post_state.memory().clone();
     let mut word_outputs = Vec::new();
     let mut symbolic_initialized_bytes = Vec::new();
@@ -14925,7 +14939,7 @@ fn initialize_produced_memory(
             entry_state,
             output_resource_state,
             resource,
-            &reading_returned_clauses(assumptions),
+            &established,
             budget,
         )? {
             Ok(fact) => fact,
@@ -14953,26 +14967,24 @@ fn initialize_produced_memory(
         if segment.is_uninitialized() {
             // The evidence may sit under any address stated equal to it.
             let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
-            let spellings = unwritten_overlap::base_spellings(&start, assumptions);
-            let consumed = || {
-                consumed
-                    .iter()
-                    .filter_map(|input| input.fact.memory_range())
-            };
+            let spellings = unwritten_overlap::spellings_on_its_line(&start, assumptions);
             let consumed_here = |spelling: &Address| {
                 let object = spelling.object_base();
-                consumed().any(|range| range.base().object_base() == object)
+                consumed_footprint
+                    .iter()
+                    .any(|range| range.base().object_base() == object)
             };
             // A pointer of the call's own, such as its result: only its
             // `ensures` can relate it to the memory the call consumed.
             if !spellings.iter().any(consumed_here) {
-                for range in consumed() {
-                    memory = memory.without_written_record(
-                        &range.start_pointer(),
-                        range
-                            .constant_byte_count()
-                            .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN),
-                    );
+                for range in consumed_footprint {
+                    let taken = range.start_pointer();
+                    let span = range
+                        .constant_byte_count()
+                        .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
+                    for spelling in unwritten_overlap::spellings_on_its_line(&taken, assumptions) {
+                        memory = memory.without_written_record(&spelling, span);
+                    }
                 }
             }
             for spelling in &spellings {
@@ -19359,6 +19371,30 @@ impl ReturnResourceEntry {
     }
 }
 
+/// Why a returned clause of `function` has no meaning at this outcome: its
+/// place or bounds may have undefined behavior the facts do not rule out. An
+/// empty range has no byte to miss, so only this evaluation refuses it.
+pub(super) fn undefined_return_resource_clause(
+    caller_state: &ExecutionState,
+    function: &ProgramFunction,
+    arguments: &[ProgramExpression],
+    outcome: &FunctionOutcome,
+    assumptions: &PureFactContext,
+    prepared_entry: Option<&ReturnResourceEntry>,
+) -> Option<Box<RuntimeError>> {
+    function_return_resources_definitionally_established(
+        caller_state,
+        function,
+        arguments,
+        outcome,
+        assumptions,
+        prepared_entry,
+    )
+    .err()
+    .flatten()
+    .filter(|error| matches!(**error, RuntimeError::InvalidContractResource(_)))
+}
+
 /// Whether a body outcome establishes every resource the contract returns,
 /// by the rule contract certification applies to a `produces` claim: each
 /// returned resource, read as one jointly returned context, is satisfied by
@@ -19366,6 +19402,8 @@ impl ReturnResourceEntry {
 /// and facts the body holds counts as returned, and a duplicable body such
 /// as a view yields any quantity, while a consumed cell the body no longer
 /// holds does not.
+/// Checks that the outcome holds what `function` returns. The error is the
+/// refused evaluation of a returned clause, when that is the reason.
 pub(super) fn function_return_resources_definitionally_established(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
@@ -19373,18 +19411,18 @@ pub(super) fn function_return_resources_definitionally_established(
     outcome: &FunctionOutcome,
     assumptions: &PureFactContext,
     prepared_entry: Option<&ReturnResourceEntry>,
-) -> bool {
+) -> Result<(), Option<Box<RuntimeError>>> {
     let (value, return_state, exceptional) = match outcome {
         FunctionOutcome::Return { value, state } => (value, state, false),
         FunctionOutcome::Throw { value, state } => (value, state, true),
-        _ => return false,
+        _ => return Err(None),
     };
     let bound;
     let entry = if let Some(entry) = prepared_entry {
         entry
     } else {
         let Some(entry) = ReturnResourceEntry::bind(caller_state, function, arguments) else {
-            return false;
+            return Err(None);
         };
         bound = entry;
         &bound
@@ -19393,7 +19431,7 @@ pub(super) fn function_return_resources_definitionally_established(
         return_state.memory().clone()
     } else {
         let Ok(memory) = function_exit_memory(caller_state, return_state, value, function) else {
-            return false;
+            return Err(None);
         };
         memory
     };
@@ -19409,10 +19447,17 @@ pub(super) fn function_return_resources_definitionally_established(
         )
     };
     let Some(post_resources) = post_resources else {
-        return false;
+        return Err(None);
     };
     let post_resource_facts = post_resources.observable_facts_assuming_valid(assumptions);
     let assumptions = assumptions_with_propositions(assumptions, &post_resource_facts);
+    // The memory held here was obtained through places already shown.
+    let assumptions = post_resources
+        .facts()
+        .iter()
+        .filter_map(ResourceFact::memory_range)
+        .flat_map(|range| range.formation_coverage.iter().cloned())
+        .fold(assumptions, PureFactContext::assume_proposition);
     let mut post_state = entry.callee.clone().with_memory_and_resources_continuing(
         &claim_return_state,
         exit_memory,
@@ -19447,7 +19492,7 @@ pub(super) fn function_return_resources_definitionally_established(
     )
     .is_err()
     {
-        return false;
+        return Err(None);
     }
     if !matches!(
         check_wildcard_consumption_at_return(
@@ -19469,9 +19514,9 @@ pub(super) fn function_return_resources_definitionally_established(
         ),
         Ok(Ok(()))
     ) {
-        return false;
+        return Err(None);
     }
-    let Ok(Ok(expected)) = evaluate_function_return_resource_context(
+    let expected = match evaluate_function_return_resource_context(
         function,
         (&[], caller_state.resources()),
         &entry.resource_view,
@@ -19479,19 +19524,21 @@ pub(super) fn function_return_resources_definitionally_established(
         function.resource_ensures().len(),
         &assumptions,
         &mut budget,
-    ) else {
-        return false;
+    ) {
+        Ok(Ok(expected)) => expected,
+        Ok(Err(error)) => return Err(Some(Box::new(error))),
+        Err(_) => return Err(None),
     };
     for fact in expected.facts() {
         if let Resource::MutexUse(identity) = fact.resource() {
             let Some(binding) = identity.binding else {
-                return false;
+                return Err(None);
             };
             let (Some(ledger), Some(holder)) = (
                 return_state.borrow_ledger(),
                 return_state.borrow_participant(),
             ) else {
-                return false;
+                return Err(None);
             };
             if super::mutexes::helper_contracts::permits_return(return_state) {
                 continue;
@@ -19500,7 +19547,7 @@ pub(super) fn function_return_resources_definitionally_established(
                 .check_assumed_mutex_use_return(binding, holder, claim_return_state.resources())
                 .is_err()
             {
-                return false;
+                return Err(None);
             }
         }
     }
@@ -19513,20 +19560,24 @@ pub(super) fn function_return_resources_definitionally_established(
             &assumptions,
         )
     }) {
-        return false;
+        return Err(None);
     }
     // Definitional validation answers each returned clause from the whole
     // exit state and so cannot see one exclusive unit counted twice, such as
     // a folded composite returned beside one of its own body children. The
     // returned units are one multiset under both resource semantics: consume
     // them jointly.
-    jointly_consume_returned_resource_units(
+    if jointly_consume_returned_resource_units(
         claim_return_state.resources(),
         &expected,
         &post_state,
         function.contract_interface(),
         &assumptions,
-    )
+    ) {
+        Ok(())
+    } else {
+        Err(None)
+    }
 }
 
 /// Definitional fact validation does not make exclusive units duplicable.
@@ -19588,7 +19639,7 @@ fn consume_returned_resource_unit(
             required,
             interface.composite_resource_definitions(),
             Some(&state.program_point()),
-            assumptions,
+            &assumptions.clone().owe_clause_places(),
         )?;
         if !unit && written_children.iter().any(ResourceFact::is_own) {
             return None;
@@ -19731,9 +19782,13 @@ pub(super) fn resource_context_satisfies_definitional_fact(
     };
     let required_context =
         ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(required.clone());
-    let Some((required, assembled)) =
-        expand_composite_resource_context(&required_context, definitions, at, assumptions).ok()
-    else {
+    let Some((required, assembled)) = expand_composite_resource_context(
+        &required_context,
+        definitions,
+        at,
+        &assumptions.clone().owe_clause_places(),
+    )
+    .ok() else {
         return false;
     };
     assembled.iter().all(|composite| {
@@ -19949,7 +20004,7 @@ fn consume_resource_fact_definitionally(
                     required,
                     definitions,
                     at,
-                    assumptions,
+                    &assumptions.clone().owe_clause_places(),
                 )
             },
         ) {
@@ -25843,6 +25898,7 @@ mod refinement_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
+pub(super) use call_initialization::bind_raw_outputs;
 pub(in crate::kernel) use call_initialization::{
     family_may_hold_unwritten, handed_over_bytes, holds_unwritten_clause,
     new_marks_touch_only_folded_memory, owns_hidden_unwritten_bytes, segment_claims_whole_cells,
@@ -25850,7 +25906,7 @@ pub(in crate::kernel) use call_initialization::{
 };
 pub use call_initialization::{
     held_range_is_written, memory_range_is_initialized, range_is_stated_defined,
-    with_unwritten_range,
+    returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,

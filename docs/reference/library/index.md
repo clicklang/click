@@ -1178,7 +1178,11 @@ Both bounds are required, including when the final program result is in range.
 theorem uint32_add_to_integer(left: uint32, right: uint32) {
     requires to_integer(left) + to_integer(right) <= 4294967295;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
+        have to_integer(left) + to_integer(right) < integer::modulus<uint32>() by {
+            deduce(to_integer(left) + to_integer(right) <= 4294967295);
+        }
         apply(integer::add_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1194,6 +1198,7 @@ theorem uint32_subtract_to_integer(left: uint32, right: uint32) {
     requires right <= left;
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
         apply(integer::subtract_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1291,7 +1296,11 @@ theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
                 close();
             }
         }
+        have to_integer(left) * to_integer(right) < integer::modulus<uint32>() by {
+            deduce((to_integer(left) * to_integer(right)) <= 4294967295);
+        }
         apply(integer::multiply_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1340,7 +1349,11 @@ A mathematical product bound establishes the native checked-multiplication guard
 theorem uint64_add_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) + to_integer(right) <= 18446744073709551615;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
+        have to_integer(left) + to_integer(right) < integer::modulus<uint64>() by {
+            deduce(to_integer(left) + to_integer(right) <= 18446744073709551615);
+        }
         apply(integer::add_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1521,7 +1534,11 @@ and the incremented word remains at most the upper bound.
 theorem uint64_multiply_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) * to_integer(right) <= 18446744073709551615;
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by {
+        have to_integer(left) * to_integer(right) < integer::modulus<uint64>() by {
+            deduce(to_integer(left) * to_integer(right) <= 18446744073709551615);
+        }
         apply(integer::multiply_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1572,6 +1589,7 @@ theorem uint64_subtract_to_integer(left: uint64, right: uint64) {
     requires to_integer(right) <= to_integer(left);
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
         apply(integer::subtract_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -5235,6 +5253,50 @@ function count(bytes: uint8[], lo: int32, hi: int32, value: uint8) -> int32 {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
+### `bytes::representation_empty`
+
+```click
+axiom representation_empty(a: uint8[], x: uint64, b: uint8[], y: uint64) {
+    ensures representation(a[x..x]) == representation(b[y..y]);
+}
+```
+
+All empty snapshots are equal, even at different positions in different arrays. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `bytes::representation_slice`
+
+```click
+axiom representation_slice(a: uint8[], b: uint8[], lo: uint64, hi: uint64, start: uint64, end: uint64) {
+    requires lo <= start;
+    requires start <= end;
+    requires end <= hi;
+    requires representation(a[lo..hi]) == representation(b[lo..hi]);
+    ensures representation(a[start..end]) == representation(b[start..end]);
+}
+```
+
+Equal snapshots on an interval give equal snapshots on every subinterval of it. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `bytes::representation_join`
+
+```click
+axiom representation_join(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: uint64) {
+    requires lo <= mid;
+    requires mid <= hi;
+    requires representation(a[lo..mid]) == representation(b[lo..mid]);
+    requires representation(a[mid..hi]) == representation(b[mid..hi]);
+    ensures representation(a[lo..hi]) == representation(b[lo..hi]);
+}
+```
+
+Two adjacent intervals with equal representations give equality on their union. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
 ### `bytes::equal`
 
 ```click
@@ -7756,9 +7818,10 @@ Click does not verify an implementation of the external function.
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     requires bytes == 0u64 implies destination != 0;
     requires bytes == 0u64 implies source != 0;
-    views source[0..bytes];
+    views uninitialized(source[0..bytes]);
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
 ```
@@ -7771,13 +7834,19 @@ destination is refused
 ([`mdtests/byte_representation_overlapping_copy_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_overlapping_copy_rejected.md)),
 and `viewable` alone, which grants no read authority, does not lend the
 source
-([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). This exact
-standard-library declaration also carries the checked representation-copy
-effect: after the call, each initialized typed cell whose complete byte
+([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). The
+`representation` postcondition also preserves typed cells. After the call,
+each initialized typed cell whose complete byte
 representation lies in the copied range is established at the mapped
 destination offset. A source cell the copy would split, a symbolic range, an
 unaligned destination, and an untyped source establish no typed value. The
-effect is bound to this declaration, not to the name `memcpy`.
+same [representation postcondition](../../internals/byte-representation.md#the-representation-copy-effect)
+can be verified on a
+[wrapper](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md)
+and on [forward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
+and [backward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_backwards.md)
+loops. The loops need an initialized source for their C loads. The library
+accepts a raw view so it can also transfer unwritten padding.
 
 Both pointers must be non-null even when `bytes` is zero (C11 7.24.1p2): GCC at
 `-O2` deletes a later null test of either one
@@ -9742,7 +9811,15 @@ contracts are stated with these operations
 type Vec<T>;
 ```
 
-A Rust vector's values: a finite sequence of fewer than 2^64 values of `T`. It is a primitive type, like `uint32`: it has no constructors, so a `match`, a proof `match` and `induct` refuse it, and the kernel reads each instance, `Vec<uint32>`, as a rigid type of its own. Its meaning is the four operations below and the axioms that relate them; two vectors that hold the same values are equal by `vec::extensionality`. A `spec enum` field cannot hold a `Vec` yet.
+A Rust vector holds a finite sequence of fewer than 2^64 values of `T`.
+Each instance, such as `Vec<uint32>`, is a rigid primitive type without
+constructors. The four operations below and their axioms describe the
+sequence. Two vectors that hold the same values are equal by
+`vec::extensionality`. A [`spec enum` field](https://github.com/clicklang/click/blob/master/mdtests/a_spec_enum_holds_a_primitive_value.md)
+can hold a vector directly or through a type parameter. A `match` can
+recover it from the outer constructor. A `match`, proof `match` or
+`induct` on the vector itself still fails. A value storing a vector
+cannot be packed into `any`.
 
 ### `vec::len`
 
@@ -10095,40 +10172,74 @@ core-method contracts are in [Rust integer methods](#rust-integer-methods).
 ### `Vec<T>` methods
 
 ```click
+type Vec<T> {
+    abstract;
+}
 fn Vec::new<T>() -> Vec<T> {
+    produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
 }
 fn Vec::with_capacity<T>(capacity: usize) -> Vec<T> {
+    produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
 }
 fn Vec::push<T>(v: &mut Vec<T>, x: T) {
     owns *v;
+    consumes Vec<T>(*v);
+    moves_in T(x);
+    produces Vec<T>(*v);
     requires click::rust::vec::len(*v) < 18446744073709551615u64;
     ensures *v == click::rust::vec::push(old(*v), x);
     ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) + 1;
     ensures click::rust::vec::get(*v, click::rust::vec::len(old(*v))) == x;
     ensures forall (k: usize) { k < click::rust::vec::len(old(*v)) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
+fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces Vec<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::vec::len(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::vec::len(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies result == Option<T>::Some(click::rust::vec::get(old(*v), click::rust::vec::len(*v)));
+    ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+}
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
+    views Vec<T>(*v);
     ensures result == click::rust::vec::len(old(*v));
 }
 fn Vec::index<T>(v: &Vec<T>, i: usize) -> T {
     views *v;
+    views Vec<T>(*v);
     requires i < click::rust::vec::len(*v);
     ensures result == click::rust::vec::get(old(*v), i);
 }
 ```
 
-**Meaning:** Each call's effect on the library's `Vec<T>` value
-([`click::rust::vec`](#clickrustvec)). The capacity is outside the model.
-`v[i]` requires `i` in bounds, as Rust panics otherwise. A vector holds at
-most `u64::MAX` elements, and `push` requires room below it; Rust's own
-allocation limit is smaller and aborts rather than returns.
+**Meaning:** Each vector owns its backing storage and the resources of its
+initialized elements. The [logical sequence](#rust-vectors) determines
+length and element values. Sequence equality alone gives no ownership.
+A push moves in the new element's resource. A pop moves the last
+element's resource through `Some` and leaves the shorter vector with the
+caller. Popping an empty vector returns `None`. Drop consumes the remaining
+vector, including any elements still in it. Shared borrows grant a view.
+An index read requires an in-bounds index and a supported scalar element.
+The [intact transfers](../language/index.md#read-and-write-resources) on
+push and pop preserve an element's owned cells and their allocations.
+The vector can reallocate its own storage independently.
 
-**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+**Kind:** Each contract is a trusted Rust core assumption. Capacity and the
+backing address are private. The model assumes successful allocation on
+normal return and requires room below `u64::MAX` before a push.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/vec-values/vecs.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.rs) in `charon_vec_values_read_as_the_library_vec`, and refuses each claim mutated false and an index not shown in bounds.
+**Verified use:** [The vector tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs)
+check [scalar reads](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.rs)
+in `charon_vec_values_read_as_the_library_vec` and
+[generic owners](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.rs)
+in `charon_vectors_transfer_each_element_once`. They reject an unchecked
+index, a mutation with only slot ownership and duplicate element transfers.
 
 ### `Box<T>`
 
@@ -10282,49 +10393,83 @@ fn Option::take<T>(o: &mut Option<T>) -> Option<T> {
 ```
 
 **Meaning:** `o.take()` is `mem::replace(o, None)`: it returns the option
-`*o` held and leaves `None` there. The importer declares it at a scalar
-payload, `Option::take<u32>`; an option of a box is still lowered to the move
-the call makes ([Boxes](../rust.md#boxes)).
+`*o` held and leaves `None` there. Both `Option::take<u32>` and
+`Option::take<Box<T>>` use this contract. It writes the slot and leaves
+the payload storage alone. See [type resources](../rust.md#type-resources).
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `scalar_taken` and `take_param` in [`design/charon-trial/option-take/take.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-take/take.rs) in `charon_option_take_moves_out_and_leaves_none`.
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs)
+checks the scalar and boxed calls in [`option-take`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-take/take.rs).
+The [`owned-options` proof](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click)
+checks that a generic caller can take twice and recover the original payload.
 
 ### `Option<T>` and `Result<T, E>` unwrapping
 
 ```click
 fn Option::unwrap<T>(o: Option<T>) -> T {
+    moves_in Option<T>(o);
+    moves_out T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 fn Option::expect<T>(o: Option<T>) -> T {
+    moves_in Option<T>(o);
+    moves_out T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 fn Option::unwrap_or<T>(o: Option<T>, d: T) -> T {
+    consumes Option<T>(o);
+    consumes T(d);
+    produces T(result);
     ensures result == click::rust::option::unwrap_or(o, d);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
+    ensures o == Option<T>::None implies result == d;
 }
 fn Result::unwrap<T, E>(r: Result<T, E>) -> T {
+    consumes Result<T, E>(r);
+    produces T(result);
     requires exists (value: T) { r == Result<T, E>::Ok(value) };
     ensures r == Result<T, E>::Ok(result);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 fn Result::expect<T, E>(r: Result<T, E>) -> T {
+    consumes Result<T, E>(r);
+    produces T(result);
     requires exists (value: T) { r == Result<T, E>::Ok(value) };
     ensures r == Result<T, E>::Ok(result);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
+    consumes Result<T, E>(r);
+    consumes T(d);
+    produces T(result);
     ensures result == click::rust::result::unwrap_or(r, d);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
+    ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;
 }
 ```
 
 **Meaning:** `unwrap` and `expect` require `Some` or `Ok`, as Rust panics
 otherwise, and return its payload; `expect`'s message serves the panic alone
 and is not passed. `unwrap_or` is the library's `option::unwrap_or` or
-`result::unwrap_or`. The importer declares them at a scalar payload.
+`result::unwrap_or`. The receiver transfers its active payload's resource.
+An option's `unwrap` and `expect` transfer the contents of an owner
+intact, including the allocation inside a nested `Some(Some(b))`.
+`unwrap_or` also consumes the default. Only the selected result returns
+its type resource. The equality with `old(v)` preserves the payload's
+value across the call, including the cell of a box. When the default
+is selected, `result == d` gives the corresponding guarantee for it.
+Scalar arguments transfer no resources. The error type of these `Result`
+methods must be a scalar.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import/panics.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/panics.rs) verifies `unwrapped` and `expected` in [`design/charon-trial/panics/panics.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/panics/panics.rs) and refuses an unwrap not shown `Some`; [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `Result` `unwrap`, `expect` and `unwrap_or` in [`design/charon-trial/result-values/results.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.rs) in `charon_result_values_read_as_click_results`; [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `Option::unwrap_or` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs).
+**Verified use:** [`owned-options`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click) verifies the transfer at `Box<T>`.
+[`tests/rust_import/panics.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/panics.rs) verifies `unwrapped` and `expected` in [`design/charon-trial/panics/panics.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/panics/panics.rs) and refuses an unwrap not shown `Some`; [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `Result` `unwrap`, `expect` and `unwrap_or` in [`design/charon-trial/result-values/results.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.rs) in `charon_result_values_read_as_click_results`; [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `Option::unwrap_or` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs).
 
 ## Rust integer methods
 

@@ -3207,7 +3207,7 @@ int main() { owns data: cell(&x); }
                 &sidecar,
                 format!(
                     r#"verifying "f.c";
-resource pair(node: struct node*) {{ owns node->left->left; }}
+resource pair(node: struct node*) {{ owns node->left; owns node->left->left; }}
 void probe(struct node *node) {{
     requires node != 0;
     {views}

@@ -176,8 +176,7 @@ pub(super) fn bindings(
             }
         }
         if let a::Rvalue::Discriminant(option) = value
-            && (adapter.protocol_option(&option.ty)
-                || adapter.option_box_payload(&option.ty).is_some())
+            && adapter.protocol_option(&option.ty)
         {
             if !matches!(
                 target.ty.kind(),
@@ -262,21 +261,15 @@ impl BodyAdapter<'_, '_> {
     fn option_tag(&self, option: a::LocalId) -> Result<E, String> {
         let ty = &self.body.locals.locals[option].ty;
         let name = self.local(option)?;
-        Ok(if let Type::OptionBox { .. } = self.adapter.ty(ty)? {
-            E::Binary {
-                operator: "ne".into(),
-                left_type: self.adapter.ty(ty)?,
-                right_type: self.adapter.ty(ty)?,
-                left: Box::new(E::Local { name }),
-                right: Box::new(E::NoneBox),
-            }
-        } else if self.adapter.shared_option_element(ty, false).is_some()
-            || self.adapter.enumerate_option_element(ty).is_some()
-        {
-            E::SharedArrayOptionTag { option: name }
-        } else {
-            E::ChunkOptionTag { option: name }
-        })
+        Ok(
+            if self.adapter.shared_option_element(ty, false).is_some()
+                || self.adapter.enumerate_option_element(ty).is_some()
+            {
+                E::SharedArrayOptionTag { option: name }
+            } else {
+                E::ChunkOptionTag { option: name }
+            },
+        )
     }
     pub(super) fn iterator_statement(
         &self,
@@ -289,8 +282,7 @@ impl BodyAdapter<'_, '_> {
                 Ok(Some(None))
             }
             u::StatementKind::Assign(target, a::Rvalue::Discriminant(option))
-                if self.adapter.protocol_option(&option.ty)
-                    || self.adapter.option_box_payload(&option.ty).is_some() =>
+                if self.adapter.protocol_option(&option.ty) =>
             {
                 Ok(Some(Some(S::Assign {
                     target: self.place(target)?,

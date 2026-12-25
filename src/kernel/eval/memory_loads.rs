@@ -3136,6 +3136,28 @@ fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
     })
 }
 
+/// Whether each byte a scalar read takes was written on its own. Writes at an
+/// offset that is not constant are recorded apart, so a value stored byte by
+/// byte through an equal pointer has no one record covering the whole read.
+fn each_byte_is_initialized(
+    written: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    width > 1
+        && (0..width).all(|at| {
+            let byte = pointer.offset_by_bytes(at);
+            written.has_initialized_bytes_under(&byte, 1, assumptions)
+                || crate::kernel::functions::bytes_are_written_through_an_alias(
+                    written,
+                    &byte,
+                    1,
+                    assumptions,
+                )
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_unresolved_load(
     memory: &SymbolicMemory,
@@ -3184,10 +3206,18 @@ fn finish_unresolved_load(
     }
 
     if purpose != LoadPurpose::Logical && !read_authority.held {
-        let point = read_point.clone();
+        // Alias resolution may have discarded disjoint cells (such as
+        // another field of this record). A validity query checks liveness
+        // at the requested state, the same one it checks for initialization.
+        // The reduced cache only determines the read's value.
+        let access = if purpose == LoadPurpose::Validity {
+            written
+        } else {
+            memory
+        };
         let proposition = Proposition::memory_loadable(
-            memory,
-            point,
+            access,
+            read_point.clone(),
             pointer.clone(),
             crate::kernel::StoredMachineTerm::from(value_type.byte_width()),
             false,
@@ -3245,6 +3275,7 @@ fn finish_unresolved_load(
             assumptions,
         )
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
+        && !each_byte_is_initialized(written, pointer, value_type.byte_width(), assumptions)
     {
         owe_initialized_read(
             purpose,
@@ -5562,7 +5593,9 @@ fn call_kept_read_source_point(
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = point.seen_memory().derivation()?;
+    let derivation = point
+        .path_link()
+        .recorded_call_havoc(&point.seen_memory())?;
     let MemoryDerivation::CallHavoc {
         base,
         kept_by_caller: Some(kept),
@@ -9679,6 +9712,41 @@ mod tests {
             .for_exact_read();
         let read = StoredConditionTerm::boolean_cell_read(byte, cell);
         assert!(read_over_write_boolean(read.producer_view()).is_none());
+    }
+
+    #[test]
+    fn an_enum_slot_keeps_its_validity_when_a_neighbor_is_projected_out() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let slot = Address::symbolic(Variable(982221));
+        let ty = ProgramType::Parameter(crate::kernel::TypeParameterName::of(
+            &crate::kernel::AlgebraicType::primitive(crate::kernel::TypeApplication::new(
+                "indexed_read_tests::Slot".into(),
+                vec![],
+            )),
+        ));
+        let bytes = ty.byte_width();
+        let memory = SymbolicMemory::new().store(
+            slot.offset_by_bytes(bytes),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(1)),
+        );
+        let point = crate::kernel::program_point::PathLink::lookup_key();
+        let valid = |memory: &SymbolicMemory| {
+            PureFactContext::new()
+                .assume_proposition(Proposition::memory_loadable(
+                    memory,
+                    point.clone(),
+                    slot.clone(),
+                    bytes.into(),
+                    false,
+                ))
+                .proves_memory_read_defined(memory, &point, &slot, ty)
+        };
+        // A live slot alone or a prefix of its bytes is insufficient.
+        assert!(!valid(&memory));
+        assert!(!valid(
+            &memory.clone().with_initialized_object(&slot, bytes - 1)
+        ));
+        assert!(valid(&memory.with_initialized_object(&slot, bytes)));
     }
 
     #[test]

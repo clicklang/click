@@ -1,21 +1,15 @@
-//! The drop of a box held in a place other than a local, rewritten to a
-//! drop of a local.
-//!
-//! Assigning a struct's box field, `self.slot = v`, first drops the field's
-//! old value in place. Dropping a box in place is dropping it after moving
-//! it out: `drop P` is `tmp = move P; drop tmp`, which frees the allocation
-//! once (a moved-out `None` is null, whose free has no effect). The place is
-//! then overwritten, so nothing reads the moved-out value.
+//! Move the old value of a projected place through a local before
+//! destruction. The subsequent assignment overwrites the moved-out place.
 use super::*;
 
 impl Adapter<'_> {
-    /// `body` with each drop of a box or an option of one in a projected
+    /// `body` with each drop of a box or enum in a projected
     /// place moved through a fresh local, or `None` when it has none.
     pub(super) fn box_place_drop_body(&self, body: &u::ExprBody) -> Option<u::ExprBody> {
         let projected = |terminator: &u::Terminator| {
             matches!(&terminator.kind, u::TerminatorKind::Drop { place, .. }
                 if place.as_local().is_none()
-                    && matches!(self.ty(&place.ty), Ok(Type::Box { .. } | Type::OptionBox { .. })))
+                    && matches!(self.ty(&place.ty), Ok(Type::Box { .. } | Type::Enum { .. } | Type::Vec { .. })))
         };
         if !body.body.iter().any(|block| projected(&block.terminator)) {
             return None;

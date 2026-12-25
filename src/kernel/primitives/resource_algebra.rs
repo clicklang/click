@@ -1903,6 +1903,27 @@ impl ReadAuthority<'_> {
     }
 }
 
+/// The owners that together supply a range.
+pub(in crate::kernel) struct RangeOwners<'a> {
+    resources: &'a ResourceContext,
+    owners: Vec<(ResourceEntryId, &'a MemoryRange)>,
+}
+
+impl RangeOwners<'_> {
+    /// Whether none of them holds any of the `size` bytes at `object`.
+    pub(in crate::kernel) fn are_apart_from(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.owners.iter().all(|(owner, _)| {
+            self.resources
+                .supplier_is_apart(*owner, object, size, assumptions)
+        })
+    }
+}
+
 impl ResourceContext {
     /// Install transferred guard custody using its exact authority key.
     /// The owning rule has consumed its supplier; this checks exclusivity
@@ -3226,6 +3247,7 @@ impl ResourceContext {
             self.storage.nonmemory_projections_by_fact.clone()
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.with_inserted(entry, fact.clone()),
             next_entry_id,
             occurrence_by_entry: self
@@ -3511,6 +3533,7 @@ impl ResourceContext {
             self.storage.nonmemory_projections_by_fact.clone()
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.without_key(&entry),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.without_key(&entry),
@@ -3592,6 +3615,7 @@ impl ResourceContext {
         history: Option<Arc<ResourceContextChange>>,
     ) {
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.clone(),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
@@ -3622,6 +3646,10 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
+        // A cached expansion changes this storage's identity and journal
+        // position even when no owner moved. Publish that delta here, so
+        // a later boundary query never has to catch up on old expansions.
+        self.advance_published_resource_entries();
     }
 
     /// Rebuild only the canonical cache keys for one support fact. Removing
@@ -3707,6 +3735,7 @@ impl ResourceContext {
             }));
         }
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: replacement_facts,
             next_entry_id,
             occurrence_by_entry: replacement_occurrences,
@@ -8485,7 +8514,7 @@ impl ResourceContext {
 
     /// Records what the enclosing frame keeps while a loop body runs.
     pub(in crate::kernel) fn with_withheld(mut self, withheld: Self) -> Self {
-        self.withheld = Some(std::sync::Arc::new(withheld));
+        std::sync::Arc::make_mut(&mut self.storage).withheld = Some(std::sync::Arc::new(withheld));
         self
     }
 
@@ -8564,6 +8593,29 @@ impl ResourceContext {
         Some(owners)
     }
 
+    /// The owners that together supply `range`, where the facts decide them.
+    pub(in crate::kernel) fn owners_of_range<'a>(
+        &'a self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<RangeOwners<'a>> {
+        let owners = match range.constant_byte_count() {
+            Some(bytes) => self
+                .owners_of_object(&range.start_pointer(), bytes, assumptions)?
+                .into_iter()
+                .collect(),
+            None => {
+                let own = ResourceFact::own_memory(range.clone());
+                let entry = *self.storage.index.exact.get(&own)?.iter().next()?;
+                vec![(entry, self.fact(entry).memory_own_range()?)]
+            }
+        };
+        Some(RangeOwners {
+            resources: self,
+            owners,
+        })
+    }
+
     /// Whether what permits a read holds none of the `size` bytes at
     /// `object`: the two are stated separate, or other entries own those
     /// bytes and the read's is owned too or is a live borrow, which lends no
@@ -8594,7 +8646,12 @@ impl ResourceContext {
                     })
             })
         };
-        let borrowed = self.borrowed_memory_member(supplier).is_some();
+        // A live borrow lends its views, and any part of one that a loop
+        // holds. A view opened from a resource this frame owns names no
+        // lender: it was held apart from the frame's other clauses. In a loop
+        // body, such a view may be of what the enclosing frame kept.
+        let lent = self.borrow_dependency(self.occurrence(source)).is_some();
+        let borrowed = !read.is_own() && (lent || self.storage.withheld.is_none());
         if let Some(owners) = self.owners_of_object(object, size, assumptions) {
             return owners.into_iter().all(|(owner, owned)| {
                 source != owner && (read.is_own() || borrowed || stated(owned))
@@ -8602,7 +8659,7 @@ impl ResourceContext {
         }
         // A loop body holds none of what the enclosing frame kept, except as
         // views of it and copies of its scalar owners.
-        let mut withheld = self.withheld.as_deref();
+        let mut withheld = self.storage.withheld.as_deref();
         while let Some(frame) = withheld {
             if let Some(owners) = frame.owners_of_object(object, size, assumptions) {
                 let kept = range.and_then(|range| {
@@ -8615,7 +8672,7 @@ impl ResourceContext {
                     None => read.is_own() || borrowed || stated(owned),
                 });
             }
-            withheld = frame.withheld.as_deref();
+            withheld = frame.storage.withheld.as_deref();
         }
         false
     }
@@ -9362,13 +9419,23 @@ impl ResourceContext {
         {
             return self.consume_symbolic_partition(required, assumptions, origins);
         }
-        self.reserve_owned_memory_fragments_impl(
+        let source = self.clone();
+        let source_origins = origins.as_deref().cloned();
+        if let Some((remaining, _)) = self.reserve_owned_memory_fragments_impl(
             required,
             assumptions,
-            origins,
+            origins.as_deref_mut(),
             establish_requested_carrier,
-        )
-        .map(|(remaining, _)| remaining)
+        ) {
+            return Some(remaining);
+        }
+        // Constant pieces can still meet at a symbolic point further along,
+        // `x[0..1]` and `x[size(0) + 1..4]`. A lone supplier starts that chain.
+        supplier?;
+        if let (Some(origins), Some(source)) = (origins.as_deref_mut(), source_origins) {
+            *origins = source;
+        }
+        source.consume_symbolic_partition(required, assumptions, origins)
     }
 
     /// Compose the selected endpoint chain, without inspecting other starts.
@@ -15262,6 +15329,16 @@ impl ResourceFact {
         }
     }
 
+    /// This fact without a claim that its bytes are written.
+    pub(in crate::kernel) fn without_written_claim(mut self) -> Self {
+        if let Self::Own(Resource::Memory(range), _) | Self::View(Resource::Memory(range)) =
+            &mut self
+        {
+            range.written = WrittenPart::Unknown;
+        }
+        self
+    }
+
     pub fn memory_own_range(&self) -> Option<&MemoryRange> {
         match self {
             Self::Own(
@@ -15484,7 +15561,17 @@ fn merge_abutting_memory_ranges(
 ) -> Option<MemoryRange> {
     if left.has_wide_bounds() || right.has_wide_bounds() {
         if left.element_width() != right.element_width() {
-            return None;
+            // As `split_memory_range` does, so that a split across two widths
+            // can be undone: the products are decided not to wrap, so no byte
+            // is added or dropped.
+            if let Some(right) =
+                wide_memory_range_in_element_width(right, left.element_width(), assumptions)
+            {
+                return merge_abutting_memory_ranges(left, &right, assumptions);
+            }
+            let left =
+                wide_memory_range_in_element_width(left, right.element_width(), assumptions)?;
+            return merge_abutting_memory_ranges(&left, right, assumptions);
         }
         // A piece at another spelling of the base, a window a call returned,
         // is restated at the left piece's base before the endpoints meet.
@@ -16530,6 +16617,96 @@ mod shared_wide_bound_tests {
             Some(whole)
         );
         assert!(merge_abutting_memory_ranges(&residues[0], &residues[1], &facts).is_none());
+    }
+
+    /// `n` four-byte elements and the bytes after them are one range again
+    /// only when the bytes start exactly at `n * 4` and that product is
+    /// decided not to wrap.
+    #[test]
+    fn wide_merge_across_widths_needs_the_exact_unwrapped_split_point() {
+        use crate::kernel::test_terms::root_condition::{uint64_equal, uint64_less_equal};
+        use crate::kernel::test_terms::{binary_root, uint64_range, uint64_var};
+        let _session = VerificationSession::enter();
+        let base = Address::new("merge_across_widths".into(), AddressOffset::constant(0));
+        let literal = uint64_literal_root;
+        let count = uint64_var(Variable(1018601));
+        let other = uint64_var(Variable(1018602));
+        let times = |factor| binary_root!(UInt64, Multiply, count.clone(), literal(factor));
+        let plus = |term: KernelTerm, bytes| binary_root!(UInt64, Add, term, literal(bytes));
+        let range = |start, end, width| uint64_range(base.clone(), start, end, width);
+        let unbounded = PureFactContext::new();
+        let bounded = unbounded
+            .clone()
+            .assume_condition_field(uint64_less_equal(count.clone(), literal(100)), true);
+        let merge = |left: &MemoryRange, right: &MemoryRange, facts: &PureFactContext| {
+            let merged = merge_abutting_memory_ranges(left, right, facts);
+            let swapped = merge_abutting_memory_ranges(right, left, facts);
+            // Either order gives the same bytes, in either width.
+            assert_eq!(merged.is_some(), swapped.is_some());
+            if let (Some(merged), Some(swapped)) = (&merged, &swapped) {
+                assert_eq!(split_memory_range(merged, swapped, facts), Some(vec![]));
+                assert_eq!(split_memory_range(swapped, merged, facts), Some(vec![]));
+            }
+            merged
+        };
+
+        let elements = range(literal(0), count.clone(), 4);
+        // 1001 bytes are no whole number of elements, so the result is bytes.
+        for end in [1000, 1001] {
+            let tail = range(times(4), literal(end), 1);
+            let whole = merge(&elements, &tail, &bounded).expect("the pieces meet");
+            assert_eq!(
+                split_memory_range(&whole, &range(literal(0), literal(end), 1), &bounded),
+                Some(Vec::new()),
+            );
+            // `n * 4` may wrap, so these bytes may start anywhere.
+            assert_eq!(merge(&elements, &tail, &unbounded), None);
+        }
+
+        // A gap or an overlap smaller than an element, another multiple of the
+        // count, and an unrelated point.
+        for start in [
+            plus(times(4), 1),
+            plus(times(4), 3),
+            plus(times(4), 4),
+            plus(times(4), u64::MAX),
+            times(1),
+            times(2),
+            times(3),
+            times(8),
+            count.clone(),
+            other.clone(),
+        ] {
+            let tail = range(start, literal(1000), 1);
+            for facts in [&bounded, &unbounded] {
+                assert_eq!(merge(&elements, &tail, facts), None);
+            }
+        }
+
+        // A point known to equal the product is as good as the product, but
+        // still needs the bound.
+        let tail = range(other.clone(), literal(1000), 1);
+        let same = uint64_equal(other, times(4));
+        let known = bounded.assume_condition_field(same.clone(), true);
+        assert!(merge(&elements, &tail, &known).is_some());
+        let known = unbounded.clone().assume_condition_field(same, true);
+        assert_eq!(merge(&elements, &tail, &known), None);
+
+        // Widths of which neither divides the other, and a constant product
+        // that wraps to the start of the bytes.
+        let six = range(literal(6), literal(10), 6);
+        assert_eq!(
+            merge(&range(literal(0), literal(9), 4), &six, &unbounded),
+            None
+        );
+        assert_eq!(
+            merge(
+                &range(literal(0), literal(1 << 62), 4),
+                &range(literal(0), literal(8), 1),
+                &unbounded
+            ),
+            None
+        );
     }
 
     #[test]

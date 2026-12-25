@@ -13747,3 +13747,92 @@ void run(int32* a) {{
         );
     }
 }
+
+/// Each produced claim needs every returned clause to have a meaning at the
+/// exit. The claims of one exit share that evaluation, also when the contract's
+/// returned resources are not established together: here the last is not held.
+#[test]
+fn produced_claims_share_the_check_that_returned_clauses_have_a_meaning() {
+    let work = |claims: usize, unrelated: usize| {
+        let produced = (0..claims)
+            .map(|cell| format!("    produces a[{cell}..{}];\n", cell + 1))
+            .collect::<String>();
+        let held = (0..unrelated)
+            .map(|cell| format!("    owns u[{}];\n", 2 * cell))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "probe.c";
+void g(int32* a, int32* b, int32* u) {{
+    consumes a[0..{claims}];
+{held}{produced}    produces b[0..1];
+}}
+"#
+        );
+        let (result, sample) = scaling_sample(claims, || {
+            verify_c_sources(
+                &source,
+                &[("probe.c", "void g(int *a, int *b, int *u) { }")],
+            )
+        });
+        let error = result.expect_err("the function does not hold `b`");
+        assert!(error.message().contains("b[0]"), "{}", error.message());
+        *sample
+            .named_work
+            .get("operation `return resources: clause meaning`")
+            .unwrap_or_else(|| panic!("the check ran: {:?}", sample.named_work))
+    };
+    for (name, samples) in [
+        ("claims", [8, 16, 32].map(|size| work(size, 0))),
+        ("held ranges", [8, 16, 32].map(|size| work(4, size))),
+    ] {
+        eprintln!("{name}: {samples:?}");
+        for pair in samples.windows(2) {
+            assert!(
+                pair[1] <= 2 * pair[0] + pair[0] / 4,
+                "{name}: the exit check grew faster than its input: {samples:?}"
+            );
+        }
+    }
+}
+
+/// Vary the logical prefix length without adding source statements. Every
+/// head and back edge should still require just one symbolic induction.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: twelve loop proofs including refusal paths"]
+fn representation_prefix_step() {
+    let fixture = crate::inputs::parse_mdtest(
+        std::path::Path::new("representation_loop_temp.md"),
+        include_str!("../../../../mdtests/representation_loop_temp.md"),
+    )
+    .unwrap();
+    let (name, c) = &fixture.c_sources[0];
+    for store in ["d[i] = byte;", "d[i] = 0;", "d[i] = byte ^ 0;"] {
+        let body = c.replace("d[i] = byte;", store);
+        let samples = [8, 32, 128, 512].map(|size| {
+            let source = fixture.click_source.as_deref().unwrap().replace(
+                "views s[0..n];",
+                &format!("requires n == {size}u64;\n    views s[0..n];"),
+            );
+            let (result, sample) = scaling_sample(size, || {
+                verify_c_sources(&source, &[(name.as_str(), body.as_str())])
+            });
+            if store == "d[i] = byte;" {
+                result.unwrap_or_else(|error| panic!("{}", error.message()));
+            } else {
+                let error = result.expect_err("no preserved singleton");
+                assert!(
+                    error
+                        .message()
+                        .contains("could not establish `representation(d, i, (i + 1))"),
+                    "{error:?}"
+                );
+            }
+            sample.work
+        });
+        assert!(
+            samples[0] > 0 && samples.iter().all(|w| *w <= samples[0] + samples[0] / 10),
+            "{store}: {samples:?}"
+        );
+    }
+}

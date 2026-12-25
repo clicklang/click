@@ -21,5 +21,5 @@ int32 top() { ensures result == result; } by { step(); step(); fold(Raw(&a)); st
 ```
 
 ```expect
-fail: memcpy with a possibly uninitialized source
+fail: representation copy with a possibly uninitialized source
 ```

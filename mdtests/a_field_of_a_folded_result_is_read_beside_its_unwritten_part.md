@@ -14,7 +14,7 @@ int f(struct a *p, struct r *q, struct r *t) { mk(p, q); mk(p, t); fr(t); fr(q);
 ```click
 verifying "program.c";
 resource st(p: struct a*) { field n: int32; owns *p; fact p->n == n; }
-resource reg(q: struct r*) { field s: int32; field e: int32; owns *q; owns uninitialized(q->arena->data[s..e]); fact q->start == s; fact q->end == e; }
+resource reg(q: struct r*) { field s: int32; field e: int32; field d: int32*; owns *q; owns uninitialized(d[s..e]); fact q->start == s; fact q->end == e; }
 extern void mk(struct a* p, struct r* o) { owns y: st(p); consumes uninitialized(*o); produces x: reg(o); ensures o->arena == p; }
 extern void fr(struct r* o) { consumes x: reg(o); consumes y: st(o->arena); produces *o; produces z: st(o->arena); ensures o->arena == old(o->arena); }
 int32 f(struct a *p, struct r* q, struct r *t) { consumes y: st(p); produces z: st(p); owns uninitialized(*q); owns uninitialized(*t); ensures result == 0; } by {

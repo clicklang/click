@@ -1896,7 +1896,7 @@ impl ScopedSpecTypes<'_> {
                     )
                     && let Some(result) = substitution.get(binder)
                 {
-                    return function_result_type(result);
+                    return instantiated_result_type(result);
                 }
                 function_result_type(&function.return_type)
             }
@@ -2828,6 +2828,18 @@ fn scalar_inference_argument(value: SpecValueType) -> Option<ClickType> {
     }
 }
 
+// Inference projects a scalar carrier back to the caller's lexical T.
+// Restore that carrier only for a resolved result. If the scalar pass
+// lacked evidence, the callee's own parameter is still unknown here.
+fn instantiated_result_type(ty: &ClickType) -> Result<SpecValueType, ClickError> {
+    if let ClickType::Parameter(name) = ty {
+        return Ok(SpecValueType::Scalar(Some(InterfaceType::Parameter(
+            crate::kernel::TypeParameterName::intern(name),
+        ))));
+    }
+    function_result_type(ty)
+}
+
 fn function_result_type(ty: &ClickType) -> Result<SpecValueType, ClickError> {
     Ok(match ty {
         ClickType::Proposition => SpecValueType::Proposition,
@@ -3188,7 +3200,10 @@ fn infer_spec_value_type(
                         .map_err(ClickError::new)
                 })
                 .transpose()?;
-            function_result_type(return_type.as_ref().unwrap_or(&function.return_type))
+            match return_type {
+                Some(ty) => instantiated_result_type(&ty),
+                None => function_result_type(&function.return_type),
+            }
         }
         _ => Ok(SpecValueType::Scalar(infer_contract_expression_type(
             expression,
@@ -4404,7 +4419,8 @@ pub(in crate::surface) fn infer_program_expression_type(
                 .variant(variant)
                 .and_then(|declared| declared.fields.get(*index))
                 .and_then(|field| match field {
-                    crate::kernel::AlgebraicValueType::Program(interface_type) => {
+                    crate::kernel::AlgebraicValueType::Program(interface_type)
+                    | crate::kernel::AlgebraicValueType::ObjectPointer(interface_type, _) => {
                         Some(InterfaceType::from(*interface_type))
                     }
                     _ => None,

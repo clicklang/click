@@ -181,9 +181,7 @@ impl ResourceCellLayout {
         };
         // An entry cell or a run would name every element, so where one is
         // unwritten under another pointer the elements are named one by one.
-        // An equality can place one there in two ways: one about the base,
-        // asked once for the whole span before any element, or one about an
-        // address inside the range, found by key.
+        // The whole span is asked about once, before any element.
         let unwritten = |pointer: &Address, width: u32| {
             crate::kernel::functions::bytes_are_unwritten_through_an_alias(
                 &memory,
@@ -192,14 +190,10 @@ impl ResourceCellLayout {
                 assumptions,
             )
         };
-        let byte = |index: u32| i64::from(index).saturating_mul(element_width.into());
         let one_by_one = start < end
             && memory.may_hold_unwritten_storage_for(&range.base().base)
-            && ((unwritten(range.base(), end.saturating_mul(element_width))
-                && (start..end).any(|index| unwritten(&element(index), run_type.byte_width())))
-                || assumptions
-                    .aliased_pointers_within(range.base(), byte(start)..=byte(end - 1))
-                    .any(|pointer| unwritten(pointer, run_type.byte_width())));
+            && unwritten(&element(start), (end - start).saturating_mul(element_width))
+            && (start..end).any(|index| unwritten(&element(index), run_type.byte_width()));
         if point_named && end == 1 && !one_by_one {
             return memory.materialize_entry_integer_cell_at(range.base().clone(), naming_point);
         }

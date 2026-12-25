@@ -69,6 +69,8 @@ pub(super) fn prepare(
         record_spellings,
         cpp_record_paths,
         overload_paths,
+        rust_types: Default::default(),
+        rust_copy_parameters: Default::default(),
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,
         cpp_virtual_methods: import

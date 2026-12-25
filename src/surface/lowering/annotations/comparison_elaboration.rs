@@ -176,7 +176,7 @@ impl Elaborator<'_> {
                     .flatten();
                 let body = match &scope {
                     Some(scope) => self.elaborate_clause(proposition, &typing.over(&**scope)),
-                    None => self.elaborate_clause(proposition, typing),
+                    None => self.elaborate_clause(proposition, &typing.at_call(selector)),
                 };
                 SurfaceProposition::At {
                     selector: selector.clone(),
@@ -221,7 +221,7 @@ impl Elaborator<'_> {
                             crate::surface::diagnostics::describe_contract_expression(expression)
                         ),
                     }
-                } else if let Some(operand) = self.native_operand(expression, typing) {
+                } else if let Some(operand) = self.program_operand(expression, typing) {
                     SurfaceProposition::Defined { operand }
                 } else if algebraic_value(expression) {
                     // Lowering reads the operand as a C value, which an
@@ -369,7 +369,7 @@ impl Elaborator<'_> {
                     .flatten();
                 let body = match &scope {
                     Some(scope) => self.elaborate_proposition_value(value, &typing.over(&**scope)),
-                    None => self.elaborate_proposition_value(value, typing),
+                    None => self.elaborate_proposition_value(value, &typing.at_call(selector)),
                 }?;
                 return Some(SurfaceProposition::At {
                     selector: selector.clone(),
@@ -836,7 +836,8 @@ impl AnnotationLowerer<'_> {
                     definition,
                     arguments,
                 } => lowered.push(self.lower_user_predicate(definition, arguments, environment)?),
-                // Inline a predicate with an Integer, algebraic or slice parameter.
+                // Inline a predicate with an Integer, algebraic or slice
+                // parameter, or one no recorded argument can state.
                 SurfaceProposition::InlinedPredicate {
                     definition,
                     arguments,
@@ -2456,6 +2457,45 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    fn lower_declared_resource_argument(
+        &mut self,
+        argument: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        let SurfaceTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            fields,
+        } = argument
+        else {
+            return self.lower_surface_native(argument, environment);
+        };
+        // In a resource indexed by a program enum, Some(p) has the same
+        // carrier as a local holding Some(p). Keep the original program
+        // inputs of its fields, including a recorded call's result.
+        let fields = fields
+            .iter()
+            .map(
+                |field| match self.lower_surface_field(field, environment)? {
+                    SpecAlgebraicValue::Program(SpecExpression::Value(value)) => {
+                        Ok(ProgramExpression::Value(value))
+                    }
+                    SpecAlgebraicValue::Program(SpecExpression::ProgramExpression(expression)) => {
+                        Ok(expression)
+                    }
+                    _ => Err("a program enum field needs a program value".to_string()),
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(SpecExpression::ProgramExpression(
+            ProgramExpression::EnumConstruct {
+                enum_type: crate::kernel::TypeParameterName::of(algebraic_type),
+                variant: variant.clone(),
+                fields,
+            },
+        ))
+    }
+
     /// Lower an elaborated resource subject.
     fn lower_surface_resource(
         &mut self,
@@ -2636,7 +2676,7 @@ impl AnnotationLowerer<'_> {
                 }
                 let arguments = arguments
                     .iter()
-                    .map(|argument| self.lower_surface_native(argument, environment))
+                    .map(|argument| self.lower_declared_resource_argument(argument, environment))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(super::declared_resource(*kind, name, arguments))
             }
@@ -2838,7 +2878,8 @@ impl AnnotationLowerer<'_> {
 /// refused as an internal error: no checked clause reaches one.
 impl Elaborator<'_> {
     /// Use the selected scope when available. Otherwise keep the current
-    /// typing and let lowering resolve the state reference itself.
+    /// typing, with call results read at the selected point, and let lowering
+    /// resolve the state reference itself.
     fn state_surface_term(
         &self,
         selector: Option<crate::surface::ProgramPointSelector>,
@@ -2852,7 +2893,10 @@ impl Elaborator<'_> {
         };
         let operand = Box::new(match &scope {
             Some(scope) => elaborate(self, expression, &typing.over(&**scope)),
-            None => elaborate(self, expression, typing),
+            None => match &selector {
+                Some(point) => elaborate(self, expression, &typing.at_call(point)),
+                None => elaborate(self, expression, typing),
+            },
         });
         match selector {
             Some(selector) => SurfaceTerm::At { selector, operand },
@@ -3303,7 +3347,10 @@ impl Elaborator<'_> {
             }
             _ => return None,
         };
-        (self.definitions.type_bounds.get(&name) == Some(&TypeBound::Uintn))
+        self.definitions
+            .type_bounds
+            .get(&name)
+            .is_some_and(|set| set.contains("uintn"))
             .then(|| crate::kernel::TypeParameterName::intern(&name))
     }
 
@@ -4644,7 +4691,7 @@ impl Elaborator<'_> {
                     .flatten();
                 let (array, element) = match &scope {
                     Some(scope) => self.memory_or_pointer_array(expression, &typing.over(&**scope)),
-                    None => self.memory_or_pointer_array(expression, typing),
+                    None => self.memory_or_pointer_array(expression, &typing.at_call(selector)),
                 }?;
                 Some((
                     SurfaceArray::At {
@@ -4688,12 +4735,17 @@ impl Elaborator<'_> {
         click_type: Option<&ClickType>,
         typing: &TypingEnvironment<'_>,
     ) -> Option<(crate::surface::SurfaceLetValue, Option<ClickType>)> {
-        if contract_expression_is_algebraic(
-            value,
-            self.definitions.functions,
-            typing,
-            &mut Vec::new(),
-        ) {
+        // A defining equation binds its arguments at the function's
+        // parameter types. An enum slot supplies its logical value here
+        // even if the syntax names a program variable.
+        if matches!(click_type, Some(ClickType::Algebraic(_)))
+            || contract_expression_is_algebraic(
+                value,
+                self.definitions.functions,
+                typing,
+                &mut Vec::new(),
+            )
+        {
             // The body sees the name at its stated algebraic type, or else
             // at the type of its value, as an algebraic body's `let` does.
             let declared = self.let_algebraic_type(value, click_type, typing);
@@ -5334,7 +5386,7 @@ impl Elaborator<'_> {
                     .flatten();
                 let array = match &scope {
                     Some(scope) => self.surface_array_ref(expression, &typing.over(&**scope)),
-                    None => self.surface_array_ref(expression, typing),
+                    None => self.surface_array_ref(expression, &typing.at_call(selector)),
                 }?;
                 Some(SurfaceArrayRef {
                     element_type: array.element_type,
@@ -5524,9 +5576,10 @@ impl Elaborator<'_> {
         if definition.parameters().len() != arguments.len() {
             return None;
         }
-        let definition = self
-            .instantiate_predicate_for_call(definition, arguments, typing)
-            .ok()?;
+        let definition = match self.instantiate_predicate_for_call(definition, arguments, typing)? {
+            Ok(definition) => definition,
+            Err(message) => return Some(SurfaceProposition::Refused { message }),
+        };
         // A slice carries an address and a count, but no memory version.
         // Elaborate the body at the call so reads through its data pointer
         // acquire their array read points here. A deferred value-only
@@ -5539,7 +5592,10 @@ impl Elaborator<'_> {
                 .click_type()
                 .interface_type()
                 .is_some_and(InterfaceType::is_slice_pointer)
-        }) {
+        }) || self
+            .definitions
+            .predicate_reads_no_carried_state(&definition)
+        {
             return self.inlined_predicate(definition, arguments, typing);
         }
         let arguments = definition
@@ -5576,8 +5632,9 @@ impl Elaborator<'_> {
         })
     }
 
-    /// An Integer, algebraic value or slice needs the inline path. Elaborate
-    /// the arguments in the caller's scope and the body in its own scope.
+    /// An Integer, algebraic value or slice needs the inline path, as does a
+    /// predicate that reads memory with no parameter to record its state.
+    /// Elaborate the arguments in the caller's scope and the body in its own.
     fn inlined_predicate(
         &self,
         definition: PredicateDefinition,
@@ -5786,7 +5843,7 @@ impl Elaborator<'_> {
                     .flatten();
                 let resource = match &scope {
                     Some(scope) => self.surface_resource(resource, &typing.over(&**scope)),
-                    None => self.surface_resource(resource, typing),
+                    None => self.surface_resource(resource, &typing.at_call(selector)),
                 }?;
                 R::At {
                     selector: selector.clone(),
@@ -5859,7 +5916,24 @@ impl Elaborator<'_> {
                 whole_iterated: *whole_iterated,
                 arguments: arguments
                     .iter()
-                    .map(|argument| self.native_operand(argument, typing))
+                    .enumerate()
+                    .map(|(index, argument)| {
+                        if matches!(argument, SyntaxTerm::AlgebraicConstructor { .. }) {
+                            // A constructed argument has a program carrier only
+                            // at the enum type the resource actually declares.
+                            let definition = self.definitions.resources?.get(name)?;
+                            let parameter = definition.parameters().get(index)?;
+                            let InterfaceType::Parameter(ty) = parameter.click_type().interface_type()? else {
+                                return None;
+                            };
+                            let term = self.algebraic_surface_term(argument.clone(), typing);
+                            if ty.is_enum() && matches!(&term, SurfaceTerm::AlgebraicConstructor { algebraic_type, .. } if algebraic_type == &ty.algebraic_type()) {
+                                return Some(term);
+                            }
+                            return None;
+                        }
+                        self.program_operand(argument, typing)
+                    })
                     .collect::<Option<Vec<_>>>()?,
             },
             ResourceSubject::Authority(protected) => {
@@ -6257,7 +6331,12 @@ impl Elaborator<'_> {
             return value;
         }
         if let SyntaxTerm::MachineContext(ty @ InterfaceType::Parameter(p), value) = term {
-            if self.definitions.type_bounds.get(p.name()) != Some(&TypeBound::Uintn) {
+            if !self
+                .definitions
+                .type_bounds
+                .get(p.name())
+                .is_some_and(|set| set.contains("uintn"))
+            {
                 return SurfaceTerm::Refused {
                     message: format!("arithmetic requires the bound `{}: uintn`", p.name()),
                 };
@@ -6511,7 +6590,7 @@ impl Elaborator<'_> {
                 .flatten();
             let operand = match &scope {
                 Some(scope) => self.algebraic_surface_term(*expression, &typing.over(&**scope)),
-                None => self.algebraic_surface_term(*expression, typing),
+                None => self.algebraic_surface_term(*expression, &typing.at_call(&selector)),
             };
             return SurfaceTerm::At {
                 selector,
@@ -6831,6 +6910,9 @@ impl Elaborator<'_> {
                 .is_none()
                 .then(|| format!("unknown function `{name}`"));
         };
+        if let Some(message) = self.unmet_function_bound(definition, arguments, typing) {
+            return Some(message);
+        }
         if !AnnotationLowerer::is_slice_operation(name)
             && matches!(lambdas::specialize_call(definition, arguments), Ok(None))
             && arguments.len() != definition.parameters().len()
@@ -6847,6 +6929,21 @@ impl Elaborator<'_> {
             && arguments.len() == definition.parameters().len()
             && definition.return_type().interface_type().is_none())
         .then(|| format!("function `{name}` does not return a C value"))
+    }
+
+    /// A program enum has a native carrier as well as a logical value.
+    /// A resource argument and the operand of `defined` use the carrier,
+    /// including when the enum is read from an aggregate.
+    pub(super) fn program_operand(
+        &self,
+        expression: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceTerm> {
+        if self.enum_program_value_type(expression, typing).is_some() {
+            Some(self.native_surface_term(expression.clone(), typing))
+        } else {
+            self.native_operand(expression, typing)
+        }
     }
 
     pub(super) fn native_operand(

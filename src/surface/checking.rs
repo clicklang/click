@@ -92,7 +92,7 @@ fn produced_range_left_uninitialized(
     resource: &ResourceClause,
     expected: &[ResourceFact],
     parameter_binding: ParameterBinding<'_>,
-    post_state: &ExecutionState,
+    [entry_state, post_state]: [&ExecutionState; 2],
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let segments = match resource {
@@ -115,9 +115,9 @@ fn produced_range_left_uninitialized(
                 )
             })
             .flatten();
-        (!crate::kernel::memory_range_is_initialized(
-            post_state.memory(),
-            &post_state.memory_point(),
+        (!crate::kernel::returned_range_is_initialized(
+            entry_state,
+            post_state,
             range,
             runs.as_deref(),
             assumptions,
@@ -292,15 +292,13 @@ pub(super) fn prove_ensure_resource<'e>(
                 .resources()
                 .satisfies_fact(expected, &assumptions)
         }) {
-            if !borrowed
-                && let Some(uninitialized) = produced_range_left_uninitialized(
-                    resource,
-                    &expected,
-                    parameter_binding,
-                    post_state,
-                    &assumptions,
-                )
-            {
+            if let Some(uninitialized) = produced_range_left_uninitialized(
+                resource,
+                &expected,
+                parameter_binding,
+                [entry_state, post_state],
+                &assumptions,
+            ) {
                 requirement = Some(uninitialized.clone());
                 return Err(ClickError::new(format!(
                     "`{claim_label}` failed on path {path_index}: the function produces `{uninitialized}` as initialized memory, but has not initialized every byte of it; memory a function returns unwritten is produced as `uninitialized(...)`"

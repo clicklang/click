@@ -296,6 +296,12 @@ fn integer_comparison_type(other: &SyntaxTerm) -> Option<&'static str> {
     }
 }
 
+/// Whether a printed comparison types this operand's arithmetic itself. An
+/// operand it does not type needs its cast from whoever produces it.
+pub(super) fn comparison_types_arithmetic(expression: &SyntaxTerm) -> bool {
+    machine_arithmetic(expression, None).is_some()
+}
+
 /// Preserve the existing machine-arithmetic type barrier both at states
 /// and in current-state comparison operands. Mathematical Integer operands
 /// do not receive a machine cast. `comparison` is the integer type the
@@ -778,11 +784,7 @@ pub(super) fn print_proposition(
             format!(
                 "{name}{}({})",
                 arguments.type_suffix(),
-                arguments
-                    .iter()
-                    .map(describe_contract_expression)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                arguments.spellings().collect::<Vec<_>>().join(", ")
             )
         }
     }
@@ -1811,8 +1813,7 @@ fn format_theorem_application(application: &TheoremApplication) -> String {
         application.arguments.type_suffix(),
         application
             .arguments
-            .iter()
-            .map(describe_contract_expression)
+            .spellings()
             .collect::<Vec<_>>()
             .join(", ")
     )

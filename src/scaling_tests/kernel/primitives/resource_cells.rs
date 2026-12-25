@@ -37,3 +37,39 @@ fn naming_beside_equalities_to_written_storage_visits_neither_elements_nor_unrel
         "{samples:?}"
     );
 }
+
+#[test]
+fn naming_beside_an_unwritten_object_does_not_visit_unrelated_facts() {
+    let mut samples = Vec::new();
+    for unrelated in [0, 32, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameter = |id| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::variable(crate::kernel::Variable(id)),
+            )
+        };
+        let (pointer, unwritten) = (parameter(937_000), parameter(937_001));
+        let mut facts = stating_equal(
+            PureFactContext::new(),
+            &pointer.offset_by_bytes(2),
+            &unwritten,
+        );
+        for index in 0..unrelated {
+            let (left, right) = (parameter(938_000 + index), parameter(939_000 + index));
+            facts = stating_equal(facts, &left, &right);
+        }
+        let memory = SymbolicMemory::new().with_uninitialized_object(unwritten, 1);
+        let point = ProgramPoint::starting_at(&memory);
+        let (named, work) = crate::instrumentation::measure_deterministic_work(|| {
+            name_bytes(&point, &memory, &pointer, 4, &facts)
+        });
+        assert!(named.known_value(&pointer.offset_by_bytes(2)).is_none());
+        assert!(named.known_value(&pointer.offset_by_bytes(1)).is_some());
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}

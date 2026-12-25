@@ -4309,6 +4309,47 @@ fn source_call_argument_surface(argument: &ProgramExpression) -> SyntaxTerm {
     SyntaxTerm::ProgramExpression(super::surface_synthesis::source_c_argument(argument))
 }
 
+/// `argument` with a `uint8 *` view written as a proof can write it. The C
+/// call's own argument lowers whole, but written out, `&p as (uint8 *)` is
+/// refused where `p` is itself a pointer, so that view goes through `void *`,
+/// as C's conversion for `memcpy(&p, ...)` does. Others are unchanged.
+fn with_written_byte_view(argument: &ProgramExpression) -> ProgramExpression {
+    use crate::languages::interface::permits_byte_view;
+    let ProgramExpression::Cast {
+        expression: viewed,
+        target_type: ProgramType::Pointer(interned!(ProgramType::UInt8)),
+        ..
+    } = argument
+    else {
+        return argument.clone();
+    };
+    let refused = match viewed.as_ref() {
+        ProgramExpression::AddressOf(object) => match object.as_ref() {
+            ProgramExpression::Variable(name) => {
+                !name.program_type().is_some_and(permits_byte_view)
+            }
+            _ => true,
+        },
+        // A member's address has the record pointer's type, not its own.
+        ProgramExpression::PointerOffsetBytes { .. } | ProgramExpression::Subobject { .. } => true,
+        // An integer or `void *` operand has no element to refuse.
+        viewed => {
+            crate::surface::validation::infer_program_expression_type(viewed, &BinderMap::default())
+                .and_then(|ty| ty.to_kernel_type().pointee())
+                .is_some_and(|element| {
+                    !matches!(element, ProgramType::Void | ProgramType::Opaque)
+                        && !permits_byte_view(element)
+                })
+        }
+    };
+    let mut written = argument.clone();
+    if refused && let ProgramExpression::Cast { expression, .. } = &mut written {
+        **expression =
+            crate::kernel::program_expression::cast((**viewed).clone(), ProgramType::Void.ptr());
+    }
+    written
+}
+
 fn source_backed_call_requirement_surface(
     requirement: &UnresolvedRequirement,
     step: &ProofStep,
@@ -4320,7 +4361,10 @@ fn source_backed_call_requirement_surface(
     let site = source.site.as_ref();
 
     let entered = context.entered_state(execution);
-    if crate::kernel::MemoryStateIdentity::of(entered.memory()) != site.source_memory_state {
+    // `entered` can be the call's entry state built a second time.
+    if !crate::kernel::MemoryStateIdentity::of(entered.memory())
+        .names_same_interned_state(site.source_memory_state)
+    {
         return None;
     }
 
@@ -4570,17 +4614,7 @@ fn source_backed_call_requirement_surface(
             // surface names it as the caller's own requirement does, with the
             // C-string bridge elaborated as its explicit byte view.
             let argument = if let ProofStep::UserTactic(application) = step {
-                let argument = application.arguments()[index].clone();
-                // The call supplies a machine type to its argument arithmetic.
-                // In a printed comparison that arithmetic defaults to Integer.
-                if let Some(ty) = *parameter_type
-                    && MachineIntegerType::from_program_type(ty).is_some()
-                    && crate::surface::parser::has_arithmetic_spine(&argument)
-                {
-                    native_machine_operand(argument, ty)
-                } else {
-                    argument
-                }
+                application.arguments()[index].clone()
             } else if source.initialization_clause.is_some()
                 && let ProgramExpression::StepResult { step, .. } = argument
                 && let Some(region) = context.constants.source_layout.step_region(*step)
@@ -4598,9 +4632,32 @@ fn source_backed_call_requirement_surface(
                     ),
                     None => {
                         caller_record_argument(argument, context.parsed_function, *parameter_type)
-                            .unwrap_or_else(|| source_call_argument_surface(argument))
+                            .unwrap_or_else(|| {
+                                source_call_argument_surface(&with_written_byte_view(argument))
+                            })
                     }
                 }
+            };
+            // The call supplies a machine type to argument arithmetic.
+            // In a printed comparison that arithmetic defaults to Integer,
+            // unless the printer already shows its type.
+            let argument = if let Some(ty) = *parameter_type
+                && MachineIntegerType::from_program_type(ty).is_some()
+                && (crate::surface::parser::has_arithmetic_spine(&argument)
+                    || matches!(
+                        argument,
+                        SyntaxTerm::ProgramExpression(
+                            ProgramExpression::Add(..)
+                                | ProgramExpression::Subtract(..)
+                                | ProgramExpression::Multiply(..)
+                                | ProgramExpression::Negate(_)
+                        )
+                    ))
+                && !crate::surface::printing::comparison_types_arithmetic(&argument)
+            {
+                native_machine_operand(argument, ty)
+            } else {
+                argument
             };
             (parameter.clone(), argument)
         })

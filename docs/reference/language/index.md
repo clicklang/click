@@ -1066,7 +1066,7 @@ test as a match on `unpack<T>(a)`, whose result is `Option<T>`. Only
 Use the built-in bound `T: Packable` when forming or matching a package at
 an arbitrary type parameter. The [unsigned bound](grammar.md#generic-calls)
 `T: uintn` also suffices. Machine numbers, mathematical integers,
-booleans, modeled data pointers, `type`, `any` and first-order
+booleans, modeled data pointers, `type`, `any`, `Representation` and first-order
 specification data are eligible. A list stores its element type, so even packing
 `List<T>::Nil` requires the bound on `T`. A parameter unused by any
 stored field contributes only to identity. Quoting a type needs no bound.
@@ -2273,6 +2273,34 @@ not tell. State the bounds of `i`, or `defined(p[i])` for
 the element's read
 (`mdtests/defined_of_an_address_is_not_a_theorem_about_every_pointer_rejected.md`).
 
+`defined(&q->c)` and `defined(p + i)` claim that the pointer they form stays
+in the object the operand designates: all of member `c`, or the position
+`p + i`, which may be one past the end. Converting the address, as in
+`defined((p + i) as (int32 *))`, does not change the claim
+(`mdtests/defined_of_a_converted_address_claims_the_address.md`). The claim is
+the same in every position. A requirement tells the body the bounds, so the C may form the
+pointer, and each call shows them; a postcondition is proved before the caller
+learns it. A pointer parameter alone does not show the claim. A held range of
+the same pointer does, such as `views q[0..1]`, `owns q->c` or `views p[0..n]`
+with `0 <= i and i <= n`, and so does a pointer to an object the state knows
+(`mdtests/defined_of_a_pointer_sum_claims_the_position.md`,
+`mdtests/a_member_address_requirement_is_shown_at_the_call_rejected.md`).
+Memory held only through a cast to another type does not bound the original
+pointer; state the requirement.
+
+A memory clause whose place selects a member, such as `views q->a[0..n]`, also
+tells whoever holds it that the member lies in `q`'s object, even where the
+range is empty. So a call, a fold and a contract refinement show that when they
+supply the clause, and so does a function that produces it, or a call or an exit
+that assembles a resource from its pieces with no written `fold`
+(`mdtests/an_empty_range_of_a_member_is_shown_at_the_call_rejected.md`,
+`mdtests/a_function_producing_an_empty_member_range_shows_the_member_rejected.md`,
+`mdtests/a_fold_shows_the_member_its_empty_range_names_rejected.md`,
+`mdtests/an_implicit_fold_shows_the_member_its_empty_range_names_rejected.md`). Any
+other clause that mentions `&q->c`, such as `&q->c != 0`, claims nothing about
+bounds
+(`mdtests/a_clause_that_mentions_a_member_does_not_bound_it_rejected.md`).
+
 For two object pointers, `defined(right - left)` is C's precondition for
 pointer subtraction (C11 6.5.6p9): both point into the same array object, or
 one past its end, their distance in bytes fits in `ptrdiff_t`,
@@ -2350,6 +2378,22 @@ earlier value of it, so a contract states each value a caller needs
 write memory a call handed it, provided its own contract hands that memory back
 (`mdtests/a_function_may_write_memory_it_produces.md`).
 
+An assumed function interface can promise an intact transfer of a
+declared resource. `moves_in R(x);` spends one owner, as `consumes` does.
+The call leaves the covered memory unchanged and its allocations live.
+The caller loses access. `moves_out R(result);` returns one owner, as
+`produces` does, with the existing contents preserved across the call.
+It grants no access before return. These are separate promises. A call
+can move a resource into a sealed container and a later call can move it
+out. Neither clause protects memory against intervening writes.
+
+The clauses apply to unconditional, unit, owned resources. They cannot
+be used in a body proof, even when selecting a previously assumed
+interface for verification. The [Rust vector contracts](../library/index.md#vect-methods)
+apply the promises to the element. The vector slot remains writable.
+In the [C++ example](https://github.com/clicklang/click/blob/master/mdtests/cpp_move_a_generic_owner_through_an_opaque_handle.md),
+two external functions transfer a generic cell through an opaque handle.
+
 <!-- verified-example: mdtests/resource_context_write.md -->
 ```click
 int32 write_next(int32 p[], int32 x) {
@@ -2417,7 +2461,7 @@ Top-level verification gets its resource context from the function's resource
 verbs, while function calls apply the callee's verified contract as one opaque
 execution step.
 
-### Uninitialized owned memory
+### Uninitialized memory
 
 A plain memory clause holds initialized bytes. `owns p[a..b]`, `views
 p[a..b]`, and `consumes p[a..b]` let the callee read the range, so its proof
@@ -2431,8 +2475,9 @@ a field's clause needs only the field's bytes, and a whole object `*s` only
 its fields' (`mdtests/a_struct_viewed_whole_needs_only_its_fields_initialized.md`).
 A range whose length is known only at the call needs every byte from its start
 to the end of a constant-size object written. A constructor's clauses on the
-object it constructs are exempt, since it runs on raw storage, and so is the
-source of `memcpy`, which carries each byte's initialization across.
+object it constructs are exempt, since it runs on raw storage. A callee
+that can accept unwritten bytes declares that explicitly with
+`uninitialized(...)`.
 
 `produces p[a..b]` hands the caller initialized bytes, so the function's proof
 is refused at a return that leaves a byte of it unwritten
@@ -2458,12 +2503,22 @@ Naming a byte is not writing it either: folding and unfolding a resource
 through an equal pointer leaves its unwritten bytes unwritten
 (`mdtests/unfolding_through_an_equal_pointer_does_not_write_its_bytes.md`).
 
-Lending a range with `owns uninitialized` takes no initialization away: the
-callee cannot make a written byte unwritten, so what the caller wrote before
-the call it may still read after it. Consuming the range and producing it
-`uninitialized` does take it away, under every pointer equal to the range's.
-The caller then needs a store after the call
-(`mdtests/memory_returned_unwritten_forgets_an_earlier_store.md`).
+Lending a range with `owns uninitialized` takes no initialization away unless
+the callee also borrows a [raw view](#uninitialized-memory), as `memcpy` does:
+what the caller wrote before the call it may still read after it. Consuming the
+range and producing it `uninitialized` does take it away. The caller then needs
+a store after the call
+(`mdtests/memory_returned_unwritten_forgets_an_earlier_store.md`). When the call
+consumes a named resource, this takes away every write to memory the resource
+owns, through stored pointers and nested resources too
+(`mdtests/a_call_forgets_writes_behind_a_stored_pointer.md`). No range names the
+memory of a recursive resource such as a list. Consuming one takes away every
+earlier write that may lie in it, except where the caller still knows the value
+(`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Whichever
+way the bytes are lost, they are lost under every pointer equal to theirs
+(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). A function
+that lends out memory it holds as `owns` and gets it back unwritten must store
+to it before returning.
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
 ```click
@@ -2481,12 +2536,23 @@ unwritten, as it holds fresh `malloc` storage
 `consumes uninitialized(p[a..b])` takes a range whatever its bytes hold, such
 as a destination a loop fills before anything reads it
 (`mdtests/uninitialized_destination_beside_a_viewed_source.md`).
-A viewed range is only read, so `views uninitialized(...)` is refused
-(`mdtests/views_uninitialized_is_refused.md`), and only a function contract's
-`owns`, `consumes`, and `produces` clauses and a resource body's `owns`
+`views uninitialized(p[a..b])` admits a read-only range without promising
+that its bytes are initialized. The callee may observe its
+[representation](#object-representations) or pass it to another raw view.
+An ordinary load still needs evidence of initialization
+(`mdtests/views_uninitialized_read_is_refused.md`). Only a function contract's
+`views`, `owns`, `consumes` and `produces` clauses and a resource body's `owns`
 clauses accept the form. The generated
 `snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, own
 their destination as `uninitialized(...)`.
+
+When a function borrows both a raw view and a raw writable range, it
+can copy unwritten bytes over initialized ones. A representation equality
+lets the caller track exactly which bytes were initialized. Without that
+guarantee a caller must treat the raw output as possibly unwritten, even
+if it had a value before the call
+(`mdtests/representation_weakened_output.md`). A function that only
+borrows a raw output still has to preserve prior initialization.
 
 A resource body follows the same rule. `owns p[a..b]` in a body holds written
 bytes: `fold` refuses it until every byte is written, and whoever unfolds the
@@ -3275,18 +3341,29 @@ needs a covering owned or viewed resource. The fixtures
 `resource_fact_still_rejects_recursive_getters.md`, and
 `resource_fact_nested_getter_argument_requires_authority.md` cover these rules.
 
-A body's clauses follow the same rule. A range bound, an index, a nested
-resource's argument or a quantity may read only cells that the body owns or
-views, because another owner could change any other cell while the resource is
+A body's clauses follow the same rule. A clause's base pointer, a range bound,
+an index, a nested resource's argument or a quantity may read only cells that
+the body owns or views, because another owner could change any other cell while the resource is
 folded. `owns *n; owns buf[0..*n];` is accepted and `owns buf[0..*n];` alone is
 refused (`resource_clauses_read_the_cells_they_own.md`,
 `resource_bound_reads_a_cell_it_does_not_own_rejected.md`). A cell that a nested
 `owns` resource holds in a plain memory clause also counts, up to four resources
-deep (`resource_clauses_read_cells_a_nested_resource_owns.md`); one held under a
-guard, `match`, `forall` or `views`, or by a resource with fields or witnesses,
-does not, and the body must then own the cell itself. A clause may still
-name memory through a pointer it does not own, as in
-`owns s->region->data[0..n];`.
+deep (`resource_clauses_read_cells_a_nested_resource_owns.md`). If the nested
+resource has a guard, the body must state that guard, as a fact or as its own
+guard (`resource_clauses_read_cells_a_guarded_nested_resource_owns.md`); it is
+matched as written, not proved. A cell held under a `match`, `forall` or
+`views`, or by a resource with fields or witnesses, does not count, and the body
+must then own the cell itself.
+
+The rule covers every pointer loaded on the way to the memory. `owns **q;`
+alone is refused, because storing another pointer in `*q` would change which
+cell the folded resource owns
+(`resource_base_reads_a_pointer_it_does_not_own_rejected.md`). Either own the
+pointer too, as in `owns *q; owns **q;`, or, when another resource owns it,
+name the pointer in a field and state in each contract that the two agree:
+`field data: int32*; owns data[0..n];` with
+`requires r.data == s->region->data;`
+(`resource_field_names_a_pointer_another_resource_owns.md`).
 
 There is no `else`: when the guard is false, the body is empty. The guard must
 be load-free, because it decides which memory resource facts exist and therefore
@@ -4130,6 +4207,28 @@ does not establish increment safety: the count can still be `2147483647`.
 
 **Verified use:** [`authority_count_defined_through_control.md`](https://github.com/clicklang/click/blob/master/mdtests/authority_count_defined_through_control.md)
 and [`authority_count_defined_at_max_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/authority_count_defined_at_max_rejected.md).
+
+### Object representations
+
+**Declaration:** `type Representation;`
+
+**Declaration:** `function representation(data: uint8[], lo: uint64, hi: uint64) -> Representation;`
+
+`representation(p[lo..hi])` abbreviates `representation(p, lo, hi)`.
+The result is an opaque logical value that records the byte range in the
+array's selected memory state, including initialization and pointer
+fragments. Taking a snapshot performs no C loads. Use
+`old(representation(p[0..n]))` for the snapshot at function entry.
+
+Snapshots can be theorem parameters and fields of a `spec enum`.
+An equality between snapshots is an ordinary proposition. Use it in a
+postcondition, an invariant or a `have` step. A whole-range copy can
+preserve a complete pointer. Equal numbers alone cannot establish equal
+representations. Neither equality gives permission to access storage.
+See [byte representations](../../internals/byte-representation.md).
+
+**Verified use:** [Facts after a call](https://github.com/clicklang/click/blob/master/mdtests/representation_facts.md)
+and [a copying loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md).
 
 ### Allocation authority
 
