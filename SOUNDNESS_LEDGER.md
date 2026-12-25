@@ -470,6 +470,7 @@ local libc++ copy, which is not included.
 | 364 | 9 | pointer arithmetic past a block goes unreported: `struct s *p = malloc(n); int *q = p->z + i;` with n == 4, i == 1 (both symbolic); no value consequence found, writes through q are refused | symbolic index in a member of a block of n bytes; constant sizes and indexes are refused from #7938 on | closed, master 4d0fe1020e, 6908dc0935, 7725b2bd0b | OPEN, lane 9 designing |
 | 365 | 9 | the same for `p[i].a + k` with i == n, k == 1 after malloc(n * sizeof(struct s)): one past the last element, then 4 bytes on | symbolic index in the first member of an element past a heap array | closed, same builds | OPEN, lane 9 after lane 6's row 350 |
 | 366 | 21 | minor, extern contracts needed: an earlier write still counts for memory inside a recursive resource: `take(m)` consumes `list(m)`, `get(m)` hands `m->v` back uninitialized, `m->v - m->v == 0` proved | the consumed list has no range naming its bytes | master 9e636dcb2b; `0 == 1` and the old value refused; no closed program found | OPEN, idea: age counter on written records (own approval) |
+| 367 | 14 | SEVERE: a loop may spend one unit of a resource per pass and still end with all of them: `get(); get(); while (n > 0) { eat(); n = n - 1; }` proves `produces 2 of permit(0)`; with heap lists it approves a double free (callee by contract) | the loop check compares resources both ways without using them up (`directly_equal` in resource_contexts_definitionally_equal_with_definitions, api/contract_certification.rs) | master 86e7443cde, 7 shapes; #7710 3 shapes; other callers untested | OPEN, lane 14 (own fix on master, before #7710) |
 
 ## Large findings
 
@@ -2794,3 +2795,4 @@ generated in resource bodies. Speed not measured.
 - 17:43 (real, 12-25): #7969, #7971 green, auto-merge ON behind 7970, 7949, 7967, 7968. Left: 7956 (after 7949 lands), 7907 last.
 - 17:44 (real, 12-25): lane 21 PAUSED; 319 text saved (after 46/95). Row 366 filed.
 - 17:46 (real, 12-25): lane 3 PAUSED 5368b43d0f (soundness-patches/README.md). 335 owed: half-buffer shape, rebase onto cad0f7f92e (wip/ on bbdd8f52d9 resolved), gate, text. Lane 21 b44a0039a6 backed up.
+- 17:46 (real, 12-25): row 367 NEW SEVERE (364 found, 305 fixed). Lane 14: own fix on master. #7710 loop repair: 72 of 100 correct loops now (was 6), local.
