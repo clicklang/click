@@ -2335,3 +2335,4 @@ generated in resource bodies. Speed not measured.
 - 02:56: #7903 pushed at v120, CI running, auto-merge OFF until #7917 has had its turn (check when green). #7933 in queue, squash.
 - 02:58: row 72 (#7927) audits clean, body updated; ready: remerge at 121 once #7903/#7917 land.
 - 02:58 (real, 12-25): ASKED USER: stop raising RESOURCE_SEMANTICS_VERSION in our PRs and remove the change from open ones (nothing found that saves/loads stamped proofs; costs ~25 min per PR). Unanswered. Next user list: library test split (lane 1, 55fc4479, +58/-14, 22-26 s test into 2.2/4.8/11.6/7.7 s, one small non-test helper).
+- 02:57: #7931 merged (expansion fix). Lane 8 reuses its branch for the slice repair.
