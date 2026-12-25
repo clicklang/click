@@ -730,6 +730,11 @@ struct EqualityGraphState {
     // None records an ambiguous class. Append-only merges cannot regain a
     // unique anchor; no member enumeration is needed to answer a query.
     storage_anchors: crate::persistent::PersistentMap<AddressBase, Option<AddressBase>>,
+    /// The freed allocations filed in `freed_anchors` and in the address
+    /// classes, as the last memory that asked recorded them.
+    filed_freed: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+    /// One freed allocation base per affine class.
+    freed_anchors: crate::persistent::PersistentMap<AddressBase, Address>,
     loads: crate::persistent::PersistentMap<AddressBase, LoadApplication>,
     uses: crate::persistent::PersistentMap<
         AddressBase,
@@ -1373,6 +1378,75 @@ impl EqualityGraph {
         let state = self.state.lock().expect("equality graph");
         let coordinate = state.canonical(pointer)?;
         state.storage_anchor(&coordinate.representative)
+    }
+
+    /// File in the graph the allocations freed since the last call. Class
+    /// merges carry the entries from here on.
+    pub(in crate::kernel) fn file_freed(
+        &self,
+        freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+    ) {
+        let mut state = self.state.lock().expect("equality graph");
+        if state.filed_freed.ptr_eq(freed) {
+            return;
+        }
+        let filed = std::mem::replace(&mut state.filed_freed, freed.clone());
+        for change in filed.diff(freed) {
+            let base = change.key();
+            if !freed.contains_key(base) {
+                continue;
+            }
+            self.register_logical_read_values(&mut state, [base]);
+            state.register_blocks([base.base.clone()]);
+            let id = state.register_pointer_address(base);
+            state.terms.retain_freed_address(id, base);
+            // Every external argument shares one block.
+            if base.base != AddressBase::ExternalArgument {
+                let (root, _) = state.find(&base.base);
+                state.freed_anchors.insert(root, base.clone());
+            }
+        }
+    }
+
+    /// Up to four spellings of `pointer`, through the equalities this graph
+    /// holds, that may lie in one of the `freed` allocations. They select what
+    /// to ask the memory and prove nothing. After [`Self::file_freed`] a query
+    /// is a fixed number of lookups. A class keeps the last freed base it is
+    /// given.
+    pub(in crate::kernel) fn freed_spellings(
+        &self,
+        pointer: &Address,
+        freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+    ) -> Vec<Address> {
+        let Some(class) = self.address_class(pointer) else {
+            return Vec::new();
+        };
+        let additive = self.additive_address(pointer);
+        self.file_freed(freed);
+        let mut state = self.state.lock().expect("equality graph");
+        let mut spellings: Vec<_> = state
+            .terms
+            .freed_address(class)
+            .cloned()
+            .into_iter()
+            .collect();
+        if let Some(sum) = additive {
+            // `sum` is its left operand displaced: find that operand's class.
+            if let OffsetView::Add(left, right) = sum.offset.view() {
+                let id = state.register_pointer_address(&sum.with_offset(left.clone()));
+                spellings.extend(state.terms.freed_address(id).map(|base| {
+                    base.with_offset(AddressOffset::raw_add(base.offset.clone(), right.clone()))
+                }));
+            }
+            spellings.push(sum);
+        }
+        spellings.extend(state.canonical(pointer).and_then(|coordinate| {
+            let base = state.freed_anchors.get(&coordinate.representative)?;
+            let (_, delta) = state.find(&base.base);
+            let offset = coordinate.offset.checked_sub(&delta)?.to_offset_term()?;
+            Some(base.with_offset(offset))
+        }));
+        spellings
     }
 
     /// Preserve the supplied address unless its class has one concrete storage
@@ -3627,6 +3701,10 @@ impl EqualityGraphState {
             self.storage_anchors.insert(kept.clone(), anchors);
         }
         self.storage_anchors.remove(&moved);
+        if let Some(freed) = self.freed_anchors.get(&moved).cloned() {
+            self.freed_anchors.remove(&moved);
+            self.freed_anchors.insert(kept.clone(), freed);
+        }
         crate::instrumentation::record_deterministic_work(deltas.len());
         let mut kept_members = self.members.get(&kept).cloned().unwrap_or_default();
         self.weights

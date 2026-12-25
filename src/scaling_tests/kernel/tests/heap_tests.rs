@@ -752,3 +752,63 @@ fn typed_validity_uses_one_storage_anchor_among_many_aliases() {
         "{samples:?}"
     );
 }
+
+/// Asks whether a pointer equal to a freed block is freed, beside `count`
+/// other pointers of the same class, unrelated equalities and freed blocks.
+#[test]
+fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees() {
+    let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
+    let equal = |left: &Address, right: &Address| {
+        Proposition::condition_is(StoredConditionTerm::address_equal(left, right), true)
+    };
+    let mut first = Vec::new();
+    let mut repeated = Vec::new();
+    for count in [16, 64, 256] {
+        let mut facts = PureFactContext::new();
+        let mut memory = SymbolicMemory::new();
+        let freed = heap(980_000);
+        for index in 0..count {
+            let alias = Address::symbolic(Variable(981_000 + index));
+            facts = facts.assume_proposition(equal(&alias, &freed));
+            let other = heap(982_000 + index);
+            let result = Address::symbolic(Variable(983_000 + index));
+            facts = facts.assume_proposition(equal(&result, &other));
+            memory = memory
+                .with_heap_allocation_claim(other.clone(), AllocationSize::int32(int32_literal(4)))
+                .expect("a fresh claim")
+                .free_heap_block(&other, &facts)
+                .expect("a live block");
+        }
+        let query = Address::symbolic(Variable(981_000));
+        let live = heap(984_000);
+        // File the other frees; the measured delta is the last one.
+        assert_eq!(
+            memory.deallocated_heap_allocation_equal_to(&query, &facts),
+            None
+        );
+        let memory = memory
+            .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(int32_literal(4)))
+            .expect("a fresh claim")
+            .free_heap_block(&freed, &facts)
+            .expect("a live block");
+        for samples in [&mut first, &mut repeated] {
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(
+                    memory.deallocated_heap_allocation_equal_to(&query, &facts),
+                    Some(freed.clone())
+                );
+                assert_eq!(
+                    memory.deallocated_heap_allocation_equal_to(&live, &facts),
+                    None
+                );
+            });
+            samples.push(work);
+        }
+    }
+    for samples in [&first, &repeated] {
+        assert!(
+            samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
+            "first {first:?}, repeated {repeated:?}"
+        );
+    }
+}
