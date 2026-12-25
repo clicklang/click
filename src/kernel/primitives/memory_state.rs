@@ -13543,9 +13543,12 @@ impl ExecutionState {
         self
     }
 
-    /// Records what a function holds as its body starts, where a clause of
-    /// unknown length left memory unwritten.
+    /// Records what a function holds as its body starts, where a clause left
+    /// memory unwritten.
     pub fn recording_unwritten_holdings(mut self) -> Self {
+        if self.memory().has_unwritten_objects() {
+            self.resources = self.resources.recording_entry_holdings();
+        }
         let starts = self.memory().unwritten_starts_of_unknown_length().cloned();
         let starts = starts.collect::<Vec<_>>();
         self.record_unwritten_holdings(starts);

@@ -8469,7 +8469,9 @@ impl ResourceContext {
     fn unwritten_holdings(&self) -> std::sync::Arc<Self> {
         let mut held = self.clone();
         if held.past_holdings.is_some() {
-            held.past_holdings_mut().held_when_unwritten = PersistentMap::default();
+            let past = held.past_holdings_mut();
+            past.held_when_unwritten = PersistentMap::default();
+            past.held_at_entry = None;
         }
         std::sync::Arc::new(held)
     }
@@ -8483,6 +8485,13 @@ impl ResourceContext {
             let again = recorded.contains_key(&start);
             recorded.insert(start, (!again).then(|| held.clone()));
         }
+        self
+    }
+
+    /// Records what is held now as what the function held at its entry.
+    pub(in crate::kernel) fn recording_entry_holdings(mut self) -> Self {
+        let held = self.unwritten_holdings();
+        self.past_holdings_mut().held_at_entry = Some(held);
         self
     }
 
@@ -8558,6 +8567,12 @@ impl ResourceContext {
         let recorded = before.held_when_unwritten();
         if self.held_when_unwritten().is_empty() && !recorded.is_empty() {
             self.past_holdings_mut().held_when_unwritten = recorded;
+        }
+        let at_entry = |held: &Self| held.past_holdings.as_ref()?.held_at_entry.clone();
+        if at_entry(&self).is_none()
+            && let Some(entry) = at_entry(before)
+        {
+            self.past_holdings_mut().held_at_entry = Some(entry);
         }
         self
     }
@@ -8826,6 +8841,15 @@ impl ResourceContext {
             return self.is_apart_from_unwritten_clause(source, object, assumptions, may_share)
                 == Some(true);
         }
+        // The object's owner was given up or split since. What was held beside
+        // it at the function's entry is apart from it all the same.
+        if self
+            .owner_written_at_object(object, size, assumptions)
+            .is_none()
+            && self.were_apart_at_entry(read, object, size, assumptions)
+        {
+            return true;
+        }
         if let Some(owners) = self.owners_of_object(object, size, assumptions) {
             return owners.into_iter().all(|(owner, owned)| {
                 source != owner && (read.is_own() || borrowed || stated(owned))
@@ -8849,6 +8873,30 @@ impl ResourceContext {
             withheld = frame.storage.withheld.as_deref();
         }
         false
+    }
+
+    /// Whether what `held` holds was, at the function's entry, held beside the
+    /// `size` bytes at `object`.
+    fn were_apart_at_entry(
+        &self,
+        held: &ResourceFact,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let past = self.past_holdings.as_ref();
+        let Some(entry) = past.and_then(|past| past.held_at_entry.as_deref()) else {
+            return false;
+        };
+        let exact = entry.storage.index.exact.get(held);
+        let supplier = match exact.and_then(|entries| entries.iter().next()) {
+            Some(supplier) => Some(*supplier),
+            None => held
+                .memory_range()
+                .or_else(|| held.memory_view_range())
+                .and_then(|range| Some(entry.designated_input(range, assumptions).supplier?.1)),
+        };
+        supplier.is_some_and(|held| entry.supplier_is_apart(held, object, size, assumptions))
     }
 
     /// Bounds evidence for a position, including the one-past endpoint.
