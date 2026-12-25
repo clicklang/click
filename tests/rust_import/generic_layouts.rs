@@ -162,6 +162,10 @@ fn a_borrow_after_a_rust_assignment_reads_the_new_value() {
 pub fn written(mut a: {o}, x: {o}, y: {o}) -> {o} {{ let p = &mut a; *p = x; a = y; let q = &a; *q }}
 pub fn lent(mut a: {o}, y: {o}) -> {o} {{ let r = read(&a); a = y; read(&a) }}
 pub fn one_arm(mut a: {o}, y: {o}, c: bool) -> {o} {{ if c {{ a = y; }} let q = &a; *q }}
+pub fn called(mut a: {o}, y: {o}) -> {o} {{ a = read(&y); read(&a) }}
+pub fn cleared(mut a: {o}, y: {o}) -> {o} {{ a = None; let q = &a; *q }}
+pub fn taken(mut a: {o}, y: {o}) -> {o} {{ a = y; a.take() }}
+pub fn matched(mut a: {o}, y: {o}) -> u32 {{ a = y; let q = &a; match *q {{ Some(v) => v, None => 0 }} }}
 pub fn moved(mut a: Vec<u32>, y: Vec<u32>) -> usize {{ let b = a; a = y; let q = &a; q.len() }}
 pub fn generic<T: Copy>(mut a: Option<T>, y: Option<T>) -> u32 {{ take(&mut a); a = y; look(&a) }}
 pub fn read(p: &{o}) -> {o} {{ *p }}
@@ -177,12 +181,17 @@ fn borrow::borrowed(a: {o}, y: {o}) -> {o} {{ ensures result == y; }}
 fn borrow::written(a: {o}, x: {o}, y: {o}) -> {o} {{ ensures result == y; }}
 fn borrow::lent(a: {o}, y: {o}) -> {o} {{ ensures result == y; }}
 fn borrow::one_arm(a: {o}, y: {o}, c: bool) -> {o} {{ ensures c implies result == y; }}
+fn borrow::called(a: {o}, y: {o}) -> {o} {{ ensures result == y; }}
+fn borrow::cleared(a: {o}, y: {o}) -> {o} {{ ensures result == {o}::None; }}
+fn borrow::taken(a: {o}, y: {o}) -> {o} {{ ensures result == y; }}
+fn borrow::matched(a: {o}, y: {o}) -> u32 {{ ensures y == {o}::None implies result == 0u32; }}
 fn borrow::moved(a: Vec<u32>, y: Vec<u32>) -> usize {{ ensures result == old(y.len()); }}
 fn borrow::generic<T>(a: Option<T>, y: Option<T>) -> u32 {{ ensures result == 7u32; }}
 "
     );
     let roots = [
-        "borrowed", "written", "lent", "one_arm", "moved", "generic", "read", "take", "look",
+        "borrowed", "written", "lent", "one_arm", "called", "cleared", "taken", "matched", "moved",
+        "generic", "read", "take", "look",
     ];
     let p = project(&source, &roots.map(|root| format!("borrow::{root}")));
     let check = |sidecar: &str| {
@@ -195,6 +204,10 @@ fn borrow::generic<T>(a: Option<T>, y: Option<T>) -> u32 {{ ensures result == 7u
         ("written", "result == y;", "result == x;"),
         ("lent", "result == y;", "result == a;"),
         ("one_arm", "result == y;", "result == a;"),
+        ("called", "result == y;", "result == a;"),
+        ("cleared", "result == Option<u32>::None;", "result == a;"),
+        ("taken", "result == y;", "result == a;"),
+        ("matched", "ensures y ==", "ensures a =="),
         ("moved", "old(y.len());", "old(a.len());"),
     ] {
         let start = sidecar.find(&format!("fn borrow::{function}(")).unwrap();

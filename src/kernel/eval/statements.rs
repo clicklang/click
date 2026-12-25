@@ -566,14 +566,7 @@ pub(in crate::kernel) fn memory_write_storage_outcome(
     bytes: impl Into<crate::kernel::LayoutSize>,
     assumptions: &PureFactContext,
 ) -> Option<StatementOutcome> {
-    storage_range_write_outcome(state, storage_range(pointer, bytes.into()), assumptions)
-}
-
-fn storage_range_write_outcome(
-    state: &ExecutionState,
-    range: MemoryRange,
-    assumptions: &PureFactContext,
-) -> Option<StatementOutcome> {
+    let range = storage_range(pointer, bytes.into());
     if let Some(error) = super::super::mutexes::storage_write_refusal(state, &range, assumptions) {
         return Some(StatementOutcome::RuntimeError(error));
     }
@@ -761,17 +754,11 @@ fn write_program_lvalue_paths_for_initialization(
     let lvalue_value_type = lvalue.value_type;
     let lvalue_classes = (lvalue.access_class(), lvalue.object_class());
     match lvalue.storage {
-        // A local of a named type that has no block holds its value only in
-        // its binding. One with a block can be borrowed, so its memory takes
-        // the value too, as below.
-        LValueStorage::Local { name }
-            if matches!(lvalue_value_type, ProgramType::Parameter(_))
-                && state
-                    .locals
-                    .slot(&name)
-                    .is_none_or(|slot| !state.memory().has_block(&slot.base)) =>
-        {
+        // A local of a named type holds its value in its binding, and also in
+        // its block when it has one, which a borrow of the local reads.
+        LValueStorage::Local { name } if matches!(lvalue_value_type, ProgramType::Parameter(_)) => {
             let mut state = state.clone();
+            stage_retained_stack_local(&mut state, &name, &value);
             state
                 .locals
                 .set_typed(name, value.into_native(), lvalue_value_type);
@@ -843,41 +830,25 @@ fn write_program_lvalue_paths_for_initialization(
                 )]);
             }
             if let Some(pointer) = state.locals.slot(&name) {
-                // The whole object of a type of unknown size, or its bytes.
-                let object = match crate::kernel::AccessExtent::of_type(lvalue_value_type) {
-                    crate::kernel::AccessExtent::Bytes(_) => None,
-                    extent => Some(MemoryRange::of_access(pointer, extent)),
-                };
                 let bytes = value.program_type().byte_width();
                 let outcome = if !state.memory().has_block(&pointer.base)
                     || crate::kernel::block_is_never_address_taken_local(&pointer.base)
                     || (initialization && pointer.base.is_local_block())
-                    // A temporary has no spelling to prove separation with.
-                    // The borrows of its block say whether one is live.
-                    || (matches!(lvalue_value_type, ProgramType::Parameter(_))
-                        && matches!(&pointer.base, AddressBase::AutomaticLocal { binding, .. }
-                            if binding.is_temporary()))
                 {
-                    storage_range_write_outcome(
-                        state,
-                        object.unwrap_or_else(|| storage_range(pointer, bytes.into())),
-                        &effective_assumptions,
-                    )
-                    .or_else(|| {
-                        state
-                            .automatic_storage_borrow_refusal(&pointer.base)
-                            .map(StatementOutcome::RuntimeError)
-                    })
+                    memory_write_storage_outcome(state, pointer, bytes, &effective_assumptions)
+                        .or_else(|| {
+                            state
+                                .automatic_storage_borrow_refusal(&pointer.base)
+                                .map(StatementOutcome::RuntimeError)
+                        })
                 } else {
                     // Name the declared slot with the same carrier as `&name`.
-                    let range = object.unwrap_or_else(|| {
-                        MemoryRange::from_pointer_value(
-                            &Pointer::new(pointer.clone(), ProgramType::Void.ptr()),
-                            &crate::kernel::KernelTerm::int32_literal(0),
-                            &crate::kernel::KernelTerm::int32_literal(1),
-                            bytes,
-                        )
-                    });
+                    let range = MemoryRange::from_pointer_value(
+                        &Pointer::new(pointer.clone(), ProgramType::Void.ptr()),
+                        &crate::kernel::KernelTerm::int32_literal(0),
+                        &crate::kernel::KernelTerm::int32_literal(1),
+                        bytes,
+                    );
                     memory_write_obligation_outcome(
                         state,
                         &range,
