@@ -345,26 +345,7 @@ pub fn returned_range_is_initialized(
         value_runs,
         assumptions,
         Asked::Returned([state.resources(), entry.resources()]),
-    ) || range_is_stated_written(state, range, assumptions)
-}
-
-/// Whether a stated fact says every byte of a range of unknown length was
-/// written, as a call that returned the range written says. One lookup of the
-/// fact in the spelling that call or a proof gives it.
-fn range_is_stated_written(
-    state: &ExecutionState,
-    range: &MemoryRange,
-    assumptions: &PureFactContext,
-) -> bool {
-    range.element_width() == 1
-        && range.constant_byte_count().is_none()
-        && assumptions.proves_exact(
-            &crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact(
-                state,
-                range,
-                ProgramType::UInt8,
-            ),
-        )
+    )
 }
 
 /// What a range is asked about for.

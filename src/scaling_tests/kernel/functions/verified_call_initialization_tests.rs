@@ -447,8 +447,8 @@ fn unwritten_ranges_of_unknown_length_are_checked_by_their_own_clauses() {
 }
 
 /// Work of one read beside a buffer whose unwritten rest, from the fourth byte
-/// on, is held by one owner with its start, and of the return of a range that
-/// a fact states written, among `unrelated` facts and objects of each kind.
+/// on, is held by one owner with its start, and of asking whether a range is
+/// all of that rest, among `unrelated` facts and objects of each kind.
 fn stated_length_work(unrelated: u32) -> [usize; 2] {
     let _session = crate::kernel::VerificationSession::enter();
     let variable = |index: u64| crate::kernel::test_terms::int32_var(Variable(index));
@@ -487,29 +487,14 @@ fn stated_length_work(unrelated: u32) -> [usize; 2] {
     });
     assert!(!meets, "{unrelated} unrelated");
 
-    let state = ExecutionState::new().with_memory(
-        SymbolicMemory::new().with_uninitialized_object(buffer.base().clone(), unknown),
-    );
-    let written = |range: &MemoryRange| {
-        crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact(
-            &state,
-            range,
-            ProgramType::UInt8,
-        )
-    };
-    let returned = |assumptions: &PureFactContext| {
-        returned_range_is_initialized(&state, &state, &buffer, None, assumptions)
-    };
-    for index in 0..u64::from(unrelated) {
-        let other = range(&parameter_address(1_000_000 + index), &length);
-        assumptions = assumptions.assume_proposition(written(&other));
-        let shorter = range(buffer.base(), &variable(2_000_000 + index));
-        assumptions = assumptions.assume_proposition(written(&shorter));
-    }
-    assert!(!returned(&assumptions), "{unrelated} unrelated");
-    assumptions = assumptions.assume_proposition(written(&buffer));
-    let (holds, returned) =
-        crate::instrumentation::measure_deterministic_work(|| returned(&assumptions));
+    let start = buffer.base().offset_by_bytes(4);
+    let four = KernelTerm::int32_literal(4);
+    let rest = MemoryRange::new_with_element_width(buffer.base().clone(), &four, &length, 1);
+    let (holds, returned) = crate::instrumentation::measure_deterministic_work(|| {
+        held.is_unwritten_clause(&start, &rest)
+            && held.unwritten_clause_supplies(&start, &rest, &assumptions)
+            && !held.is_unwritten_clause(&start, &cell)
+    });
     assert!(holds, "{unrelated} unrelated");
     [read, returned]
 }
@@ -552,14 +537,14 @@ fn recorded_holdings_work(unrelated: u32) -> [usize; 2] {
         returned
     });
     assert!(returned.shares_storage_with(&before));
-    assert!(returned.records_unwritten_holdings_of(&object));
+    assert!(returned.held_when_unwritten.contains_key(&object));
     let (joined, join) = crate::instrumentation::measure_deterministic_work(|| {
         let mut joined = before.clone();
         joined.join_unwritten_holdings(&returned);
         joined
     });
     assert!(joined.shares_storage_with(&before));
-    assert!(joined.records_unwritten_holdings_of(&object));
+    assert!(joined.held_when_unwritten.contains_key(&object));
     [call, join]
 }
 

@@ -927,10 +927,10 @@ fn mark_uninitialized_resource_memory(
                         (start, span)
                     }
                     // Wide bounds, such as `buffer[0..size]` with a `uint64`
-                    // size: mark from the start where it is a number, else from
-                    // the base, which covers the segment.
+                    // size: mark from the start, or from the base, which covers
+                    // the segment.
                     Err(_) => {
-                        let start = evaluate_requirement_segment_anchor(
+                        let start = evaluate_requirement_segment_start(
                             parameter_binding,
                             &state,
                             segment,

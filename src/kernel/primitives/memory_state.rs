@@ -5418,6 +5418,16 @@ impl SymbolicMemory {
         self
     }
 
+    /// Drops the marker at `pointer`: every byte it stood for was written.
+    pub(in crate::kernel) fn without_uninitialized_object(mut self, pointer: &Address) -> Self {
+        if self.heap.uninitialized_objects.contains_key(pointer) {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .uninitialized_objects
+                .remove(pointer);
+        }
+        self
+    }
+
     /// Where the unwritten objects of unknown length start.
     fn unwritten_starts_of_unknown_length(&self) -> impl Iterator<Item = &Address> {
         let objects = self.heap.uninitialized_objects.iter();

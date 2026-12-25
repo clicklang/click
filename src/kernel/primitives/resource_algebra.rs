@@ -1856,6 +1856,9 @@ impl ReadAuthority<'_> {
     }
 }
 
+/// The clauses written from an unwritten object's pointer.
+type UnwrittenClauses<'a> = Vec<(ResourceEntryId, &'a MemoryRange)>;
+
 /// The owners that together supply a range.
 pub(in crate::kernel) struct RangeOwners<'a> {
     resources: &'a ResourceContext,
@@ -8388,8 +8391,50 @@ impl ResourceContext {
         self
     }
 
-    pub(in crate::kernel) fn records_unwritten_holdings_of(&self, start: &Address) -> bool {
-        self.held_when_unwritten.contains_key(start)
+    /// The clauses recorded for an unwritten object, with what was held then.
+    fn unwritten_clauses(&self, object: &Address) -> Option<(&Self, UnwrittenClauses<'_>)> {
+        let held = self.held_when_unwritten.get(object)?.as_deref()?;
+        Some((held, held.owners_written_from(object)?))
+    }
+
+    /// Whether they supplied all of `range`.
+    pub(in crate::kernel) fn unwritten_clause_supplies(
+        &self,
+        object: &Address,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.unwritten_clauses(object)
+            .is_some_and(|(held, clauses)| {
+                let supplier = held.designated_input(range, assumptions).supplier;
+                supplier.is_some_and(|(_, supplier)| {
+                    let source = held.source_entry(supplier);
+                    clauses.iter().any(|(clause, _)| Some(*clause) == source)
+                })
+            })
+    }
+
+    /// Whether `range` is all they left unwritten: one clause, held apart or
+    /// merged with the bytes before it.
+    pub(in crate::kernel) fn is_unwritten_clause(
+        &self,
+        object: &Address,
+        range: &MemoryRange,
+    ) -> bool {
+        let Some((_, clauses)) = self.unwritten_clauses(object) else {
+            return false;
+        };
+        let [(_, clause)] = clauses.as_slice() else {
+            return false;
+        };
+        let same_line = clause.base() == range.base()
+            || (clause.starts_at_base() && range.starts_at_base() && clause.base() == object);
+        *clause == range
+            || (same_line
+                && clause.kind() == range.kind()
+                && clause.element_width() == range.element_width()
+                && clause.retained_bounds().1 == range.retained_bounds().1
+                && (range.start_pointer() == *object || range.starts_at_base()))
     }
 
     /// Records, for each object a call left unwritten, what its caller holds as
@@ -8528,8 +8573,7 @@ impl ResourceContext {
         assumptions: &PureFactContext,
         may_share: impl Fn(&MemoryRange) -> bool,
     ) -> Option<bool> {
-        let entry = self.held_when_unwritten.get(object)?.as_deref()?;
-        let owners = entry.owners_written_from(object)?;
+        let (entry, owners) = self.unwritten_clauses(object)?;
         // The clause that left the object unwritten has to be one of them. A
         // written prefix and the unwritten rest may be one owner.
         owners.iter().find(|(_, range)| {

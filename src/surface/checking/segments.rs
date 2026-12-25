@@ -84,6 +84,21 @@ pub(in crate::surface) fn evaluate_requirement_segment_base(
     entry_state: &ExecutionState,
     segment: &ContractSegment,
 ) -> Result<Address, String> {
+    let value =
+        evaluate_requirement_expression(parameter_binding, entry_state, segment, &segment.base)?;
+    let Some(base) = value.pointer() else {
+        return Err("segment base did not evaluate to a pointer".to_string());
+    };
+    Ok(base.address().clone())
+}
+
+/// One expression of a requirement segment, at the function's entry.
+fn evaluate_requirement_expression(
+    parameter_binding: ParameterBinding<'_>,
+    entry_state: &ExecutionState,
+    segment: &ContractSegment,
+    expression: &ProgramExpression,
+) -> Result<crate::kernel::ExecutionValue, String> {
     let parameter_values = parameter_values_named(
         parameter_binding,
         &crate::surface::lowering::contract_segment_referenced_names(segment),
@@ -94,41 +109,34 @@ pub(in crate::surface) fn evaluate_requirement_segment_base(
         &parameter_values,
         &entry_state.program_point(),
     );
-    let value = crate::surface::proof::evaluate_program_expression_through_kernel(
-        &segment.base,
+    crate::surface::proof::evaluate_program_expression_through_kernel(
+        expression,
         &PureFactContext::new(),
         ContractEnvironment::new(&parameter_values, &array_refs).with_parameters(parameter_binding),
         entry_state,
         None,
-    )?;
-    let Some(base) = value.pointer() else {
-        return Err("segment base did not evaluate to a pointer".to_string());
-    };
-    Ok(base.address().clone())
+    )
 }
 
-/// Where a requirement segment starts, as far as is known before its bounds
-/// are: past its base by a start written as a number, or at its base.
-pub(in crate::surface) fn evaluate_requirement_segment_anchor(
+/// Where a requirement segment starts, whatever the type of its bounds, or its
+/// base where they do not evaluate yet.
+pub(in crate::surface) fn evaluate_requirement_segment_start(
     parameter_binding: ParameterBinding<'_>,
     entry_state: &ExecutionState,
     segment: &ContractSegment,
     element_width: u32,
 ) -> Result<Address, String> {
+    let evaluate = |expression| {
+        evaluate_requirement_expression(parameter_binding, entry_state, segment, expression)
+    };
     let base = evaluate_requirement_segment_base(parameter_binding, entry_state, segment)?;
-    let ProgramExpression::Value(start) = &segment.start else {
+    let (Ok(start), Ok(end)) = (evaluate(&segment.start), evaluate(&segment.end)) else {
         return Ok(base);
     };
-    // A negative start reads as too large a number here, and stays out.
-    let bytes = start
-        .value()
-        .written_machine()
-        .and_then(|(_, word)| word.written_input_view().written_literal_bits())
-        .and_then(|(_, start)| start.checked_mul(u128::from(element_width)))
-        .and_then(|bytes| i32::try_from(bytes).ok());
-    Ok(bytes.map_or(base.clone(), |bytes| {
-        base.offset_by_bytes(bytes.unsigned_abs())
-    }))
+    Ok(
+        MemoryRange::from_retained_address_bounds(base.clone(), start, end, element_width)
+            .map_or(base, |range| range.start_pointer()),
+    )
 }
 
 /// A segment's base, start, and end, each evaluated by the kernel at
