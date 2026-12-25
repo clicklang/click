@@ -2637,3 +2637,4 @@ generated in resource bodies. Speed not measured.
 - 12:19 (real, 12-25): #7956 1620a0bcbc attacked by lane 18: regression fixed, nothing true lost, 1 gap (listed). Library run + c.md sentence pending. -> USER list TEN.
 - 12:23 (real, 12-25): stack repair READY lane 25 7898ba7f4d local, pr-stack.md -> USER list ELEVEN (land first).
 - 12:26 (real, 12-25): six-way set (7956 1620a0bcbc, 7710, 338, lane5, 7938 270157b1, 295) gate PASS 11,135/11,135; stack 8,180-8,184. #7938 GitHub green. All 4 PRs green.
+- 12:34 (real, 12-25): lane 24: both Rust fixes finished (audits ok). Later USER proposal: whole-T cell named at entry + search writes *p (true claims about T lost when another object is written; also bool in loops); (c) missing-spelling error in history_equalities.rs local fix. 351 option A prototype reverses a deliberate unit test (arithmetic_and_access_check_admitted_bounds_without_adopting_them).
