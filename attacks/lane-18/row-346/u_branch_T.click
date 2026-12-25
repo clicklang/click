@@ -1,0 +1,3 @@
+verifying "u_branch_T.c";
+resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+int32 f(int32* n, int32* d, int32* slot, int32 c) { owns vec(n, d); consumes d[1..2]; requires *n == 1; requires slot == &d[1]; requires separate(vec(n, d), memory(*slot)); } by { if c != 0 { step(); with(vec(n, d)) { step(); }  step_until(function.exit); close(); } else { step_until(function.exit); close(); } }
