@@ -349,32 +349,39 @@ pub(in crate::kernel) fn loop_body_loses_written_padding(
         base_spellings(&objects.start, assumptions)
             .iter()
             .any(|start| {
-                // Nothing there was readable at the head.
-                if memory.leaves_padding_of_unwritten(start, objects) {
-                    return false;
-                }
-                head.resources()
-                    .owned_memory_ranges_from_root(start)
-                    .any(|range| {
-                        crate::instrumentation::record_deterministic_work(1);
-                        let gaps = range
-                            .start_pointer()
-                            .offset_from_base(start)
-                            .and_then(|offset| offset.as_const())
-                            .and_then(|offset| {
-                                let bytes = range.constant_byte_count().unwrap_or(u32::MAX);
-                                objects.unwritten_bytes_in(offset, bytes)
-                            });
-                        // Gaps that cannot be placed in the range may be its.
-                        gaps.is_none_or(|mut unwritten| {
-                            unwritten.any(|byte| {
-                                readable(&start.with_offset(AddressOffset::add(
-                                    start.offset.clone(),
-                                    AddressOffset::constant(byte),
-                                )))
-                            })
+                let ranges = || head.resources().owned_memory_ranges_from_root(start);
+                let lined_up = memory.leaves_padding_of_unwritten(start, objects);
+                ranges().any(|range| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    // None of the range's own padding was readable. A
+                    // range beside it may hold the same bytes as plain.
+                    if lined_up
+                        && memory.names_padded_objects_as(range)
+                        && ranges()
+                            .filter(|other| other.start_pointer() == range.start_pointer())
+                            .count()
+                            == 1
+                    {
+                        return false;
+                    }
+                    let gaps = range
+                        .start_pointer()
+                        .offset_from_base(start)
+                        .and_then(|offset| offset.as_const())
+                        .and_then(|offset| {
+                            let bytes = range.constant_byte_count().unwrap_or(u32::MAX);
+                            objects.unwritten_bytes_in(offset, bytes)
+                        });
+                    // Gaps that cannot be placed in the range may be its.
+                    gaps.is_none_or(|mut unwritten| {
+                        unwritten.any(|byte| {
+                            readable(&start.with_offset(AddressOffset::add(
+                                start.offset.clone(),
+                                AddressOffset::constant(byte),
+                            )))
                         })
                     })
+                })
             })
     })
 }

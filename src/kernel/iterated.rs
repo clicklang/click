@@ -341,12 +341,8 @@ fn unfold_slot(
     // Guard stores preserve that partition; exposing the element is
     // construction in this same frame, not new ownership admission.
     // Keep unrelated occurrences and support metadata untouched.
-    let opened = state.opening_object_padding(iterated.padding.as_ref().map(|padding| {
-        (
-            element.start_pointer(),
-            padding.count_in(&element),
-            padding.clone(),
-        )
+    let opened = state.opening_object_padding(iterated.padding.iter().flat_map(|padding| {
+        crate::kernel::functions::opened_padding(&element, padding, assumptions)
     }));
     let resources = resources.unchecked_with_fact(ResourceFact::own_memory(element));
     Ok(opened.with_resource_context(resources))

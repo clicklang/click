@@ -9068,11 +9068,13 @@ pub(crate) fn storage_writes_outside_owned_footprint(
     Ok(Some(outside))
 }
 
-/// The union of a footprint's ranges. Most writes fit one range, so it is
-/// built only when one crosses adjacent fields; it grants no new resources.
+/// The union of a footprint's ranges, one for each block: separate objects
+/// do not join, whatever addresses the facts give them, since no pointer into
+/// one reaches the other. Most writes fit one range, so it is built only when
+/// one crosses adjacent fields; it grants no new resources.
 pub(in crate::kernel) struct JoinedFootprint<'a> {
     ranges: &'a [MemoryRange],
-    joined: std::cell::OnceCell<ResourceContext>,
+    joined: std::cell::OnceCell<std::collections::BTreeMap<AddressBase, ResourceContext>>,
 }
 
 impl<'a> JoinedFootprint<'a> {
@@ -9090,10 +9092,24 @@ impl<'a> JoinedFootprint<'a> {
     ) -> bool {
         self.joined
             .get_or_init(|| {
-                ResourceContext::new()
-                    .unchecked_with_facts(self.ranges.iter().cloned().map(ResourceFact::own_memory))
+                let mut blocks = std::collections::BTreeMap::<_, Vec<_>>::new();
+                for range in self.ranges {
+                    blocks
+                        .entry(range.base().base.clone())
+                        .or_default()
+                        .push(ResourceFact::own_memory(range.clone()));
+                }
+                blocks
+                    .into_iter()
+                    .map(|(block, facts)| {
+                        (block, ResourceContext::new().unchecked_with_facts(facts))
+                    })
+                    .collect()
             })
-            .satisfies_fact(&ResourceFact::own_memory(range.clone()), assumptions)
+            .get(&range.base().base)
+            .is_some_and(|joined| {
+                joined.satisfies_fact(&ResourceFact::own_memory(range.clone()), assumptions)
+            })
     }
 }
 
@@ -18259,15 +18275,20 @@ fn opened_body_padding(
     specs: &[ResourceSpec],
     assumptions: &PureFactContext,
 ) -> ExecutionState {
-    state.opening_object_padding(evaluated.iter().filter_map(|checked| {
-        let spec = specs.get(checked.section_index?)?;
-        let padding = spec.term().memory_segment()?.padding()?;
-        Some(call_initialization::opened_padding(
-            checked.fact.memory_range()?,
-            padding,
-            assumptions,
-        ))
-    }))
+    state.opening_object_padding(
+        evaluated
+            .iter()
+            .filter_map(|checked| {
+                let spec = specs.get(checked.section_index?)?;
+                let padding = spec.term().memory_segment()?.padding()?;
+                Some(call_initialization::opened_padding(
+                    checked.fact.memory_range()?,
+                    padding,
+                    assumptions,
+                ))
+            })
+            .flatten(),
+    )
 }
 
 fn quantified_resource_fact_memory_obligation_is_discharged(
@@ -25741,6 +25762,7 @@ mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
+pub(in crate::kernel) use call_initialization::opened_padding;
 pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,

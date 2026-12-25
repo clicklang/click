@@ -315,8 +315,7 @@ impl PaddedObjects {
 
 /// The least and greatest byte offsets one scaled index gives, up to whole
 /// objects of `stride` bytes. `p[8 * i + 4]` is byte 4 of an 8-byte object
-/// whatever `i` is: an index is its written sum up to a multiple of 2^32,
-/// which is whole objects when `stride` is a power of two.
+/// whatever `i` is.
 fn placed_index(
     atom: &AddressOffset,
     stride: i64,
@@ -324,13 +323,14 @@ fn placed_index(
 ) -> Option<(i64, i64)> {
     let whole = super::memory_state::scaled_index_bounds(atom, assumptions);
     let written = match atom.view() {
-        OffsetView::Int32Scaled { index, byte_width }
-            if stride.count_ones() == 1 && stride <= 1 << 31 =>
-        {
-            written_index(index.operand_view(), stride, assumptions, &mut 16).and_then(
+        OffsetView::Int32Scaled { index, byte_width } if byte_width > 0 => {
+            // The index moves the address by whole objects each time it
+            // grows by this much.
+            let modulus = stride / gcd(stride, byte_width);
+            written_index(index.operand_view(), modulus, assumptions, &mut 16).and_then(
                 |(low, high)| {
                     let ends = (low.checked_mul(byte_width)?, high.checked_mul(byte_width)?);
-                    (byte_width > 0).then_some(ends)
+                    Some(ends)
                 },
             )
         }
@@ -340,9 +340,11 @@ fn placed_index(
     [whole, written].into_iter().flatten().min_by_key(span)
 }
 
-/// Bounds on a 32-bit index up to a multiple of `modulus`, a power of two,
-/// from the sums and constant products it is written with. `nodes` bounds the
-/// walk, which could otherwise visit a shared operand again and again.
+/// Bounds on a 32-bit index up to a multiple of `modulus`, from the sums and
+/// constant products it is written with. Those may wrap by 2^32, which is a
+/// multiple of a power of two; for another modulus the facts must bound them.
+/// `nodes` bounds the walk, which could otherwise visit a shared operand
+/// again and again.
 fn written_index(
     index: MachineOperandView<'_>,
     modulus: i64,
@@ -356,7 +358,10 @@ fn written_index(
     if let Some(value) = constant(index) {
         return Some((value, value));
     }
-    if let Some((MachineIntegerType::Int32, operator, [left, right])) = index.binary() {
+    if let Some((MachineIntegerType::Int32, operator, [left, right])) = index.binary()
+        && ((modulus.count_ones() == 1 && modulus <= 1 << 31)
+            || stays_in_int32(operator, left, right, assumptions))
+    {
         match operator {
             MachineBinaryOp::Add | MachineBinaryOp::Subtract => {
                 let left = written_index(left, modulus, assumptions, nodes)?;
@@ -402,6 +407,36 @@ fn gcd(left: i64, right: i64) -> i64 {
         (left, right) = (right, left % right);
     }
     left
+}
+
+/// Whether the facts bound the operands so that the result does not wrap.
+fn stays_in_int32(
+    operator: MachineBinaryOp,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (Some(left), Some(right)) = (
+        assumptions.signed_interval_view(left),
+        assumptions.signed_interval_view(right),
+    ) else {
+        return false;
+    };
+    let corners = [
+        (left.0, right.0),
+        (left.0, right.1),
+        (left.1, right.0),
+        (left.1, right.1),
+    ];
+    corners.into_iter().all(|(left, right)| {
+        match operator {
+            MachineBinaryOp::Add => left.checked_add(right),
+            MachineBinaryOp::Subtract => left.checked_sub(right),
+            MachineBinaryOp::Multiply => left.checked_mul(right),
+            _ => None,
+        }
+        .is_some_and(|value| i32::try_from(value).is_ok())
+    })
 }
 
 /// Every padded object the memory's clauses name, by the pointer each start
@@ -875,6 +910,18 @@ impl SymbolicMemory {
         held.iter()
             .all(|objects| objects.padding == *first)
             .then_some(first)
+    }
+
+    /// Whether `range` is exactly the objects of one record.
+    pub(in crate::kernel) fn names_padded_objects_as(&self, range: &MemoryRange) -> bool {
+        let start = range.start_pointer();
+        self.heap
+            .padded_objects
+            .get(&start.object_base())
+            .is_some_and(|held| {
+                held.iter()
+                    .any(|held| held.start == start && held.count == held.padding.count_in(range))
+            })
     }
 
     /// Whether the memory names padded objects from `pointer`'s base.

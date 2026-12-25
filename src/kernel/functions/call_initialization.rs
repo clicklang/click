@@ -379,20 +379,27 @@ fn returned_padding(
             input.fact.memory_own_range()?;
             Some(opened_padding(range, padding, assumptions))
         })
+        .flatten()
         .collect()
 }
 
-/// The padded objects of a clause that names `range`, at their storage.
-pub(super) fn opened_padding(
+/// The padded objects of a clause that names `range`, at their storage and
+/// under every other name the facts give it: a store before may have been
+/// recorded, and a read after may be spelled, under any of them.
+pub(in crate::kernel) fn opened_padding(
     range: &MemoryRange,
     padding: &ObjectPadding,
     assumptions: &PureFactContext,
-) -> (Address, Option<u32>, ObjectPadding) {
+) -> Vec<(Address, Option<u32>, ObjectPadding)> {
     let count = padding.count_in(range);
-    let start = assumptions
-        .equality_graph
-        .storage_address(&range.start_pointer());
-    (start, count, padding.clone())
+    let start = range.start_pointer();
+    let storage = assumptions.equality_graph.storage_address(&start);
+    let mut names = super::unwritten_overlap::base_spellings(&start, assumptions);
+    names.retain(|name| *name != storage);
+    std::iter::once(storage)
+        .chain(names)
+        .map(|name| (name, count, padding.clone()))
+        .collect()
 }
 
 /// Check plain memory inputs, deferring symbolic byte ranges to a checked

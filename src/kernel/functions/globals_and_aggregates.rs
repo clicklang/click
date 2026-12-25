@@ -1252,7 +1252,8 @@ fn padding_written_on_both_sides(
 ) -> Vec<u32> {
     /// Longer gaps are taken as unwritten.
     const GAP_LIMIT: u32 = 64;
-    if destination.base.is_local_block() {
+    let names = super::unwritten_overlap::base_spellings(destination, assumptions);
+    if names.iter().any(|name| name.base.is_local_block()) {
         return Vec::new();
     }
     let written = |object: &Address, byte: u32| {
@@ -1306,7 +1307,7 @@ pub(super) fn copy_aggregate_fields_from(
     {
         let written = padding_written_on_both_sides(
             &source_memory,
-            &site.path_link(),
+            site.path_link(),
             source,
             destination,
             layout,

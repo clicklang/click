@@ -7486,9 +7486,13 @@ impl SymbolicMemory {
                 bytes,
                 unwritten,
             }) => {
-                self.write_padding(destination, *bytes);
-                for &(offset, length) in unwritten {
-                    self.forget_written_padding(&destination.offset_by_bytes(offset), length);
+                for name in
+                    crate::kernel::functions::padded_object_spellings(destination, assumptions)
+                {
+                    self.write_padding(&name, *bytes);
+                    for &(offset, length) in unwritten {
+                        self.forget_written_padding(&name.offset_by_bytes(offset), length);
+                    }
                 }
             }
             Some(CallInitialization::Padding { .. }) | None => {}
@@ -7657,9 +7661,15 @@ impl SymbolicMemory {
             }
             self = prepared;
         }
-        self.open_padding(destination, Some(1), padding);
-        for byte in written {
-            let at = destination.offset_by_bytes(*byte);
+        let names = crate::kernel::functions::padded_object_spellings(destination, context);
+        for name in &names {
+            self.open_padding(name, Some(1), padding);
+        }
+        for (name, byte) in names
+            .iter()
+            .flat_map(|name| written.iter().map(move |byte| (name, *byte)))
+        {
+            let at = name.offset_by_bytes(byte);
             self.write_padding(&at, 1);
             if matches!(at.base, AddressBase::Heap(_)) {
                 Arc::make_mut(&mut self.heap).initialized.record(&at, 1);
