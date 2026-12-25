@@ -446,6 +446,7 @@ local libc++ copy, which is not included.
 | 340 | 3 | getting one byte back unwritten overwrites the 4-byte unwritten record at the same address: `init(uint8* a) { consumes uninitialized(a[0..4]); produces a[0..4]; }` writes only a[0] around `take(a)` and verifies; the caller returns a byte nothing wrote | record at the same address replaced by a shorter one | closed, all verified, no extern; on 5e1a9ab2b9 | FIXED, PR #7955 merged |
 | 341 | 6 | low, perhaps wording: `defined((g + j) + i)` checks only the final position on a whole object or pointer parameter, so with `int g[8]`, i == 8, j == -1 both `defined((g + j) + i)` and `not defined(g + j)` verify; C code forming such a pointer is refused; a struct member is refused correctly | SMALL? | open; ask user whether to fix or document |
 | 342 | 3 | an unwritten byte read through a pointer tied by a VARIABLE distance counts as written: `back(u, n)` ensures `result + n == u`; `a[0] = 1; q = back(a + n, n); return q[3];` with n < 4 verifies (assumed contract); left open by row 307's fix, which follows constant distances only | ? | open |
+| 343 | 4 | wider than 336: two separate globals stated adjacent and reached through parameters (`owns *p; owns *r; requires p == &g; requires r == &h` or `r == p + 1`) count as one block, so a struct store or `memset` through `p` runs into `h`: 7 proved, gcc -O2 returns 1; the `memset` form aborts with a buffer overflow | touching owned ranges joined on address equality alone wherever a write is checked (inferred) | on becc5658 and #7959; needs the adjacency as a precondition, like 336 | OPEN, lane 4 design, lane 28's 336 fix tested on it first |
 
 ## Large findings
 
@@ -2449,3 +2450,4 @@ generated in resource bodies. Speed not measured.
 - 06:09 (real, 12-25): #7938 HELD: lane 9 found it introduces a false accept (member array >= 2 GiB: n->z + 1 from defined(&n->x)). New head coming; lane 6 reruns with 2/4 GiB weight.
 - 06:12 (real, 12-25): #7959 owner turned auto-merge off, fixed at 2023f144a9; lanes 4, 28 recheck.
 - 06:17 (real, 12-25): lane 23 row 295: index+implies committed, checks >1 h; costs 1.7x master on calls returning many resources, 32-resource call hits step limit (master ok). Asked to reuse first pass (<40 lines) or quantify -> USER with final.
+- 06:19 (real, 12-25): row 343 (lane 4). #7959 at b8289851 otherwise unchanged from c4f998b31d; lane 4 checking 2023f144.
