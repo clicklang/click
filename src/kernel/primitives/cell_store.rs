@@ -1682,7 +1682,7 @@ impl CellStore {
             if let Some(base) = assumptions.parameter_partition_cell_base(
                 resources,
                 &key,
-                crate::kernel::reasoning::nonzero_cell_access_width(value.byte_width()),
+                value.cell_extent(),
             ) {
                 let mut cells = index.known.get(&base).cloned().unwrap_or_default();
                 cells.insert(key.clone(), ());
@@ -2754,16 +2754,20 @@ impl CellStore {
         selected: Option<&'a [Address]>,
         selected_runs: Option<&'a [RunKey]>,
         run_window: impl Fn(&CellRun) -> Option<(u32, u32)>,
-    ) -> impl Iterator<Item = (Address, u32)> + 'a {
+    ) -> impl Iterator<Item = (Address, (u32, crate::kernel::AccessExtent))> + 'a {
         self.candidate_logical_entries_selected(
             candidates,
             selected,
             selected_runs,
             run_window,
-            StoredMemoryValue::physical_cell_width,
-            |run, _| match run.value_mode() {
-                RunValueMode::Constant(value) => value.byte_width(),
-                RunValueMode::Load | RunValueMode::Copy { .. } => run.value_width(),
+            |value| (value.physical_cell_width(), value.cell_extent()),
+            |run, _| {
+                let width = match run.value_mode() {
+                    RunValueMode::Constant(value) => value.byte_width(),
+                    RunValueMode::Load | RunValueMode::Copy { .. } => run.value_width(),
+                };
+                let bytes = crate::kernel::reasoning::nonzero_cell_access_width(width);
+                (width, bytes.into())
             },
         )
     }

@@ -3004,13 +3004,18 @@ pub(in crate::kernel) fn differing_cell_bytes_miss_the_load(
     load_bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    access_byte_overlap(
-        cell_pointer,
-        differing_cell_byte_width(left, right, cell_pointer),
-        load_pointer,
-        load_bytes,
-        assumptions,
-    ) == AccessByteOverlap::Separate
+    let misses = |cell: crate::kernel::AccessExtent| {
+        access_byte_overlap(cell_pointer, cell, load_pointer, load_bytes, assumptions)
+            == AccessByteOverlap::Separate
+    };
+    // A value of abstract type covers its whole object, which no width states.
+    misses(differing_cell_byte_width(left, right, cell_pointer).into())
+        && [left, right]
+            .iter()
+            .filter_map(|memory| memory.cells.get(cell_pointer))
+            .map(|value| crate::kernel::assumptions::access_extent_of_value(&value))
+            .filter(|extent| extent.bytes().is_none())
+            .all(misses)
 }
 
 /// The filter the three "do these states agree about this load" comparisons

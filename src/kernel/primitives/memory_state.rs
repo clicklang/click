@@ -4673,14 +4673,19 @@ impl CallKeptOwnership {
     pub(in crate::kernel) fn member_holding(
         &self,
         pointer: &Address,
-        bytes: u32,
+        extent: impl Into<crate::kernel::AccessExtent>,
         assumptions: &PureFactContext,
     ) -> Option<MemoryRange> {
-        self.opened
-            .range_holding(assumptions, self.placement.as_ref(), pointer, bytes)
+        let extent = extent.into();
+        extent
+            .bytes()
+            .and_then(|bytes| {
+                self.opened
+                    .range_holding(assumptions, self.placement.as_ref(), pointer, bytes)
+            })
             .or_else(|| {
                 assumptions
-                    .readable_member_holding_access(&self.residual, pointer, bytes)
+                    .readable_member_holding_access(&self.residual, pointer, extent)
                     .cloned()
             })
     }
@@ -4713,7 +4718,7 @@ enum CallHavocCellRule {
 /// part of a cached cell even when its start differs from the cell's start.
 fn call_havoc_keeps_cell(
     pointer: &Address,
-    cell_width: u32,
+    cell: crate::kernel::AccessExtent,
     mutable_ranges: &[MemoryRange],
     assumptions: &PureFactContext,
     kept: Option<&CallKeptOwnership>,
@@ -4746,23 +4751,23 @@ fn call_havoc_keeps_cell(
             CallHavocCellRule::Dropped
         };
     }
-    let bytes = crate::kernel::reasoning::nonzero_cell_access_width(cell_width);
     // Whole parameter runs are filtered by the flat caller frame already.
     // A partial borrow leaves the run as a candidate; apply the same rule
     // to its individual slots before consulting older compositions.
     if kept.is_some_and(|kept| {
         assumptions
-            .parameter_partition_cell_base(&kept.residual, pointer, bytes)
+            .parameter_partition_cell_base(&kept.residual, pointer, cell)
             .is_some()
     }) {
         return CallHavocCellRule::Separate;
     }
-    if assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
-        || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
+    if cell.bytes().is_some_and(|bytes| {
+        assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
+    }) || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, cell)
     {
         return CallHavocCellRule::Separate;
     }
-    match kept.and_then(|kept| kept.member_holding(pointer, bytes, assumptions)) {
+    match kept.and_then(|kept| kept.member_holding(pointer, cell, assumptions)) {
         Some(_) => CallHavocCellRule::KeptByCaller,
         None => CallHavocCellRule::Dropped,
     }
@@ -7431,7 +7436,7 @@ impl SymbolicMemory {
             scope,
             |pointer, value| match call_havoc_keeps_cell(
                 pointer,
-                value.physical_cell_width(),
+                value.cell_extent(),
                 mutable_ranges,
                 assumptions,
                 kept,
@@ -7850,9 +7855,9 @@ impl SymbolicMemory {
                 .and_then(|selected| selected.runs.as_deref()),
             |run| call_havoc_run_window(exact_write.as_ref(), run),
         );
-        for (pointer, width) in entries {
+        for (pointer, (width, extent)) in entries {
             visited += 1;
-            match call_havoc_keeps_cell(&pointer, width, mutable_ranges, assumptions, kept, true) {
+            match call_havoc_keeps_cell(&pointer, extent, mutable_ranges, assumptions, kept, true) {
                 CallHavocCellRule::Separate => {}
                 CallHavocCellRule::KeptByCaller | CallHavocCellRule::Dropped => {
                     dropped_initialized.push((pointer.clone(), width));
@@ -7866,7 +7871,7 @@ impl SymbolicMemory {
             visited += 1;
             match call_havoc_keeps_cell(
                 &key.0,
-                value.physical_cell_width(),
+                value.cell_extent(),
                 mutable_ranges,
                 assumptions,
                 kept,
@@ -7896,7 +7901,10 @@ impl SymbolicMemory {
                     matches!(
                         call_havoc_keeps_cell(
                             address,
-                            value.byte_width(),
+                            crate::kernel::reasoning::nonzero_cell_access_width(
+                                value.byte_width(),
+                            )
+                            .into(),
                             mutable_ranges,
                             assumptions,
                             kept,
@@ -10096,14 +10104,20 @@ impl SymbolicMemory {
             if assumptions
                 .addresses_numerically_connected(&normalized_pointer, &normalized_cell_pointer)
             {
-                return if crate::kernel::memory_history::indexed_store_byte_separation_evidence(
-                    &normalized_pointer,
-                    bytes,
-                    &normalized_cell_pointer,
-                    crate::kernel::reasoning::cell_access_byte_width(cell_value),
-                    assumptions,
-                )
-                .is_some()
+                // Numeric geometry places counted bytes, so it cannot clear a
+                // whole object of abstract type.
+                return if crate::kernel::assumptions::access_extent_of_value(cell_value)
+                    .bytes()
+                    .and_then(|cell_bytes| {
+                        crate::kernel::memory_history::indexed_store_byte_separation_evidence(
+                            &normalized_pointer,
+                            bytes,
+                            &normalized_cell_pointer,
+                            cell_bytes,
+                            assumptions,
+                        )
+                    })
+                    .is_some()
                 {
                     CachedValueFate::Kept
                 } else {
@@ -14410,6 +14424,16 @@ pub(super) enum CachedValue<'a> {
 }
 
 impl CachedValue<'_> {
+    /// The bytes of the underlying payload, including for a union view: its
+    /// width, or the whole object of a value of abstract type.
+    fn cell_extent(self) -> crate::kernel::AccessExtent {
+        let program_type = match self {
+            Self::Cell(value) => value.program_type(),
+            Self::UnionView(_, value) => value.program_type(),
+        };
+        crate::kernel::assumptions::access_extent_of_type(program_type, self.physical_cell_width())
+    }
+
     /// Width of the underlying payload, including for a union view.
     fn physical_cell_width(self) -> u32 {
         match self {
