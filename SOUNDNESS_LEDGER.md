@@ -2674,3 +2674,4 @@ generated in resource bodies. Speed not measured.
 - 13:31 (real, 12-25): expand reassigned fix now 7aad90bb94 (on top of ebb9d1f2b3; cherry-pick alone onto master for the PR); nightly expansion tests running.
 - 13:32 (real, 12-25): six-way 6643b5a4 DONE, all pass (rbtree 13/13, json-c 8/8, Bitcoin 15, 179 mdtests, cost flat). Eleven-way build started, will be pushed on claude/soundness-19-floating-point.
 - 13:33 (real, 12-25): lane 5 main fix GROWS: 388d980d42 (+12/-8, owners-alone lookup) recovers fill-then-view with a second unwritten buffer (60 of 60 lost programs, +44 gained); new head + full gate pending; user told.
+- 13:35 (real, 12-25): row 355 head edbe42ea18 (local, move ef74d1ee02 +208/-131; change +310/-83). NOT 'checked like a concrete one': concrete accepts or/implies/forall forms, generic refuses. Later option: proof block on instance promise (new syntax, USER). Notification 17b8db8e.
