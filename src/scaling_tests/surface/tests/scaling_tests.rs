@@ -11710,6 +11710,52 @@ fn two_read_transport_replay_cost(indexed: bool) {
     );
 }
 
+/// Each conjunct is lowered where the ones before it hold. That context is
+/// carried along the chain, so a conjunction of `n` reads costs a constant
+/// factor of the same reads written as `n` separate `ensures`.
+#[test]
+fn an_ensured_conjunction_of_reads_costs_a_constant_factor_of_separate_clauses() {
+    let work = |fields: usize, joined: bool| {
+        let each = |write: &dyn Fn(usize) -> String| (0..fields).map(write).collect::<Vec<_>>();
+        let c = format!(
+            "struct r {{ {} }}; void copy(struct r *a, const struct r *b) {{ {} }}",
+            each(&|i| format!("int f{i};")).concat(),
+            each(&|i| format!("a->f{i} = b->f{i};")).concat(),
+        );
+        let claims = each(&|i| format!("a->f{i} == b->f{i}"));
+        let ensures = if joined {
+            format!("ensures {};", claims.join(" and "))
+        } else {
+            claims
+                .iter()
+                .map(|claim| format!("ensures {claim};"))
+                .collect()
+        };
+        let source = format!(
+            r#"
+            verifying "copy.c";
+            void copy(struct r* a, const struct r* b) {{
+                owns *a; views *b;
+                requires separate(memory(*a), memory(*b));
+                {ensures}
+            }}
+        "#
+        );
+        let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&source, &[("copy.c", c.as_str())])
+        });
+        verified.unwrap();
+        work
+    };
+    let samples = [4, 8, 16].map(|fields| (work(fields, true), work(fields, false)));
+    eprintln!("joined and separate read claims: {samples:?}");
+    let base = |index: usize| samples[index].0.saturating_sub(samples[index].1);
+    // What joining adds doubles with the leaves; assuming the prefix again at
+    // each leaf made it grow fourfold.
+    assert!(base(2) <= base(1) * 5 / 2, "{samples:?}");
+    assert!(base(1) <= base(0) * 5 / 2, "{samples:?}");
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3.4s in the parallel gate"]
