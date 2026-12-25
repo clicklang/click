@@ -515,6 +515,7 @@ impl<'a> Proof<'a> {
             &mut execution,
             context,
             &self.state().locals().integer_values,
+            &self.state().locals().algebraic_values,
             &mut facts,
             None,
             join_next_kernel_variable,
@@ -813,6 +814,7 @@ impl<'a> Proof<'a> {
             &mut execution,
             context,
             &self.state().locals().integer_values,
+            &self.state().locals().algebraic_values,
             self.facts(),
             result,
         )
@@ -983,6 +985,7 @@ impl<'a> Proof<'a> {
                         context.parameter_binding(),
                         context.spec_definitions,
                         &self.state().locals().integer_values,
+                        &self.state().locals().algebraic_values,
                         &crate::surface::lowering::elaborate_proof_clause(
                             fact,
                             context.parsed_function,
@@ -995,7 +998,7 @@ impl<'a> Proof<'a> {
                                     |site| site.scope(),
                                 ),
                             &self.state().locals().integer_values,
-                            &Default::default(),
+                            &self.state().locals().algebraic_values,
                             &Default::default(),
                             false,
                             Some(&common_states),
@@ -1054,6 +1057,7 @@ impl<'a> Proof<'a> {
                 &mut execution,
                 context,
                 &self.state().locals().integer_values,
+                &self.state().locals().algebraic_values,
                 &mut facts,
                 Some(
                     crate::surface::proof::cursor_execution::BranchInterfaceJoinInputs {

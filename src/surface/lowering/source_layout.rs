@@ -326,7 +326,7 @@ fn for_each_operand<'a>(
 // Inspect only expressions owned by this statement, never descendant bodies.
 // Address-of computes an lvalue address without reading its designated cell;
 // nested loads in the pointer/index expressions still count.
-fn expression_reads(expression: &ProgramExpression) -> bool {
+pub(in crate::surface) fn expression_reads(expression: &ProgramExpression) -> bool {
     let mut pending = vec![(expression, true)];
     while let Some((expression, value)) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);

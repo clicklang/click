@@ -2217,6 +2217,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     parameter_binding: ParameterBinding<'_>,
     spec_definitions: SpecDefinitions<'_>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     elaborated: &ElaboratedProofClause,
 ) -> Result<SpecProposition, ClickError> {
     let _timing = crate::instrumentation::OperationTiming::new(
@@ -2264,6 +2265,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
             elaborated,
             &SpecElaborationContext {
                 integer_values: integer_values.clone(),
+                algebraic_values: algebraic_values.clone(),
                 ..Default::default()
             },
         )

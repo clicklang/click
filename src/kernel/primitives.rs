@@ -2822,6 +2822,7 @@ pub(crate) const GLOBAL_BLOCK_PREFIX: &str = "global:";
 pub(crate) const STATIC_BLOCK_PREFIX: &str = "static:";
 pub(crate) const HAVOC_BLOCK_PREFIX: &str = "havoc:";
 pub(crate) const CALL_HAVOC_BLOCK_PREFIX: &str = "call-havoc:";
+pub(crate) const CALL_WRITE_SET_BLOCK_PREFIX: &str = "call-write-set:";
 
 impl AddressBase {
     /// Whether a concrete block name records automatic storage.
@@ -2878,6 +2879,14 @@ impl AddressBase {
     /// Storage a havoc at a call introduced.
     pub(crate) fn is_call_havoc_block(&self) -> bool {
         self.starts_with(CALL_HAVOC_BLOCK_PREFIX)
+    }
+
+    /// An entry that names a write in the memory's history, not storage: the
+    /// marker of a loop, a join or a call, or of a call's write set.
+    pub(crate) fn is_memory_history_marker(&self) -> bool {
+        self.is_havoc_block()
+            || self.is_call_havoc_block()
+            || self.starts_with(CALL_WRITE_SET_BLOCK_PREFIX)
     }
 
     pub fn is_function(&self) -> bool {
@@ -10168,6 +10177,36 @@ impl std::hash::Hash for HeapMemory {
 }
 
 impl HeapMemory {
+    /// Whether both states hold the same allocations at the same stage of
+    /// their lifetimes. The records of which bytes were written, and with
+    /// what type, may differ. Listing every field makes a new one choose.
+    pub(super) fn has_same_allocations_as(&self, other: &Self) -> bool {
+        let Self {
+            live_allocations,
+            deallocated_allocations,
+            pending_allocations,
+            pending_object_classes,
+            uninitialized_allocations,
+            uninitialized_objects,
+            padded_objects: _,
+            initialized: _,
+            zeroed_allocations: _,
+            zeroed_prefix_allocations: _,
+            zeroed_pending_allocations,
+            pending_reallocations,
+            reallocating_blocks: _,
+            effective_types: _,
+        } = self;
+        *live_allocations == other.live_allocations
+            && *deallocated_allocations == other.deallocated_allocations
+            && *pending_allocations == other.pending_allocations
+            && *pending_object_classes == other.pending_object_classes
+            && *uninitialized_allocations == other.uninitialized_allocations
+            && *uninitialized_objects == other.uninitialized_objects
+            && *zeroed_pending_allocations == other.zeroed_pending_allocations
+            && *pending_reallocations == other.pending_reallocations
+    }
+
     /// Equality of two heap states derived from `base`; see
     /// [`HashedOrdMap::eq_relative_to`].
     fn eq_relative_to(&self, other: &Self, base: &Self) -> bool {

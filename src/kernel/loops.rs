@@ -2238,10 +2238,6 @@ fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
     }
 }
 
-fn is_loop_exit_state_marker(block: &AddressBase) -> bool {
-    block.is_havoc_block() || block.is_call_havoc_block() || block.starts_with("call-write-set:")
-}
-
 #[cfg(test)]
 mod contract_exit_join_tests;
 
@@ -2980,7 +2976,7 @@ fn join_loop_exit_storage_bookkeeping(
     for state in exits {
         for change in state.memory().blocks.diff(&successor.memory().blocks) {
             crate::instrumentation::record_deterministic_work(1);
-            if is_loop_exit_state_marker(change.key()) {
+            if change.key().is_memory_history_marker() {
                 marker_delta.insert(change.key().clone());
             }
         }
@@ -3485,7 +3481,7 @@ fn loop_exit_residual_difference(
             .blocks
             .diff(&seated.memory().blocks)
             .map(|change| change.key().clone())
-            .filter(is_loop_exit_state_marker)
+            .filter(|block| block.is_memory_history_marker())
             .collect::<Vec<_>>();
         for key in changes {
             crate::instrumentation::record_deterministic_work(1);

@@ -265,7 +265,11 @@ arms cannot disagree about a protected byte, and the join keeps the cells the
 borrow protects and forgets the others
 ([`a_branch_join_under_a_view_owes_no_separation.md`](https://github.com/clicklang/click/blob/master/mdtests/a_branch_join_under_a_view_owes_no_separation.md)).
 A join with active memory borrows still requires the arms to agree on
-allocation and block state.
+allocation and block state (`SymbolicMemory::declares_same_storage_as`). The
+markers that calls, loops and inner joins leave in the block map, and the heap's
+records of which bytes were written, are not storage: the arms may differ in
+them, and the join merges them
+([`a_branch_join_under_a_view_accepts_a_call_on_one_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/a_branch_join_under_a_view_accepts_a_call_on_one_arm.md)).
 
 Population member exchanges and opening or closing a private body or an
 authority wrapper check each owned memory range in the selected body against
