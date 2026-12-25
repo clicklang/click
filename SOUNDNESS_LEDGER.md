@@ -2460,3 +2460,4 @@ generated in resource bodies. Speed not measured.
 - 06:30 (real, 12-25): lane 28: 336 fix composes with #7959 (5 false closed), lands after it. Lane 5 08e6d2dae0: 794 clean, loses 11 true (one: written part read via pointer equal only through memory; have z == p fixes z[0]).
 - 06:32 (real, 12-25): #7938 hole traced to row 344; fix pushed on ...-wide-members; gate, audits running; lane 6 table. Row 332 also: `malloc(n)` with n == 4 and `&p->w` past 2 GiB verifies (same 'nothing to prove' empty list); lane 9 takes it with 332.
 - 06:33 (real, 12-25): lane 5 merged head b42a8eaafd; lanes 26, 3 recheck; 08e6d2dae0: 131 false refused, 26 correct lost, 106 gained. ASKED USER: #7938 at +325/-76 (747f0463e0).
+- 06:34 (real, 12-25): lane 15 work-count fix ready (63898e66b0 local, +9/-1, 1 test) -> ASKED USER. Nightly test a_symbolic_sizeof_viewable_range... fails on master: lane 15 traces.
