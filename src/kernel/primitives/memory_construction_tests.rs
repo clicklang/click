@@ -173,6 +173,27 @@ fn allocation_lifetimes_up_to_ended_admit_only_new_tombstones() {
     assert!(!head.has_same_allocation_lifetimes_up_to_ended(&allocated));
 }
 
+/// Each state holds the one before it. A long history is dropped without
+/// recursing once for each state.
+#[test]
+fn a_long_history_drops_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(|| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut memory = SymbolicMemory::new();
+            for index in 0..20_000 {
+                memory = memory.store(
+                    Address::new("local:long".into(), AddressOffset::constant(index * 4)),
+                    crate::kernel::test_terms::int32_literal_value(1),
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/primitives/memory_construction_tests.rs");
