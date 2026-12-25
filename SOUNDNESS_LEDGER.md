@@ -441,6 +441,7 @@ local libc++ copy, which is not included.
 | 335 | 3 | `owns uninitialized(a)` promises to take no initialization away, but a function that calls an extern which `consumes a[0..1]; produces uninitialized(a[0..1])` keeps the promise unchecked; the caller then reads an unwritten byte as written. Needs an assumed contract so far; no 0 == 1 yet | check at return, size unknown | on master 23ad815235 | OPEN, lane 3 |
 | 336 | 28 | two separate globals stated adjacent (`requires (&h as (uint8*)) == (&g as (uint8*)) + 4; owns g; owns h`) join to supply a call's `owns *d` for a struct over both; the callee writes `h` while the caller still counts it untouched: 1 proved, gcc and clang -O0 return 2 | unknown | on 31c0fb4687 and 5e1a9ab2; no verified caller can prove the precondition | OPEN, lane 28 |
 | 337 | 28 | SEVERE: a whole-struct store may run past the end of a local (`int b=1; int a=1; *(struct q *)(void *)&a = s; return b;`): 1 proved, gcc and clang -O0 return 7; closed, no precondition. Also a[2]/a[3] of `int a[3]`, through a `struct q *` variable; whole-struct READ past a global | whole-struct assignment does not owe the size check a field store owes (inferred) | on 5e1a9ab2; age unknown | OPEN, lane 28 |
+| 338 | 7, 22 | a generic `T` value is counted as 8 bytes when Click asks whether a call left it unchanged: C++ template with `requires sizeof(T) >= 9; requires raw == (&v as (uint8*)) + 8`, `poke(raw)` changes byte 8, `v == old(this->value)` still proved | size of T taken as 8; older than #7930, which closed bytes 1-7 only | on 2af8df7833; no Rust version found | OPEN, lane 22 (one fix with the #7930 regression: Stack<T>::pop) |
 
 ## Large findings
 
@@ -2384,3 +2385,4 @@ generated in resource bodies. Speed not measured.
 - 04:20 (real, 12-25): #7927 MERGED (72), master v121. 331 found, 298 fixed, 1 documented.
 - 04:29 (real, 12-25): #7942 pushed a3896bd437 after build break fix (field.offset()). Lane 7 reruns rust; lane 1 trial merge master+7929+7942+7918. #7938 waits lane 9 v3 (offsets > 2GiB in nested struct). 295 lane 23 ~10-line fix.
 - 04:33 (real, 12-25): opened #7949 (307, +2/-1 src, standing approval); auto-merge OFF until lane 3 attack. #7942 auto-merge OFF until lane 7 rust results on a3896bd437.
+- 04:35 (real, 12-25): row 338 NEW (332 found, 298 fixed, 1 documented). Regression cause CONFIRMED #7930 (Rust Stack::pop, also C++ template methods). Lane 22 fix: AccessExtent::Object instead of 8. Repair needs USER yes.
