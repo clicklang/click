@@ -2739,3 +2739,4 @@ generated in resource bodies. Speed not measured.
 - 16:03 (real, 12-25): #7710 f29bc1d786: GitHub green; lane 10: 265 programs, 0/154 false, 1 correct lost vs master; READY. Lane 10 now hunts 'constant vs variable meaning' (pattern of 358, 362).
 - 16:04 (real, 12-25): lane 8 3304d91bd3 (+98/-17; append pr-expand-member-elements.md to pr-expand-member.md): checks clean, 3 slow tests time out locally on master too, same for 7aad90bb94 (number 4). Audits same as master. For the NEXT list.
 - 16:04 (real, 12-25): row 356 corrected version pushed f24838509a (+108/-72), gate 11,125, Rust 95, 0 false; two costs; pr356.md refreshed; lane 23 to rerun its 328. NEXT list.
+- 16:08 (real, 12-25): #7956 head 8bfeae75a7 (C mended), body has loss E; lane 2 rechecks. 319 small rule +40/-16 on lane 13's branch works: 0 false of all sets, 1 shape lost; lands after 46/95.
