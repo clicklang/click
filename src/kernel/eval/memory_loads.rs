@@ -5736,16 +5736,19 @@ fn call_kept_read_source_point(
     let starts_at = |base: &SharedMemory| {
         before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base)
     };
-    if !starts_at(&base) {
-        // A call that hands back memory forgets it in a second edge, over the
-        // one for its inputs. The caller kept the range across both.
-        base = kept_call_edge_base(
-            path.recorded_call_havoc_before(&base)?.as_ref(),
-            cell,
-            bytes,
-        )?;
+    // A call that hands back memory forgets it in a second edge, over the one
+    // for its inputs, and the caller kept the range across both. Between them
+    // the call may declare the record it returns and claim the allocation it
+    // returns, one step each, which change no byte.
+    let mut steps = path.recorded_steps_before(&base).take(3);
+    while !starts_at(&base) {
+        base = match &*steps.next()? {
+            MemoryDerivation::BlockDeclared { base, .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { base } => base.clone(),
+            edge => kept_call_edge_base(edge, cell, bytes)?,
+        };
     }
-    starts_at(&base).then(|| ProgramPoint::of_fact(base.memory(), before))
+    Some(ProgramPoint::of_fact(base.memory(), before))
 }
 
 /// The memory a call's edge starts from, when the edge records a range the

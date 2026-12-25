@@ -1299,16 +1299,20 @@ impl PathLink {
             .then(|| log.step.clone())
     }
 
-    /// The call step just before the last one, when `after` is the memory it
-    /// produced: a call that hands back memory records its inputs first.
-    pub(in crate::kernel) fn recorded_call_havoc_before(
+    /// The steps before the last one, newest first, as far as they run
+    /// without a gap back from `after`, the memory the last one starts from.
+    pub(in crate::kernel) fn recorded_steps_before(
         &self,
         after: &SharedMemory,
-    ) -> Option<Arc<MemoryDerivation>> {
-        let last = self.steps()?;
-        let log = last.previous.as_ref()?;
-        (log.produced == *after && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
-            .then(|| log.step.clone())
+    ) -> impl Iterator<Item = Arc<MemoryDerivation>> + use<> {
+        let mut log = self.steps().and_then(|last| last.previous.clone());
+        let mut after = after.clone();
+        std::iter::from_fn(move || {
+            let current = log.take().filter(|log| log.produced == after)?;
+            after = current.step.base().clone();
+            log = current.previous.clone();
+            Some(current.step.clone())
+        })
     }
 
     /// Whether this is a contract call's effect point.
