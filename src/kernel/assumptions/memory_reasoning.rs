@@ -5967,7 +5967,7 @@ impl PureFactContext {
                 range.base(),
                 pointer,
                 |available| memory_range_shallowly_contained_with_facts(range, available, self),
-                &directly_holds,
+                directly_holds,
             )
             .is_some()
         {
