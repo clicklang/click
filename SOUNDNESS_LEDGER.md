@@ -2534,3 +2534,4 @@ generated in resource bodies. Speed not measured.
 - 08:11 (real, 12-25): lane 5 cost clean (3a0006b256: 0 newly refused in projects, max +0.9%). Left: its new head's gate, 2-name reruns (3/26), cJSON (lane 1 after 338).
 - 08:12 (real, 12-25): row 322 NOT READY: lane 20: 29 false refused, 1 shape left, 23 correct lost: B1 any call in a loop with an abstract owner + a view (no way round in Rust), B2 element of a longer kept range forgotten, B3 const data, B4 second handle. Lane 16 repairs B1-B3.
 - 08:12 (real, 12-25): check-in 08:12 ok. Row 338 cJSON 31/31 -> only lane 25 combined + cJSON cost + USER.
+- 08:20 (real, 12-25): lane 3 on lane 5: 3,441+2,293 programs, 0 new false (557 set: master 87 false, head 0), 60 lost all repaired by 'have u == p;', ~250 gained. Lane 5 NEW HEAD 443d0b9f7a on master 86c7faf888. Row 335 = function lent uninitialized(r) returns r unwritten after a call; fold part belongs to 46/95 (lane 13 refuses it). Row 340 fix confirmed.
