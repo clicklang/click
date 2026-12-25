@@ -12,7 +12,7 @@ index dbec9a9eda..e57cf5fb3a 100644
  | `invariant`, `initialize`, `maintain` | Loop structural items and phase proofs; a loop header also takes `owns` and `views` clauses of its own. |
  | `contains`, `fact`, `field`, `if` | The containment proposition `contains(parent, child)`, resource facts, pure field declarations, and optional resource guard. A resource holds a child resource with `owns`, as it holds memory. `if` also forms expressions and proof splits. |
 diff --git a/docs/reference/language/index.md b/docs/reference/language/index.md
-index 8904d96e3e..0e50016e3b 100644
+index 5388bc785e..78165c2a5f 100644
 --- a/docs/reference/language/index.md
 +++ b/docs/reference/language/index.md
 @@ -2551,7 +2551,8 @@ that its bytes are initialized. The callee may observe its
@@ -25,7 +25,7 @@ index 8904d96e3e..0e50016e3b 100644
  `snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, own
  their destination as `uninitialized(...)`.
  
-@@ -2563,6 +2564,19 @@ if it had a value before the call
+@@ -2563,6 +2564,23 @@ if it had a value before the call
  (`mdtests/representation_weakened_output.md`). A function that only
  borrows a raw output still has to preserve prior initialization.
  
@@ -33,7 +33,11 @@ index 8904d96e3e..0e50016e3b 100644
 +bytes: `fold` refuses it until every byte is written, and whoever unfolds the
 +resource may read them. A body whose range may hold unwritten bytes, such as
 +the spare capacity of a vector, says `owns uninitialized(p[a..b])`, and
-+unfolding it gives no right to read them.
++unfolding it gives no right to read them. That holds however late a guard of
++the body is settled
++(`mdtests/a_c_test_does_not_make_a_guarded_resource_written.md`), and for a call
++that borrows the bytes from the folded resource
++(`mdtests/a_folded_guarded_box_cannot_lend_unwritten_bytes.md`).
 +
 +Folding does not forget what the function wrote, so a function that folds and
 +unfolds its own resource may still read those bytes. Handing the folded
@@ -367,6 +371,30 @@ index 0000000000..273e4e69cf
 +
 +```expect
 +pass
++```
+diff --git a/mdtests/a_c_test_does_not_make_a_guarded_resource_written.md b/mdtests/a_c_test_does_not_make_a_guarded_resource_written.md
+new file mode 100644
+index 0000000000..33c428286c
+--- /dev/null
++++ b/mdtests/a_c_test_does_not_make_a_guarded_resource_written.md
+@@ -0,0 +1,18 @@
++# A C test does not make a guarded resource written
++
++The guard of `box(q)` is unknown until the C `if` settles it. Its body still
++does not say that `*q` is written.
++
++```c filename=t.c
++int g(int *q) { if (!q) return 0; int r = *q; return r; }
++```
++
++```click
++verifying "t.c";
++resource box(p: int32*) { if p != 0 { owns uninitialized(p[0..1]); } }
++int32 g(int32* q) { owns box(q); ensures result == result; } by { if q == 0 { step_until(function.exit); close(); } else { unfold(box(q)); step_until(function.exit); fold(box(q)); close(); } }
++```
++
++```expect
++fail: read of uninitialized storage
 +```
 diff --git a/mdtests/a_call_accepts_proved_initialization_of_a_symbolic_byte_range.md b/mdtests/a_call_accepts_proved_initialization_of_a_symbolic_byte_range.md
 index b18b570a32..a09a11f81f 100644
@@ -792,6 +820,82 @@ index 0000000000..0f677476c5
 +```expect
 +pass
 +```
+diff --git a/mdtests/a_folded_guarded_box_cannot_lend_past_its_written_part.md b/mdtests/a_folded_guarded_box_cannot_lend_past_its_written_part.md
+new file mode 100644
+index 0000000000..624e1499ce
+--- /dev/null
++++ b/mdtests/a_folded_guarded_box_cannot_lend_past_its_written_part.md
+@@ -0,0 +1,19 @@
++# A folded guarded box cannot lend past its written part
++
++The call asks for the unwritten element beside the written one.
++
++```c filename=t.c
++int h(int *p) { return p[0]; }
++int g(int *q) { if (!q) return 1; return h(q); }
++```
++
++```click
++verifying "t.c";
++resource a(p: int32*) { if p != 0 { owns p[0..1]; owns uninitialized(p[1..2]); } }
++int32 h(int32* p) { views p[0..2]; ensures result == old(p[0]); }
++int32 g(int32* q) { owns a(q); ensures result == result; } by { if q == 0 { step_until(function.exit); close(); } else {  step_until(function.exit);  close(); } }
++```
++
++```expect
++fail: holds its range as initialized
++```
+diff --git a/mdtests/a_folded_guarded_box_cannot_lend_unwritten_bytes.md b/mdtests/a_folded_guarded_box_cannot_lend_unwritten_bytes.md
+new file mode 100644
+index 0000000000..6b264af0ef
+--- /dev/null
++++ b/mdtests/a_folded_guarded_box_cannot_lend_unwritten_bytes.md
+@@ -0,0 +1,19 @@
++# A folded guarded box cannot lend unwritten bytes
++
++The call reads `*p` out of `box(q)` without an `unfold`.
++
++```c filename=t.c
++int h(int *p) { return *p; }
++int g(int *q) { if (!q) return 1; return h(q); }
++```
++
++```click
++verifying "t.c";
++resource box(p: int32*) { if p != 0 { owns uninitialized(p[0..1]); } }
++int32 h(int32* p) { views *p; ensures result == old(*p); }
++int32 g(int32* q) { owns box(q); ensures result == result; } by { if q == 0 { step_until(function.exit); close(); } else {  step_until(function.exit);  close(); } }
++```
++
++```expect
++fail: holds its range as initialized
++```
+diff --git a/mdtests/a_folded_guarded_box_lends_its_written_part.md b/mdtests/a_folded_guarded_box_lends_its_written_part.md
+new file mode 100644
+index 0000000000..1b018a6c3e
+--- /dev/null
++++ b/mdtests/a_folded_guarded_box_lends_its_written_part.md
+@@ -0,0 +1,20 @@
++# A folded guarded box lends its written part
++
++The body holds one written and one unwritten element side by side; the call
++needs only the written one.
++
++```c filename=t.c
++int h(int *p) { return p[0]; }
++int g(int *q) { if (!q) return 1; return h(q); }
++```
++
++```click
++verifying "t.c";
++resource a(p: int32*) { if p != 0 { owns p[0..1]; owns uninitialized(p[1..2]); } }
++int32 h(int32* p) { views *p; ensures result == old(*p); }
++int32 g(int32* q) { owns a(q); ensures result == result; } by { if q == 0 { step_until(function.exit); close(); } else {  step_until(function.exit);  close(); } }
++```
++
++```expect
++pass
++```
 diff --git a/mdtests/a_folded_uninitialized_clause_cannot_back_a_view_of_written_bytes.md b/mdtests/a_folded_uninitialized_clause_cannot_back_a_view_of_written_bytes.md
 new file mode 100644
 index 0000000000..d111f330fa
@@ -824,7 +928,7 @@ index 0000000000..d111f330fa
 +```
 diff --git a/mdtests/a_folded_uninitialized_clause_gives_no_read.md b/mdtests/a_folded_uninitialized_clause_gives_no_read.md
 new file mode 100644
-index 0000000000..6a9210a97a
+index 0000000000..9cd2c238b8
 --- /dev/null
 +++ b/mdtests/a_folded_uninitialized_clause_gives_no_read.md
 @@ -0,0 +1,39 @@
@@ -865,7 +969,7 @@ index 0000000000..6a9210a97a
 +```
 +
 +```expect
-+fail: missing resource fact `views b->d[0..1]`
++fail: read of uninitialized storage
 +```
 diff --git a/mdtests/a_function_returns_a_bounded_64_bit_malloc_block.md b/mdtests/a_function_returns_a_bounded_64_bit_malloc_block.md
 index a8428c9dc6..8cf171520c 100644
@@ -880,6 +984,54 @@ index a8428c9dc6..8cf171520c 100644
      }
  }
  
+diff --git a/mdtests/a_guarded_box_is_written_then_read.md b/mdtests/a_guarded_box_is_written_then_read.md
+new file mode 100644
+index 0000000000..56bd6b5907
+--- /dev/null
++++ b/mdtests/a_guarded_box_is_written_then_read.md
+@@ -0,0 +1,17 @@
++# A guarded box is written, then read
++
++The body holds `uninitialized(...)`; the store is what lets the read through.
++
++```c filename=t.c
++int g(int *q) { if (!q) return 0; *q = 4; int r = *q; return r; }
++```
++
++```click
++verifying "t.c";
++resource box(p: int32*) { if p != 0 { owns uninitialized(p[0..1]); } }
++int32 g(int32* q) { owns box(q); ensures result == 0 or result == 4; } by { if q == 0 { step_until(function.exit); close(); } else { unfold(box(q)); step_until(function.exit); fold(box(q)); close(); } }
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_guarded_box_of_written_bytes_is_read_after_a_c_test.md b/mdtests/a_guarded_box_of_written_bytes_is_read_after_a_c_test.md
+new file mode 100644
+index 0000000000..df2c8c4feb
+--- /dev/null
++++ b/mdtests/a_guarded_box_of_written_bytes_is_read_after_a_c_test.md
+@@ -0,0 +1,19 @@
++# A guarded box of written bytes is read after a C test
++
++The control for
++`mdtests/a_c_test_does_not_make_a_guarded_resource_written.md`: `owns p[0..1]`
++says that the bytes are written.
++
++```c filename=t.c
++int g(int *q) { if (!q) return 0; int r = *q; return r; }
++```
++
++```click
++verifying "t.c";
++resource box(p: int32*) { if p != 0 { owns p[0..1]; } }
++int32 g(int32* q) { owns box(q); ensures result == result; } by { if q == 0 { step_until(function.exit); close(); } else { unfold(box(q)); step_until(function.exit); fold(box(q)); close(); } }
++```
++
++```expect
++pass
++```
 diff --git a/mdtests/a_list_is_not_folded_over_a_link_nobody_wrote.md b/mdtests/a_list_is_not_folded_over_a_link_nobody_wrote.md
 index 03bb8dacfc..f5dd49d74e 100644
 --- a/mdtests/a_list_is_not_folded_over_a_link_nobody_wrote.md
@@ -1222,6 +1374,49 @@ index 0000000000..59fe66783c
 +```expect
 +fail: read of uninitialized storage
 +```
+diff --git a/mdtests/a_nested_instance_keeps_its_unwritten_field_when_opened.md b/mdtests/a_nested_instance_keeps_its_unwritten_field_when_opened.md
+new file mode 100644
+index 0000000000..62b6f609a7
+--- /dev/null
++++ b/mdtests/a_nested_instance_keeps_its_unwritten_field_when_opened.md
+@@ -0,0 +1,37 @@
++# A nested instance opened from its owner keeps its unwritten field
++
++`o(p)` holds `u(p)`, which holds `p->a` as unwritten. Only opening them says so
++in `f`, and opening `u(p)` must not lose it.
++
++```c filename=a.c
++struct s { int a; int b; };
++int f(struct s *p) { return p->a; }
++```
++
++```click
++verifying "a.c";
++resource u(p: struct s*) {
++    field n: int32;
++    owns uninitialized(p->a);
++    owns p->b;
++    fact p->b == n;
++}
++resource o(p: struct s*) {
++    field m: int32;
++    owns i: u(p);
++    fact i.n == m;
++}
++int32 f(struct s* p) {
++    consumes h: o(p);
++    ensures result == result;
++} by {
++    let { i: k } = unfold(h);
++    unfold(k);
++    step();
++    close();
++}
++```
++
++```expect
++fail: read of uninitialized storage
++```
 diff --git a/mdtests/a_push_extends_the_written_part_by_its_store.md b/mdtests/a_push_extends_the_written_part_by_its_store.md
 new file mode 100644
 index 0000000000..447dd5eed8
@@ -1268,6 +1463,112 @@ index 0000000000..68bc702a10
 +
 +```expect
 +fail: this function has not initialized every byte
++```
+diff --git a/mdtests/a_recorded_exit_state_is_named_after_an_unfold.md b/mdtests/a_recorded_exit_state_is_named_after_an_unfold.md
+new file mode 100644
+index 0000000000..d65a35c22b
+--- /dev/null
++++ b/mdtests/a_recorded_exit_state_is_named_after_an_unfold.md
+@@ -0,0 +1,54 @@
++# A recorded exit state is named after an unfold
++
++The fold and unfold change no byte, so the proof is still at the exit of the
++store. The unfold names the cell `p->data` in the memory of that point. A
++`have` about `at(statement(0).exit, ...)` is about the memory recorded there.
++
++```c filename=cell.c
++struct a { int *data; int n; };
++void h(int *z);
++
++int set_cell(struct a *p, int i, int *z) {
++    p->data[i] = 3;
++    h(z);
++    return 0;
++}
++```
++
++```click
++verifying "cell.c";
++
++resource pair(p: struct a*) {
++    field d: int32*;
++    owns *p;
++    owns p->data[0..8];
++    fact p->data == d;
++}
++
++extern void h(int32* z) {
++    owns *z;
++    ensures true;
++}
++
++int32 set_cell(struct a* p, int32 i, int32* z) {
++    requires 0 <= i;
++    requires i < 8;
++    owns *p;
++    owns p->data[0..8];
++    owns *z;
++    requires separate(memory(*p), memory(p->data[0..8]));
++    ensures result == 0;
++} by {
++    step();
++    let k = fold(pair(p), { d: p->data });
++    let { d: q } = unfold(k);
++    have at(statement(0).exit, defined(p->data[i])) by { close(); }
++    step();
++    step();
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_struct_array_a_call_leaves_unwritten_is_not_read.md b/mdtests/a_struct_array_a_call_leaves_unwritten_is_not_read.md
+new file mode 100644
+index 0000000000..78d7a572cf
+--- /dev/null
++++ b/mdtests/a_struct_array_a_call_leaves_unwritten_is_not_read.md
+@@ -0,0 +1,40 @@
++# A struct array a call leaves unwritten is not read
++
++`trash` consumes `q[0..n]` as written bytes and produces the same range as
++`uninitialized(...)`. The returned range is the consumed one, but its bytes may
++hold no value now.
++
++```c filename=t.c
++struct s { int a; int b; };
++void trash(struct s *q, int n);
++
++int f(struct s *p, int m, int n) {
++    trash(p, n);
++    return p[m].b;
++}
++```
++
++```click
++verifying "t.c";
++
++extern void trash(struct s* q, int32 n) {
++    requires 0 <= n and n < 100;
++    consumes q[0..n];
++    produces uninitialized(q[0..n]);
++}
++
++int32 f(struct s* p, int32 m, int32 n) {
++    requires 0 <= m and m < n and n < 100;
++    consumes p[0..n];
++    produces uninitialized(p[0..n]);
++    ensures true;
++} by {
++    step();
++    step();
++    close();
++}
++```
++
++```expect
++fail: read of uninitialized storage
 +```
 diff --git a/mdtests/a_view_named_by_functions_does_not_reach_unwritten_bytes.md b/mdtests/a_view_named_by_functions_does_not_reach_unwritten_bytes.md
 new file mode 100644
@@ -1605,6 +1906,32 @@ index 0000000000..78f010b031
 +```expect
 +fail: read of uninitialized storage
 +```
+diff --git a/mdtests/a_write_on_one_path_does_not_survive_a_call_on_the_resource.md b/mdtests/a_write_on_one_path_does_not_survive_a_call_on_the_resource.md
+new file mode 100644
+index 0000000000..2323eafc5d
+--- /dev/null
++++ b/mdtests/a_write_on_one_path_does_not_survive_a_call_on_the_resource.md
+@@ -0,0 +1,20 @@
++# A write on one path does not survive a call on the resource
++
++`*q` is written only where `k > 0`, and the paths rejoin before `trash` takes the
++resource back. What it returns does not say that the byte is written.
++
++```c filename=t.c
++void trash(int *p, int k);
++int g(int *q, int k) { int r; if (k > 0) { *q = 1; } trash(q, k); if (k > 0) { r = *q; return r; } return 0; }
++```
++
++```click
++verifying "t.c";
++resource v(p: int32*, k: int32) { if k > 0 { owns uninitialized(*p); } }
++extern void trash(int32* p, int32 k) { owns v(p, k); ensures true; }
++int32 g(int32* q, int32 k) { owns v(q, k); ensures result == result; } by { step(); branch { true => { unfold(v(q, k)); step(); fold(v(q, k)); } false => { } } step(); branch { true => { unfold(v(q, k)); step(); step(); fold(v(q, k)); close(); } false => { } } step(); close(); }
++```
++
++```expect
++fail: read of uninitialized storage
++```
 diff --git a/mdtests/a_written_local_lent_beside_a_folded_resource_stays_written.md b/mdtests/a_written_local_lent_beside_a_folded_resource_stays_written.md
 new file mode 100644
 index 0000000000..a4ffd4e224
@@ -1746,6 +2073,1037 @@ index 0000000000..3cb6df678f
 +```expect
 +fail: read of uninitialized storage
 +```
+diff --git a/mdtests/cpp-imports/cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference/.click/captures/fixture/t.cpp.click-cpp.json b/mdtests/cpp-imports/cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference/.click/captures/fixture/t.cpp.click-cpp.json
+new file mode 100644
+index 0000000000..7d4d78f845
+--- /dev/null
++++ b/mdtests/cpp-imports/cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference/.click/captures/fixture/t.cpp.click-cpp.json
+@@ -0,0 +1,407 @@
++{
++  "constants": [],
++  "dependencies": [],
++  "exception_behavior": "normal_only",
++  "functions": [
++    {
++      "body": [
++        {
++          "condition": {
++            "kind": "binary",
++            "left": {
++              "kind": "load",
++              "place": {
++                "declaration_id": "c:t.cpp@14@F@g#*I#I#@n",
++                "name": "n",
++                "span": {
++                  "end_column": 38,
++                  "end_line": 1,
++                  "file": "t.cpp",
++                  "start_column": 37,
++                  "start_line": 1
++                }
++              },
++              "span": {
++                "end_column": 38,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 37,
++                "start_line": 1
++              },
++              "value_type": {
++                "bits": 32,
++                "is_const": false,
++                "kind": "integer",
++                "signed": true,
++                "source_aliases": []
++              }
++            },
++            "operator": "less_equal",
++            "right": {
++              "kind": "integer_literal",
++              "span": {
++                "end_column": 43,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 42,
++                "start_line": 1
++              },
++              "value": "0",
++              "value_type": {
++                "bits": 32,
++                "is_const": false,
++                "kind": "integer",
++                "signed": true,
++                "source_aliases": []
++              }
++            },
++            "span": {
++              "end_column": 43,
++              "end_line": 1,
++              "file": "t.cpp",
++              "start_column": 37,
++              "start_line": 1
++            },
++            "value_type": {
++              "bits": 8,
++              "is_const": false,
++              "kind": "boolean"
++            }
++          },
++          "else_branch": [],
++          "kind": "if",
++          "span": {
++            "end_column": 53,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 33,
++            "start_line": 1
++          },
++          "then_branch": [
++            {
++              "cleanups": [],
++              "kind": "return",
++              "span": {
++                "end_column": 53,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 45,
++                "start_line": 1
++              },
++              "value": {
++                "kind": "integer_literal",
++                "span": {
++                  "end_column": 53,
++                  "end_line": 1,
++                  "file": "t.cpp",
++                  "start_column": 52,
++                  "start_line": 1
++                },
++                "value": "0",
++                "value_type": {
++                  "bits": 32,
++                  "is_const": false,
++                  "kind": "integer",
++                  "signed": true,
++                  "source_aliases": []
++                }
++              }
++            }
++          ]
++        },
++        {
++          "initializer": {
++            "kind": "value",
++            "value": {
++              "address": {
++                "kind": "load",
++                "place": {
++                  "declaration_id": "c:t.cpp@6@F@g#*I#I#@q",
++                  "name": "q",
++                  "span": {
++                    "end_column": 66,
++                    "end_line": 1,
++                    "file": "t.cpp",
++                    "start_column": 65,
++                    "start_line": 1
++                  }
++                },
++                "span": {
++                  "end_column": 66,
++                  "end_line": 1,
++                  "file": "t.cpp",
++                  "start_column": 65,
++                  "start_line": 1
++                },
++                "value_type": {
++                  "kind": "pointer",
++                  "pointee": {
++                    "bits": 32,
++                    "is_const": false,
++                    "kind": "integer",
++                    "signed": true,
++                    "source_aliases": []
++                  }
++                }
++              },
++              "kind": "reference_binding",
++              "span": {
++                "end_column": 66,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 64,
++                "start_line": 1
++              },
++              "value_type": {
++                "kind": "lvalue_reference",
++                "pointee": {
++                  "bits": 32,
++                  "is_const": false,
++                  "kind": "integer",
++                  "signed": true,
++                  "source_aliases": []
++                }
++              }
++            }
++          },
++          "kind": "declare",
++          "local": {
++            "declaration_id": "c:t.cpp@54@F@g#*I#I#@x",
++            "name": "x",
++            "span": {
++              "end_column": 66,
++              "end_line": 1,
++              "file": "t.cpp",
++              "start_column": 55,
++              "start_line": 1
++            },
++            "value_type": {
++              "kind": "lvalue_reference",
++              "pointee": {
++                "bits": 32,
++                "is_const": false,
++                "kind": "integer",
++                "signed": true,
++                "source_aliases": []
++              }
++            }
++          },
++          "span": {
++            "end_column": 67,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 55,
++            "start_line": 1
++          }
++        },
++        {
++          "initializer": {
++            "kind": "value",
++            "value": {
++              "kind": "load",
++              "place": {
++                "declaration_id": "c:t.cpp@54@F@g#*I#I#@x",
++                "name": "x",
++                "span": {
++                  "end_column": 77,
++                  "end_line": 1,
++                  "file": "t.cpp",
++                  "start_column": 76,
++                  "start_line": 1
++                }
++              },
++              "span": {
++                "end_column": 77,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 76,
++                "start_line": 1
++              },
++              "value_type": {
++                "bits": 32,
++                "is_const": false,
++                "kind": "integer",
++                "signed": true,
++                "source_aliases": []
++              }
++            }
++          },
++          "kind": "declare",
++          "local": {
++            "declaration_id": "c:t.cpp@67@F@g#*I#I#@r",
++            "name": "r",
++            "span": {
++              "end_column": 77,
++              "end_line": 1,
++              "file": "t.cpp",
++              "start_column": 68,
++              "start_line": 1
++            },
++            "value_type": {
++              "bits": 32,
++              "is_const": false,
++              "kind": "integer",
++              "signed": true,
++              "source_aliases": []
++            }
++          },
++          "span": {
++            "end_column": 78,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 68,
++            "start_line": 1
++          }
++        },
++        {
++          "cleanups": [],
++          "kind": "return",
++          "span": {
++            "end_column": 87,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 79,
++            "start_line": 1
++          },
++          "value": {
++            "kind": "load",
++            "place": {
++              "declaration_id": "c:t.cpp@67@F@g#*I#I#@r",
++              "name": "r",
++              "span": {
++                "end_column": 87,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 86,
++                "start_line": 1
++              }
++            },
++            "span": {
++              "end_column": 87,
++              "end_line": 1,
++              "file": "t.cpp",
++              "start_column": 86,
++              "start_line": 1
++            },
++            "value_type": {
++              "bits": 32,
++              "is_const": false,
++              "kind": "integer",
++              "signed": true,
++              "source_aliases": []
++            }
++          }
++        }
++      ],
++      "declaration_id": "c:@F@g#*I#I#",
++      "declared_noexcept": true,
++      "function_kind": {
++        "kind": "free"
++      },
++      "link_symbol": "_Z1gPii",
++      "name": "g",
++      "parameter_type_spellings": [
++        "int *",
++        "int"
++      ],
++      "parameters": [
++        {
++          "declaration_id": "c:t.cpp@6@F@g#*I#I#@q",
++          "name": "q",
++          "span": {
++            "end_column": 13,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 7,
++            "start_line": 1
++          },
++          "value_type": {
++            "kind": "pointer",
++            "pointee": {
++              "bits": 32,
++              "is_const": false,
++              "kind": "integer",
++              "signed": true,
++              "source_aliases": []
++            }
++          }
++        },
++        {
++          "declaration_id": "c:t.cpp@14@F@g#*I#I#@n",
++          "name": "n",
++          "span": {
++            "end_column": 20,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 15,
++            "start_line": 1
++          },
++          "value_type": {
++            "bits": 32,
++            "is_const": false,
++            "kind": "integer",
++            "signed": true,
++            "source_aliases": []
++          }
++        }
++      ],
++      "path": [
++        "g"
++      ],
++      "return_type": {
++        "bits": 32,
++        "is_const": false,
++        "kind": "integer",
++        "signed": true,
++        "source_aliases": []
++      },
++      "span": {
++        "end_column": 90,
++        "end_line": 1,
++        "file": "t.cpp",
++        "start_column": 1,
++        "start_line": 1
++      }
++    }
++  ],
++  "language": "c++",
++  "logical_source": "t.cpp",
++  "preprocessor_files": [
++    {
++      "accessed_path": "$unit/t.cpp",
++      "canonical_path": "$unit/t.cpp"
++    }
++  ],
++  "profile": {
++    "compilation_command": [
++      "clang++",
++      "-x",
++      "c++",
++      "-std=c++20",
++      "--target=x86_64-unknown-linux-gnu",
++      "-fno-exceptions",
++      "-fno-rtti",
++      "-O2",
++      "-fno-strict-aliasing",
++      "-funsigned-char",
++      "-ffreestanding",
++      "-nostdinc",
++      "-nostdinc++",
++      "-c",
++      "t.cpp",
++      "-o",
++      "t.cpp.o"
++    ],
++    "compilation_directory": "$unit",
++    "compilation_file": "t.cpp",
++    "exceptions": false,
++    "frontend": "clang",
++    "frontend_version": "clang version 19.1.7",
++    "rtti": false,
++    "standard": "c++20",
++    "target": "x86_64-unknown-linux-gnu"
++  },
++  "reachable_functions": [],
++  "records": [],
++  "schema": 62
++}
+diff --git a/mdtests/cpp-imports/cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference/.click/captures/manifest.json b/mdtests/cpp-imports/cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference/.click/captures/manifest.json
+new file mode 100644
+index 0000000000..0b04af7963
+--- /dev/null
++++ b/mdtests/cpp-imports/cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference/.click/captures/manifest.json
+@@ -0,0 +1,73 @@
++{
++  "schema": 1,
++  "units": {
++    "fixture": {
++      "language": "c++",
++      "lock": {
++        "c++": {
++          "sources": {
++            "t.cpp": {
++              "compilation_database_sha256": "b710ced1545e923825b95100b03f73c0fe58421c3d790eb8ef37a166f135c0a3",
++              "dependencies": {},
++              "logical_source_sha256": "e3be8f1b7fe8a20672ec615c57fafd9cffa0e75bece2394a6c9e31e77eb5cb2b",
++              "prepared_roots": [
++                "$unit",
++                "$project"
++              ],
++              "profile": {
++                "compilation_command": [
++                  "clang++",
++                  "-x",
++                  "c++",
++                  "-std=c++20",
++                  "--target=x86_64-unknown-linux-gnu",
++                  "-fno-exceptions",
++                  "-fno-rtti",
++                  "-O2",
++                  "-fno-strict-aliasing",
++                  "-funsigned-char",
++                  "-ffreestanding",
++                  "-nostdinc",
++                  "-nostdinc++",
++                  "-c",
++                  "t.cpp",
++                  "-o",
++                  "t.cpp.o"
++                ],
++                "compilation_directory": "$unit",
++                "compilation_file": "t.cpp",
++                "exceptions": false,
++                "frontend": "clang",
++                "frontend_version": "clang version 19.1.7",
++                "rtti": false,
++                "standard": "c++20",
++                "target": "x86_64-unknown-linux-gnu"
++              },
++              "schema": 6,
++              "source_sha256": "e3be8f1b7fe8a20672ec615c57fafd9cffa0e75bece2394a6c9e31e77eb5cb2b"
++            }
++          }
++        },
++        "envelope": 1,
++        "frontend": {
++          "identity": "51c3885986555be5dec0b181e2d107fdeae84d1f6854a4315edadbe463b7c6fc",
++          "name": "clang"
++        },
++        "sources": {
++          "t.cpp": {
++            "artifact": {
++              "bytes": 10771,
++              "path": ".click/captures/fixture/t.cpp.click-cpp.json",
++              "sha256": "0edf276afacad6378d079f67e0738e60ad3907d1a0ee5fbae58f1239b5b5d303"
++            },
++            "identity": "2af9c8c54905eace5d072e2468db95c2d4fca345d3bbf924bf969e3f92fa44e8",
++            "inputs": {
++              "$unit/t.cpp": "e3be8f1b7fe8a20672ec615c57fafd9cffa0e75bece2394a6c9e31e77eb5cb2b"
++            }
++          }
++        },
++        "unit": "0354cff22f46a9d07b5d320bca9668b440efd93f4533ac7747a50a7462b96966"
++      }
++    }
++  }
++}
+diff --git a/mdtests/cpp-imports/cpp_a_test_does_not_make_a_guarded_resource_written/.click/captures/fixture/t.cpp.click-cpp.json b/mdtests/cpp-imports/cpp_a_test_does_not_make_a_guarded_resource_written/.click/captures/fixture/t.cpp.click-cpp.json
+new file mode 100644
+index 0000000000..7d4d78f845
+--- /dev/null
++++ b/mdtests/cpp-imports/cpp_a_test_does_not_make_a_guarded_resource_written/.click/captures/fixture/t.cpp.click-cpp.json
+@@ -0,0 +1,407 @@
++{
++  "constants": [],
++  "dependencies": [],
++  "exception_behavior": "normal_only",
++  "functions": [
++    {
++      "body": [
++        {
++          "condition": {
++            "kind": "binary",
++            "left": {
++              "kind": "load",
++              "place": {
++                "declaration_id": "c:t.cpp@14@F@g#*I#I#@n",
++                "name": "n",
++                "span": {
++                  "end_column": 38,
++                  "end_line": 1,
++                  "file": "t.cpp",
++                  "start_column": 37,
++                  "start_line": 1
++                }
++              },
++              "span": {
++                "end_column": 38,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 37,
++                "start_line": 1
++              },
++              "value_type": {
++                "bits": 32,
++                "is_const": false,
++                "kind": "integer",
++                "signed": true,
++                "source_aliases": []
++              }
++            },
++            "operator": "less_equal",
++            "right": {
++              "kind": "integer_literal",
++              "span": {
++                "end_column": 43,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 42,
++                "start_line": 1
++              },
++              "value": "0",
++              "value_type": {
++                "bits": 32,
++                "is_const": false,
++                "kind": "integer",
++                "signed": true,
++                "source_aliases": []
++              }
++            },
++            "span": {
++              "end_column": 43,
++              "end_line": 1,
++              "file": "t.cpp",
++              "start_column": 37,
++              "start_line": 1
++            },
++            "value_type": {
++              "bits": 8,
++              "is_const": false,
++              "kind": "boolean"
++            }
++          },
++          "else_branch": [],
++          "kind": "if",
++          "span": {
++            "end_column": 53,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 33,
++            "start_line": 1
++          },
++          "then_branch": [
++            {
++              "cleanups": [],
++              "kind": "return",
++              "span": {
++                "end_column": 53,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 45,
++                "start_line": 1
++              },
++              "value": {
++                "kind": "integer_literal",
++                "span": {
++                  "end_column": 53,
++                  "end_line": 1,
++                  "file": "t.cpp",
++                  "start_column": 52,
++                  "start_line": 1
++                },
++                "value": "0",
++                "value_type": {
++                  "bits": 32,
++                  "is_const": false,
++                  "kind": "integer",
++                  "signed": true,
++                  "source_aliases": []
++                }
++              }
++            }
++          ]
++        },
++        {
++          "initializer": {
++            "kind": "value",
++            "value": {
++              "address": {
++                "kind": "load",
++                "place": {
++                  "declaration_id": "c:t.cpp@6@F@g#*I#I#@q",
++                  "name": "q",
++                  "span": {
++                    "end_column": 66,
++                    "end_line": 1,
++                    "file": "t.cpp",
++                    "start_column": 65,
++                    "start_line": 1
++                  }
++                },
++                "span": {
++                  "end_column": 66,
++                  "end_line": 1,
++                  "file": "t.cpp",
++                  "start_column": 65,
++                  "start_line": 1
++                },
++                "value_type": {
++                  "kind": "pointer",
++                  "pointee": {
++                    "bits": 32,
++                    "is_const": false,
++                    "kind": "integer",
++                    "signed": true,
++                    "source_aliases": []
++                  }
++                }
++              },
++              "kind": "reference_binding",
++              "span": {
++                "end_column": 66,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 64,
++                "start_line": 1
++              },
++              "value_type": {
++                "kind": "lvalue_reference",
++                "pointee": {
++                  "bits": 32,
++                  "is_const": false,
++                  "kind": "integer",
++                  "signed": true,
++                  "source_aliases": []
++                }
++              }
++            }
++          },
++          "kind": "declare",
++          "local": {
++            "declaration_id": "c:t.cpp@54@F@g#*I#I#@x",
++            "name": "x",
++            "span": {
++              "end_column": 66,
++              "end_line": 1,
++              "file": "t.cpp",
++              "start_column": 55,
++              "start_line": 1
++            },
++            "value_type": {
++              "kind": "lvalue_reference",
++              "pointee": {
++                "bits": 32,
++                "is_const": false,
++                "kind": "integer",
++                "signed": true,
++                "source_aliases": []
++              }
++            }
++          },
++          "span": {
++            "end_column": 67,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 55,
++            "start_line": 1
++          }
++        },
++        {
++          "initializer": {
++            "kind": "value",
++            "value": {
++              "kind": "load",
++              "place": {
++                "declaration_id": "c:t.cpp@54@F@g#*I#I#@x",
++                "name": "x",
++                "span": {
++                  "end_column": 77,
++                  "end_line": 1,
++                  "file": "t.cpp",
++                  "start_column": 76,
++                  "start_line": 1
++                }
++              },
++              "span": {
++                "end_column": 77,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 76,
++                "start_line": 1
++              },
++              "value_type": {
++                "bits": 32,
++                "is_const": false,
++                "kind": "integer",
++                "signed": true,
++                "source_aliases": []
++              }
++            }
++          },
++          "kind": "declare",
++          "local": {
++            "declaration_id": "c:t.cpp@67@F@g#*I#I#@r",
++            "name": "r",
++            "span": {
++              "end_column": 77,
++              "end_line": 1,
++              "file": "t.cpp",
++              "start_column": 68,
++              "start_line": 1
++            },
++            "value_type": {
++              "bits": 32,
++              "is_const": false,
++              "kind": "integer",
++              "signed": true,
++              "source_aliases": []
++            }
++          },
++          "span": {
++            "end_column": 78,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 68,
++            "start_line": 1
++          }
++        },
++        {
++          "cleanups": [],
++          "kind": "return",
++          "span": {
++            "end_column": 87,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 79,
++            "start_line": 1
++          },
++          "value": {
++            "kind": "load",
++            "place": {
++              "declaration_id": "c:t.cpp@67@F@g#*I#I#@r",
++              "name": "r",
++              "span": {
++                "end_column": 87,
++                "end_line": 1,
++                "file": "t.cpp",
++                "start_column": 86,
++                "start_line": 1
++              }
++            },
++            "span": {
++              "end_column": 87,
++              "end_line": 1,
++              "file": "t.cpp",
++              "start_column": 86,
++              "start_line": 1
++            },
++            "value_type": {
++              "bits": 32,
++              "is_const": false,
++              "kind": "integer",
++              "signed": true,
++              "source_aliases": []
++            }
++          }
++        }
++      ],
++      "declaration_id": "c:@F@g#*I#I#",
++      "declared_noexcept": true,
++      "function_kind": {
++        "kind": "free"
++      },
++      "link_symbol": "_Z1gPii",
++      "name": "g",
++      "parameter_type_spellings": [
++        "int *",
++        "int"
++      ],
++      "parameters": [
++        {
++          "declaration_id": "c:t.cpp@6@F@g#*I#I#@q",
++          "name": "q",
++          "span": {
++            "end_column": 13,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 7,
++            "start_line": 1
++          },
++          "value_type": {
++            "kind": "pointer",
++            "pointee": {
++              "bits": 32,
++              "is_const": false,
++              "kind": "integer",
++              "signed": true,
++              "source_aliases": []
++            }
++          }
++        },
++        {
++          "declaration_id": "c:t.cpp@14@F@g#*I#I#@n",
++          "name": "n",
++          "span": {
++            "end_column": 20,
++            "end_line": 1,
++            "file": "t.cpp",
++            "start_column": 15,
++            "start_line": 1
++          },
++          "value_type": {
++            "bits": 32,
++            "is_const": false,
++            "kind": "integer",
++            "signed": true,
++            "source_aliases": []
++          }
++        }
++      ],
++      "path": [
++        "g"
++      ],
++      "return_type": {
++        "bits": 32,
++        "is_const": false,
++        "kind": "integer",
++        "signed": true,
++        "source_aliases": []
++      },
++      "span": {
++        "end_column": 90,
++        "end_line": 1,
++        "file": "t.cpp",
++        "start_column": 1,
++        "start_line": 1
++      }
++    }
++  ],
++  "language": "c++",
++  "logical_source": "t.cpp",
++  "preprocessor_files": [
++    {
++      "accessed_path": "$unit/t.cpp",
++      "canonical_path": "$unit/t.cpp"
++    }
++  ],
++  "profile": {
++    "compilation_command": [
++      "clang++",
++      "-x",
++      "c++",
++      "-std=c++20",
++      "--target=x86_64-unknown-linux-gnu",
++      "-fno-exceptions",
++      "-fno-rtti",
++      "-O2",
++      "-fno-strict-aliasing",
++      "-funsigned-char",
++      "-ffreestanding",
++      "-nostdinc",
++      "-nostdinc++",
++      "-c",
++      "t.cpp",
++      "-o",
++      "t.cpp.o"
++    ],
++    "compilation_directory": "$unit",
++    "compilation_file": "t.cpp",
++    "exceptions": false,
++    "frontend": "clang",
++    "frontend_version": "clang version 19.1.7",
++    "rtti": false,
++    "standard": "c++20",
++    "target": "x86_64-unknown-linux-gnu"
++  },
++  "reachable_functions": [],
++  "records": [],
++  "schema": 62
++}
+diff --git a/mdtests/cpp-imports/cpp_a_test_does_not_make_a_guarded_resource_written/.click/captures/manifest.json b/mdtests/cpp-imports/cpp_a_test_does_not_make_a_guarded_resource_written/.click/captures/manifest.json
+new file mode 100644
+index 0000000000..0b04af7963
+--- /dev/null
++++ b/mdtests/cpp-imports/cpp_a_test_does_not_make_a_guarded_resource_written/.click/captures/manifest.json
+@@ -0,0 +1,73 @@
++{
++  "schema": 1,
++  "units": {
++    "fixture": {
++      "language": "c++",
++      "lock": {
++        "c++": {
++          "sources": {
++            "t.cpp": {
++              "compilation_database_sha256": "b710ced1545e923825b95100b03f73c0fe58421c3d790eb8ef37a166f135c0a3",
++              "dependencies": {},
++              "logical_source_sha256": "e3be8f1b7fe8a20672ec615c57fafd9cffa0e75bece2394a6c9e31e77eb5cb2b",
++              "prepared_roots": [
++                "$unit",
++                "$project"
++              ],
++              "profile": {
++                "compilation_command": [
++                  "clang++",
++                  "-x",
++                  "c++",
++                  "-std=c++20",
++                  "--target=x86_64-unknown-linux-gnu",
++                  "-fno-exceptions",
++                  "-fno-rtti",
++                  "-O2",
++                  "-fno-strict-aliasing",
++                  "-funsigned-char",
++                  "-ffreestanding",
++                  "-nostdinc",
++                  "-nostdinc++",
++                  "-c",
++                  "t.cpp",
++                  "-o",
++                  "t.cpp.o"
++                ],
++                "compilation_directory": "$unit",
++                "compilation_file": "t.cpp",
++                "exceptions": false,
++                "frontend": "clang",
++                "frontend_version": "clang version 19.1.7",
++                "rtti": false,
++                "standard": "c++20",
++                "target": "x86_64-unknown-linux-gnu"
++              },
++              "schema": 6,
++              "source_sha256": "e3be8f1b7fe8a20672ec615c57fafd9cffa0e75bece2394a6c9e31e77eb5cb2b"
++            }
++          }
++        },
++        "envelope": 1,
++        "frontend": {
++          "identity": "51c3885986555be5dec0b181e2d107fdeae84d1f6854a4315edadbe463b7c6fc",
++          "name": "clang"
++        },
++        "sources": {
++          "t.cpp": {
++            "artifact": {
++              "bytes": 10771,
++              "path": ".click/captures/fixture/t.cpp.click-cpp.json",
++              "sha256": "0edf276afacad6378d079f67e0738e60ad3907d1a0ee5fbae58f1239b5b5d303"
++            },
++            "identity": "2af9c8c54905eace5d072e2468db95c2d4fca345d3bbf924bf969e3f92fa44e8",
++            "inputs": {
++              "$unit/t.cpp": "e3be8f1b7fe8a20672ec615c57fafd9cffa0e75bece2394a6c9e31e77eb5cb2b"
++            }
++          }
++        },
++        "unit": "0354cff22f46a9d07b5d320bca9668b440efd93f4533ac7747a50a7462b96966"
++      }
++    }
++  }
++}
+diff --git a/mdtests/cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference.md b/mdtests/cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference.md
+new file mode 100644
+index 0000000000..000d259910
+--- /dev/null
++++ b/mdtests/cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference.md
+@@ -0,0 +1,18 @@
++# A guarded box of written bytes is read through a C++ reference
++
++The control for
++`mdtests/cpp_a_test_does_not_make_a_guarded_resource_written.md`.
++
++```cpp filename=t.cpp function=g profile=normal_only
++int g(int *q, int n) noexcept { if (n <= 0) return 0; int &x = *q; int r = x; return r; }
++```
++
++```click
++verifying "t.cpp";
++resource a(p: int32*, n: int32) { if n > 0 { owns p[0..1]; } }
++int32 g(int32* q, int32 n) { owns a(q, n); ensures result == result; } by { if n > 0 { unfold(a(q, n)); step_until(function.exit); fold(a(q, n)); close(); } else { step_until(function.exit); close(); } }
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/cpp_a_test_does_not_make_a_guarded_resource_written.md b/mdtests/cpp_a_test_does_not_make_a_guarded_resource_written.md
+new file mode 100644
+index 0000000000..01c07c6f66
+--- /dev/null
++++ b/mdtests/cpp_a_test_does_not_make_a_guarded_resource_written.md
+@@ -0,0 +1,17 @@
++# A C++ test does not make a guarded resource written
++
++A reference bound to `*q` reads bytes that `box(q)` does not call written.
++
++```cpp filename=t.cpp function=g profile=normal_only
++int g(int *q, int n) noexcept { if (n <= 0) return 0; int &x = *q; int r = x; return r; }
++```
++
++```click
++verifying "t.cpp";
++resource a(p: int32*, n: int32) { if n > 0 { owns uninitialized(p[0..1]); } }
++int32 g(int32* q, int32 n) { owns a(q, n); ensures result == result; } by { if n > 0 { unfold(a(q, n)); step_until(function.exit); fold(a(q, n)); close(); } else { step_until(function.exit); close(); } }
++```
++
++```expect
++fail: read of uninitialized storage
++```
 diff --git a/mdtests/cpp_class_const_method_keeps_fields.md b/mdtests/cpp_class_const_method_keeps_fields.md
 index 51c8616912..28b98b84b6 100644
 --- a/mdtests/cpp_class_const_method_keeps_fields.md
@@ -1878,6 +3236,30 @@ index 404a539518..50732341b8 100644
      }
  }
  
+diff --git a/mdtests/observing_a_viewed_box_does_not_make_it_written.md b/mdtests/observing_a_viewed_box_does_not_make_it_written.md
+new file mode 100644
+index 0000000000..6bb768f18c
+--- /dev/null
++++ b/mdtests/observing_a_viewed_box_does_not_make_it_written.md
+@@ -0,0 +1,18 @@
++# Observing a viewed box does not make it written
++
++The guard is settled by the C `if`, and `observe` gives out a view of bytes the
++body does not call written.
++
++```c filename=t.c
++int g(int *q) { if (!q) return 0; int r = *q; return r; }
++```
++
++```click
++verifying "t.c";
++resource box(p: int32*) { if p != 0 { owns uninitialized(p[0..1]); } }
++int32 g(int32* q) { views box(q); ensures result == result; } by { if q == 0 { step_until(function.exit); close(); } else { observe(box(q)); step_until(function.exit);  close(); } }
++```
++
++```expect
++fail: read of uninitialized storage
++```
 diff --git a/mdtests/opening_a_list_does_not_make_an_unwritten_payload_readable.md b/mdtests/opening_a_list_does_not_make_an_unwritten_payload_readable.md
 index 77400848b4..a0bded1e1b 100644
 --- a/mdtests/opening_a_list_does_not_make_an_unwritten_payload_readable.md
@@ -2284,8 +3666,54 @@ index 51364f8262..83bd3d70ea 100644
              // A state bucket is not a premise list. A selected source must
              // retain its type, address, lifetime, and value-preserving edge.
              if facts.len() != 1 {
+diff --git a/src/kernel/eval/expression.rs b/src/kernel/eval/expression.rs
+index 36e13b5275..a8172512b4 100644
+--- a/src/kernel/eval/expression.rs
++++ b/src/kernel/eval/expression.rs
+@@ -3641,6 +3641,8 @@ pub(super) fn prepare_indexed_read_requirements(
+     let plan = indexed_access_plan(state, target, IndexedAccess::Read)?;
+     let (base, wide) = match plan.storage {
+         IndexedStorage::LocalArray(slot) => (slot, false),
++        // The read itself says what these bytes owe.
++        IndexedStorage::HeldRange { range, .. } if range.promises_no_value => return None,
+         IndexedStorage::HeldRange { base, wide, .. } => (base.address(), wide),
+     };
+     let address = base.offset_by_typed_elements(
+@@ -3897,7 +3899,10 @@ pub(super) fn prepare_indexed_entry_value(
+     assumptions: &PureFactContext,
+     budget: &mut ExecutionBudget,
+ ) -> ExecutionResult<Option<ExecutionValuePath>> {
+-    if range.has_holes() || base.access_provenance() != range.access_provenance() {
++    if range.has_holes()
++        || range.promises_no_value
++        || base.access_provenance() != range.access_provenance()
++    {
+         return Ok(None);
+     }
+     let width = value_type.byte_width();
+@@ -4457,7 +4462,20 @@ fn read_retained_lvalue_paths_without_ranges(
+                     }?;
+                     Some((entry, point))
+                 });
++                let mut obligations = obligations;
+                 let mut paths = if let Some((entry, point)) = entry_read {
++                    // Bytes nothing changed since entry may never have been
++                    // written: the entry did not know of a body opened since.
++                    if !SpecificationAccessScope::is_active() {
++                        super::memory_loads::owe_entry_cell_read(
++                            state,
++                            pointer,
++                            lvalue.value_type,
++                            read_authority,
++                            &effective_assumptions,
++                            &mut obligations,
++                        );
++                    }
+                     let evaluate = if SpecificationAccessScope::is_active() {
+                         super::memory_loads::evaluate_retained_indexed_read
+                     } else {
 diff --git a/src/kernel/eval/memory_loads.rs b/src/kernel/eval/memory_loads.rs
-index a9b238a881..8a26d6ec40 100644
+index 6d94da8cf8..affd370aec 100644
 --- a/src/kernel/eval/memory_loads.rs
 +++ b/src/kernel/eval/memory_loads.rs
 @@ -1806,6 +1806,10 @@ struct DistinctLoadCase {
@@ -2309,7 +3737,59 @@ index a9b238a881..8a26d6ec40 100644
      let context = format!(
          "undefined behavior: {}",
          UndefinedBehavior::UninitializedRead.description()
-@@ -2110,6 +2117,12 @@ fn evaluate_retained_memory_load_case(
+@@ -1954,6 +1961,51 @@ pub(in crate::kernel) fn tested_boolean_byte(truth: &KernelTerm) -> Option<Kerne
+     Some(word.clone())
+ }
+ 
++/// What a program read of a cell unchanged since entry owes: the value comes
++/// from the entry point, and whether anything wrote it is asked of the memory
++/// and the clause that permits the read. Costs nothing where neither holds
++/// unwritten bytes.
++pub(in crate::kernel) fn owe_entry_cell_read(
++    state: &ExecutionState,
++    pointer: &Address,
++    value_type: ProgramType,
++    authority: ReadAuthority<'_>,
++    assumptions: &PureFactContext,
++    obligations: &mut Vec<ProofObligation>,
++) {
++    let (memory, width) = (state.memory(), value_type.byte_width());
++    if !authority.promises_no_value() && !memory.has_unwritten_objects() {
++        return;
++    }
++    let point = state.memory_point();
++    if crate::kernel::functions::read_may_meet_unwritten_object(
++        memory,
++        pointer,
++        width,
++        authority,
++        assumptions,
++    ) && !memory.has_initialized_bytes_under(pointer, width, assumptions)
++        && !authority.reads_claimed_bytes(memory, pointer, width, assumptions)
++        && !assumptions.has_memory_read_defined_evidence(memory, &point, pointer, value_type)
++        && !crate::kernel::functions::bytes_are_written_through_an_alias(
++            memory,
++            pointer,
++            width,
++            assumptions,
++        )
++    {
++        owe_initialized_read(
++            LoadPurpose::Program,
++            obligations,
++            assumptions,
++            memory,
++            &point,
++            pointer,
++            value_type,
++        );
++    }
++}
++
+ /// One turn of [`evaluate_memory_load_paths_with_alias_cache`]: the paths
+ /// this memory decides, with the distinct case of an undecided cell left in
+ /// `distinct_case` for the caller. `written` is the memory the load was read
+@@ -2110,6 +2162,12 @@ fn evaluate_retained_memory_load_case(
      // alone place under it is asked about below, as an obligation.
      let bytes_are_written = || {
          written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
@@ -2322,7 +3802,7 @@ index a9b238a881..8a26d6ec40 100644
              || assumptions.has_memory_read_defined_evidence(
                  written,
                  &read_point,
-@@ -2117,21 +2130,29 @@ fn evaluate_retained_memory_load_case(
+@@ -2117,21 +2175,29 @@ fn evaluate_retained_memory_load_case(
                  value_type,
              )
      };
@@ -2360,7 +3840,7 @@ index a9b238a881..8a26d6ec40 100644
          && !bytes_are_written()
          && !crate::kernel::functions::bytes_are_written_through_an_alias(
              written,
-@@ -2676,6 +2697,12 @@ fn evaluate_retained_memory_load_case(
+@@ -2676,6 +2742,12 @@ fn evaluate_retained_memory_load_case(
      let source_memory = memory;
      let may_read_unwritten_heap = || {
          purpose != LoadPurpose::Logical
@@ -2373,7 +3853,7 @@ index a9b238a881..8a26d6ec40 100644
              && ((source_memory.is_uninitialized_heap_address(
                  &pointer,
                  value_type.byte_width(),
-@@ -3379,6 +3406,12 @@ fn finish_unresolved_load(
+@@ -3379,6 +3451,12 @@ fn finish_unresolved_load(
                  assumptions,
              ))
          && !written.has_initialized_bytes_under(pointer, value_type.byte_width(), assumptions)
@@ -2386,7 +3866,7 @@ index a9b238a881..8a26d6ec40 100644
          && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
          && !each_byte_is_initialized(written, pointer, value_type.byte_width(), assumptions)
      {
-@@ -9410,6 +9443,63 @@ mod tests {
+@@ -9415,6 +9493,63 @@ mod tests {
          check_unwritten_static_scalar_version(ProgramType::UInt64, 8);
      }
  
@@ -2451,7 +3931,7 @@ index a9b238a881..8a26d6ec40 100644
          let _session = crate::kernel::VerificationSession::enter();
          let cell = SymbolicMemory::global_pointer("unwritten").offset_by_bytes(offset);
 diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
-index 22334cc9b1..275e338281 100644
+index 80d881d5e0..3d105b056b 100644
 --- a/src/kernel/functions.rs
 +++ b/src/kernel/functions.rs
 @@ -4097,6 +4097,18 @@ fn execute_verified_function_applications_with_suspension(
@@ -2589,7 +4069,7 @@ index 22334cc9b1..275e338281 100644
          let post_contract_state =
              with_bound_contract_interface_argument_views(&post_state, interface, &argument_values);
          let returned_body_state = post_contract_state.clone();
-@@ -5738,11 +5773,21 @@ fn execute_verified_function_applications_with_suspension(
+@@ -5738,7 +5773,8 @@ fn execute_verified_function_applications_with_suspension(
              &mut return_state,
              &worker_effects,
              &transfer.caller_resources_after_requirements,
@@ -2597,6 +4077,9 @@ index 22334cc9b1..275e338281 100644
 +            // The ensures say which local a returned pointer names.
 +            returned_places,
          );
+         // What the caller holds beside the unwritten ranges the call returned.
+         return_state
+@@ -5747,6 +5783,15 @@ fn execute_verified_function_applications_with_suspension(
          return_state.borrow_ledger = return_ledger;
          return_state.borrow_participant = return_participant;
          return_state = return_state.with_borrow_bindings(return_view_bindings);
@@ -2612,7 +4095,7 @@ index 22334cc9b1..275e338281 100644
          return_state.thread_ledger = post_state.thread_ledger.clone();
          return_state.mutex_ledger = post_state.mutex_ledger.clone();
          return_state.mutex_input_reservations = post_state.mutex_input_reservations.clone();
-@@ -6206,6 +6251,34 @@ pub(in crate::kernel) fn refresh_locals_after_forgetting(
+@@ -6210,6 +6255,34 @@ pub(in crate::kernel) fn refresh_locals_after_forgetting(
      }
  }
  
@@ -2647,7 +4130,7 @@ index 22334cc9b1..275e338281 100644
  /// Builds the exceptional successor of a modular call: a direct call, whose
  /// function declaration supplies storage identity (not necessarily body
  /// evidence: targeted proofs may assume an unselected callee's checked
-@@ -6267,6 +6340,7 @@ fn exceptional_direct_function_path(
+@@ -6271,6 +6344,7 @@ fn exceptional_direct_function_path(
  
      let post_assumptions = assumptions_with_path_context(effective_assumptions, &facts, &[]);
      let ContractReturnResources {
@@ -2655,7 +4138,7 @@ index 22334cc9b1..275e338281 100644
          return_resources,
          escrow_boundary,
          ensured_views,
-@@ -6335,6 +6409,12 @@ fn exceptional_direct_function_path(
+@@ -6339,6 +6413,12 @@ fn exceptional_direct_function_path(
      throw_state.borrow_ledger = ledger;
      throw_state.borrow_participant = participant;
      throw_state = throw_state.with_borrow_bindings(bindings);
@@ -2668,15 +4151,20 @@ index 22334cc9b1..275e338281 100644
      throw_state.next_local_frame = post_state.next_local_frame;
      throw_state.next_local_lifetime = post_state.next_local_lifetime;
      throw_state.restore_population_creation_after_call(
-@@ -7849,6 +7929,7 @@ fn prepare_verified_function_call<'a>(
+@@ -7853,7 +7933,11 @@ fn prepare_verified_function_call<'a>(
      let before_initialization = obligations.len();
      let initialization = match call_initialization::call_input_initialization(
          &entry_contract_state,
+-        Some(caller_state.resources()),
 +        caller_state,
-         Some(caller_state.resources()),
++        Some(&call_initialization::Lender::new(
++            caller_state,
++            contract_interface.composite_resource_definitions(),
++        )),
          contract_interface,
          transfer
-@@ -9524,6 +9605,7 @@ fn forget_produced_memory(
+             .borrowed_inputs
+@@ -9606,6 +9690,7 @@ fn forget_produced_memory(
              Some(&kept),
              None,
              None,
@@ -2684,7 +4172,7 @@ index 22334cc9b1..275e338281 100644
          )
      };
      let forgotten = forget(&produced);
-@@ -9591,8 +9673,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
+@@ -9673,8 +9758,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
      assumptions: &PureFactContext,
      budget: &mut ExecutionBudget,
  ) -> ExecutionResult<Vec<(bool, Vec<MemoryRange>)>> {
@@ -2694,7 +4182,7 @@ index 22334cc9b1..275e338281 100644
      let mut clauses = Vec::new();
      for clause in interface.resource_ensures() {
          crate::instrumentation::record_deterministic_work(1);
-@@ -9615,7 +9696,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
+@@ -9697,7 +9781,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
              entry,
              state,
              instance.as_ref().unwrap_or(clause),
@@ -2703,7 +4191,7 @@ index 22334cc9b1..275e338281 100644
              budget,
          )?
          .ok()
-@@ -10567,6 +10648,12 @@ impl<'a> OwnedFootprintDerivation<'a> {
+@@ -10649,6 +10733,12 @@ impl<'a> OwnedFootprintDerivation<'a> {
                  .resources
                  .clone()
                  .unchecked_with_fact(fact.clone());
@@ -2716,7 +4204,7 @@ index 22334cc9b1..275e338281 100644
              if fact.is_own() {
                  self.pending.push(OwnedFootprintTask::Fact(fact));
              }
-@@ -12475,6 +12562,30 @@ fn candidate_composite_view_adapter(
+@@ -12557,6 +12647,30 @@ fn candidate_composite_view_adapter(
          budget,
          CompositeFactCheck::Assembly(&mut gap),
      )?;
@@ -2747,7 +4235,7 @@ index 22334cc9b1..275e338281 100644
      // A backing below is owned authority the view would be assembled from.
      // Where one exists but a body fact does not hold, the refusal names that
      // fact; a caller with no backing has nothing to assemble, and its
-@@ -14906,7 +15017,7 @@ fn initialize_produced_memory(
+@@ -14988,7 +15102,7 @@ fn initialize_produced_memory(
  ) -> ExecutionResult<Result<(Vec<MemoryRange>, Vec<Address>, Vec<MemoryRange>), RuntimeError>> {
      // The body, or the implementation of a refinement, showed the clauses it
      // produces.
@@ -2756,7 +4244,7 @@ index 22334cc9b1..275e338281 100644
      let mut memory = post_state.memory().clone();
      let mut word_outputs = Vec::new();
      let mut symbolic_initialized_bytes = Vec::new();
-@@ -14963,7 +15074,11 @@ fn initialize_produced_memory(
+@@ -15046,7 +15160,11 @@ fn initialize_produced_memory(
          if byte_span == Some(0) {
              continue;
          }
@@ -2769,7 +4257,7 @@ index 22334cc9b1..275e338281 100644
          // Transfer checking established this output's authority and bounds.
          // Mark the same checked bytes at their unique concrete storage
          // anchor, so a descriptor-held alias initializes the original object.
-@@ -18077,6 +18192,23 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18179,6 +18297,24 @@ fn rewrite_resource_instance_selecting_children_unspelled(
              super::api::describe_certification_runtime_error(&error)
          ))
      })?;
@@ -2778,6 +4266,7 @@ index 22334cc9b1..275e338281 100644
 +            state,
 +            &evaluation,
 +            body_specs,
++            definitions,
 +            evaluated
 +                .iter()
 +                .filter_map(CheckedResourceFact::memory_section),
@@ -2793,7 +4282,7 @@ index 22334cc9b1..275e338281 100644
      if !authorities.is_empty() {
          body = body
              .try_compose_into_valid_context_delaying_normalization(authorities, assumptions)
-@@ -18090,6 +18222,19 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18192,6 +18328,19 @@ fn rewrite_resource_instance_selecting_children_unspelled(
      // the ambient frame or a child that has not been constructed. On fold,
      // check and consume that memory before allowing it in this scratch view.
      let mut next = state.clone();
@@ -2813,7 +4302,7 @@ index 22334cc9b1..275e338281 100644
      if !unfold {
          for fact in body.facts() {
              next.resources = next
-@@ -18331,6 +18476,14 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18433,6 +18582,14 @@ fn rewrite_resource_instance_selecting_children_unspelled(
                  ))
              })?
              .ok_or("instance ownership is missing")?;
@@ -2828,7 +4317,16 @@ index 22334cc9b1..275e338281 100644
      } else {
          // The immediate body was consumed before evaluating child arguments;
          // only the selected children remain to be consumed.
-@@ -18617,21 +18770,21 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18602,7 +18759,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+     };
+     if observe {
+         next.keep_memory_of(&opened_body_padding(
+-            state,
++            &next,
+             &evaluated,
+             body_specs,
+             assumptions,
+@@ -18719,21 +18876,21 @@ fn rewrite_resource_instance_selecting_children_unspelled(
      }
      // The body names whole objects, and folding it promised only their fields.
      if unfold {
@@ -2853,7 +4351,7 @@ index 22334cc9b1..275e338281 100644
      }
      if unfold && !witness_values.is_empty() {
          // A fold of these arguments under another name, or under none, may
-@@ -19161,6 +19314,13 @@ fn construct_composite_resource_body_with_source(
+@@ -19268,6 +19425,13 @@ fn construct_composite_resource_body_with_source(
              && let (Some(layout), Some(range)) =
                  (contained.cell_layout.as_deref(), child.memory_range())
          {
@@ -2867,7 +4365,7 @@ index 22334cc9b1..275e338281 100644
              **named =
                  named.naming_resource_cells_at(point, [(layout, range)], &evaluation_assumptions);
              state.keep_memory_of(named);
-@@ -19169,6 +19329,12 @@ fn construct_composite_resource_body_with_source(
+@@ -19276,6 +19440,12 @@ fn construct_composite_resource_body_with_source(
              .resources
              .clone()
              .unchecked_with_fact(resource_clause_read_supply(&child, &evaluation_assumptions));
@@ -2880,7 +4378,7 @@ index 22334cc9b1..275e338281 100644
          child_facts.push(child);
      }
      let raw_children = if composite.is_own() {
-@@ -20142,7 +20308,11 @@ pub(super) fn assembled_composite_body_facts_hold(
+@@ -20249,7 +20419,11 @@ pub(super) fn assembled_composite_body_facts_hold(
      else {
          return false;
      };
@@ -2893,7 +4391,7 @@ index 22334cc9b1..275e338281 100644
          return true;
      }
      if definition.parameters().len() != arguments.len() {
-@@ -20173,6 +20343,35 @@ pub(super) fn assembled_composite_body_facts_hold(
+@@ -20280,6 +20454,36 @@ pub(super) fn assembled_composite_body_facts_hold(
          Some(false) => return true,
          None => return false,
      }
@@ -2916,6 +4414,7 @@ index 22334cc9b1..275e338281 100644
 +            &state,
 +            &state,
 +            definition.contains(),
++            definitions,
 +            pieces
 +                .iter()
 +                .filter_map(CheckedResourceFact::memory_section),
@@ -2929,7 +4428,7 @@ index 22334cc9b1..275e338281 100644
      let piece_facts = resources.observable_facts_assuming_valid(assumptions);
      let assumptions = assumptions_with_propositions(assumptions, &piece_facts);
      definition.facts().iter().all(|fact| {
-@@ -21365,10 +21564,18 @@ pub(super) fn instance_arm_read_authority(
+@@ -21472,10 +21676,18 @@ pub(super) fn instance_arm_read_authority(
          };
          common = Some(match common {
              // Order follows the first arm's clauses, so one possible arm and a
@@ -2950,7 +4449,7 @@ index 22334cc9b1..275e338281 100644
                  .collect(),
              None => views,
          });
-@@ -21452,6 +21659,11 @@ fn resource_clause_memory_views(
+@@ -21559,6 +21771,11 @@ fn resource_clause_memory_views(
          // These are the established clauses of the held instance.
          .assume_entry_clause_spans()
          .assume_held_resource_domains();
@@ -2962,15 +4461,18 @@ index 22334cc9b1..275e338281 100644
      let mut budget = ExecutionBudget::beside_live_state();
      let Ok(Ok(body_resources)) = evaluate_function_resource_context_with_normalization(
          evaluation,
-@@ -23025,6 +23237,7 @@ pub(super) fn evaluate_iterated_resource_spec(
+@@ -23131,7 +23348,9 @@ pub(super) fn evaluate_iterated_resource_spec(
+     ) else {
          return failure("element shape");
      };
-     let iterated = iterated.with_padding(spec.element.padding().cloned());
-+    let iterated = iterated.with_uninitialized(spec.element.is_uninitialized());
+-    let iterated = iterated.with_padding(spec.element.padding().cloned());
++    let iterated = iterated
++        .with_padding(spec.element.padding().cloned())
++        .with_uninitialized(spec.element.is_uninitialized());
      // The segment above spans the clause's indices. The pointer has to
      // designate the cells those indices scale to, and only the pointer value
      // itself keeps the subobject it designates.
-@@ -24897,6 +25110,11 @@ fn function_outcome_from_body_with_resource_transfer(
+@@ -25004,6 +25223,11 @@ fn function_outcome_from_body_with_resource_transfer(
      return_state.mutex_input_reservations = state.mutex_input_reservations.clone();
      return_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
      return_state.named_mutex_authorities = state.named_mutex_authorities.clone();
@@ -2982,10 +4484,10 @@ index 22334cc9b1..275e338281 100644
      return_state.population_access = state.population_access.clone();
      return_state.observed_population_families = state.observed_population_families;
      return_state.restore_population_creation_after_call(
-@@ -26176,9 +26394,17 @@ mod unwritten_overlap;
- #[cfg(test)]
+@@ -26284,9 +26508,17 @@ mod unwritten_overlap;
  mod verified_call_initialization_tests;
  pub(super) use call_initialization::bind_raw_outputs;
+ pub(in crate::kernel) use call_initialization::opened_padding;
 -pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
 +pub(in crate::kernel) use call_initialization::{
 +    family_may_hold_unwritten, handed_over_bytes, holds_unwritten_clause,
@@ -2999,11 +4501,11 @@ index 22334cc9b1..275e338281 100644
  pub(in crate::kernel) use unwritten_overlap::{
 -    bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
 +    base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
-     cell_is_unwritten_through_an_alias, read_may_meet_unwritten_object,
-     read_may_meet_unwritten_padding, read_meets_unwritten_storage_through_an_alias,
- };
+     cell_is_unwritten_through_an_alias, loop_body_loses_written_padding, padded_object_spellings,
+     read_may_meet_unwritten_object, read_may_meet_unwritten_padding,
+     read_meets_unwritten_storage_through_an_alias,
 diff --git a/src/kernel/functions/call_initialization.rs b/src/kernel/functions/call_initialization.rs
-index e8d82c94be..bdc5f6bd13 100644
+index 64ff2b0b51..5e86e4063b 100644
 --- a/src/kernel/functions/call_initialization.rs
 +++ b/src/kernel/functions/call_initialization.rs
 @@ -10,6 +10,7 @@
@@ -3014,20 +4516,23 @@ index e8d82c94be..bdc5f6bd13 100644
  
  /// A range wider than this many elements is decided by its initialization
  /// record alone: per-element `defined` evidence is looked up only for ranges
-@@ -396,9 +397,12 @@ pub(super) fn opened_padding(
+@@ -441,11 +442,13 @@ pub(in crate::kernel) fn opened_padding(
+         .collect()
  }
  
- /// Check plain memory inputs, deferring symbolic byte ranges to a checked
+-/// Check plain memory inputs, deferring symbolic byte ranges to a checked
 +/// Check plain memory inputs, deferring symbolic scalar ranges to a checked
  /// proof obligation when their initialization records are insufficient.
  pub(super) fn call_input_initialization<'a>(
      state: &ExecutionState,
+-    caller: Option<&ResourceContext>,
 +    // The state that still holds what the call lends or gives away.
 +    holder: &ExecutionState,
-     caller: Option<&ResourceContext>,
++    caller: Option<&Lender<'_>>,
      interface: &FunctionContractInterface,
      inputs: impl Iterator<Item = &'a CheckedResourceFact>,
-@@ -454,6 +458,9 @@ pub(super) fn call_input_initialization<'a>(
+     assumptions: &PureFactContext,
+@@ -500,6 +503,9 @@ pub(super) fn call_input_initialization<'a>(
          ) {
              continue;
          }
@@ -3037,7 +4542,7 @@ index e8d82c94be..bdc5f6bd13 100644
          let clause = match input.clause_position {
              Some((index, total)) => resource_clause_position_note(index, total),
              None => "a memory clause".to_string(),
-@@ -462,11 +469,9 @@ pub(super) fn call_input_initialization<'a>(
+@@ -508,11 +514,9 @@ pub(super) fn call_input_initialization<'a>(
              "{clause} holds its range as initialized, but the caller has not initialized every byte of it; a callee that writes the range before reading it holds it as `uninitialized(...)`"
          );
          if can_name_symbolic_range
@@ -3050,7 +4555,7 @@ index e8d82c94be..bdc5f6bd13 100644
              && let Some(requirement) =
                  crate::kernel::api::contract_certification::input_initialization::initialized_input_range_fact(
                      state, interface, segment, range,
-@@ -480,6 +485,489 @@ pub(super) fn call_input_initialization<'a>(
+@@ -526,6 +530,497 @@ pub(super) fn call_input_initialization<'a>(
      Ok(unresolved)
  }
  
@@ -3078,9 +4583,11 @@ index e8d82c94be..bdc5f6bd13 100644
 +    state: &ExecutionState,
 +    names: &ExecutionState,
 +    clauses: &[ResourceSpec],
++    definitions: &[CompositeResourceDefinition],
 +    children: impl IntoIterator<Item = (usize, &'a MemoryRange)>,
 +    assumptions: &PureFactContext,
 +) -> Option<&'a MemoryRange> {
++    let lender = Lender::new(state, definitions);
 +    children.into_iter().find_map(|(index, range)| {
 +        let segment = clauses
 +            .get(index)
@@ -3093,7 +4600,7 @@ index e8d82c94be..bdc5f6bd13 100644
 +                range,
 +                segment.and_then(MemorySegment::value_runs),
 +                assumptions,
-+                Asked::Lent(Some(state.resources())),
++                Asked::Lent(Some(&lender)),
 +            )
 +            && !segment.is_some_and(|segment| {
 +                symbolic_range_is_defined(state, names, segment, range, assumptions)
@@ -3244,10 +4751,13 @@ index e8d82c94be..bdc5f6bd13 100644
 +    child: &ResourceFact,
 +    assumptions: &PureFactContext,
 +) -> ExecutionState {
-+    if !state.holds_unwritten_objects() {
++    let segment = clause.term().memory_segment().zip(child.memory_range());
++    // The first unwritten clause of a body marks memory that held no mark.
++    if !state.holds_unwritten_objects()
++        && !segment.is_some_and(|(segment, _)| segment.is_uninitialized())
++    {
 +        return state;
 +    }
-+    let segment = clause.term().memory_segment().zip(child.memory_range());
 +    open_body_initialization(state, segment.into_iter(), false, assumptions)
 +}
 +
@@ -3415,7 +4925,10 @@ index e8d82c94be..bdc5f6bd13 100644
 +}
 +
 +/// The ranges the bodies of the folded `owners` hold as `uninitialized(...)`,
-+/// one level deep.
++/// one level deep, where the facts decide those bodies. An answer without a
++/// range does not say its bytes are written: an undecided body gives none, and
++/// a read or a lend of what it holds asks the clause that supplies it
++/// ([`ReadAuthority::promises_no_value`], [`Lender`]).
 +fn folded_unwritten_ranges<'a>(
 +    state: &ExecutionState,
 +    owners: impl Iterator<Item = &'a ResourceFact>,
@@ -3540,7 +5053,7 @@ index e8d82c94be..bdc5f6bd13 100644
  /// The parameter a segment's address is computed from.
  fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
      match expression {
-@@ -494,6 +982,124 @@ fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
+@@ -540,6 +1035,124 @@ fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
      }
  }
  
@@ -3665,7 +5178,164 @@ index e8d82c94be..bdc5f6bd13 100644
  /// Whether every byte of `range` that holds a value is initialized in
  /// `memory`; see the module comment.
  pub fn memory_range_is_initialized(
-@@ -614,6 +1220,33 @@ fn representation_copy_source_is_initialized(
+@@ -616,6 +1229,7 @@ pub fn returned_range_is_initialized(
+     range: &MemoryRange,
+     value_runs: Option<&[(u32, u32)]>,
+     padding: Option<&ObjectPadding>,
++    definitions: &[CompositeResourceDefinition],
+     assumptions: &PureFactContext,
+ ) -> bool {
+     let point = state.memory_point();
+@@ -632,18 +1246,145 @@ pub fn returned_range_is_initialized(
+         range,
+         value_runs,
+         assumptions,
+-        Asked::Returned([state.resources(), entry.resources()]),
++        Asked::Returned(
++            [state.resources(), entry.resources()],
++            &Lender::new(state, definitions),
++        ),
+     )
+ }
+ 
++/// What the holder of a range to be lent, folded or returned holds, with the
++/// bodies of its folded resources opened when a range came out of one.
++pub(in crate::kernel) struct Lender<'a> {
++    resources: &'a ResourceContext,
++    memory: &'a SymbolicMemory,
++    definitions: &'a [CompositeResourceDefinition],
++    point: ProgramPoint,
++    opened: std::cell::OnceCell<Option<OpenedBodies>>,
++}
++
++/// The resources of a [`Lender`] with every body its facts decide opened.
++struct OpenedBodies {
++    resources: ResourceContext,
++    /// Whether some unwritten bytes in them may have no clause here: a body
++    /// that stayed folded, or one that could not be opened.
++    hides_unwritten: bool,
++}
++
++impl<'a> Lender<'a> {
++    pub(in crate::kernel) fn new(
++        state: &'a ExecutionState,
++        definitions: &'a [CompositeResourceDefinition],
++    ) -> Self {
++        Self {
++            resources: state.resources(),
++            memory: state.memory(),
++            definitions,
++            point: state.program_point(),
++            opened: std::cell::OnceCell::new(),
++        }
++    }
++
++    /// Whether `range` comes from an `uninitialized(...)` clause, or from a
++    /// folded resource not known to supply it otherwise. A range held as it
++    /// is costs one lookup, and nothing where no body may hold such bytes.
++    fn supplies_without_a_value(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
++        let required = ResourceFact::view_memory(range.clone());
++        let no_value = |resources: &ResourceContext| {
++            let supplier = resources.directly_supporting_fact(&required, assumptions)?;
++            // Two abutting clauses compose to one range; the one that claims
++            // written bytes still supplies its own part as such.
++            let claimed = || {
++                !self.memory.holds_copied_unwritten()
++                    && supplier.claims_written(&required, assumptions)
++            };
++            Some(composite_expansion::promises_no_value(supplier) && !claimed())
++        };
++        if range.base().base.is_local_block() || !self.resources.has_folded_composites() {
++            return false;
++        }
++        if let Some(answer) = no_value(self.resources) {
++            return answer;
++        }
++        if !self
++            .definitions
++            .first()
++            .is_some_and(|definition| definition.beside_unwritten)
++        {
++            return false;
++        }
++        // The one held body named from the same base answers without the
++        // others, as it does for the transfer.
++        if let Some(answer) = self
++            .resources
++            .unique_owned_composite_with_pointer_argument(range.base())
++            .and_then(|owner| {
++                expand_composite_resource_fact(
++                    self.resources,
++                    owner,
++                    self.definitions,
++                    &self.point,
++                    assumptions,
++                )
++            })
++            .and_then(|opened| no_value(&opened))
++        {
++            return answer;
++        }
++        let Some(opened) = self.opened.get_or_init(|| self.open(assumptions)) else {
++            return false;
++        };
++        no_value(&opened.resources).unwrap_or(opened.hides_unwritten)
++    }
++
++    /// `None` where no folded resource may hold unwritten bytes. The transfer
++    /// that took a range from a folded resource opened the same bodies.
++    fn open(&self, assumptions: &PureFactContext) -> Option<OpenedBodies> {
++        let hides = |resources: &ResourceContext| {
++            resources
++                .composite_facts()
++                .any(|fact| match fact.resource() {
++                    Resource::Composite { name, .. } => {
++                        family_may_hold_unwritten(name, self.definitions)
++                    }
++                    _ => false,
++                })
++        };
++        if !hides(self.resources) {
++            return None;
++        }
++        Some(
++            match expand_all_composite_resource_facts(
++                self.resources,
++                self.definitions,
++                &self.point,
++                assumptions,
++            ) {
++                Some(resources) => OpenedBodies {
++                    hides_unwritten: hides(&resources)
++                        || resources
++                            .facts()
++                            .iter()
++                            .any(composite_expansion::promises_no_value),
++                    resources,
++                },
++                None => OpenedBodies {
++                    resources: self.resources.clone(),
++                    hides_unwritten: true,
++                },
++            },
++        )
++    }
++}
++
+ /// What a range is asked about for.
+ #[derive(Clone, Copy)]
+ enum Asked<'a> {
+     /// A call's input, with what the caller holds where that is known.
+-    Lent(Option<&'a ResourceContext>),
++    Lent(Option<&'a Lender<'a>>),
+     /// Handed back by a function that holds the first resources and held the
+     /// second at its entry.
+-    Returned([&'a ResourceContext; 2]),
++    Returned([&'a ResourceContext; 2], &'a Lender<'a>),
+     /// The source of a copy, unwritten bytes included.
+     Copied,
+ }
+@@ -660,6 +1401,33 @@ fn representation_copy_source_is_initialized(
      check_range_initialization(memory, point, range, None, assumptions, Asked::Copied)
  }
  
@@ -3699,7 +5369,7 @@ index e8d82c94be..bdc5f6bd13 100644
  /// Whether storage recorded as unwritten may lie under `range`, by its own
  /// spelling or by what the facts say about it. A local block is not asked.
  fn may_hold_unwritten_storage(
-@@ -632,13 +1265,7 @@ fn may_hold_unwritten_storage(
+@@ -678,23 +1446,17 @@ fn may_hold_unwritten_storage(
      };
      // `realloc` grows a zeroed block by unwritten bytes, so a range that starts
      // in the zeroed prefix may still end past it.
@@ -3714,8 +5384,50 @@ index e8d82c94be..bdc5f6bd13 100644
      // A call's input is apart from unwritten bytes as a read of it would be:
      // by the caller's clause that supplies it.
      let meets_unwritten = || {
-@@ -715,6 +1342,9 @@ fn check_range_initialization(
-     if !tracked {
+-        let (Some(bytes), Asked::Lent(Some(resources))) = (bytes, asked) else {
++        let (Some(bytes), Asked::Lent(Some(Lender { resources, .. }))) = (bytes, asked) else {
+             return match asked {
+                 Asked::Lent(Some(caller)) => {
+                     super::unwritten_overlap::input_may_meet_unwritten_object(
+                         memory,
+                         range,
+-                        caller,
++                        caller.resources,
+                         assumptions,
+                     )
+                 }
+@@ -723,11 +1485,17 @@ fn may_hold_unwritten_storage(
+             && value_runs.is_none_or(|runs| runs.iter().any(meets))
+     };
+     let returned_by = match asked {
+-        Asked::Returned(held) => Some(held),
++        Asked::Returned(held, _) => Some(held),
+         Asked::Lent(_) | Asked::Copied => None,
+     };
++    let came_without_a_value = match asked {
++        Asked::Lent(Some(lender)) | Asked::Returned(_, lender) => {
++            lender.supplies_without_a_value(range, assumptions)
++        }
++        Asked::Lent(None) | Asked::Copied => false,
++    };
+     let recorded = match asked {
+-        Asked::Returned(resources) => {
++        Asked::Returned(resources, _) => {
+             super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+                 memory,
+                 resources,
+@@ -737,7 +1505,8 @@ fn may_hold_unwritten_storage(
+         }
+         Asked::Lent(_) | Asked::Copied => meets_unwritten(),
+     };
+-    recorded
++    came_without_a_value
++        || recorded
+         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
+         || super::unwritten_overlap::range_may_meet_unwritten_object(
+             memory,
+@@ -771,6 +1540,9 @@ fn check_range_initialization(
+     if !tracked || (bytes.is_none() && super::unwritten_overlap::is_empty(range, assumptions)) {
          return true;
      }
 +    if let Some(written) = opaque_object_is_written(memory, point, range, assumptions) {
@@ -3724,8 +5436,8 @@ index e8d82c94be..bdc5f6bd13 100644
      let width = range.element_width();
      match (bytes, value_runs) {
          (Some(0), _) => true,
-@@ -751,6 +1381,44 @@ fn check_range_initialization(
-     }
+@@ -842,6 +1614,44 @@ fn bounded_range_is_initialized(
+     check_range_initialization(memory, point, &longest, None, assumptions, asked)
  }
  
 +/// Whether every value in an object whose size depends on a type parameter was
@@ -3769,7 +5481,15 @@ index e8d82c94be..bdc5f6bd13 100644
  /// The bytes written, or each `width`-byte element of them written or
  /// `defined` by a fact such as a callee's `ensures defined(p[k])`.
  fn bytes_are_initialized(
-@@ -881,3 +1549,12 @@ fn element_types_of_width(width: u32) -> &'static [ProgramType] {
+@@ -922,7 +1732,6 @@ pub(super) fn aggregate_copy_meets_unwritten_storage(
+     let is_contract_text = assumptions.should_allow_symbolic_contract_loads()
+         && !assumptions.should_require_owned_expression_loads();
+     let authority = |at: &Address, bytes: u32| match resources {
+-        _ if !memory.has_unwritten_objects() => false.into(),
+         _ if is_contract_text => ReadAuthority::contract_text(),
+         Some(resources) => resources.designated_memory_read(at, None, bytes, assumptions),
+         None => false.into(),
+@@ -972,3 +1781,12 @@ fn element_types_of_width(width: u32) -> &'static [ProgramType] {
          _ => &[],
      }
  }
@@ -3783,7 +5503,7 @@ index e8d82c94be..bdc5f6bd13 100644
 +        .filter_map(|(index, range)| Some((clauses.get(index)?.term().memory_segment()?, range)))
 +}
 diff --git a/src/kernel/functions/composite_expansion.rs b/src/kernel/functions/composite_expansion.rs
-index e3ec147f5b..9b8a46602b 100644
+index e3ec147f5b..dffc27a15c 100644
 --- a/src/kernel/functions/composite_expansion.rs
 +++ b/src/kernel/functions/composite_expansion.rs
 @@ -469,10 +469,19 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
@@ -3833,7 +5553,7 @@ index e3ec147f5b..9b8a46602b 100644
          }
      }
      Some(ranges)
-@@ -1053,11 +1074,118 @@ pub fn lower_composite_resource_contained(
+@@ -1053,11 +1074,119 @@ pub fn lower_composite_resource_contained(
              .resources
              .clone()
              .unchecked_with_fact(resource_clause_read_supply(&child, assumptions));
@@ -3868,6 +5588,7 @@ index e3ec147f5b..9b8a46602b 100644
 +        state,
 +        &names,
 +        definition.contains(),
++        definitions,
 +        memory_children(children),
 +        assumptions,
 +    ))
@@ -3952,7 +5673,7 @@ index e3ec147f5b..9b8a46602b 100644
  /// The memory children of a held instance's body that its premises decide,
  /// each with the arm variant and the index of the clause that produced it.
  ///
-@@ -1179,8 +1307,14 @@ pub fn instance_body_memory_children(
+@@ -1179,8 +1308,14 @@ pub fn instance_body_memory_children(
              children
                  .iter()
                  .filter(|(_, fact)| {
@@ -3969,7 +5690,7 @@ index e3ec147f5b..9b8a46602b 100644
                  })
                  .map(|(index, fact)| (Some(first.variant.clone()), *index, fact.clone()))
                  .collect()
-@@ -1189,6 +1323,11 @@ pub fn instance_body_memory_children(
+@@ -1189,6 +1324,11 @@ pub fn instance_body_memory_children(
      }
  }
  
@@ -3981,7 +5702,7 @@ index e3ec147f5b..9b8a46602b 100644
  /// Each own or view memory clause of `contains` evaluated at `evaluation`, in
  /// clause order, with the clause's index; `None` for a memory clause that
  /// does not evaluate there. Earlier children are read supply for later ones.
-@@ -1218,11 +1357,37 @@ fn evaluate_memory_children(
+@@ -1218,11 +1358,37 @@ fn evaluate_memory_children(
              .resources
              .clone()
              .unchecked_with_fact(resource_clause_read_supply(&child, assumptions));
@@ -4019,7 +5740,7 @@ index e3ec147f5b..9b8a46602b 100644
  /// Which written value of a contained clause an evaluation domain belongs
  /// to: a declared resource's argument, or a memory segment's endpoint.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-@@ -1432,6 +1597,10 @@ fn instantiate_composite_resource_facts_in_state(
+@@ -1432,6 +1598,10 @@ fn instantiate_composite_resource_facts_in_state(
              declared,
          });
      }
@@ -4031,22 +5752,32 @@ index e3ec147f5b..9b8a46602b 100644
      while !pending.is_empty() {
          let mut next_pending = Vec::new();
 diff --git a/src/kernel/functions/mixed_return_resources.rs b/src/kernel/functions/mixed_return_resources.rs
-index 4931be956f..1351f7e474 100644
+index 4931be956f..39f110d259 100644
 --- a/src/kernel/functions/mixed_return_resources.rs
 +++ b/src/kernel/functions/mixed_return_resources.rs
-@@ -90,7 +90,10 @@ impl ConsumedCellReturns {
+@@ -90,7 +90,20 @@ impl ConsumedCellReturns {
                  outputs
                      .direct
                      .insert(output, ConsumedCellReturn { input: *source });
 -                outputs.constructed.insert(output, checked.fact.clone());
 +                // Whether its bytes are written is for the output clause to say.
-+                outputs
-+                    .constructed
-+                    .insert(output, checked.fact.clone().without_written_claim());
++                let uninitialized = interface
++                    .resource_ensures()
++                    .get(output)
++                    .and_then(|clause| clause.term().memory_segment())
++                    .is_some_and(MemorySegment::is_uninitialized);
++                outputs.constructed.insert(
++                    output,
++                    checked
++                        .fact
++                        .clone()
++                        .without_written_claim()
++                        .promising_no_value(uninitialized),
++                );
                  used.insert(input);
              }
          }
-@@ -644,6 +647,15 @@ impl EvaluatedReturnResources {
+@@ -644,6 +657,15 @@ impl EvaluatedReturnResources {
                  .without_exact_representation_for_occurrence(source)
                  .expect("captured shared instance occurrence");
          }
@@ -4126,10 +5857,20 @@ index df7fdbe2cb..13bbcc9f10 100644
          None,
          function,
 diff --git a/src/kernel/functions/unwritten_overlap.rs b/src/kernel/functions/unwritten_overlap.rs
-index 520f3fbaf6..4791a9ee70 100644
+index ddc21c84a9..f9f4cdc28c 100644
 --- a/src/kernel/functions/unwritten_overlap.rs
 +++ b/src/kernel/functions/unwritten_overlap.rs
-@@ -350,17 +350,14 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
+@@ -264,6 +264,9 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
+     authority: ReadAuthority<'_>,
+     assumptions: &PureFactContext,
+ ) -> bool {
++    if authority.promises_no_value() {
++        return true;
++    }
+     let mut read = None;
+     memory.any_unwritten_object_meets(pointer, width, |object, size, by_spelling| {
+         if by_spelling && object.base == pointer.base {
+@@ -483,17 +486,14 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
      if written.has_initialized_bytes_under(pointer, width, assumptions) {
          return false;
      }
@@ -4155,7 +5896,7 @@ index 520f3fbaf6..4791a9ee70 100644
  }
  
  /// Whether a stated equality places the cell at `pointer` in storage not known
-@@ -438,7 +435,10 @@ pub(super) fn bytes_are_written(
+@@ -571,7 +571,10 @@ pub(super) fn bytes_are_written(
  /// the pointer itself or the one it was computed from. Each link is one
  /// indexed lookup, and each root pointer is visited once, so facts that
  /// contradict each other cannot extend the chain without end.
@@ -4168,7 +5909,7 @@ index 520f3fbaf6..4791a9ee70 100644
      let mut roots = BTreeSet::from([base.object_base()]);
      let mut next = 0;
 diff --git a/src/kernel/iterated.rs b/src/kernel/iterated.rs
-index efce05c2f6..aec6e8f3d6 100644
+index 7b12120e89..6b655bd90e 100644
 --- a/src/kernel/iterated.rs
 +++ b/src/kernel/iterated.rs
 @@ -335,6 +335,7 @@ fn unfold_slot(
@@ -4179,7 +5920,7 @@ index efce05c2f6..aec6e8f3d6 100644
      let next = iterated.with_hole(index.clone());
      let resources = replace_iterated(state.resources().clone(), current, next)?;
      // The checked owner lost exactly this element to its new hole.
-@@ -405,6 +406,7 @@ fn fold_slot(
+@@ -401,6 +402,7 @@ fn fold_slot(
      // that clause's coordinates instead of rediscovering its held
      // supplier through a later pointer-read spelling.
      let owned_element = iterated.element_range(index.operand_view());
@@ -4187,7 +5928,7 @@ index efce05c2f6..aec6e8f3d6 100644
      let resources = state
          .resources()
          .clone()
-@@ -414,6 +416,40 @@ fn fold_slot(
+@@ -410,6 +412,40 @@ fn fold_slot(
      Ok(state.clone().with_resource_context(resources))
  }
  
@@ -4228,7 +5969,7 @@ index efce05c2f6..aec6e8f3d6 100644
  /// Checks whether the clause or slot captured by a `with` is already held.
  pub fn iterated_scope_is_restored(
      state: &ExecutionState,
-@@ -505,6 +541,7 @@ pub(crate) fn apply_iterated_step(
+@@ -501,6 +537,7 @@ pub(crate) fn apply_iterated_step(
                          "the elements do not tile one range"
                              .to_string()
                      })?;
@@ -4236,7 +5977,7 @@ index efce05c2f6..aec6e8f3d6 100644
                      let resources = state
                          .resources()
                          .clone()
-@@ -527,9 +564,13 @@ pub(crate) fn apply_iterated_step(
+@@ -523,9 +560,13 @@ pub(crate) fn apply_iterated_step(
                  ),
              }
          }
@@ -4254,7 +5995,7 @@ index efce05c2f6..aec6e8f3d6 100644
  }
  
 diff --git a/src/kernel/loops.rs b/src/kernel/loops.rs
-index 596ab71ccc..1a6da5df21 100644
+index 533e64879d..f39206877a 100644
 --- a/src/kernel/loops.rs
 +++ b/src/kernel/loops.rs
 @@ -1101,9 +1101,15 @@ fn loop_state_components_match_at_back_edge_inner(
@@ -4442,7 +6183,7 @@ index 596ab71ccc..1a6da5df21 100644
      let evaluated = if inherit_view_bindings {
          super::functions::evaluate_loop_resource_context(
              entry_state,
-@@ -7658,6 +7791,18 @@ pub(super) fn evaluate_loop_effect_segment_with_facts(
+@@ -7663,6 +7796,18 @@ pub(super) fn evaluate_loop_effect_segment_with_facts(
      if let Some(refusal) = memory_range_bounds_refusal(base, &evaluated, &context) {
          return Ok(Err(refusal.into()));
      }
@@ -4486,10 +6227,10 @@ index db49df4c97..56bf2fa9a4 100644
  // edges, range-certificate store hops, stored-value pinning, and the
  // order-path load matching in assumptions.rs) runs ONLY inside the loadable
 diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
-index b42f4c745d..5ff63bfd4f 100644
+index e225d3106c..28f896ae69 100644
 --- a/src/kernel/mod.rs
 +++ b/src/kernel/mod.rs
-@@ -62,6 +62,7 @@ pub use functions::ResourceBodyClauseRecord;
+@@ -56,6 +56,7 @@ pub use functions::ResourceBodyClauseRecord;
  pub use functions::check_produced_view_source;
  pub use functions::containment_can_be_stated;
  pub use functions::interface_join_instance_fields;
@@ -4497,17 +6238,22 @@ index b42f4c745d..5ff63bfd4f 100644
  #[cfg(test)]
  pub(crate) use functions::rewrite_resource_instance;
  pub(crate) use functions::rewrite_resource_instance_selecting_children;
-@@ -69,13 +70,17 @@ pub use functions::unfold_resource_instance_naming_cells;
+@@ -63,13 +64,18 @@ pub use functions::unfold_resource_instance_naming_cells;
  pub use functions::with_program_function_result;
  pub use functions::{
      ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
 -    choose_fold_witnesses, composite_resource_contained_value_domains,
-+    choose_fold_witnesses, composite_body_unwritten_range, composite_resource_contained_value_domains,
-     instance_body_memory_children, instantiate_composite_resource_facts_at,
-     instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
-     lower_composite_resource_condition, lower_composite_resource_contained,
-     lower_composite_resource_required_facts, resource_hides_pointer, select_opened_instance,
-+    open_composite_body_initialization, open_instance_body_initialization,
+-    instance_body_memory_children, instantiate_composite_resource_facts_at,
+-    instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
+-    lower_composite_resource_condition, lower_composite_resource_contained,
+-    lower_composite_resource_required_facts, resource_hides_pointer, select_opened_instance,
++    choose_fold_witnesses, composite_body_unwritten_range,
++    composite_resource_contained_value_domains, instance_body_memory_children,
++    instantiate_composite_resource_facts_at, instantiate_composite_resource_facts_in,
++    instantiate_private_member_body_facts, lower_composite_resource_condition,
++    lower_composite_resource_contained, lower_composite_resource_required_facts,
++    open_composite_body_initialization, open_instance_body_initialization, resource_hides_pointer,
++    select_opened_instance,
 +};
 +pub use functions::{
 +    held_range_is_written, memory_range_is_initialized, range_is_stated_defined,
@@ -4597,7 +6343,7 @@ index 4c83f387d8..4dada9a770 100644
      };
      Ok((memory, Some(instance)))
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index da480605dc..993af34610 100644
+index 9a1d399c5f..2d8f311273 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
 @@ -424,7 +424,6 @@ pub use memory_state::{
@@ -4640,13 +6386,14 @@ index da480605dc..993af34610 100644
  #[derive(Clone, Debug)]
  pub struct MemoryRange {
      pub(super) base: Address,
-@@ -6027,6 +6044,13 @@ pub struct MemoryRange {
+@@ -6027,6 +6044,14 @@ pub struct MemoryRange {
      /// Parent-member bounds established while evaluating this footprint.
      /// Evidence only: it never changes the identity or authority of the range.
      pub(super) formation_coverage: Arc<[Proposition]>,
 +    /// The clause that named the range was `uninitialized(...)`: it promises
-+    /// nothing about the bytes, so a folded resource that holds them gives
-+    /// authority to read them only where the memory records them unwritten. Like the coverage, no part of the identity.
++    /// nothing about the bytes, so whoever reads, lends or returns them through
++    /// this range needs evidence of a write. Like the coverage, no part of the
++    /// identity.
 +    pub(super) promises_no_value: bool,
 +    /// Which of the range's bytes a checked claim says are written. Evidence
 +    /// only, and no part of the identity: see [`WrittenPart`].
@@ -4654,7 +6401,7 @@ index da480605dc..993af34610 100644
      /// For the whole object of a symbolic layout, `[p, p + sizeof(L))`, the
      /// fields of `L` taken out of it, sorted: the range holds the object's
      /// bytes but theirs. Empty for every other range. Only the field rules
-@@ -7148,6 +7172,12 @@ pub struct CompositeResourceDefinition {
+@@ -7148,6 +7173,12 @@ pub struct CompositeResourceDefinition {
      /// Whether an instance can own a heap allocation, itself or through a
      /// contained family. Computed when definitions are installed.
      pub(super) may_own_allocation: bool,
@@ -4667,7 +6414,7 @@ index da480605dc..993af34610 100644
      /// Whether the owned footprint reaches memory no clause instance names:
      /// the definition is on a cycle of families, binds an existential witness
      /// in an instance body, or contains or names a child of such a
-@@ -10078,6 +10108,9 @@ pub(super) struct HeapMemory {
+@@ -10078,6 +10109,9 @@ pub(super) struct HeapMemory {
      /// The padding of objects a clause names, unwritten until a store meets
      /// it; see [`object_padding`].
      pub(super) padded_objects: PaddedObjectMap,
@@ -4677,7 +6424,7 @@ index da480605dc..993af34610 100644
      /// Bytes of storage with an initialization history — fresh heap
      /// allocations and automatic (`local:`) objects — that a C store has
      /// initialized, whether or not their cached value survives. A store the
-@@ -10222,13 +10255,27 @@ impl HeapMemory {
+@@ -10222,13 +10256,27 @@ impl HeapMemory {
      /// and every `free` needs ownership of the allocation, which the body
      /// consumed, and heap identities are never reused within a proof, so a
      /// head that does not record the tombstone admits no operation the back
@@ -4707,7 +6454,7 @@ index da480605dc..993af34610 100644
              && self.zeroed_allocations == next.zeroed_allocations
              && self.zeroed_prefix_allocations == next.zeroed_prefix_allocations
              && self.zeroed_pending_allocations == next.zeroed_pending_allocations
-@@ -10842,7 +10889,8 @@ pub enum MemoryDerivation {
+@@ -10842,7 +10890,8 @@ pub enum MemoryDerivation {
          /// call output whose value is unknown.
          call_output: Option<LoadKind>,
      },
@@ -4717,7 +6464,7 @@ index da480605dc..993af34610 100644
      /// the write path narrows the cell map before storing
      /// (`without_possible_aliasing_cells`), which changes the form but
      /// not the state, so every load still reads exactly what it read in
-@@ -13352,6 +13400,10 @@ pub(super) struct ResourceContextIndex {
+@@ -13369,6 +13418,10 @@ pub(super) struct ResourceContextIndex {
      /// equalities can then find only the facts whose bases they identify,
      /// without scanning every resource in an aliased block.
      pub(super) memory_by_base: PersistentMap<Address, ResourceEntryIds>,
@@ -4728,7 +6475,7 @@ index da480605dc..993af34610 100644
      /// Ownership-only exact-base buckets. Validity checks must not filter
      /// read observations out of the general memory bucket.
      pub(super) owned_memory_by_base: PersistentMap<Address, ResourceEntryIds>,
-@@ -17618,9 +17670,9 @@ pub(super) struct AtomicConnectionFacts {
+@@ -17635,9 +17688,9 @@ pub(super) struct AtomicConnectionFacts {
  }
  
  /// The representation and deferral choices a context reasons under, one bit
@@ -4740,7 +6487,7 @@ index da480605dc..993af34610 100644
  
  impl ReasoningPolicy {
      pub(super) const DEFER_NON_EXACT_LOADABILITY_OBLIGATIONS: Self = Self(1 << 0);
-@@ -17651,13 +17703,18 @@ impl ReasoningPolicy {
+@@ -17668,13 +17721,18 @@ impl ReasoningPolicy {
      /// Evaluate the place of any other resource clause, such as one a call or
      /// a fold supplies, which owes what [`Self::ASSUME_CLAUSE_PLACES`] assumes.
      pub(super) const OWE_CLAUSE_PLACES: Self = Self(1 << 15);
@@ -4760,7 +6507,7 @@ index da480605dc..993af34610 100644
      }
  
      pub(super) fn toggle(&mut self, choice: Self) {
-@@ -17665,6 +17722,19 @@ impl ReasoningPolicy {
+@@ -17682,6 +17740,19 @@ impl ReasoningPolicy {
      }
  }
  
@@ -4780,7 +6527,7 @@ index da480605dc..993af34610 100644
  /// Each admitted fact's admission ordinal: one lookup per fact, so a
  /// selection sorts by it in `O(k log n)` for `k` selected of `n` admitted.
  #[derive(Clone, Debug, Default)]
-@@ -17932,13 +18002,8 @@ pub struct PureFactContext {
+@@ -17949,13 +18020,8 @@ pub struct PureFactContext {
      pub(super) composition_members: composition_member_index::CompositionMemberIndex,
      /// Memory-view keys for validity checking, with the original point-bound
      /// propositions retained as sources for explicit proof construction.
@@ -4797,7 +6544,7 @@ index da480605dc..993af34610 100644
          AddressBase,
          crate::persistent::PersistentSet<Proposition>,
 diff --git a/src/kernel/primitives/contracts.rs b/src/kernel/primitives/contracts.rs
-index d36142085e..8122d84372 100644
+index 616dc82800..071a912391 100644
 --- a/src/kernel/primitives/contracts.rs
 +++ b/src/kernel/primitives/contracts.rs
 @@ -2551,6 +2551,8 @@ impl CompositeResourceDefinition {
@@ -4831,7 +6578,7 @@ index d36142085e..8122d84372 100644
              holes: Default::default(),
          }
      }
-@@ -3516,6 +3526,101 @@ impl MemoryRange {
+@@ -3516,6 +3526,102 @@ impl MemoryRange {
          self.formation_coverage = source.formation_coverage.clone();
          self.typed_carrier = source.typed_carrier;
          self.carrier = source.carrier.clone();
@@ -4872,6 +6619,7 @@ index d36142085e..8122d84372 100644
 +        second: &Self,
 +        meets: impl Fn(&Self, &Self) -> bool,
 +    ) -> Self {
++        self.promises_no_value = first.promises_no_value || second.promises_no_value;
 +        self.written = match (&first.written, &second.written) {
 +            (WrittenPart::All, WrittenPart::All) => WrittenPart::All,
 +            _ => match (first.written_part(), second.written_part()) {
@@ -4933,7 +6681,7 @@ index d36142085e..8122d84372 100644
          self
      }
  
-@@ -3868,6 +3973,11 @@ impl MemoryRange {
+@@ -3905,6 +4011,11 @@ impl MemoryRange {
              }
          };
          Self {
@@ -4946,10 +6694,10 @@ index d36142085e..8122d84372 100644
              end_bound: bound(end),
              base,
 diff --git a/src/kernel/primitives/initialized_bytes.rs b/src/kernel/primitives/initialized_bytes.rs
-index f849a54e5a..aef9c33cd9 100644
+index d23ef34829..9c0940780f 100644
 --- a/src/kernel/primitives/initialized_bytes.rs
 +++ b/src/kernel/primitives/initialized_bytes.rs
-@@ -486,6 +486,16 @@ impl InitializedBytes {
+@@ -501,6 +501,16 @@ impl InitializedBytes {
      /// whose place among them is unknown. Visits that object's entries only.
      /// Returns whether the record changed.
      pub(crate) fn forget_in_object(&mut self, pointer: &Address, size: u32) -> bool {
@@ -4966,7 +6714,7 @@ index f849a54e5a..aef9c33cd9 100644
          let object = pointer.object_base();
          let (stem, start) = offset_stem_and_constant(&pointer.offset);
          let end = start.saturating_add(i64::from(size));
-@@ -495,7 +505,7 @@ impl InitializedBytes {
+@@ -510,7 +520,7 @@ impl InitializedBytes {
              let (at_stem, at_start) = offset_stem_and_constant(&at.offset);
              let at_end = at_start.saturating_add(i64::from(*length));
              if at_stem == stem {
@@ -4975,7 +6723,7 @@ index f849a54e5a..aef9c33cd9 100644
                      continue;
                  }
                  for (low, high) in [(at_start, start), (end, at_end)] {
-@@ -508,6 +518,8 @@ impl InitializedBytes {
+@@ -523,6 +533,8 @@ impl InitializedBytes {
                          ));
                      }
                  }
@@ -5031,7 +6779,7 @@ index 48ab7abfd5..ca51a56e04 100644
          }
      }
 diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
-index a2e48caf86..1e6a5f2564 100644
+index 66cca47d21..151976b6ed 100644
 --- a/src/kernel/primitives/memory_state.rs
 +++ b/src/kernel/primitives/memory_state.rs
 @@ -4686,6 +4686,15 @@ impl CallKeptOwnership {
@@ -5050,23 +6798,10 @@ index a2e48caf86..1e6a5f2564 100644
  /// How the call havoc rule treats one cell.
  enum CallHavocCellRule {
      /// Kept by separation or the checked flat caller frame.
-@@ -5403,6 +5412,33 @@ impl SymbolicMemory {
+@@ -5403,14 +5412,31 @@ impl SymbolicMemory {
      /// write or `defined` evidence too.
      pub const UNBOUNDED_UNWRITTEN_SPAN: u32 = u32::MAX;
  
-+    /// Whether `range` is marked unwritten as one object from its own start.
-+    pub(in crate::kernel) fn records_unwritten(&self, range: &MemoryRange) -> bool {
-+        self.heap
-+            .uninitialized_objects
-+            .get(&range.start_pointer())
-+            .is_some_and(|size| {
-+                *size == Self::UNBOUNDED_UNWRITTEN_SPAN
-+                    || range
-+                        .constant_byte_count()
-+                        .is_some_and(|bytes| bytes <= *size)
-+            })
-+    }
-+
 +    /// A constructor's plain clauses name storage it has yet to write.
 +    pub fn distrusting_written_claims(mut self) -> Self {
 +        std::sync::Arc::make_mut(&mut self.heap).holds_copied_unwritten = true;
@@ -5084,18 +6819,21 @@ index a2e48caf86..1e6a5f2564 100644
      /// Record an unwritten object footprint without declaring or resizing its
      /// containing allocation. Proof-entry ownership supplies its storage
      /// authority and liveness separately; this marker supplies neither. Two
-@@ -5411,6 +5447,9 @@ impl SymbolicMemory {
+     /// clauses can name one address, such as `p[0..1]` beside `p[m..4]`, so the
+     /// longer footprint stays.
      pub fn with_uninitialized_object(mut self, pointer: Address, size: u32) -> Self {
-         let recorded = self.heap.uninitialized_objects.get(&pointer);
-         let size = recorded.map_or(size, |recorded| size.max(*recorded));
-+        if self.heap.uninitialized_objects.get(&pointer) == Some(&size) {
+-        let recorded = self.heap.uninitialized_objects.get(&pointer);
+-        let size = recorded.map_or(size, |recorded| size.max(*recorded));
++        let recorded = self.heap.uninitialized_objects.get(&pointer).copied();
++        let size = recorded.map_or(size, |recorded| size.max(recorded));
++        if recorded == Some(size) {
 +            return self;
 +        }
          let diagnostic_base = self.clone();
          std::sync::Arc::make_mut(&mut self.heap)
              .uninitialized_objects
-@@ -5426,6 +5465,16 @@ impl SymbolicMemory {
-         self
+@@ -5444,6 +5470,16 @@ impl SymbolicMemory {
+             .map(|(start, _)| start)
      }
  
 +    /// Forget the unwritten object recorded at `pointer`, whose bytes this
@@ -5111,7 +6849,7 @@ index a2e48caf86..1e6a5f2564 100644
      /// Drops the evidence that the `size` bytes at `pointer` were written: a
      /// call took them, so a read needs a store, a produced clause or `defined`
      /// evidence after it. Evidence at an offset of the same object that is not
-@@ -5435,11 +5484,76 @@ impl SymbolicMemory {
+@@ -5453,11 +5489,76 @@ impl SymbolicMemory {
          pointer: &Address,
          size: u32,
      ) -> Self {
@@ -5190,24 +6928,23 @@ index a2e48caf86..1e6a5f2564 100644
      }
  
      /// The same for memory a call consumed that no range names, such as a
-@@ -5552,8 +5666,14 @@ impl SymbolicMemory {
-                 if base.base == AddressBase::ExternalArgument
+@@ -5572,6 +5673,15 @@ impl SymbolicMemory {
                      && pointer.base == AddressBase::ExternalArgument
                  {
--                    return external_argument_offset_derives_from(base, pointer)
--                        || elsewhere_meets(base, *size, false);
-+                    if !external_argument_offset_derives_from(base, pointer) {
-+                        return elsewhere_meets(base, *size, false);
-+                    }
+                     let derived = external_argument_offset_derives_from(base, pointer);
 +                    // At a constant distance the two spans place each other.
-+                    return pointer
-+                        .offset_from_base(base)
-+                        .and_then(|at| at.as_const())
-+                        .is_none_or(|at| at < i64::from(*size) && -at < i64::from(bytes));
++                    if derived
++                        && pointer
++                            .offset_from_base(base)
++                            .and_then(|at| at.as_const())
++                            .is_some_and(|at| at >= i64::from(*size) || -at >= i64::from(bytes))
++                    {
++                        return false;
++                    }
+                     return elsewhere_meets(base, *size, derived);
                  }
                  if base.base != pointer.base
-                     && base.has_symbolic_block()
-@@ -7269,6 +7389,9 @@ impl SymbolicMemory {
+@@ -7288,6 +7398,9 @@ impl SymbolicMemory {
              pending_allocations,
              pending_object_classes,
              uninitialized_allocations,
@@ -5217,7 +6954,7 @@ index a2e48caf86..1e6a5f2564 100644
              uninitialized_objects,
              padded_objects,
              initialized,
-@@ -7307,6 +7430,7 @@ impl SymbolicMemory {
+@@ -7326,6 +7439,7 @@ impl SymbolicMemory {
              false,
              None,
              None,
@@ -5225,7 +6962,7 @@ index a2e48caf86..1e6a5f2564 100644
          )
      }
  
-@@ -7326,6 +7450,7 @@ impl SymbolicMemory {
+@@ -7345,6 +7459,7 @@ impl SymbolicMemory {
              None,
              false,
              None,
@@ -5233,7 +6970,7 @@ index a2e48caf86..1e6a5f2564 100644
              Some(resource_bound),
          )
      }
-@@ -7361,11 +7486,14 @@ impl SymbolicMemory {
+@@ -7380,11 +7495,14 @@ impl SymbolicMemory {
              kept,
              initialization,
              None,
@@ -5249,7 +6986,7 @@ index a2e48caf86..1e6a5f2564 100644
      pub(in crate::kernel) fn with_bounded_call_memory_havoc(
          self,
          variable: Variable,
-@@ -7373,6 +7501,7 @@ impl SymbolicMemory {
+@@ -7392,6 +7510,7 @@ impl SymbolicMemory {
          assumptions: &PureFactContext,
          kept: Option<&CallKeptOwnership>,
          initialization: Option<&CallInitialization>,
@@ -5257,7 +6994,7 @@ index a2e48caf86..1e6a5f2564 100644
          resource_bound: Option<std::sync::Arc<Resource>>,
      ) -> Self {
          self.with_memory_havoc(
-@@ -7382,6 +7511,7 @@ impl SymbolicMemory {
+@@ -7401,6 +7520,7 @@ impl SymbolicMemory {
              kept,
              true,
              initialization,
@@ -5265,7 +7002,7 @@ index a2e48caf86..1e6a5f2564 100644
              resource_bound,
          )
      }
-@@ -7395,6 +7525,7 @@ impl SymbolicMemory {
+@@ -7414,6 +7534,7 @@ impl SymbolicMemory {
          kept: Option<&CallKeptOwnership>,
          preserve_local_slots: bool,
          initialization: Option<&CallInitialization>,
@@ -5273,7 +7010,7 @@ index a2e48caf86..1e6a5f2564 100644
          resource_bound: Option<std::sync::Arc<Resource>>,
      ) -> Self {
          let base = Some(intern_derivation_base(&mut self));
-@@ -7499,6 +7630,13 @@ impl SymbolicMemory {
+@@ -7522,6 +7643,13 @@ impl SymbolicMemory {
          for (start, count, padding) in opened {
              self.open_padding(start, *count, padding);
          }
@@ -5287,7 +7024,7 @@ index a2e48caf86..1e6a5f2564 100644
          let kept_ranges = call_havoc_kept_ranges(kept);
          self.forget_zeroed_allocations_written_by(
              mutable_ranges,
-@@ -7542,6 +7680,7 @@ impl SymbolicMemory {
+@@ -7565,6 +7693,7 @@ impl SymbolicMemory {
          source_memory: &SymbolicMemory,
          copy: &RepresentationCopyRange,
      ) {
@@ -5295,7 +7032,7 @@ index a2e48caf86..1e6a5f2564 100644
          let source_start = copy.source.offset.as_const().expect("exact source");
          let source_end = source_start + i64::from(copy.bytes);
          let destination_start = copy
-@@ -9434,10 +9573,12 @@ impl SymbolicMemory {
+@@ -9479,10 +9608,12 @@ impl SymbolicMemory {
              return true;
          }
          // Constructor storage and a `malloc` block keep their identity under
@@ -5311,7 +7048,7 @@ index a2e48caf86..1e6a5f2564 100644
              && assumptions
                  .equality_graph
                  .pointer_spellings(pointer)
-@@ -12951,6 +13092,91 @@ impl ExecutionState {
+@@ -12996,6 +13127,91 @@ impl ExecutionState {
          self.with_materialized_memory(memory)
      }
  
@@ -5403,7 +7140,7 @@ index a2e48caf86..1e6a5f2564 100644
      /// Start the path of a standalone function proof after preparing its
      /// storage. Contract-provided cells belong to this entry point.
      pub fn begin_function_entry_memory(mut self) -> Self {
-@@ -13594,6 +13820,14 @@ impl ExecutionState {
+@@ -13655,6 +13871,14 @@ impl ExecutionState {
              .flatten()
      }
  
@@ -5419,7 +7156,7 @@ index a2e48caf86..1e6a5f2564 100644
      /// memory-independent stands at none, and nothing there reads memory or
      /// asks where it stands: reaching here without one is a defect.
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 489abcfaad..05b601532b 100644
+index e5a7ad97dd..2e4f73618c 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
 @@ -852,6 +852,11 @@ impl ResourceContextIndex {
@@ -5446,7 +7183,23 @@ index 489abcfaad..05b601532b 100644
              result.structural_memory.update(range.base(), entry, false);
              result
                  .memory_addresses
-@@ -1854,6 +1864,43 @@ impl From<bool> for ReadAuthority<'_> {
+@@ -1841,6 +1851,9 @@ pub(in crate::kernel) struct ReadAuthority<'a> {
+     /// Contract text is read without asking for permission. It names a value
+     /// and never makes an unwritten byte readable in the program.
+     pub(in crate::kernel) is_contract_text: bool,
++    /// The whole symbolic object that permits a field's read is an
++    /// `uninitialized(...)` clause.
++    object_has_no_value: bool,
+ }
+ 
+ impl From<bool> for ReadAuthority<'_> {
+@@ -1849,11 +1862,64 @@ impl From<bool> for ReadAuthority<'_> {
+             held,
+             supplier: None,
+             is_contract_text: false,
++            object_has_no_value: false,
+         }
+     }
  }
  
  impl ReadAuthority<'_> {
@@ -5487,10 +7240,25 @@ index 489abcfaad..05b601532b 100644
 +            })
 +    }
 +
++    /// Whether the permitting entry is an `uninitialized(...)` clause. Its
++    /// bytes are read only on evidence of a write, however it came to be held:
++    /// a body opened once its guard is settled was never marked before.
++    pub(in crate::kernel) fn promises_no_value(self) -> bool {
++        self.held
++            && !self.is_contract_text
++            && (self.object_has_no_value
++                || self.supplier.is_some_and(|(resources, entry)| {
++                    resources
++                        .fact(entry)
++                        .memory_range()
++                        .is_some_and(|range| range.promises_no_value)
++                }))
++    }
++
      pub(in crate::kernel) fn contract_text() -> Self {
          Self {
              is_contract_text: true,
-@@ -6066,6 +6113,122 @@ impl ResourceContext {
+@@ -6083,6 +6149,122 @@ impl ResourceContext {
      /// field widths under one base, nominate the owner of the first byte.
      /// Borrowed views remain eligible only in singleton buckets. The caller
      /// still has to check that the member covers the complete access.
@@ -5613,26 +7381,47 @@ index 489abcfaad..05b601532b 100644
      fn memory_entry_with_base(
          &self,
          base: &Address,
-@@ -7105,6 +7268,15 @@ impl ResourceContext {
-         let mut inserted = Vec::new();
-         for fact in facts {
-             debug_assert!(fact.is_view());
-+            // The owner claims nothing about the value of these bytes. A read
-+            // through it is checked only against the memory's own record, so
-+            // without one it takes an unfold, which makes the record.
-+            if fact
-+                .memory_view_range()
-+                .is_some_and(|range| range.promises_no_value && !memory.records_unwritten(range))
-+            {
-+                continue;
-+            }
-             let entry = self.storage.next_entry_id;
-             let metadata = ResourceSupportMetadata {
-                 memory_state_identity,
-@@ -15488,6 +15660,16 @@ impl ResourceFact {
+@@ -8578,8 +8760,13 @@ impl ResourceContext {
+         byte_width: u32,
+         assumptions: &PureFactContext,
+     ) -> ReadAuthority<'_> {
+-        if self.symbolic_object_holds_field(pointer, provenance, byte_width, assumptions) {
+-            return true.into();
++        if let Some(object) =
++            self.symbolic_object_holding_field(pointer, provenance, byte_width, false, assumptions)
++        {
++            return ReadAuthority {
++                object_has_no_value: object.promises_no_value,
++                ..true.into()
++            };
+         }
+         let Some(entries) = self.read_access(pointer, byte_width, assumptions) else {
+             return false.into();
+@@ -8601,6 +8788,7 @@ impl ResourceContext {
+             held: memory_resource_fact_permits_read(resource, &address, byte_width, assumptions),
+             supplier: Some((self, entry)),
+             is_contract_text: false,
++            object_has_no_value: false,
          }
      }
  
+@@ -15762,6 +15950,40 @@ impl ResourceFact {
+         }
+     }
+ 
++    /// Whether the part of this range claimed written covers `required`.
++    pub(in crate::kernel) fn claims_written(
++        &self,
++        required: &ResourceFact,
++        assumptions: &PureFactContext,
++    ) -> bool {
++        self.memory_range()
++            .and_then(MemoryRange::written_part)
++            .is_some_and(|part| {
++                resource_fact_entails(&Self::view_memory(part), required, assumptions)
++            })
++    }
++
 +    /// This fact without a claim that its bytes are written.
 +    pub(in crate::kernel) fn without_written_claim(mut self) -> Self {
 +        if let Self::Own(Resource::Memory(range), _) | Self::View(Resource::Memory(range)) =
@@ -5643,10 +7432,54 @@ index 489abcfaad..05b601532b 100644
 +        self
 +    }
 +
++    /// This fact as held through a clause written `uninitialized(...)`, or
++    /// through a plain one.
++    pub(in crate::kernel) fn promising_no_value(mut self, uninitialized: bool) -> Self {
++        if let Self::Own(Resource::Memory(range), _) | Self::View(Resource::Memory(range)) =
++            &mut self
++        {
++            range.promises_no_value = uninitialized;
++        }
++        self
++    }
++
      pub fn memory_own_range(&self) -> Option<&MemoryRange> {
          match self {
              Self::Own(
-@@ -15766,11 +15948,17 @@ fn merge_abutting_memory_ranges(
+@@ -15941,6 +16163,17 @@ fn combine_memory_resource_facts(
+         }
+         _ => {}
+     }
++    // Two ranges written end to start hold no common element, so neither is
++    // searched for inside the other. Clauses that split one array at a
++    // boundary, as the written and spare parts of a vector do, are such a pair.
++    if let (Some(left), Some(right)) = (
++        memory_resource_fact_range(left),
++        memory_resource_fact_range(right),
++    ) && (memory_ranges_meet_as_written(left, right)
++        || memory_ranges_meet_as_written(right, left))
++    {
++        return None;
++    }
+     match (left, right) {
+         _ if memory_resource_fact_entails(left, right, assumptions) => Some(left.clone()),
+         _ if memory_resource_fact_entails(right, left, assumptions) => Some(right.clone()),
+@@ -15956,6 +16189,14 @@ fn combine_memory_resource_facts(
+     }
+ }
+ 
++/// Whether `high` starts at the very bound that ends `low`, over one base.
++fn memory_ranges_meet_as_written(low: &MemoryRange, high: &MemoryRange) -> bool {
++    low.base() == high.base()
++        && low.element_width() == high.element_width()
++        && low.has_wide_bounds() == high.has_wide_bounds()
++        && low.stored_bounds()[1] == high.stored_bounds()[0]
++}
++
+ /// Joins two abutting ranges named through one provenance.
+ fn merge_memory_ranges(
+     left: &MemoryRange,
+@@ -16040,11 +16281,17 @@ fn merge_abutting_memory_ranges(
              )
              .with_carrier_of(left)
          };
@@ -5666,7 +7499,7 @@ index 489abcfaad..05b601532b 100644
          }
          return None;
      }
-@@ -15807,11 +15995,16 @@ fn merge_abutting_memory_ranges(
+@@ -16081,11 +16328,16 @@ fn merge_abutting_memory_ranges(
          .with_carrier_of(left);
          int32_range_fits_one_span(&range, assumptions).then_some(range)
      };
@@ -5687,7 +7520,7 @@ index 489abcfaad..05b601532b 100644
      }
      None
  }
-@@ -15853,7 +16046,8 @@ fn join_chain_prefix(
+@@ -16127,7 +16379,8 @@ fn join_chain_prefix(
              prefix.element_width(),
              RangeIndexKind::Int32,
          )
@@ -5698,10 +7531,10 @@ index 489abcfaad..05b601532b 100644
  }
  
 diff --git a/src/kernel/proof/execution.rs b/src/kernel/proof/execution.rs
-index 13df76f561..0ce87e63d5 100644
+index 409c031142..25430ae130 100644
 --- a/src/kernel/proof/execution.rs
 +++ b/src/kernel/proof/execution.rs
-@@ -4999,6 +4999,8 @@ impl CheckedExecutionBranch {
+@@ -5003,6 +5003,8 @@ impl CheckedExecutionBranch {
              arms[1].reached_state(),
              split.state.path_link(),
          );
@@ -5782,7 +7615,7 @@ index 459edd2890..eea692ac62 100644
          // The payload may hold the guard cells of an iterated fact this
          // context keeps. Its reader may change them and hand them back.
 diff --git a/src/kernel/reasoning/substitution.rs b/src/kernel/reasoning/substitution.rs
-index 4ed32f7196..cc08298586 100644
+index 0a6a2a4817..359847f94c 100644
 --- a/src/kernel/reasoning/substitution.rs
 +++ b/src/kernel/reasoning/substitution.rs
 @@ -992,6 +992,8 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
@@ -5859,11 +7692,72 @@ index 6a16fb60e2..0a55a9582e 100644
  /// Marks each definition whose body, in any arm, owns an allocation token,
  /// contains or names a definition so marked, or owns the right to receive one
  /// that is published.
+diff --git a/src/scaling_tests/kernel/functions/stable_view_call_tests.rs b/src/scaling_tests/kernel/functions/stable_view_call_tests.rs
+index 26ef94c866..8e8c726fa7 100644
+--- a/src/scaling_tests/kernel/functions/stable_view_call_tests.rs
++++ b/src/scaling_tests/kernel/functions/stable_view_call_tests.rs
+@@ -6,18 +6,37 @@ use super::*;
+ /// inserted first. Supplier selection must not open their bodies.
+ #[test]
+ fn folded_view_preparation_uses_the_indexed_owner() {
++    assert_folded_view_preparation_uses_the_indexed_owner(Vec::new());
++}
++
++/// The caller also holds folded resources that may hold unwritten bytes.
++/// Whether the lent bytes are written is asked of their own owner.
++#[test]
++fn folded_view_preparation_beside_unwritten_bodies_uses_the_indexed_owner() {
++    let spare = MemorySegment::new(
++        crate::kernel::program_expression::variable("k"),
++        crate::kernel::program_expression::int32_literal(0),
++        crate::kernel::program_expression::int32_literal(1),
++    )
++    .with_uninitialized(true);
++    assert_folded_view_preparation_uses_the_indexed_owner(vec![ResourceSpec::owned_memory(spare)]);
++}
++
++fn assert_folded_view_preparation_uses_the_indexed_owner(decoy_body: Vec<ResourceSpec>) {
+     let cell = cell_definition(1, Vec::new());
+     let wide = wide_definition(2);
+     let decoy = CompositeResourceDefinition::new(
+         "decoy",
+-        vec![program_parameter("k", ProgramType::Int32)],
++        vec![program_parameter("k", ProgramType::Int32.ptr())],
+         None,
+         false,
+-        Vec::new(),
++        decoy_body,
+         Vec::new(),
+     );
+-    let function = adapter_reader("indexed_adapter_reader", cell.clone(), wide.clone())
+-        .with_composite_resource_definitions(vec![cell, decoy, wide]);
++    let mut definitions = vec![cell.clone(), decoy, wide.clone()];
++    crate::kernel::propagate_body_reach(&mut definitions);
++    let function = adapter_reader("indexed_adapter_reader", cell, wide)
++        .with_composite_resource_definitions(definitions);
+     let samples = [4, 16, 64].map(|count| {
+         let _session = crate::kernel::VerificationSession::enter();
+         let assumptions = PureFactContext::new();
+@@ -28,7 +47,13 @@ fn folded_view_preparation_uses_the_indexed_owner() {
+         );
+         let frame = ResourceContext::new()
+             .unchecked_with_facts(
+-                (0..count).map(|i| ResourceFact::own_composite("decoy".into(), vec![int32(i)])),
++                (0..count).map(|i| {
++                    let other = Address::symbolic(Variable(891_000 + i));
++                    ResourceFact::own_composite(
++                        "decoy".into(),
++                        vec![crate::kernel::test_terms::int32_pointer(other)],
++                    )
++                }),
+             )
+             .unchecked_with_fact(owner);
+         let caller = adapter_caller(&pointer).with_resource_context(frame);
 diff --git a/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs b/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
-index 1c3a48e7dd..e7560c1494 100644
+index d64a64726f..233e5f13ee 100644
 --- a/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
 +++ b/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
-@@ -377,6 +377,89 @@ fn reads_beside_separate_unwritten_objects_are_linear_in_both() {
+@@ -560,6 +560,89 @@ fn recording_what_is_held_beside_an_unwritten_range_copies_no_facts() {
      }
  }
  
@@ -5953,8 +7847,57 @@ index 1c3a48e7dd..e7560c1494 100644
  /// One equality puts an object inside the element. Every read beside many
  /// other unwritten objects still asks the facts once.
  #[test]
+diff --git a/src/scaling_tests/kernel/primitives/resource_algebra/constructed_normalization.rs b/src/scaling_tests/kernel/primitives/resource_algebra/constructed_normalization.rs
+index 297aacc864..62c3503904 100644
+--- a/src/scaling_tests/kernel/primitives/resource_algebra/constructed_normalization.rs
++++ b/src/scaling_tests/kernel/primitives/resource_algebra/constructed_normalization.rs
+@@ -129,3 +129,44 @@ fn constructed_normalization_omits_only_proven_empty_ranges() {
+     });
+     assert_eq!(work, [work[0]; 3], "empty-range normalization: {work:?}");
+ }
++
++#[test]
++fn ranges_that_meet_as_written_are_not_searched_for_inside_each_other() {
++    use crate::kernel::test_terms as t;
++    // No fact orders the bounds, so the two do not join. The other names of
++    // the base are what a containment search would try.
++    let work = [4_u64, 16, 64].map(|count| {
++        let _session = crate::kernel::VerificationSession::enter();
++        let base = Address::symbolic(Variable(8_969_000));
++        let middle = t::int32_variable(8_969_001);
++        let end = t::int32_variable(8_969_002);
++        let part = |start: &KernelTerm, end: &KernelTerm| {
++            ResourceFact::own_memory(t::int32_width_range(base.clone(), start, end, 4))
++        };
++        let parts = [part(&t::int32_literal(0), &middle), part(&middle, &end)];
++        let facts = (0..count).fold(PureFactContext::new(), |facts, index| {
++            facts
++                .assume_condition_field(
++                    StoredConditionTerm::address_equal(
++                        &base,
++                        &Address::symbolic(Variable(8_969_100 + index)),
++                    ),
++                    true,
++                )
++                .assume_condition_field(
++                    t::root_condition::signed_less_equal(
++                        t::int32_variable(8_969_200 + index),
++                        middle.clone(),
++                    ),
++                    true,
++                )
++        });
++        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
++            coalesce_written_resource_descriptions(parts.to_vec(), &facts)
++        });
++        assert_eq!(kept, parts);
++        work
++    });
++    assert_eq!(work, [work[0]; 3], "ranges that meet: {work:?}");
++    assert!(work[0] <= 512, "ranges that meet: {work:?}");
++}
 diff --git a/src/scaling_tests/surface/tests/scaling_tests.rs b/src/scaling_tests/surface/tests/scaling_tests.rs
-index b5bfcd8653..5302d171ab 100644
+index 508858caf5..c3d136fb6e 100644
 --- a/src/scaling_tests/surface/tests/scaling_tests.rs
 +++ b/src/scaling_tests/surface/tests/scaling_tests.rs
 @@ -4547,6 +4547,87 @@ fn calls_borrowing_a_64_bit_block_scale_near_linearly() {
@@ -6046,12 +7989,22 @@ index b5bfcd8653..5302d171ab 100644
  /// (`mdtests/byte_representation_roundtrip.md`) beside `unrelated` live heap
  /// allocations, each null-checked with every failure path freeing the earlier
 diff --git a/src/surface/checking.rs b/src/surface/checking.rs
-index 9d89883723..de537b347d 100644
+index 9d89883723..df1cfb86d2 100644
 --- a/src/surface/checking.rs
 +++ b/src/surface/checking.rs
-@@ -122,7 +122,8 @@ fn produced_range_left_uninitialized(
+@@ -93,6 +93,7 @@ fn produced_range_left_uninitialized(
+     expected: &[ResourceFact],
+     parameter_binding: ParameterBinding<'_>,
+     [entry_state, post_state]: [&ExecutionState; 2],
++    definitions: &[crate::kernel::CompositeResourceDefinition],
+     assumptions: &PureFactContext,
+ ) -> Option<String> {
+     let segments = match resource {
+@@ -121,8 +122,10 @@ fn produced_range_left_uninitialized(
+             range,
              runs.as_deref(),
              padding.as_ref(),
++            definitions,
              assumptions,
 -        ))
 +        ) && !crate::kernel::held_range_is_written(post_state, range, assumptions)
@@ -6059,8 +8012,18 @@ index 9d89883723..de537b347d 100644
          .then(|| {
              let rendered = render_resource_fact_diagnostic(fact, parameter_binding);
              rendered
+@@ -297,6 +300,9 @@ pub(super) fn prove_ensure_resource<'e>(
+                 &expected,
+                 parameter_binding,
+                 [entry_state, post_state],
++                checked_execution
++                    .function()
++                    .composite_resource_definitions(),
+                 &assumptions,
+             ) {
+                 requirement = Some(uninitialized.clone());
 diff --git a/src/surface/lowering/iterated_lowering.rs b/src/surface/lowering/iterated_lowering.rs
-index b5625e75a4..8a065efabd 100644
+index b5625e75a4..a16c24202a 100644
 --- a/src/surface/lowering/iterated_lowering.rs
 +++ b/src/surface/lowering/iterated_lowering.rs
 @@ -533,7 +533,8 @@ pub(in crate::surface) fn iterated_clause_to_spec(
@@ -6073,16 +8036,23 @@ index b5625e75a4..8a065efabd 100644
          stride: shape.stride,
          start_offset: shape.start_offset,
          end_offset: shape.end_offset,
-@@ -681,6 +682,7 @@ fn lower_iterated_shape(
-             &clause.element,
-         ))
+@@ -677,9 +678,11 @@ fn lower_iterated_shape(
+         ),
+     )
+     .map(|iterated| {
+-        iterated.with_padding(crate::surface::lowering::contract_segment_padding(
+-            &clause.element,
+-        ))
++        iterated
++            .with_padding(crate::surface::lowering::contract_segment_padding(
++                &clause.element,
++            ))
++            .with_uninitialized(clause.element.is_uninitialized())
      })
-+    .map(|iterated| iterated.with_uninitialized(clause.element.is_uninitialized()))
      .ok_or_else(|| ClickError::new("iterated ownership clause has an invalid element shape"))
  }
- 
 diff --git a/src/surface/lowering/resource_lowering.rs b/src/surface/lowering/resource_lowering.rs
-index 3653c2645f..c319be4bea 100644
+index 087f351619..e6cf7c7c91 100644
 --- a/src/surface/lowering/resource_lowering.rs
 +++ b/src/surface/lowering/resource_lowering.rs
 @@ -444,7 +444,8 @@ pub(in crate::surface) fn initial_call_state(
@@ -6096,7 +8066,7 @@ index 3653c2645f..c319be4bea 100644
      }
      if parameters
 diff --git a/src/surface/parser.rs b/src/surface/parser.rs
-index a150bdb7d7..e4f3f2ed16 100644
+index bc0515c945..e020eb3f9a 100644
 --- a/src/surface/parser.rs
 +++ b/src/surface/parser.rs
 @@ -4819,7 +4819,7 @@ impl Parser {
@@ -6127,10 +8097,10 @@ index a150bdb7d7..e4f3f2ed16 100644
          }
          self.position += 2;
 diff --git a/src/surface/proof/raise_lower_audit.rs b/src/surface/proof/raise_lower_audit.rs
-index 15ad8e0abb..244cb7e463 100644
+index 15ad8e0abb..cc246ca4ed 100644
 --- a/src/surface/proof/raise_lower_audit.rs
 +++ b/src/surface/proof/raise_lower_audit.rs
-@@ -6190,6 +6190,24 @@ struct node* list_prepend(int32 value, struct node* tail) {
+@@ -6190,6 +6190,41 @@ struct node* list_prepend(int32 value, struct node* tail) {
          );
      }
  
@@ -6147,6 +8117,23 @@ index 15ad8e0abb..244cb7e463 100644
 +        );
 +        assert!(
 +            lines.iter().any(|line| line[2] == "MemoryReadDefined"),
++            "{lines:#?}"
++        );
++        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
++    }
++
++    #[test]
++    fn a_defined_fact_about_a_recorded_view_of_the_current_point_round_trips() {
++        // The unfold names a cell of the memory at the store's exit, which is
++        // still the current point. The fact is about the memory recorded
++        // there, without that name, so it is raised at that exit.
++        let lines = round_trip_records(
++            "a_recorded_exit_state_is_named_after_an_unfold.md",
++            include_str!("../../../mdtests/a_recorded_exit_state_is_named_after_an_unfold.md"),
++        );
++        assert!(
++            lines.iter().any(|line| line[2] == "MemoryReadDefined"
++                && line[7].starts_with("at(statement(1).entry, defined(")),
 +            "{lines:#?}"
 +        );
 +        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
@@ -6433,6 +8420,51 @@ index 16c2984483..7de5ae0215 100644
          assert_eq!(named.observation_point_id(), Some(point));
          assert_eq!(
              named
+diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
+index fb2c358c70..9a50b78f04 100644
+--- a/src/surface/proof/surface_synthesis.rs
++++ b/src/surface/proof/surface_synthesis.rs
+@@ -4237,6 +4237,28 @@ impl<T> OrDeclined<T> for Option<T> {
+     }
+ }
+ 
++/// The recorded state at `state`'s own point `id` that holds `memory`, when
++/// `state` does not. Proof steps name more cells of a point's memory, so a
++/// fact stated about the state recorded there reads an earlier view of it,
++/// which only that point's selector lowers back to. One keyed lookup.
++fn recorded_view_of_current_point(
++    state: &ExecutionState,
++    memory: &SymbolicMemory,
++    id: Option<&crate::kernel::program_point::ProgramPointId>,
++) -> Option<(ProgramPointSelector, ExecutionState)> {
++    let id = *id?;
++    if state.observation_point_id() != Some(id) || state.memory() == memory {
++        return None;
++    }
++    SYNTHESIS_RECORDED_POINTS.with(|slot| {
++        let slot = slot.borrow();
++        let points = slot.as_ref()?;
++        let selector = points.point_name(id)?;
++        let recorded = points.get_exact(selector)?;
++        (recorded.memory() == memory).then(|| (selector.clone(), recorded.clone()))
++    })
++}
++
+ fn synthesize_surface_atomic_proposition(
+     proposition: &Proposition,
+     parameter_binding: ParameterBinding<'_>,
+@@ -4789,7 +4811,10 @@ fn synthesize_surface_atomic_proposition(
+             Some(id) => candidate.observation_point_id() == Some(*id),
+             None => candidate.memory() == memory,
+         };
+-        let historical = if matches_point(state) {
++        let recorded_here = recorded_view_of_current_point(state, memory, at.as_ref());
++        let historical = if recorded_here.is_some() {
++            recorded_here
++        } else if matches_point(state) {
+             None
+         } else {
+             Some(
 diff --git a/src/surface/tests/authority_private_body_tests.rs b/src/surface/tests/authority_private_body_tests.rs
 index 14dcbb7091..f56c97d084 100644
 --- a/src/surface/tests/authority_private_body_tests.rs
@@ -6447,10 +8479,10 @@ index 14dcbb7091..f56c97d084 100644
          verifying "private_body.c";
  
 diff --git a/src/surface/tests/expansion_tests.rs b/src/surface/tests/expansion_tests.rs
-index 3525ef2a6f..d7ad287ea9 100644
+index cdcd02c2cc..be28b49174 100644
 --- a/src/surface/tests/expansion_tests.rs
 +++ b/src/surface/tests/expansion_tests.rs
-@@ -9397,7 +9397,7 @@ fn returning_malloc_result_expands_to_checkable_statement_steps() {
+@@ -9425,7 +9425,7 @@ fn returning_malloc_result_expands_to_checkable_statement_steps() {
              resource maybe_allocated_int32s(data: int32*, count: int32) {
                  if data != 0 {
                      owns allocation(data, count * 4);

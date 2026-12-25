@@ -74,15 +74,24 @@ cJSON and json-c integrations: all pass with no edits.
 
 ## Cost of the full version
 
-Release build, CPU time, mean of 6 runs, at 3871d01981 (last row: elapsed):
+Release build, CPU time, mean of 6 runs, at 5eded74e99 (last row: elapsed, at 3871d01981):
 
 | | master | full |
 |---|---|---|
-| arena | 8.54 s | 9.11 s (+7%) |
-| owned-vector | 2.63 s | 3.31 s (+26%) |
+| arena | 8.99 s | 9.85 s (+10%, noisy: +7% the run before) |
+| owned-vector | 2.50 s | 3.19 s (+28%) |
 | all other examples except rbtree (2 runs) | 57.0 s | 59.9 s (+5%) |
 
-The raise-lower audit reports 3 facts in arena that do not read back to the same term; master has 1. The 2 new ones are `defined(...)` facts in `arena_pipeline`. Its 438 expansion sites all pass. Not fixed.
+owned-vector in work units, which do not vary between runs. "Split" is master with the vector's one range written as two, `[0..len]` and `[len..cap]`, without the word:
+
+| | master | master, split | full |
+|---|---|---|---|
+| its 13 calls | 545,217 | 882,150 | 882,686 |
+| finishing | 648,983 | 734,416 | 772,699 |
+
+The cost is real, and nearly all of it is the second range, which master would pay too. Before e81ff1aa35 the calls cost 1,043,628: each opened body searched the two ranges for one inside the other. That saves about 5% of the time. The cost per call does not grow with the number of calls. It does grow with the number of other vectors held, on master as well.
+
+The raise-lower audit reports 2 facts in arena that do not read back to the same term; master has 1, in `arena_free`. The new one is in `arena_pipeline`, from proof lines this branch adds, and is an older defect: `programs/raise-lower/u6.click` shows it on master in a few lines. A second new one was also an older defect, and is fixed. The 438 expansion sites passed at 3871d01981 and were not rerun.
 
 ## Correct programs the full version still refuses
 

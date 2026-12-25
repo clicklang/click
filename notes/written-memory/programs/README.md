@@ -2,8 +2,8 @@
 
 Attack programs and their correct counterparts, one per directory. Run one with
 `click verify <directory>/<name>.click`. `verdicts.tsv` records what debug builds
-of master f2cd06594b, this lane's branch at 3871d01981, and its trial merge with #7710 answered on
-2026-12-25. The merge build has the `&next` fix described in `../README.md`.
+of master f2cd06594b, this lane's branch at 5eded74e99, and the trial merge in
+`../README.md` answered on 2026-12-25.
 
 `bad` in a name means the program must be refused, `ok` that it is correct.
 Other names say what the program does.
@@ -32,7 +32,6 @@ known at entry or when a call returned the resource, so `guard/closed` proved
 `result == 1`; clang 18 gives 0 at -O1 and -O2. Fixed in 3871d01981: bytes that an
 `uninitialized(...)` clause supplies need evidence of a write wherever they are read,
 lent, folded or returned, and a resource that cannot be opened counts as unwritten.
-The #7710 column of these rows is older than the fix.
 
 `late` is mostly pairs that differ only by the word `uninitialized`: 69 programs to
 refuse and 78 correct ones. Master refuses all 69 only because its resource bodies do

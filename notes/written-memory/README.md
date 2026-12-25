@@ -1,23 +1,30 @@
 # Working notes: resources that say which bytes are written
 
 Not for merging. The implementation is on `claude/soundness-13-folded-initialization`,
-head 3871d01981, based on master f2cd06594b. It waits for the user to accept the rule.
+head 5eded74e99, based on master f2cd06594b. It waits for the user to accept the rule.
 
 - `summary.md`: the decision, measurements, and correct programs still refused.
 - `programs/`: the test programs, with the verdicts of three builds.
-- `merge-7710.patch`: a trial merge of c319612c11 into #7710 at bd417b2d9b.
-  Apply with `git checkout bd417b2d9b && git apply --index merge-7710.patch`.
+- `merge-trial.patch`: a trial merge of 5eded74e99 with master 7cd2653e01, lane 5 at
+  443d0b9f7a and #7710 at 9a71784188. Those three merge cleanly; the patch adds this
+  branch. Apply with `git checkout 7cd2653e01 && git merge 443d0b9f7a && git merge
+  9a71784188 && git apply --index merge-trial.patch`.
 
 ## Merging with master
 
 - `rewrite_resource_instance_selecting_children_unspelled` in `functions.rs` merges
   without a conflict and is wrong. `opened_body_padding(state, ...)` must take `&next`,
   or an unfold loses the unwritten marks it just made. The mdtest
-  `a_nested_instance_keeps_its_unwritten_field_when_opened.md` catches it.
+  `a_nested_instance_keeps_its_unwritten_field_when_opened.md` catches it. The
+  `observe` route above it has the same call and needs the same change.
 - `memory_range_is_initialized` takes a new `padding` argument. The iterated clause
   passes its own; `new_marks_touch_only_folded_memory` passes `None`.
 - In the other hunks both sides are kept, except: `iterated.rs` keeps `opened`,
-  `naming_resource_cells` assigns `next`, and the higher semantics version stays.
+  `naming_resource_cells` assigns `next`, and `RESOURCE_SEMANTICS_VERSION` stays removed.
+- `check_range_initialization` is split on master. This branch's test that a clause
+  supplied the range without a value belongs in `may_hold_unwritten_storage`; the
+  compiler warns about dead code in `Lender` when it is left out.
+- Two C++ mdtest captures must be exported again for master's newer exporter.
 
 ## Proposed order
 
@@ -33,26 +40,30 @@ Each size is an estimate; none of the pieces has been built alone.
 
 If 1 does not stand alone, 1 and 2 are one change.
 
-## Checked on the trial merge with #7710
+## Checked on the trial merge
 
-The fold check uses the pointer the fold chose: from a stored word, from the last
-opening, and for two resources with equal arguments. 153 mdtests give the expected
-verdict. Not run: the full suite, unit tests, examples, timings. Not covered:
-refolding one of several resources with equal arguments whose body directly owns
-the hidden pointer's bytes.
+Full fast suite: every mdtest and unit test passes except the `rust_import` tests,
+whose front end is not installed, and one raise-lower test that 5eded74e99 fixes and
+that was rerun alone. All programs under `programs/` have the expected verdict. All
+examples verify. Not run: nightly, Rust, timings. Not covered: refolding one of several resources with
+equal arguments whose body directly owns the hidden pointer's bytes.
+
+Lane 5's test `a_range_filled_under_another_name_is_written.md` failed at first: a
+returned range that keeps its consumed representation also kept the mark that it came
+from an `uninitialized(...)` clause. Fixed on the branch in f429e83e1d.
 
 ## Fixed: a guard settled after entry
 
 Unwritten bytes under such a guard were read or lent as written until 3871d01981: see
-`programs/README.md`. The trial merges above are older than the fix. No Rust program tests it.
+`programs/README.md`.
+No Rust program tests it.
 
 ## Still to check
 
-- Lane 5, once landed: it records what was held when a clause left memory unwritten,
-  and the marks an opened body adds make no such record. Its
-  `without_uninitialized_object` and `is_empty` duplicate `forget_uninitialized_object`
-  and `is_empty_under` here; `bounded_range_is_initialized` may overlap
-  `range_is_written_as_owned`. This branch still accepts 15 of the programs lane 5
-  refuses, as master does.
-- #7959, once landed: it removes `RESOURCE_SEMANTICS_VERSION`, and its loop check for
-  padding stands beside this branch's loop check for marks.
+- Lane 5's `without_uninitialized_object` and `is_empty` duplicate
+  `forget_uninitialized_object` and `is_empty_under` here, and
+  `bounded_range_is_initialized` may overlap `range_is_written_as_owned`. The trial
+  merge keeps both.
+- `programs/raise-lower/u6.click`: unfolding a resource whose body says
+  `fact defined(*p)` publishes the fact about the memory before the unfold names the
+  cell, so it does not read back to the same term. Master does the same.
