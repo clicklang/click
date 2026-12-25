@@ -366,8 +366,17 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
         .any(|alias| {
             // An exact lookup: proving a containment here could evaluate a
             // read, which would ask this question again.
-            memory.written_storage_may_be_uninitialized(alias, width)
-                && !written.has_initialized_bytes_under(alias, width, assumptions)
+            let (skipped, length) = memory.part_in_unwritten_parameter_object(alias, width);
+            let part_is_written = |name: &Address| {
+                let at = name.offset_by_bytes(skipped);
+                let cell_covers = |value: ProgramValue| value.byte_width() >= length;
+                written.has_initialized_bytes_under(&at, length, assumptions)
+                    || (length < width && written.known_value(&at).is_some_and(cell_covers))
+            };
+            length != 0
+                && memory.written_storage_may_be_uninitialized(alias, width)
+                && !part_is_written(alias)
+                && !(length < width && part_is_written(pointer))
                 && !assumptions
                     .has_memory_read_defined_evidence(written, read_point, alias, value_type)
         })
