@@ -1400,6 +1400,14 @@ For example, `if flag == 0 { a } else { 1 + 2 }` has type `uint8` for
 A static `type_of` checks the type. Evaluating `pack` also requires the
 calculation to be defined.
 
+Branches of two C integer types convert to one type by C's usual arithmetic
+conversions, before the guard selects a branch:
+`if b == 1 { x } else { y }` is `uint32` for `x: int32` and `y: uint32`, so a
+negative `x` is read modulo 2^32 even where the guard is known. Branches of one
+type keep it. A 128-bit branch beside another type needs a written conversion
+(`mdtests/an_if_has_one_type_whatever_its_guard.md`,
+`mdtests/an_if_of_types_without_a_common_type_is_refused.md`).
+
 With no independent type, an unsuffixed numeral or a calculation of
 unsuffixed numerals using `+`, `-`, `*` or unary minus defaults to `Integer`.
 This includes the result positions of `if`, `match`, `let`, `old` and `at`.

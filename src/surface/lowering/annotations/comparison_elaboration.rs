@@ -3608,6 +3608,87 @@ impl Elaborator<'_> {
         }
     }
 
+    /// A native conditional, with its static type. Integer branches of two
+    /// types are each converted to the type `type_of` gives the conditional,
+    /// the one C's usual arithmetic conversions give (C11 6.5.15p5), so the
+    /// value does not depend on whether the guard is closed. A nested
+    /// conditional reports its own type, so a chain is typed once.
+    fn native_conditional(
+        &self,
+        term: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> (SurfaceTerm, Option<InterfaceType>) {
+        let SyntaxTerm::If {
+            condition,
+            then_branch,
+            else_branch,
+        } = term
+        else {
+            let ty = match self.infer_value_type(&term, typing) {
+                Ok(Some(ClickType::Program(ty))) => Some(ty),
+                _ => None,
+            };
+            return (self.native_surface_term(term, typing), ty);
+        };
+        let condition = Box::new(self.elaborate_clause(&condition, typing));
+        let (then_branch, then_type) = self.native_conditional(*then_branch, typing);
+        let (else_branch, else_type) = self.native_conditional(*else_branch, typing);
+        let integer = |ty: Option<InterfaceType>| {
+            ty.map(InterfaceType::to_kernel_type)
+                .filter(|ty| crate::kernel::MachineIntegerType::from_program_type(*ty).is_some())
+        };
+        let describe = |ty: Option<InterfaceType>| {
+            crate::surface::validation::describe_click_type(&ClickType::Program(
+                ty.expect("an integer branch has a type"),
+            ))
+        };
+        let (then_branch, else_branch, ty) = match (integer(then_type), integer(else_type)) {
+            (Some(left), Some(right)) if left != right => {
+                let Some(common) =
+                    crate::surface::validation::arithmetic_result_type(then_type, else_type)
+                else {
+                    return (
+                        SurfaceTerm::Refused {
+                            message: format!(
+                                "`if` branches have types {} and {}, which have no common type; \
+                                 convert one to the other's type",
+                                describe(then_type),
+                                describe(else_type),
+                            ),
+                        },
+                        None,
+                    );
+                };
+                let target_type = common.to_kernel_type();
+                let convert = |branch: SurfaceTerm, ty: ProgramType| {
+                    if ty == target_type {
+                        branch
+                    } else {
+                        SurfaceTerm::Cast {
+                            operand: Box::new(branch),
+                            target_type,
+                            integer_mode: crate::kernel::IntegerCastMode::CConversion,
+                        }
+                    }
+                };
+                (
+                    convert(then_branch, left),
+                    convert(else_branch, right),
+                    Some(common),
+                )
+            }
+            _ => (then_branch, else_branch, then_type.or(else_type)),
+        };
+        (
+            SurfaceTerm::NativeIf {
+                condition,
+                then_branch: Box::new(then_branch),
+                else_branch: Box::new(else_branch),
+            },
+            ty,
+        )
+    }
+
     pub(super) fn native_surface_term(
         &self,
         term: SyntaxTerm,
@@ -4222,16 +4303,8 @@ impl Elaborator<'_> {
                 }
             }
             // A native conditional: its condition a clause, its branches
-            // native terms.
-            SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => SurfaceTerm::NativeIf {
-                condition: Box::new(self.elaborate_clause(&condition, typing)),
-                then_branch: boxed_native(*then_branch),
-                else_branch: boxed_native(*else_branch),
-            },
+            // native terms at one type.
+            term @ SyntaxTerm::If { .. } => self.native_conditional(term, typing).0,
             // The negation of a C value; lowering refuses an Integer's.
             SyntaxTerm::Negate(operand)
                 if !self.contract_expression_is_integer(&operand, typing) =>
