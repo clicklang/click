@@ -457,6 +457,7 @@ local libc++ copy, which is not included.
 | 351 | A contract's `requires q == n->z` lets the callee form pointers across all of `z` (`q + 6`), though naming `n->z` claims nothing about the block: malloc(4) verifies (UB pointer only; no read, no defined(), no 0 == 1). Low. Masters 2af8df7833, 9e636dcb2b | OPEN, lane 6 after 350 |
 | 352 | 26 | a buffer linked by the same offset on both sides (`requires a + i == o[0] + i; owns a[0..2];`): a call un-writes `o[0]`, the function returns `a` as written; plain `a == o[0]` is refused. Master 86c7faf888, 443d0b9f7a, and with lane 4's first patch | unwritten storage looked up by whole-pointer names | OPEN, lane 4 with 347 |
 | 353 | 4 | padding nobody wrote is read when the struct is owned or viewed at a place entry can't evaluate yet (`owns o[k][0..1]` with a variable k; also `oo == o; owns oo[0][0..1]`): no caller yet | `mark_uninitialized_resource_memory` skips the clause silently (`Err(_) => continue`); left over from #7917 | OPEN, lane 4 after 347 |
+| 354 | 27 | a function with `owns uninitialized(p[0..1])` lets an extern take and return the bytes unwritten; it verifies, and its caller still reads `*p` as written | needs an `extern`; lending as uninitialized is assumed to keep initialization | on master f2cd06594b | OPEN, lane 21 with 319 |
 
 ## Large findings
 
@@ -2598,3 +2599,4 @@ generated in resource bodies. Speed not measured.
 - 10:21 (real, 12-25): slow tests repaired locally (lane 7, +82/-41 tests only: 25 s -> 7 s, 14 s -> 3 tests <=7 s; 9 of 87 records move to nightly) -> next USER list. 328+lane5: checking first-eight-bytes question.
 - 10:24 (real, 12-25): row 328 WITHDRAWN from USER's list (EIGHT open now): holds_whole_value looks only at first 8 bytes; no false claim reached, but lane 7 tightens it on top of 443d0b9f7a. 295 vs 7710: trivial conflict in program_point.rs, keep both.
 - 10:31 (real, 12-25): C++ by-value record internal error repaired: 750af6d450 on claude/soundness-22-record-parameter-names, +16 lowering.rs, 0 lost, 9 gained -> next USER list. Lane 22 attacks 46/95 from C++.
+- 10:34 (real, 12-25): 46/95 branch 3871d01981 has a CLOSED FALSE PROOF (lane 27: iterated clause compare omits uninitialized); also refuses size_t vectors, memset+fold; lane 13 repairs. Stack repair measured: 2,854 KiB free (lane 25). Row 354 filed.
