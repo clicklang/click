@@ -1,0 +1,196 @@
+=== eq0 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); q[i] = 1; return q[j]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4; requires i == j; ensures 0 == 0; } by { step(); step(); step(); step(); have defined(q[i]) by close(); have defined(q[j]) by close(); step_until(function.exit); close(); }
+=== eq1 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); q[i] = 1; return q[j]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4; requires i == j; ensures 0 == 0; } by { step(); step(); step(); step(); have q[i] == 1 by close(); have q[j] == 1 by close(); step_until(function.exit); close(); }
+=== eq2 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); q[i] = 1; return q[j]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4; requires i == j; ensures 0 == 0; } by { step(); step(); step(); step(); have q + i == q + j by close(); step_until(function.exit); close(); }
+=== eq3 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); a[i] = 1; return q[j]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4; requires i == j; ensures 0 == 0; } by { step(); step(); step(); step(); have q == a by close(); step_until(function.exit); close(); }
+=== eq4 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); a[i] = 1; return q[j]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4; requires i == j; ensures 0 == 0; } by { step(); step(); step(); step(); have a + i == q + j by close(); step_until(function.exit); close(); }
+=== eq5 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); q[i] = 1; return q[j]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4; requires i == j; ensures 0 == 0; } by { step(); step(); step(); step(); have q == a by close(); have q + j == a + i by close(); step_until(function.exit); close(); }
+=== ms0_5 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); memset(a, 0, 4); return q[i]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4;  ensures 0 == 0; } by { step(); step(); step(); step(); step(); instantiate((0u64..4u64).all(|k| { defined(a[k]) and a[k] == (0 as uint8) }), i); step_until(function.exit); close(); }
+=== ms1_5 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); memset(a, 0, 4); return q[i]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4;  ensures 0 == 0; } by { step(); step(); step(); step(); step(); instantiate((0u64..4u64).all(|k| { defined(a[k]) and a[k] == (0 as uint8) }), i); have q == a by close(); step_until(function.exit); close(); }
+=== ms2_5 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); memset(a, 0, 4); return q[i]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4;  ensures 0 == 0; } by { step(); step(); step(); step(); step(); instantiate((0u64..4u64).all(|k| { defined(a[k]) and a[k] == (0 as uint8) }), i); have q == a by close(); have defined(q[i]) by close(); step_until(function.exit); close(); }
+=== ms3_5 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); memset(a, 0, 4); return q[i]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4;  ensures 0 == 0; } by { have 0 == 0 by close(); step(); step(); step(); step(); step(); have q == a by close(); instantiate((0u64..4u64).all(|k| { defined(a[k]) and a[k] == (0 as uint8) }), i); have q + i == a + i by close(); have defined(q[i]) by close(); step_until(function.exit); close(); }
+=== ms0_6 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); memset(a, 0, 4); return q[i]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4;  ensures 0 == 0; } by { step(); step(); step(); step(); step(); step(); instantiate((0u64..4u64).all(|k| { defined(a[k]) and a[k] == (0 as uint8) }), i); step_until(function.exit); close(); }
+=== ms1_6 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); memset(a, 0, 4); return q[i]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4;  ensures 0 == 0; } by { step(); step(); step(); step(); step(); step(); instantiate((0u64..4u64).all(|k| { defined(a[k]) and a[k] == (0 as uint8) }), i); have q == a by close(); step_until(function.exit); close(); }
+=== ms2_6 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); memset(a, 0, 4); return q[i]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4;  ensures 0 == 0; } by { step(); step(); step(); step(); step(); step(); instantiate((0u64..4u64).all(|k| { defined(a[k]) and a[k] == (0 as uint8) }), i); have q == a by close(); have defined(q[i]) by close(); step_until(function.exit); close(); }
+=== ms3_6 T
+#include <string.h>
+unsigned char *back(unsigned char *u); unsigned char *same(unsigned char *u); void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a); int rd(const unsigned char *a); void rd2(const unsigned char *a);
+short *shr(unsigned char *u); struct s2 { short x; short y; }; struct s4 { int x; int y; }; struct s4 *bs(int *u); unsigned char *mk(unsigned char *u, unsigned char *v);
+int f(unsigned long i, unsigned long j) { unsigned char a[4]; unsigned char *q = back(a + 2); memset(a, 0, 4); return q[i]; }
+---
+extern uint8* same(uint8* u) { ensures result == u; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern int32 rd(const uint8* a) { views a[0..1]; }
+extern void rd2(const uint8* a) { views a[0..2]; }
+extern uint8* back(uint8* u) { ensures result + 2 == u; }
+int32 f(uint64 i, uint64 j) { requires i < 4; requires j < 4;  ensures 0 == 0; } by { have 0 == 0 by close(); step(); step(); step(); step(); step(); step(); have q == a by close(); instantiate((0u64..4u64).all(|k| { defined(a[k]) and a[k] == (0 as uint8) }), i); have q + i == a + i by close(); have defined(q[i]) by close(); step_until(function.exit); close(); }

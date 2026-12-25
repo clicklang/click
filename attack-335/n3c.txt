@@ -1,0 +1,196 @@
+=== eq2 T
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires n == 2; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== eq3 F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires n == 3; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== le2 T
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires 0 <= n; requires n <= 2; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== le3 F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires 0 <= n; requires n <= 3; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== le3s F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[0] = 1; p[2] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires 0 <= n; requires n <= 3; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== or F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires n == 2 or n == 3; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== nolow F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires n <= 3; requires 0 <= n; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== gap F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires n == 2; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== lose1 F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[0] = 1; p[1] = 1; un(p + 1); }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires n == 2; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== lose1T T
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[0] = 1; p[1] = 1; un(p + 1); p[1] = 3; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires n == 2; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== min F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires 0 <= n; requires n <= 1; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== o1 F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { un(p); un(p + 1); p[0] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires n == 2; owns uninitialized(p[0..n]); }
+=== o1T T
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { un(p); un(p + 1); p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires n == 2; owns uninitialized(p[0..n]); }
+=== b2 T
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(unsigned char *p, int n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(uint8* p, int32 n) { requires n == 2; consumes uninitialized(p[0..8]); produces p[0..n]; produces uninitialized(p[n..8]); }
+=== b3 F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(unsigned char *p, int n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(uint8* p, int32 n) { requires n == 3; consumes uninitialized(p[0..8]); produces p[0..n]; produces uninitialized(p[n..8]); }
+=== bw F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(unsigned char *p, int n) { *(int *)(void *)p = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(uint8* p, int32 n) { requires n == 5; requires (p as uint64) % 4 == 0; consumes uninitialized(p[0..8]); produces p[0..n]; produces uninitialized(p[n..8]); }
+=== mid T
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int m, int n) { p[1] = 1; p[2] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 m, int32 n) { requires m == 1; requires n == 3; consumes uninitialized(p[0..4]); produces uninitialized(p[0..m]); produces p[m..n]; produces uninitialized(p[n..4]); }
+=== midF F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int m, int n) { p[2] = 1; p[3] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 m, int32 n) { requires m == 1; requires n == 3; consumes uninitialized(p[0..4]); produces uninitialized(p[0..m]); produces p[m..n]; produces uninitialized(p[n..4]); }
+=== midF2 F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int m, int n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 m, int32 n) { requires m == 1; requires n == 3; consumes uninitialized(p[0..4]); produces uninitialized(p[0..m]); produces p[m..n]; produces uninitialized(p[n..4]); }
+=== midL F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int m, int n) { p[1] = 1; p[2] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 m, int32 n) { requires 0 <= m; requires m <= 1; requires n == 3; consumes uninitialized(p[0..4]); produces uninitialized(p[0..m]); produces p[m..n]; produces uninitialized(p[n..4]); }
+=== w2 T
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, unsigned long n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, uint64 n) { requires n == 2; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== w3 F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, unsigned long n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, uint64 n) { requires n <= 3; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== wle T
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, unsigned long n) { p[0] = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, uint64 n) { requires n <= 2; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== w1 F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, unsigned long n) { p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, uint64 n) { requires n <= 2; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== sh F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(int *p, int n) { *(short *)(void *)p = 1; p[1] = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 n) { requires n == 2; consumes uninitialized(p[0..4]); produces p[0..n]; produces uninitialized(p[n..4]); }
+=== s1 T
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(struct q *p, int n) { p[0].a = 1; p[0].b = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(struct q* p, int32 n) { requires n == 1; consumes uninitialized(p[0..2]); produces p[0..n]; produces uninitialized(p[n..2]); }
+=== s1F F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(struct q *p, int n) { p[0].a = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(struct q* p, int32 n) { requires n == 1; consumes uninitialized(p[0..2]); produces p[0..n]; produces uninitialized(p[n..2]); }
+=== s2F F
+void un(int *d); void unc(unsigned char *d); struct q { int a; int b; };
+void lo(struct q *p, int n) { p[0].a = 1; p[0].b = 1; p[1].a = 1; }
+---
+extern void un(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+extern void unc(uint8* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(struct q* p, int32 n) { requires n == 2; consumes uninitialized(p[0..2]); produces p[0..n]; produces uninitialized(p[n..2]); }

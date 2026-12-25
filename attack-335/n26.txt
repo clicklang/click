@@ -1,0 +1,141 @@
+=== w T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+
+=== w_bad F
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); return p[1]; }
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { consumes p[0..4]; produces uninitialized(p[0..4]); ensures 0 == 0; }
+=== w_good T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); p[1] = 6; return p[1]; }
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { consumes p[0..4]; produces uninitialized(p[0..4]); ensures result == 6; }
+=== sp T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..2]); produces uninitialized(q[2..4]); }
+
+=== sp_bad F
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); return p[1]; }
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..2]); produces uninitialized(q[2..4]); }
+int32 top(uint8* p) { consumes p[0..4]; produces uninitialized(p[0..4]); ensures 0 == 0; }
+=== sp_good T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); p[1] = 6; return p[1]; }
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..2]); produces uninitialized(q[2..4]); }
+int32 top(uint8* p) { consumes p[0..4]; produces uninitialized(p[0..4]); ensures result == 6; }
+=== z T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized((q + 0)[0..4]); }
+
+=== z_bad F
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); return p[1]; }
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized((q + 0)[0..4]); }
+int32 top(uint8* p) { consumes p[0..4]; produces uninitialized(p[0..4]); ensures 0 == 0; }
+=== z_good T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); p[1] = 6; return p[1]; }
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized((q + 0)[0..4]); }
+int32 top(uint8* p) { consumes p[0..4]; produces uninitialized(p[0..4]); ensures result == 6; }
+=== pair T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+
+=== owns F
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { owns uninitialized(q[0..4]); }
+
+=== w_loc F
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+int top(void) { unsigned char b[4]; un(b); b[1] = 6; return b[1]; }
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+int32 top() { ensures result == 6; }
+=== sp_loc T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+int top(void) { unsigned char b[4]; un(b); b[1] = 6; return b[1]; }
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..2]); produces uninitialized(q[2..4]); }
+int32 top() { ensures result == 6; }
+=== z_loc T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; ext(q); }
+int top(void) { unsigned char b[4]; un(b); b[1] = 6; return b[1]; }
+---
+extern void ext(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized((q + 0)[0..4]); }
+int32 top() { ensures result == 6; }
+=== one_star T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; ext(q); }
+
+---
+extern void ext(uint8* q) { consumes q[0..1]; produces uninitialized(q[0..1]); }
+void un(uint8* q) { consumes uninitialized(*q); produces uninitialized(q[0..1]); }
+
+=== one_z T
+void ext(unsigned char *q);
+void un(unsigned char *q) { q[0] = 1; ext(q); }
+
+---
+extern void ext(uint8* q) { consumes q[0..1]; produces uninitialized(q[0..1]); }
+void un(uint8* q) { consumes uninitialized(q[0..1]); produces uninitialized((q + 0)[0..1]); }
+
+=== var_z T
+void ext(unsigned char *q, unsigned long n); void fill(unsigned char *q, unsigned long n);
+void un(unsigned char *q, unsigned long n) { fill(q, n); ext(q, n); }
+---
+extern void fill(uint8* q, uint64 n) { requires n < 90; consumes uninitialized(q[0..n]); produces q[0..n]; }
+extern void ext(uint8* q, uint64 n) { requires n < 90; consumes q[0..n]; produces uninitialized(q[0..n]); }
+void un(uint8* q, uint64 n) { requires n < 90; consumes uninitialized(q[0..n]); produces uninitialized((q + 0)[0..n]); }
+=== struct_z T
+struct p { int a; int b; }; void ext(struct p *q);
+void un(struct p *q) { q->a = 1; q->b = 1; ext(q); }
+---
+extern void ext(struct p* q) { consumes *q; produces uninitialized(*q); }
+void un(struct p* q) { consumes uninitialized(*q); produces uninitialized(q[0..1]); }

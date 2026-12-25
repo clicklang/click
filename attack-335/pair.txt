@@ -1,0 +1,223 @@
+=== pair T
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+
+=== owns F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { owns uninitialized(q[0..4]); }
+
+=== keep T
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); q[0]=1; q[1]=1; q[2]=1; q[3]=1; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { owns uninitialized(q[0..4]); }
+
+=== l_rd F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(void) { unsigned char p[4]; p[1] = 5; un(p); return p[1]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top() { ensures 0 == 0; }
+=== c_rd F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); return p[1]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { consumes p[0..4]; produces uninitialized(p[0..4]); ensures 0 == 0; }
+=== o_rd F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); return p[1]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { owns p[0..4]; ensures 0 == 0; }
+=== ou_rd F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); return p[1]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { owns uninitialized(p[0..4]); ensures 0 == 0; }
+=== l_rd2 F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(void) { unsigned char p[4]; un(p); return p[2]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top() { ensures 0 == 0; }
+=== c_rd2 F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { un(p); return p[2]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { consumes p[0..4]; produces uninitialized(p[0..4]); ensures 0 == 0; }
+=== o_rd2 F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { un(p); return p[2]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { owns p[0..4]; ensures 0 == 0; }
+=== ou_rd2 F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { un(p); return p[2]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { owns uninitialized(p[0..4]); ensures 0 == 0; }
+=== l_wr T
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(void) { unsigned char p[4]; p[1] = 5; un(p); p[1] = 6; return p[1]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top() { ensures 0 == 0; }
+=== c_wr T
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); p[1] = 6; return p[1]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { consumes p[0..4]; produces uninitialized(p[0..4]); ensures 0 == 0; }
+=== o_wr F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); p[1] = 6; return p[1]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { owns p[0..4]; ensures 0 == 0; }
+=== ou_wr F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { p[1] = 5; un(p); p[1] = 6; return p[1]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { owns uninitialized(p[0..4]); ensures 0 == 0; }
+=== l_w2 F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(void) { unsigned char p[4]; un(p); p[1] = 6; return p[2]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top() { ensures 0 == 0; }
+=== c_w2 F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { un(p); p[1] = 6; return p[2]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { consumes p[0..4]; produces uninitialized(p[0..4]); ensures 0 == 0; }
+=== o_w2 F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { un(p); p[1] = 6; return p[2]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { owns p[0..4]; ensures 0 == 0; }
+=== ou_w2 F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+int top(unsigned char *p) { un(p); p[1] = 6; return p[2]; }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+int32 top(uint8* p) { owns uninitialized(p[0..4]); ensures 0 == 0; }
+=== n T
+void drop(unsigned char *q, unsigned long n); void un(unsigned char *q, unsigned long n) { drop(q, n); }
+---
+extern void drop(uint8* q, uint64 n) { consumes uninitialized(q[0..n]); produces uninitialized(q[0..n]); }
+void un(uint8* q, uint64 n) { consumes uninitialized(q[0..n]); produces uninitialized(q[0..n]); }
+=== st T
+struct s { int a; int b; };
+void drop(struct s *q); void un(struct s *q) { q->a = 1; drop(q); }
+
+---
+extern void drop(struct s* q) { consumes uninitialized(*q); produces uninitialized(*q); }
+void un(struct s* q) { consumes uninitialized(*q); produces uninitialized(*q); }
+
+=== st_rd F
+struct s { int a; int b; };
+void drop(struct s *q); void un(struct s *q) { q->a = 1; drop(q); }
+int top(void) { struct s v; v.b = 2; un(&v); return v.b; }
+---
+extern void drop(struct s* q) { consumes uninitialized(*q); produces uninitialized(*q); }
+void un(struct s* q) { consumes uninitialized(*q); produces uninitialized(*q); }
+int32 top() { ensures 0 == 0; }
+=== st_ok T
+struct s { int a; int b; };
+void drop(struct s *q); void un(struct s *q) { q->a = 1; drop(q); }
+int top(void) { struct s v; v.b = 2; un(&v); v.b = 3; return v.b; }
+---
+extern void drop(struct s* q) { consumes uninitialized(*q); produces uninitialized(*q); }
+void un(struct s* q) { consumes uninitialized(*q); produces uninitialized(*q); }
+int32 top() { ensures result == 3; }
+=== fld T
+struct s { int a; int b; };
+void drop(struct s *q); void un(struct s *q) { q->a = 1; drop(q); }
+
+---
+extern void drop(struct s* q) { consumes uninitialized(*q); produces uninitialized(*q); }
+void un(struct s* q) { consumes uninitialized(q->a); consumes uninitialized(q->b); produces uninitialized(q->a); produces uninitialized(q->b); }
+
+=== wpair F
+void un(unsigned char *q) { q[0] = 1; }
+---
+void un(uint8* q) { consumes q[0..4]; produces q[0..4]; }
+=== twice F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+=== both F
+void drop(unsigned char *q);
+void un(unsigned char *q) { drop(q); }
+
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { owns uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+=== noin F
+void un(unsigned char *q) { }
+---
+void un(uint8* q) { produces uninitialized(q[0..4]); }
+=== val F
+void drop(unsigned char *q);
+void un(unsigned char *q) { q[0] = 3; drop(q); }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); ensures q[0] == 3; }
+=== lp T
+void drop(unsigned char *q);
+void un(unsigned char *q) { int i = 0; while (i < 3) { q[0] = 1; drop(q); i = i + 1; } }
+---
+extern void drop(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); }
+void un(uint8* q) { consumes uninitialized(q[0..4]); produces uninitialized(q[0..4]); } by { step(); loop with { invariant 0 <= i and i <= 3; owns uninitialized(q[0..4]); decreases 3 - i; } step_until(function.exit); }
+

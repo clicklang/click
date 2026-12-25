@@ -1,0 +1,1909 @@
+=== w_e0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== wa_e0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== wq_e0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== n_e0 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== nb_e0 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== nc_e0 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[1] = 1; a[3] = 1; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_e0_qq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_e0_qq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_e0_qq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(q + 2); q[2] = 3; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_e0_qq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_e0_qq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; put(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_e0_qq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 2); lose(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_e0_aq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(q + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_e0_aq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_e0_aq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(q + 2); q[2] = 3; return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_e0_aq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_e0_aq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; put(q + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_e0_aq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); lose(q + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_e0_qa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(a + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_e0_qa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_e0_qa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(a + 2); a[2] = 3; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_e0_qa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_e0_qa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; put(a + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_e0_qa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 2); lose(a + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_e0_aa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_e0_aa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_e0_aa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(a + 2); a[2] = 3; return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_e0_aa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_e0_aa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; put(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_e0_aa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== w_e2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== wa_e2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== wq_e2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== n_e2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== nb_e2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== nc_e2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[1] = 1; a[3] = 1; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_e2_qq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_e2_qq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_e2_qq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(q + 2); q[2] = 3; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_e2_qq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_e2_qq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; put(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_e2_qq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 2); lose(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_e2_aq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(q + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_e2_aq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(q + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_e2_aq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(q + 2); q[2] = 3; return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_e2_aq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_e2_aq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; put(q + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_e2_aq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); lose(q + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_e2_qa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(a + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_e2_qa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_e2_qa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; lose(a + 2); a[2] = 3; return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_e2_qa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_e2_qa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[2] = 1; put(a + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_e2_qa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 2); lose(a + 2); return q[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_e2_aa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_e2_aa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_e2_aa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(a + 2); a[2] = 3; return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_e2_aa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_e2_aa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; put(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_e2_aa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q + 2 == a + 2;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== w_es T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== wa_es T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== wq_es T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== n_es F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== nb_es F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[0] = 1; return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== nc_es F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[1] = 1; a[3] = 1; return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_es_qq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; lose(q + 1); return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_es_qq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; lose(q + 1); return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_es_qq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; lose(q + 1); q[1] = 3; return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_es_qq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 1); return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_es_qq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; put(q + 1); return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_es_qq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 1); lose(q + 1); return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_es_aq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(q + 1); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_es_aq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(q + 1); return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_es_aq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(q + 1); q[1] = 3; return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_es_aq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_es_aq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; put(q + 1); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_es_aq F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); lose(q + 1); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_es_qa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; lose(a + 2); return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_es_qa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_es_qa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; lose(a + 2); a[2] = 3; return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_es_qa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 1); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_es_qa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[1] = 1; put(a + 2); return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_es_qa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(q + 1); lose(a + 2); return q[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l_es_aa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== l2_es_aa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== lT_es_aa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; lose(a + 2); a[2] = 3; return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== iT_es_aa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== pT_es_aa T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[2] = 1; put(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== il_es_aa F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { ini(a + 2); lose(a + 2); return a[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires q == a + 1;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_ii T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[i] = 1; return q[i]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_ia T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[i] = 1; return a[i]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_ij F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[i] = 1; return q[j]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_ija F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { a[i] = 1; return q[j]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_l F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[i] = 1; lose(a + i); return q[i]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_l2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[i] = 1; lose(q + i); return a[i]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_lj F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[i] = 1; lose(a + j); return q[i]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_eq T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[i] = 1; return a[j]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;requires i == j; owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_ne F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[i] = 1; return q[j]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;requires i != j; owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_ow F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[i] = 1; lose(a + i); q[j] = 2; return q[i]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== v_owT T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+int f(unsigned char *a, unsigned char *q, unsigned long i, unsigned long j) { q[i] = 1; lose(a + i); q[i] = 2; return a[i]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint64 i, uint64 j) { requires i < 4; requires j < 4; requires q == a;owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== s_e0_two_q0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_two_a0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_two_q1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_two_a1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_two_q2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_two_a2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_two_q3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_two_a3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_two_0 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_two_1 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_two_2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_two_3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_one_q0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_one_a0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_one_q1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_one_a1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_one_q2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_one_a2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_one_q3 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_one_a3 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_one_0 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_one_1 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_one_2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_one_3 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_onb_q0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_onb_a0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, a, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_onb_q1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_onb_a1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, a, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_onb_q2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_onb_a2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, a, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_onb_q3 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e0_onb_a3 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, a, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_onb_0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_onb_1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_onb_2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e0_onb_3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q == a;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_two_q0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_two_a0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_two_q1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_two_a1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_two_q2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_two_a2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_two_q3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_two_a3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_two_0 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_two_1 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_two_2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_two_3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_one_q0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_one_a0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_one_q1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_one_a1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_one_q2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_one_a2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_one_q3 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_one_a3 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[0] = 1; a[1] = 1; memcpy(d, a, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_one_0 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_one_1 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_one_2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_one_3 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns uninitialized(a[0..2]); owns a[2..4]; owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_onb_q0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_onb_a0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, a, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_onb_q1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_onb_a1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, a, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_onb_q2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_onb_a2 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, a, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_onb_q3 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== s_e2_onb_a3 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { a[2] = 1; a[3] = 1; memcpy(d, a, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_onb_0 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[0]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_onb_1 T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[1]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_onb_2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[2]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== sn_e2_onb_3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(unsigned char *a, unsigned char *q, unsigned char *d) { memcpy(d, q, 4); return d[3]; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(uint8* a, uint8* q, uint8* d) { requires q + 2 == a + 2;owns a[0..2]; owns uninitialized(a[2..4]); owns uninitialized(d[0..4]); ensures 0 == 0; }
+=== st_e0s2_y T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { return q->y; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q == p;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e0s2_x F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { return q->x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q == p;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e0s2_wx T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { p->x = 1; return q->x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q == p;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e0s2_cp F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { struct s2 v; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q == p;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e0s2_cpT T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { struct s2 v; p->x = 1; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q == p;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e0s2_cp2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { struct s2 v; p->x = 1; v = *q; return v.y; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q == p;owns uninitialized(p->x); owns uninitialized(p->y); ensures 0 == 0; }
+=== st_e0s2_cp3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { struct s2 v; q->y = 1; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q == p;owns uninitialized(p->x); owns uninitialized(p->y); ensures 0 == 0; }
+=== st_e0s4_y T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { return q->y; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q == p;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e0s4_x F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { return q->x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q == p;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e0s4_wx T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { p->x = 1; return q->x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q == p;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e0s4_cp F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { struct s4 v; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q == p;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e0s4_cpT T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { struct s4 v; p->x = 1; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q == p;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e0s4_cp2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { struct s4 v; p->x = 1; v = *q; return v.y; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q == p;owns uninitialized(p->x); owns uninitialized(p->y); ensures 0 == 0; }
+=== st_e0s4_cp3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { struct s4 v; q->y = 1; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q == p;owns uninitialized(p->x); owns uninitialized(p->y); ensures 0 == 0; }
+=== st_e1s2_y T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { return q->y; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e1s2_x F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { return q->x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e1s2_wx T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { p->x = 1; return q->x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e1s2_cp F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { struct s2 v; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e1s2_cpT T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { struct s2 v; p->x = 1; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e1s2_cp2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { struct s2 v; p->x = 1; v = *q; return v.y; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns uninitialized(p->y); ensures 0 == 0; }
+=== st_e1s2_cp3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s2 *p, struct s2 *q, int *z) { struct s2 v; q->y = 1; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s2* p, struct s2* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns uninitialized(p->y); ensures 0 == 0; }
+=== st_e1s4_y T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { return q->y; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e1s4_x F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { return q->x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e1s4_wx T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { p->x = 1; return q->x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e1s4_cp F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { struct s4 v; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e1s4_cpT T
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { struct s4 v; p->x = 1; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns p->y; ensures 0 == 0; }
+=== st_e1s4_cp2 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { struct s4 v; p->x = 1; v = *q; return v.y; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns uninitialized(p->y); ensures 0 == 0; }
+=== st_e1s4_cp3 F
+#include <string.h>
+void lose(unsigned char *a); void put(unsigned char *a); void ini(unsigned char *a);
+struct s2 { short x; short y; }; struct s4 { int x; int y; };
+int f(struct s4 *p, struct s4 *q, int *z) { struct s4 v; q->y = 1; v = *q; return v.x; }
+---
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void put(uint8* a) { owns a[0..1]; }
+extern void ini(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+int32 f(struct s4* p, struct s4* q, int32* z) { requires q + 1 == p + 1;owns uninitialized(p->x); owns uninitialized(p->y); ensures 0 == 0; }

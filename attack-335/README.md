@@ -36,3 +36,18 @@ Lane 27 and lane 29 also found:
   the padding is never written. Say `produces *p`.
 - `uc(p + i); p[1] = 1;` with `i == 1` known: refused, no repair found.
 - `memset` or `memcpy` over a lost `int`: refused; the base refuses it under `owns`.
+
+Lane 29's later set found four more, all refused, none repaired here:
+
+- `V2T_lb`: lost bytes whose length only the facts bound, before a `break`.
+- `V3T_one`, `V3T_oneb` and `V2T_def3`: a write known only by a `defined` fact at a loop exit.
+- `V5T_109`.
+
+# The contract of a function that may lose the bytes
+
+`../soundness-patches/row-335-pair.patch` goes on top of the fix. It accepts
+`consumes uninitialized(r); produces uninitialized(r);`, which the base refuses
+as a second spelling of `owns uninitialized(r)`. After the fix they differ.
+`pair.txt` tests it. `lp` is refused for a syntax error in the test itself.
+Without it, spell the two sides differently (`n26.txt`):
+`consumes uninitialized(q[0..4]); produces uninitialized((q + 0)[0..4]);`.
