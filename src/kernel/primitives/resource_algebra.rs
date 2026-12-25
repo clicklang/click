@@ -8738,14 +8738,27 @@ impl ResourceContext {
         size: u32,
         assumptions: &PureFactContext,
     ) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
+        let whole = (size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
+            .then(|| self.owner_written_at_object(object, size, assumptions))
+            .flatten();
+        self.owners_of_object_from(whole, object, size, assumptions)
+    }
+
+    /// The same, where the one written from the object's pointer was looked up.
+    fn owners_of_object_from<'a>(
+        &'a self,
+        written_at: Option<(ResourceEntryId, &'a MemoryRange)>,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> Option<Vec<(ResourceEntryId, &'a MemoryRange)>> {
         let independent = |(owner, range): (ResourceEntryId, _)| {
             (self.source_entry(owner) == Some(owner)).then_some((owner, range))
         };
         if size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN {
             return self.owners_from_object(object);
         }
-        let whole = self
-            .owner_written_at_object(object, size, assumptions)
+        let whole = written_at
             .or_else(|| self.owned_memory_member_covering_access(object, size, assumptions));
         if let Some(whole) = whole {
             return Some(vec![independent(whole)?]);
@@ -8843,14 +8856,11 @@ impl ResourceContext {
         }
         // The object's owner was given up or split since. What was held beside
         // it at the function's entry is apart from it all the same.
-        if self
-            .owner_written_at_object(object, size, assumptions)
-            .is_none()
-            && self.were_apart_at_entry(read, object, size, assumptions)
-        {
+        let whole = self.owner_written_at_object(object, size, assumptions);
+        if whole.is_none() && self.were_apart_at_entry(read, object, size, assumptions) {
             return true;
         }
-        if let Some(owners) = self.owners_of_object(object, size, assumptions) {
+        if let Some(owners) = self.owners_of_object_from(whole, object, size, assumptions) {
             return owners.into_iter().all(|(owner, owned)| {
                 source != owner && (read.is_own() || borrowed || stated(owned))
             });
