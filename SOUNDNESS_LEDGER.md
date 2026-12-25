@@ -2594,3 +2594,4 @@ generated in resource bodies. Speed not measured.
 - 10:17 (real, 12-25): row 351 design: option A (ask for evidence when C displaces a pointer whose bounds came from an equality, 60-120 lines) to be prototyped after 350; B changes contract meaning, C breaks tests.
 - 10:20 (real, 12-25): #7710 repair over lane 17: lane 18: 427 false none accepted, 387 correct verify. Lane 18 next: interaction attack on merge of 7956+7710+338+lane5+7938+328.
 - 10:20 (real, 12-25): row 295 35e395b245 lane 19: projects pass; option-boxes +7.8%, owned-generics +5.0%, arena needs 5 ensures (in branch). My trial merge: 7956+7710+338+lane5+7938 clean on 7cd2653e01; 328 conflicts in call_initialization.rs (lane 7 resolves). Lane 19 next: that set + 295.
+- 10:20 (real, 12-25): #7938 cJSON 33/33, +0.12% work, one call step +12.8% (lane 9 checks whether it grows). Lane 1 next: 295, lane 17's patch, 350.
