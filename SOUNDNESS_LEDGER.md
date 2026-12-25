@@ -2629,3 +2629,4 @@ generated in resource bodies. Speed not measured.
 - 12:00 (real, 12-25): 328 tightened 890361be9c on 443d0b9f7a (+63/-1 src, tests +160), same verdicts; lane 24 attacks, then USER, lands after lane 5.
 - 12:05 (real, 12-25): 313+346+348 FINAL: instance-moments.patch at 029d936bcf (+597/-98 src), stack back to 8182, 1 checked-in proof line; clean on 7cd2653e01; conflicts with 443d0b9f7a (lane 17 prepares). pr313.md. -> USER list NINE.
 - 12:12 (real, 12-25): lane 29 hunt on 7cd2653e01: ~2,700 random + 163 + 190 programs, 0 false, 0 UB accepted; 2 crashes (operators.rs:136, execution_value.rs:628) + raise error on _Bool shift -> lane 5 repairs locally. #7956 1620a0bcbc GitHub green.
+- 12:13 (real, 12-25): lane 4 fix + 443d0b9f7a gate PASS (11,124), lane 26 no true lost so far; 353 local 5e47f837 (+85/-21), gate running; second PR after lane 5's, 353 included -> USER when done.
