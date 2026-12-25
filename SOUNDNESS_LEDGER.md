@@ -2760,3 +2760,4 @@ generated in resource bodies. Speed not measured.
 - 16:53 (real, 12-25): lane 14 all three together (7710+followup+lane 17, a34a6371fd) gate 11,128, scaling 2,372, no hole. Order 7710, 11, follow-up PR (NEXT list).
 - 16:53 (real, 12-25): #7956 8bfeae75a7 READY again (E only loss; 3,000 random none lost) -> USER. #7907: new rare loss F when merged with others (param away, global written in with(box), returned record ensures result == x); lane 2 isolates, lane 23 cause. Must tell USER.
 - 16:55 (real, 12-25): 46/95 c46056026d has 2 NEW false kinds (lane 23), HOLD. 356 confirmed by lane 23: 0 of 205 false; .pyc to drop from fix.patch.
+- 16:56 (real, 12-25): #7710 HOLD AGAIN: correct loops calling get/eat/swp on a box hiding HEAP memory refused, no way round (lane 14, not from leak repair). Mend wanted, then lane 10. USER question: ten = stack, nightly, 338, expand, D, 7956, 7907 (last), 7938, 313, 7949.
