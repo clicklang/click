@@ -2466,3 +2466,4 @@ generated in resource bodies. Speed not measured.
 - 06:39 (real, 12-25): #7710 final head bd417b2d9b; lane 14 gate/audits, lane 11 Rust suite, lane 3 attack.
 - 06:40 (real, 12-25): lane 27 done on 337 (loops, C++, Rust; nothing through; retest 2^61/2^32/2^29 indices after lane 28's change). List for user: C++ 'int f(const Pair& x, Pair y) { y = x; return y.a; }' with views x -> internal error (master, not soundness).
 - 06:40 (real, 12-25): row 345. Lane 26: 7,500 programs at lane 5's dropped mark, 0 wrong. Final table for b42a8eaafd vs 562cab361a running.
+- 06:42 (real, 12-25): design D regression = own-hand-built fact in try_local_viewability_preservation; fix +7/-7 -> D +42/-26; lane 2 tests; needs USER again.
