@@ -2398,3 +2398,4 @@ generated in resource bodies. Speed not measured.
 - 04:55 (real, 12-25): #7938 candidate b5367f3009 (third commit; whole object >= 2 GiB); total +295/-59. Waits lane 9 gate + lane 6.
 - 04:56 (real, 12-25): 295: all 4 of lane 11 programs = approved case. Only waits checks on 1a14634caf. (+484/-86 vs approved +476/-85: told USER.)
 - 04:58 (real, 12-25): 327 narrow: THREE open shapes (also global handed over inside a recursive list); loop-after-call refused. Local commit lane 21 claude/soundness-21-taken-globals. USER told.
+- 05:02 (real, 12-25): #7945 pushed witness-check fix, auto-merge still on. #7918 CI green on 77caa0f43d. Lane 6: f03411ab97 clean, now b5367f3009.
