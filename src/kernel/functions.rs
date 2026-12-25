@@ -14876,7 +14876,7 @@ fn initialize_produced_memory(
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
             }
-            memory = memory.with_uninitialized_object(start, span);
+            memory = memory.with_dropped_object(start, span);
             continue;
         }
         let Some(byte_span) = byte_span else {
@@ -25718,7 +25718,10 @@ mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
-pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
+pub(super) use call_initialization::dropped_memory_is_written_again;
+pub use call_initialization::{
+    borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
+};
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
     cell_is_unwritten_through_an_alias, read_may_meet_unwritten_object,

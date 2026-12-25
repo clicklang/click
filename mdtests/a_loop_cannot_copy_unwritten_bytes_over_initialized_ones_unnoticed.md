@@ -41,5 +41,5 @@ int32 f() {
 ```
 
 ```expect
-fail: the loop body leaves memory uninitialized that was initialized at the loop head
+fail: the loop body leaves memory uninitialized that may have been initialized at the loop head
 ```

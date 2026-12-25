@@ -2528,7 +2528,14 @@ earlier write that may lie in it, except where the caller still knows the value
 way the bytes are lost, they are lost under every pointer equal to theirs
 (`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). A function
 that lends out memory it holds as `owns` and gets it back unwritten must store
-to it before returning.
+to it before returning. So must one that holds it as `owns uninitialized`, since
+its own caller may have written there
+(`mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md`); bytes
+no call took away may stay unwritten
+(`mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md`). A loop
+pass that loses such bytes stores to them before it ends
+(`mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md`). A function that
+also borrows a raw view may leave them lost.
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
 ```click

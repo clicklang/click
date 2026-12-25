@@ -590,6 +590,61 @@ pub fn returned_range_is_initialized(
     )
 }
 
+/// Whether memory a function borrows as `uninitialized(...)` comes back with
+/// what its caller wrote there. The caller goes on reading that, so bytes a
+/// call took away have to be written again. What the function never wrote it
+/// may leave unwritten. Asks only about what was dropped since `entry`.
+pub fn borrowed_range_keeps_initialization(
+    entry: &ExecutionState,
+    state: &ExecutionState,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Some(dropped) = state
+        .memory()
+        .with_only_objects_dropped_since(entry.memory())
+    else {
+        return true;
+    };
+    let held = [state.resources(), entry.resources()];
+    let meets = super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+        &dropped,
+        held,
+        range,
+        assumptions,
+    ) || super::unwritten_overlap::range_may_meet_unwritten_object(
+        &dropped,
+        range,
+        Some(held),
+        assumptions,
+    );
+    !meets
+        || range_is_written(
+            state.memory(),
+            &state.memory_point(),
+            range,
+            value_runs,
+            assumptions,
+        )
+}
+
+/// Whether everything dropped between two states was written again by the
+/// second. A loop head stands for every pass, so it cannot say what one took.
+pub(in crate::kernel) fn dropped_memory_is_written_again(
+    head: &SymbolicMemory,
+    end: &SymbolicMemory,
+    assumptions: &PureFactContext,
+) -> bool {
+    end.with_only_objects_dropped_since(head)
+        .is_none_or(|dropped| {
+            !dropped.any_unwritten_object(|object, size| {
+                let spellings = super::unwritten_overlap::base_spellings(object, assumptions);
+                !super::unwritten_overlap::bytes_are_written(end, &spellings, size, assumptions)
+            })
+        })
+}
+
 /// What a range is asked about for.
 #[derive(Clone, Copy)]
 enum Asked<'a> {
@@ -709,12 +764,21 @@ fn check_range_initialization(
     asked: Asked<'_>,
 ) -> bool {
     let start = range.start_pointer();
-    let bytes = range.constant_byte_count();
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
         || may_hold_unwritten_storage(memory, range, value_runs, asked, assumptions);
-    if !tracked {
-        return true;
-    }
+    !tracked || range_is_written(memory, point, range, value_runs, assumptions)
+}
+
+/// Whether every byte of the range that holds a value is known to be written.
+fn range_is_written(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let start = range.start_pointer();
+    let bytes = range.constant_byte_count();
     let width = range.element_width();
     match (bytes, value_runs) {
         (Some(0), _) => true,

@@ -1215,6 +1215,21 @@ impl FunctionContractInterface {
         &self.resource_requires
     }
 
+    /// Whether some memory is borrowed as `uninitialized(...)` by a contract
+    /// that takes no initialization away, so its caller still counts on what
+    /// it wrote there. One that also borrows a raw view may take it away.
+    pub fn borrows_memory_its_caller_may_have_written(&self) -> bool {
+        self.resource_transfer_rule.raw_outputs.is_empty()
+            && self.resource_requires.iter().any(|resource| {
+                resource.role() == ResourceTransferRole::Borrow
+                    && !resource.is_view()
+                    && resource
+                        .term()
+                        .memory_segment()
+                        .is_some_and(MemorySegment::is_uninitialized)
+            })
+    }
+
     pub fn resource_ensures(&self) -> &[ResourceSpec] {
         &self.resource_ensures
     }

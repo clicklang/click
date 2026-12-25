@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
 /// artifacts.  This is deliberately separate from source and compiler
 /// identities: changing the authority interpretation must invalidate an old
 /// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 119;
+pub const RESOURCE_SEMANTICS_VERSION: u32 = 120;
 
 pub mod assumptions;
 mod difference_graph;
@@ -73,7 +73,9 @@ pub use functions::{
     instantiate_private_member_body_facts, lower_composite_resource_condition,
     lower_composite_resource_contained, lower_composite_resource_required_facts,
 };
-pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
+pub use functions::{
+    borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
+};
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;
 mod iterated;
