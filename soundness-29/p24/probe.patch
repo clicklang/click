@@ -1,0 +1,58 @@
+diff --git a/src/kernel/equality_graph.rs b/src/kernel/equality_graph.rs
+index a0c4a4073f..331b8380ff 100644
+--- a/src/kernel/equality_graph.rs
++++ b/src/kernel/equality_graph.rs
+@@ -3168,6 +3168,20 @@ impl EqualityGraph {
+         blocks
+     }
+ 
++    /// MEASUREMENT ONLY: every spelling of `pointer` in its affine class.
++    pub(in crate::kernel) fn probe_class_addresses(&self, pointer: &Address) -> Vec<Address> {
++        let Some(offset) = AffineOffset::of(&pointer.offset) else {
++            return Vec::new();
++        };
++        self.pointer_class_members(&pointer.base)
++            .into_iter()
++            .filter(|(base, _)| base != &pointer.base)
++            .filter_map(|(base, delta)| {
++                Some(Address::new(base, offset.checked_add(&delta)?.to_offset_term()?))
++            })
++            .collect()
++    }
++
+     /// The local scalar storage blocks among a pointer's alias spellings.
+     /// Seek the concrete `local:` key interval instead of enumerating opaque
+     /// pointer loads in the same class. Offset representability is checked
+diff --git a/src/kernel/eval/expression.rs b/src/kernel/eval/expression.rs
+index 36e13b5275..dbd0de6c70 100644
+--- a/src/kernel/eval/expression.rs
++++ b/src/kernel/eval/expression.rs
+@@ -1224,9 +1224,27 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
+     if state.memory().is_ended_local_block(address.atom()) {
+         return Some(UndefinedBehavior::EndedLocalPointerUse);
+     }
+-    if state.memory().heap_has_no_stale_pointers() {
++    if state.memory().has_no_stale_pointers() {
+         return None;
+     }
++    let plain = address.export().expect("retained pointer address");
++    let mut spelled = assumptions.equality_graph.probe_class_addresses(&plain);
++    spelled.extend(assumptions.exact_pointer_aliases(&plain).cloned());
++    for other in spelled {
++        if state.memory().is_ended_local_block(&other.base) {
++            return Some(UndefinedBehavior::EndedLocalPointerUse);
++        }
++        if state.memory().is_in_reallocating_block(&other) {
++            return Some(UndefinedBehavior::ReallocatedPointerUse);
++        }
++        if state
++            .memory()
++            .deallocated_heap_allocation_holding(&other, assumptions)
++            .is_some()
++        {
++            return Some(UndefinedBehavior::FreedPointerUse);
++        }
++    }
+     // The freed bases are written addresses; an observation key's inline
+     // call block takes its written identity here, as the pointer's export did.
+     let address = address.export().expect("retained pointer address");
