@@ -327,10 +327,13 @@ pub(super) fn input_may_meet_unwritten_object(
             return true;
         }
         let (bases, authority) = lent.get_or_insert_with(|| {
-            (
-                base_spellings(range.base(), assumptions),
-                caller.designated_input(range, assumptions),
-            )
+            let bases = base_spellings(range.base(), assumptions);
+            // The clause may name the range by an equal pointer.
+            let mut named = bases
+                .iter()
+                .map(|base| caller.designated_input(&range.with_base(base.clone()), assumptions));
+            let authority = named.find(ReadAuthority::is_supplied);
+            (bases, authority.unwrap_or(true.into()))
         });
         if authority.is_apart_from(object, size, assumptions) {
             return false;

@@ -1855,6 +1855,11 @@ impl ReadAuthority<'_> {
         }
     }
 
+    /// Whether one held entry permits it.
+    pub(in crate::kernel) fn is_supplied(&self) -> bool {
+        self.supplier.is_some()
+    }
+
     /// Whether the permitting entry holds none of the `size` bytes at `object`.
     pub(in crate::kernel) fn is_apart_from(
         self,
