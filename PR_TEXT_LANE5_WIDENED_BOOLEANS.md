@@ -16,7 +16,7 @@ Design check
 - Fast: a match on the term's own form in both. No index, scan or search, so no scaling test was added
 - Slow: none
 - Fact-stable: no fact is read
-- Failure: `f` without `b < 30` or the like shows the unproved goal on the count
+- Failure: a shift that the proof does not cover now shows the unproved goal, with the count written out
 
 Size: 62 lines added in 2 source files, and 4 mdtests: a boolean that must convert, a false claim about one, and the two goals.
 
