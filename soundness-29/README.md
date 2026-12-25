@@ -26,6 +26,9 @@ tests, and not meant to be merged.
 - `bool-read-rule-pr.md`: title and body for its pull request.
 - `p8/b.py`: programs that put a bad byte in a `_Bool` by a copy, a wrapper or
   a byte write. Run `python3 b.py <old>,<new> [regex]`.
+- `p7/{s,t,u,w}.py`: attacks on the Rust layout branch at 44c138a1ca (rows
+  281 and 311). Run `BIN=<name> python3 s.py [regex]`; `t.py`'s `F_adj*` and
+  `F_sep*` cases follow from Click giving each local its own block, as on master.
 - `p7/*.py`: probes for value sizes and library-typed fields. Run
   `BIN=<name> python3 X.py [regex]`; `cpp.py` and `cpp2.py` take binary names.
   `m.py` is refused at import on every build so far. `F_onesep` and `F_theorem`
