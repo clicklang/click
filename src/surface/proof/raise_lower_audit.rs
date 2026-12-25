@@ -4607,6 +4607,51 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    fn viewability_from_unfolds_at_function_entry_quotes_one_entry_memory() {
+        // The first unfold names cells of the entry memory; the second one
+        // must still quote the entry, not the view the first one left.
+        let records = round_trip_records(
+            "entry_unfolds.md",
+            r#"
+```c filename=entry_unfolds.c
+struct table { int32* data; int32* used; int32 size; };
+struct pair { struct table* a; struct table* b; };
+void touch(struct pair* p) { p->a->used[0] = 1; }
+```
+
+```click
+resource table(t: struct table*) {
+    field size: int32;
+    owns t->data;
+    owns t->used;
+    owns t->size;
+    owns t->used[0..t->size];
+    fact t->size == size;
+    fact 0 < size;
+}
+verifying "entry_unfolds.c";
+void touch(struct pair* p) {
+    owns *p;
+    consumes x: table(old(p->a));
+    consumes y: table(old(p->b));
+} by {
+    let { size: m } = unfold(x);
+    let { size: n } = unfold(y);
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let views = records
+            .iter()
+            .filter(|fields| fields[2] == "MemoryLoadable" && fields[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(views.len() >= 2, "{records:#?}");
+        assert!(views.iter().all(|fields| fields[0] == "same"), "{views:#?}");
+    }
+
+    #[test]
     fn a_range_and_a_cell_past_a_pointer_field_round_trip() {
         let records = round_trip_records(
             "field_pointer_range.md",
