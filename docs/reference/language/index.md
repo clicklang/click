@@ -2273,6 +2273,34 @@ not tell. State the bounds of `i`, or `defined(p[i])` for
 the element's read
 (`mdtests/defined_of_an_address_is_not_a_theorem_about_every_pointer_rejected.md`).
 
+`defined(&q->c)` and `defined(p + i)` claim that the pointer they form stays
+in the object the operand designates: all of member `c`, or the position
+`p + i`, which may be one past the end. Converting the address, as in
+`defined((p + i) as (int32 *))`, does not change the claim
+(`mdtests/defined_of_a_converted_address_claims_the_address.md`). The claim is
+the same in every position. A requirement tells the body the bounds, so the C may form the
+pointer, and each call shows them; a postcondition is proved before the caller
+learns it. A pointer parameter alone does not show the claim. A held range of
+the same pointer does, such as `views q[0..1]`, `owns q->c` or `views p[0..n]`
+with `0 <= i and i <= n`, and so does a pointer to an object the state knows
+(`mdtests/defined_of_a_pointer_sum_claims_the_position.md`,
+`mdtests/a_member_address_requirement_is_shown_at_the_call_rejected.md`).
+Memory held only through a cast to another type does not bound the original
+pointer; state the requirement.
+
+A memory clause whose place selects a member, such as `views q->a[0..n]`, also
+tells whoever holds it that the member lies in `q`'s object, even where the
+range is empty. So a call, a fold and a contract refinement show that when they
+supply the clause, and so does a function that produces it, or a call or an exit
+that assembles a resource from its pieces with no written `fold`
+(`mdtests/an_empty_range_of_a_member_is_shown_at_the_call_rejected.md`,
+`mdtests/a_function_producing_an_empty_member_range_shows_the_member_rejected.md`,
+`mdtests/a_fold_shows_the_member_its_empty_range_names_rejected.md`,
+`mdtests/an_implicit_fold_shows_the_member_its_empty_range_names_rejected.md`). Any
+other clause that mentions `&q->c`, such as `&q->c != 0`, claims nothing about
+bounds
+(`mdtests/a_clause_that_mentions_a_member_does_not_bound_it_rejected.md`).
+
 For two object pointers, `defined(right - left)` is C's precondition for
 pointer subtraction (C11 6.5.6p9): both point into the same array object, or
 one past its end, their distance in bytes fits in `ptrdiff_t`,
@@ -2349,6 +2377,22 @@ earlier value of it, so a contract states each value a caller needs
 (`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). A function may
 write memory a call handed it, provided its own contract hands that memory back
 (`mdtests/a_function_may_write_memory_it_produces.md`).
+
+An assumed function interface can promise an intact transfer of a
+declared resource. `moves_in R(x);` spends one owner, as `consumes` does.
+The call leaves the covered memory unchanged and its allocations live.
+The caller loses access. `moves_out R(result);` returns one owner, as
+`produces` does, with the existing contents preserved across the call.
+It grants no access before return. These are separate promises. A call
+can move a resource into a sealed container and a later call can move it
+out. Neither clause protects memory against intervening writes.
+
+The clauses apply to unconditional, unit, owned resources. They cannot
+be used in a body proof, even when selecting a previously assumed
+interface for verification. The [Rust vector contracts](../library/index.md#vect-methods)
+apply the promises to the element. The vector slot remains writable.
+In the [C++ example](https://github.com/clicklang/click/blob/master/mdtests/cpp_move_a_generic_owner_through_an_opaque_handle.md),
+two external functions transfer a generic cell through an opaque handle.
 
 <!-- verified-example: mdtests/resource_context_write.md -->
 ```click

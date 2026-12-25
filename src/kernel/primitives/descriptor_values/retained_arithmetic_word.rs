@@ -146,6 +146,11 @@ pub(super) fn has_written_arithmetic_children_in(
             KernelTermNode::BoolCast { operand, .. }
                 if RetainedWord64::<false>::accepts_boolean_guard_in(operand, seen) => {}
             KernelTermNode::IntegerAddress { address, .. } if address.written().is_ok() => {}
+            // An observation leaf has its producer's written key. A rewrite
+            // by an Integer equality can place one inside a machine word.
+            KernelTermNode::MachineObservationInput { observation, .. } => {
+                pending.push(observation.written_producer());
+            }
             KernelTermNode::Variable(variable)
                 if root.is_machine_variable() && !crate::kernel::is_load_variable(variable) => {}
             // An owned UInt64 read interned as its typed descriptor.
@@ -533,6 +538,38 @@ mod tests {
         assert!(read.point().written_read_key() == point.written_read_key());
         assert!(RetainedUInt64::from_written_operator(operation(unowned)).is_err());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn retained_operators_read_an_observation_leaf_through_its_producer() {
+        let _session = VerificationSession::enter();
+        let observe = |root: &KernelTerm| {
+            let observation = SharedMachineIntegerTerm::from_retained_input(FORMAT, root).unwrap();
+            KernelTerm::machine_observation_leaf(FORMAT, observation)
+        };
+        let word = |id| KernelTerm::integer_pointer_word(&Address::symbolic(Variable(id)));
+        let distance = |left, right| {
+            RetainedUInt64::from_written_operator(KernelTerm::machine_binary_shared(
+                FORMAT,
+                MachineBinaryOp::Subtract,
+                [left, right],
+            ))
+        };
+        let [p, q] = [word(998_453), word(998_454)];
+        let written = distance(q.clone(), p.clone()).unwrap();
+        let observed = distance(observe(&q), observe(&p)).unwrap();
+        assert_eq!(observed, written);
+        assert_eq!(hash_writes(&observed), hash_writes(&written));
+        assert_ne!(distance(observe(&p), observe(&q)).unwrap(), written);
+
+        // A leaf over a read with no registered load is refused like the read.
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point().for_indexed_cell_read();
+        let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+        let unowned = KernelMemoryRead::at(point, &Address::symbolic(Variable(998_455)))
+            .scalar_operand(FORMAT, kind);
+        assert!(distance(observe(&unowned), p.clone()).is_err());
+        assert!(distance(unowned, p).is_err());
     }
 
     fn literal_result(op: MachineBinaryOp, a: u64, b: u64) -> Option<u64> {

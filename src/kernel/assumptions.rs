@@ -4038,9 +4038,8 @@ impl PureFactContext {
             Proposition::Equal(
                 term_source_0 @ Term::ProgramValue(_),
                 term_source_1 @ Term::ProgramValue(_),
-            ) if let Some(ProgramValue::Pointer(left)) = term_source_0.program_value_native()
-                && let Some(ProgramValue::Pointer(right)) =
-                    term_source_1.program_value_native() =>
+            ) if let Some(left) = term_source_0.pointer_value()
+                && let Some(right) = term_source_1.pointer_value() =>
             {
                 (left, right)
             }
@@ -6922,6 +6921,37 @@ impl PureFactContext {
             .contains(ReasoningPolicy::ASSUME_ENTRY_CLAUSE_SPANS)
     }
 
+    /// Evaluate the address `defined(&p->f)` claims. A specification's member
+    /// selection owes nothing as a term; as this claim it owes that `p`'s
+    /// bounds cover the member, the fact an entry requirement assumes.
+    pub(crate) fn claim_member_coverage(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::CLAIM_MEMBER_COVERAGE)
+    }
+
+    pub(in crate::kernel) fn assume_clause_places(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::ASSUME_CLAUSE_PLACES)
+    }
+
+    pub(in crate::kernel) fn assumes_clause_places(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::ASSUME_CLAUSE_PLACES)
+    }
+
+    /// Check the place of a resource clause that is not already established.
+    pub(in crate::kernel) fn owe_clause_places(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::OWE_CLAUSE_PLACES)
+    }
+
+    pub(in crate::kernel) fn owes_clause_places(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::OWE_CLAUSE_PLACES)
+    }
+
+    pub(crate) fn claims_member_coverage(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::CLAIM_MEMBER_COVERAGE)
+    }
+
     /// Project a held resource's body using the domains its fold established.
     /// They include that every cell an operand of the body reads was written.
     /// Ordinary entry requirements and new folds keep their domain obligations.
@@ -7435,9 +7465,8 @@ impl PureFactContext {
             Proposition::Equal(
                 term_source_0 @ Term::ProgramValue(_),
                 term_source_1 @ Term::ProgramValue(_),
-            ) if let Some(ProgramValue::Pointer(left)) = term_source_0.program_value_native()
-                && let Some(ProgramValue::Pointer(right)) =
-                    term_source_1.program_value_native() =>
+            ) if let Some(left) = term_source_0.pointer_value()
+                && let Some(right) = term_source_1.pointer_value() =>
             {
                 self.equality_graph
                     .admitted
@@ -7458,6 +7487,7 @@ impl PureFactContext {
             }
             Proposition::Predicate { .. } => {
                 self.equality_graph.knows_pointer_predicate(proposition)
+                    || self.knows_member_coverage(proposition)
                     || same_allocation_pointers(proposition)
                         .is_some_and(|(left, right)| self.knows_same_allocation(left, right))
                     || pointer_distance_pointers(proposition).is_some_and(|(left, right)| {
@@ -16298,9 +16328,7 @@ fn pointer_pair_of<'a>(
     let [_, left, right] = arguments.as_slice() else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(left)), Some(ProgramValue::Pointer(right))) =
-        (left.program_value_native(), right.program_value_native())
-    else {
+    let (Some(left), Some(right)) = (left.pointer_value(), right.pointer_value()) else {
         return None;
     };
     Some((left, right))

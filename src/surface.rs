@@ -76,6 +76,7 @@ mod datatype_declarations;
 mod diagnostics;
 mod expansion;
 pub use call_arguments::CallArguments;
+mod bounds;
 mod generics;
 mod integer_conversions;
 mod integer_inference;
@@ -138,6 +139,7 @@ use expansion::{
     verification_target_at_context,
 };
 use lowering::*;
+pub(crate) use modules::project_relative_source;
 pub use modules::resolve_click_project;
 
 /// Whether a `.click` source is a declaration module: it declares only
@@ -246,6 +248,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "auto",
     "back_edge",
     "both",
+    "bound",
     "branch",
     "outcomes",
     "by",
@@ -278,6 +281,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "execute_until",
     "exists",
     "exit",
+    "extends",
     "fact",
     "false",
     "field",
@@ -294,11 +298,13 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "in",
     "induct",
     "initialize",
+    "instance",
     "instantiate",
     "int32",
     "intro",
     "invariant",
     "known",
+    "law",
     "let",
     "load",
     "loop",
@@ -306,6 +312,8 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "match",
     "memory",
     "mode",
+    "moves_in",
+    "moves_out",
     "normalize",
     "not",
     "object",
@@ -383,6 +391,10 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
 pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "algebraic-constructor",
     "algebraic-declaration",
+    "bound-declaration",
+    "bound-instance",
+    "bound-operation",
+    "bound-law",
     "all",
     "and",
     "any",
@@ -920,6 +932,7 @@ pub struct ClickFile {
     /// Explicit trusted thread-runtime profile. Absent means ordinary C
     /// verification grants no create/join semantics.
     thread_runtime: crate::languages::c::thread_runtime::CThreadRuntime,
+    bounds: std::sync::Arc<bounds::Catalog>,
     algebraic_type_definitions: Vec<AlgebraicTypeDefinition>,
     predicate_definitions: Vec<PredicateDefinition>,
     click_function_definitions: Vec<ClickFunctionDefinition>,
@@ -943,6 +956,8 @@ pub struct ClickFile {
     /// The module whose proofs this resolved file selects. Imported modules
     /// contribute declarations, never executable proof targets.
     entry_module: Option<String>,
+    /// The imported sidecars that verify sources.
+    imported_sidecars: Vec<std::sync::Arc<modules::ContractOrigin>>,
     /// Where the parser read the entry module's declarations and proofs, so
     /// a tool addresses the source through what the parser read.
     source_spans: std::sync::Arc<parser::SourceSpans>,
@@ -1004,8 +1019,15 @@ impl std::fmt::Display for DeclarationIdentity {
     }
 }
 
+/// What a module's text selects before any C source is read.
+#[derive(Debug)]
+struct ModuleDirectives {
+    c_target: Option<crate::languages::c::target::CTarget>,
+    verifying: Vec<String>,
+}
+
 /// One canonical source file in a resolved local specification graph.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ClickModuleSource {
     identity: String,
     source: String,
@@ -1014,7 +1036,31 @@ pub struct ClickModuleSource {
     /// and the lines before the ```click block body for an mdtest.
     /// Diagnostics add it so they name the line a person edits.
     line_offset: usize,
+    /// Read from `source` on first use, once for every clone.
+    directives: std::sync::Arc<std::sync::OnceLock<ModuleDirectives>>,
 }
+
+impl PartialEq for ClickModuleSource {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            identity,
+            source,
+            imports,
+            line_offset,
+            // Determined by `source`.
+            directives: _,
+        } = self;
+        (identity, source, imports, line_offset)
+            == (
+                &other.identity,
+                &other.source,
+                &other.imports,
+                &other.line_offset,
+            )
+    }
+}
+
+impl Eq for ClickModuleSource {}
 
 impl ClickModuleSource {
     pub fn new(
@@ -1027,7 +1073,28 @@ impl ClickModuleSource {
             source: source.into(),
             imports: imports.into_iter().collect(),
             line_offset: 0,
+            directives: Default::default(),
         }
+    }
+
+    fn directives(&self) -> Result<&ModuleDirectives, ClickError> {
+        if let Some(directives) = self.directives.get() {
+            return Ok(directives);
+        }
+        let directives = expansion::module_directives(&self.source)?;
+        Ok(self.directives.get_or_init(|| directives))
+    }
+
+    /// The C target the module's own text selects.
+    pub fn declared_c_target(
+        &self,
+    ) -> Result<Option<crate::languages::c::target::CTarget>, ClickError> {
+        Ok(self.directives()?.c_target)
+    }
+
+    /// The paths of the module's `verifying` clauses, as it writes them.
+    pub fn verifying_source_paths(&self) -> Result<&[String], ClickError> {
+        Ok(&self.directives()?.verifying)
     }
 
     pub fn identity(&self) -> &str {
@@ -1056,6 +1123,14 @@ pub struct ClickProject {
     /// C bundle sources extracted from a larger file, by bundle path, so
     /// their diagnostics name that file and line. Empty for C files on disk.
     c_source_containers: BTreeMap<String, crate::source::SourceContainer>,
+    /// The C sources the imported modules verify, with their local headers,
+    /// by project-relative path.
+    imported_c_sources: std::sync::Arc<BTreeMap<String, String>>,
+    /// The project file whose units compile a module's sources, by module.
+    /// Two project files can compile one source to different programs.
+    unit_projects: std::sync::Arc<BTreeMap<String, String>>,
+    /// The captures of the sources each imported module verifies in units.
+    imported_captures: modules::ImportedCaptures,
 }
 
 /// One project-wide C implementation selection. Files loaded without a
@@ -1076,7 +1151,37 @@ impl ClickProject {
             modules: modules.into_iter().collect(),
             c_profile: None,
             c_source_containers: BTreeMap::new(),
+            imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
+            imported_captures: Default::default(),
         }
+    }
+
+    /// Supplies the C sources the imported modules verify. An imported
+    /// contract applies to a definition in another file only if these show
+    /// that it is the definition the contract was proved for.
+    pub fn with_imported_c_sources(
+        mut self,
+        sources: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
+        self.imported_c_sources = std::sync::Arc::new(sources.into_iter().collect());
+        self
+    }
+
+    /// Supplies the project file whose units compile each module's sources.
+    pub(crate) fn with_unit_projects(mut self, projects: BTreeMap<String, String>) -> Self {
+        self.unit_projects = std::sync::Arc::new(projects);
+        self
+    }
+
+    /// Supplies the captures of the sources each imported module verifies in
+    /// project units, or why they cannot be read.
+    pub fn with_imported_captures(
+        mut self,
+        captures: impl IntoIterator<Item = (String, Result<crate::project::UnitSelection, String>)>,
+    ) -> Self {
+        self.imported_captures = modules::ImportedCaptures::new(captures);
+        self
     }
 
     /// Records that the C bundle source `path` is a block of a larger file,
@@ -1143,6 +1248,7 @@ impl ClickProject {
             .find(|module| module.identity == rewritten.entry)
         {
             entry.source = source;
+            entry.directives = Default::default();
         }
         rewritten
     }
@@ -1321,13 +1427,9 @@ pub struct AlgebraicMatchArm {
     body: SyntaxTerm,
 }
 
-/// Formation rules on lexical type parameters. Each bound implies
-/// Packable. Bounds never participate in the identity of an instance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TypeBound {
-    Packable,
-    Uintn,
-}
+/// Each binder has one slot per distinct requirement, including its
+/// declared parents. Evidence never participates in type identity.
+type TypeBound = BTreeSet<String>;
 
 type TypeBounds = BTreeMap<String, TypeBound>;
 
@@ -1451,6 +1553,8 @@ impl ResourceWitness {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TheoremKind {
     Proved,
+    /// A conditional schema. Every concrete instance must supply a proof.
+    BoundLaw,
     /// A built-in axiom about the library's primitive operations.
     Axiom,
     /// A claim published by a library for its callers to assume.
@@ -1879,6 +1983,10 @@ pub struct FunctionBlock {
     /// Empty when the block was built without a source (tests), in which
     /// case each requirement counts as its own clause.
     requirement_source_clauses: Vec<usize>,
+    /// Source clauses of an assumed interface that transfer a resource
+    /// intact. Indices precede expansion, as for the diagnostic positions.
+    moves_in: BTreeSet<usize>,
+    moves_out: BTreeSet<usize>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
     decreases: Option<FunctionDecrease>,
@@ -1971,6 +2079,9 @@ pub struct FunctionSignature {
     name: String,
     /// Translation unit selected by a file-qualified C contract head.
     c_source: Option<String>,
+    /// The sidecar an imported contract was written in, which proved it for
+    /// the definitions in the C sources that sidecar verifies.
+    origin: Option<std::sync::Arc<modules::ContractOrigin>>,
     parameters: Vec<FunctionParameter>,
     /// The payload type of the function's declared exceptional outcome.
     /// This surface slice currently accepts only `throws int32`.
@@ -2277,6 +2388,9 @@ pub struct StructuralClauseData {
     /// binders. The clause keeps its written spelling, which expansion
     /// prints; every lowering reads it through [`StructuralClause::resolved`].
     scope: BinderMap<SyntaxTerm>,
+    /// Obtained algebraic witnesses have no program-expression spelling.
+    /// Preserve their checked identities alongside the lexical names.
+    algebraic_scope: PersistentBinderMap<SpecAlgebraicExpression>,
     /// Resource clauses declared beside the invariants. They give the region
     /// the write and read authority of a callee contract: the body executes
     /// owning exactly these resources, and the loop's write footprint is the
@@ -5110,6 +5224,17 @@ impl RecordedStates {
             .is_some_and(lowering::SourceExecutionLayout::snapshots_step_results)
     }
 
+    fn result_uses_snapshot(&self, index: usize) -> bool {
+        self.records_call_snapshots()
+            && self.source_layout.as_ref().is_some_and(|layout| {
+                layout.call_number(index).is_some()
+                    || layout
+                        .call_result_local(index)
+                        .and_then(crate::kernel::BindingName::local_id)
+                        .is_some_and(crate::kernel::LocalBindingId::is_return_place)
+            })
+    }
+
     fn region_result_value_at(
         &self,
         region: &CodeRegionRef,
@@ -5135,14 +5260,7 @@ impl RecordedStates {
         }
         let index = self.result_region_index(region)?;
         if let Some(selector) = selector
-            && self.records_call_snapshots()
-            && self.source_layout.as_ref().is_some_and(|layout| {
-                layout.call_number(index).is_some()
-                    || layout
-                        .call_result_local(index)
-                        .and_then(crate::kernel::BindingName::local_id)
-                        .is_some_and(crate::kernel::LocalBindingId::is_return_place)
-            })
+            && self.result_uses_snapshot(index)
         {
             return self
                 .call_results_at(selector)
@@ -10484,6 +10602,8 @@ fn binding_pointer_type(
 /// its Click functions, and the sizes of the C structs its pointers step over.
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
+    /// Proof being checked, including for selected verification.
+    proving: Option<&'a str>,
     /// Lexical type parameters in the proof currently checked at rigid types.
     /// These bounds do not participate in type identity.
     type_bounds: &'a TypeBounds,
@@ -10546,6 +10666,7 @@ impl<'a> SpecDefinitions<'a> {
             bounds,
             substitution,
             self.functions.datatypes()?,
+            &self.functions.bounds,
             self.type_bounds,
         )
     }
@@ -10560,6 +10681,7 @@ impl<'a> SpecDefinitions<'a> {
         record_sizes: &'a BTreeMap<ProgramType, u32>,
     ) -> Self {
         Self {
+            proving: None,
             type_bounds: &NO_TYPE_BOUNDS,
             stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
@@ -10584,6 +10706,7 @@ impl<'a> SpecDefinitions<'a> {
     #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
+            proving: None,
             type_bounds: &NO_TYPE_BOUNDS,
             stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
@@ -10818,6 +10941,7 @@ impl FunctionEntry {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionEnvironment {
+    bounds: std::sync::Arc<bounds::Catalog>,
     datatypes: std::sync::Arc<Result<crate::kernel::DatatypeDeclarations, String>>,
     definitions: std::sync::Arc<BTreeMap<String, FunctionEntry>>,
     algebraic_type_definitions: std::sync::Arc<BTreeMap<String, AlgebraicTypeDefinition>>,
@@ -10830,6 +10954,11 @@ struct ClickFunctionEnvironment {
 }
 
 impl ClickFunctionEnvironment {
+    fn with_bounds(mut self, file: &ClickFile) -> Self {
+        self.bounds = file.bounds.clone();
+        self
+    }
+
     fn datatypes(&self) -> Result<&crate::kernel::DatatypeDeclarations, String> {
         self.datatypes.as_ref().as_ref().map_err(Clone::clone)
     }
@@ -10881,6 +11010,7 @@ impl ClickFunctionEnvironment {
                 MemoryScan::Conservative,
             )
             .into(),
+            bounds: Default::default(),
             theorem_callbacks: BTreeMap::new(),
             pointer_results: pointer_results.into(),
         };
@@ -11324,8 +11454,10 @@ impl TheoremEnvironment {
     }
 
     fn insert(&mut self, definition: TheoremDefinition) {
-        self.definition_conclusions
-            .insert(&definition, self.definitions.len());
+        if !definition.is_bound_law() {
+            self.definition_conclusions
+                .insert(&definition, self.definitions.len());
+        }
         self.definitions
             .insert(definition.name().to_string(), definition);
     }
@@ -11997,7 +12129,7 @@ impl ClickFile {
     }
 
     fn theorem_is_selected(&self, theorem: &TheoremDefinition) -> bool {
-        if theorem.is_interface_export() {
+        if theorem.is_interface_export() || theorem.is_bound_law() {
             return false;
         }
         match &self.entry_module {
@@ -12256,6 +12388,10 @@ impl TheoremDefinition {
     /// Whether this statement is assumed through a library interface.
     pub fn is_interface_export(&self) -> bool {
         self.kind == TheoremKind::InterfaceExport
+    }
+
+    pub fn is_bound_law(&self) -> bool {
+        self.kind == TheoremKind::BoundLaw
     }
 
     /// Where the parser read this theorem's clauses.

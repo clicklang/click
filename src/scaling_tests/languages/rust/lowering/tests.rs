@@ -3,6 +3,80 @@
 use super::*;
 
 #[test]
+fn nested_value_lowering_uses_the_selected_rust_instances() {
+    let config: serde_json::Value = serde_json::from_slice(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../design/charon-trial/owned-vectors/click.project.json"
+    )))
+    .unwrap();
+    let config = serde_json::from_value(config["units"]["owned_vectors"]["crate"].clone()).unwrap();
+    let source = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../design/charon-trial/owned-vectors/vecs.rs"
+    ));
+    let sources = BTreeMap::from([("vecs.rs".into(), source.to_vec())]);
+    let mut export = super::super::charon::decode_crate(
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../design/charon-trial/owned-vectors/.click/captures/owned_vectors/vecs.rs.ullbc"
+        )),
+        "vecs.rs",
+        source,
+        Some(&config),
+        Some(&sources),
+    )
+    .unwrap();
+    let nested = super::super::names::qualified_name(["owned_vectors", "nested"]);
+    let selected = export
+        .functions
+        .iter()
+        .find(|f| f.name == nested)
+        .unwrap()
+        .clone();
+    let original = export.functions.len();
+    let mut baseline = None;
+    for count in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        export.functions.truncate(original);
+        export.functions.extend((0..count).map(|i| {
+            let mut f = selected.clone();
+            f.name = format!("unrelated_{i}");
+            f
+        }));
+        let imported = ImportedTypes::enter(&export).unwrap();
+        let functions = export
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f))
+            .collect();
+        let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
+            lower_function(
+                &export,
+                None,
+                &selected,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &functions,
+            )
+        });
+        lowered.unwrap();
+        let carriers = imported.into_carriers();
+        let element = selected.parameters[0]
+            .value_type
+            .resource_type_name()
+            .unwrap();
+        let vector = carriers[&super::super::names::vec_type_name(&element)];
+        assert_eq!(
+            vector.primitive_instance().unwrap().arguments(),
+            &[carriers[&element].algebraic_type().value_type()]
+        );
+        assert!(work > 0);
+        assert_eq!(work, *baseline.get_or_insert(work));
+    }
+}
+
+#[test]
 fn narrow_remainder_lowering_has_bounded_selected_and_linear_total_work() {
     let mut export = super::super::charon::decode(
         include_bytes!(concat!(

@@ -209,7 +209,11 @@ hypotheses; those hypotheses never certify an unselected body. Named calls and
 callbacks retain their established predicate premise alongside the instantiated
 interface in `EstablishedFunctionContract`. That premise grants the same
 conditional frame rule through application without inspecting a source body.
-A nominal declaration or external description receives no such capability. The source regression
+A nominal declaration or external description receives no such capability. Each
+memory output it produces is checked against the caller's frame instead. The check
+refuses an overlap the facts establish. It admits the output when its equality index
+covers every held owner and none is known to meet it, and otherwise asks for an
+explicit separation. The source regression
 `verified_outputs_retain_the_callers_frame.md` verifies, expands and replays a
 returned pointer field with no equality postcondition.
 `named_contract_outputs_retain_the_callers_frame.md` checks the corresponding
