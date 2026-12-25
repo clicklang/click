@@ -1,0 +1,288 @@
+From 2d4d290bd41bda0decc9f21e1dc7321107d27983 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:13:49 +0000
+Subject: [PATCH 1/2] Keep loop invariants about values of unknown size after
+ the loop
+
+A loop's exit keeps a fact only when its raised spelling lowers back to
+it. A plain read of a value of type `T` is lowered at the last change to
+its object, but raising asked only for a recorded write or a fixed-width
+read, so `*p == x` after a loop that writes `*p` had no spelling and was
+dropped. `Option<u32>`, `Option<T>` and fields of type `T` lost it too.
+
+`ProgramPoint::parameter_read_version` now holds the rule, and lowering and
+raising both use it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43GX4iNDPUFxSKwxopm
+---
+ src/kernel/primitives.rs               | 15 +++----
+ src/kernel/primitives/program_point.rs | 24 +++++++++++
+ src/surface/proof/surface_synthesis.rs |  7 ++++
+ tests/rust_import/generic_layouts.rs   | 55 ++++++++++++++++++++++++++
+ 4 files changed, 91 insertions(+), 10 deletions(-)
+
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index 07cfea01be..7db077b270 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -4441,11 +4441,8 @@ impl AlgebraicTermNode {
+         pointer: Address,
+         parameter: TypeParameterName,
+     ) -> ProgramValue {
+-        // A value is named by the point after which nothing changed its
+-        // bytes, so a read after unrelated stores is the read before them.
+-        let extent = AccessExtent::of_algebraic(&parameter.algebraic_type());
+         let version = site
+-            .unchanged_since_extent(&pointer, extent)
++            .unchanged_parameter_version(&pointer, parameter)
+             .unwrap_or_else(|| site.clone().for_exact_read());
+         Self::parameter_load_at(version, pointer, parameter)
+     }
+@@ -4456,12 +4453,10 @@ impl AlgebraicTermNode {
+         pointer: Address,
+         parameter: TypeParameterName,
+     ) -> ProgramValue {
+-        if let Some(version) =
+-            source.ordinary_typed_version(&pointer, ProgramType::Parameter(parameter))
+-        {
+-            return Self::parameter_load_at(version, pointer, parameter);
+-        }
+-        Self::parameter_load(source, pointer, parameter)
++        let version = source
++            .parameter_read_version(&pointer, parameter)
++            .unwrap_or_else(|| source.clone().for_exact_read());
++        Self::parameter_load_at(version, pointer, parameter)
+     }
+ 
+     pub(crate) fn parameter_load_at(
+diff --git a/src/kernel/primitives/program_point.rs b/src/kernel/primitives/program_point.rs
+index 78dd11e69d..26abb4aec9 100644
+--- a/src/kernel/primitives/program_point.rs
++++ b/src/kernel/primitives/program_point.rs
+@@ -2668,6 +2668,30 @@ impl ProgramPoint {
+         }
+     }
+ 
++    /// The version that names a value of type `parameter` at `pointer`: the
++    /// point after which nothing changed its bytes, so a read after
++    /// unrelated stores is the read before them.
++    pub(crate) fn unchanged_parameter_version(
++        &self,
++        pointer: &Address,
++        parameter: super::TypeParameterName,
++    ) -> Option<Self> {
++        let extent = crate::kernel::AccessExtent::of_algebraic(&parameter.algebraic_type());
++        self.unchanged_since_extent(pointer, extent)
++    }
++
++    /// The version a plain read of the `parameter` value at `pointer` names
++    /// at this point. Lowering builds the read at it, and raising spells the
++    /// read plainly only where this is its version.
++    pub fn parameter_read_version(
++        &self,
++        pointer: &Address,
++        parameter: super::TypeParameterName,
++    ) -> Option<Self> {
++        self.ordinary_typed_version(pointer, ProgramType::Parameter(parameter))
++            .or_else(|| self.unchanged_parameter_version(pointer, parameter))
++    }
++
+     /// A cell reached through a pointer read is in the object that read's
+     /// defining store pointed at: the store's value names the object.
+     fn stored_cell(pointer: &Address) -> Option<Address> {
+diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
+index dd4615650e..ee7cab5e20 100644
+--- a/src/surface/proof/surface_synthesis.rs
++++ b/src/surface/proof/surface_synthesis.rs
+@@ -12604,6 +12604,13 @@ fn synthesize_spelled_point_read(
+     // after which nothing changed the cell; when that is this version, the
+     // plain read lowers back to this load.
+     let unchanged_at = |state: &ExecutionState| {
++        if let ProgramType::Parameter(parameter) = value_type {
++            return state
++                .program_point()
++                .parameter_read_version(pointer, parameter)
++                .as_ref()
++                == Some(version);
++        }
+         // A symbolic typed Bool read uses its observation point, even
+         // though its truth test reads a UInt8 carrier.
+         !boolean
+diff --git a/tests/rust_import/generic_layouts.rs b/tests/rust_import/generic_layouts.rs
+index de6af84289..f8ce107092 100644
+--- a/tests/rust_import/generic_layouts.rs
++++ b/tests/rust_import/generic_layouts.rs
+@@ -372,3 +372,58 @@ fn digest(bytes: &[u8]) -> String {
+     use sha2::{Digest, Sha256};
+     format!("{:x}", Sha256::digest(bytes))
+ }
++
++// A loop's exit keeps what its invariants state about a value of unknown
++// size, read at the version a plain read after the loop names. A claim about
++// a value the loop or the code after it replaced stays unproved.
++#[test]
++fn rust_loops_keep_invariants_about_values_of_unknown_size() {
++    let p = project(
++        "pub fn last<T: Copy>(p: &mut T, x: T, y: T, n: u32) {
++    *p = x;
++    let mut i = 0;
++    while i < n {
++        *p = y;
++        i += 1;
++    }
++}
++pub fn after<T: Copy>(p: &mut T, x: T, y: T, n: u32) {
++    *p = x;
++    let mut i = 0;
++    while i < n {
++        *p = x;
++        i += 1;
++    }
++    *p = y;
++}",
++        &["last", "after"].map(|root| format!("borrow::{root}")),
++    );
++    let check = |name: &str, invariants: &str, claim: &str, tail: &str| {
++        let sidecar = format!(
++            "verifying \"borrow.rs\";
++fn borrow::{name}<T: Copy>(p: &mut T, x: T, y: T, n: u32) {{
++    owns *p;
++    ensures {claim};
++}} by {{
++    step_until(loop(0).entry);
++    loop {{ invariant i <= n; {invariants} decreases n - i; }}
++    {tail}step_until(function.exit);
++    close();
++}}
++"
++        );
++        fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
++        ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap())
++            .map(|_| ())
++            .map_err(|error| format!("{error:?} {error}"))
++    };
++    let changed = "invariant i == 0u32 implies *p == x; invariant i > 0u32 implies *p == y;";
++    let written = "n > 0u32 implies *p == y";
++    let counted =
++        format!("have i == n by {{ close(); }}\n    have {written} by {{ close(); }}\n    ");
++    check("last", changed, written, &counted).unwrap();
++    for (name, invariants) in [("last", changed), ("after", "invariant *p == x;")] {
++        let error = check(name, invariants, "*p == x", "").unwrap_err();
++        assert!(error.contains("`ensures *p == x` failed"), "{error}");
++    }
++}
+-- 
+2.43.0
+
+
+From c697019508124a2e56e60f89744167b50c2ff503 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 12:18:58 +0000
+Subject: [PATCH 2/2] Check that spelling a read of unknown size does not walk
+ later stores
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43GX4iNDPUFxSKwxopm
+---
+ .../surface/proof/surface_synthesis/tests.rs  | 87 +++++++++++++++++++
+ 1 file changed, 87 insertions(+)
+
+diff --git a/src/scaling_tests/surface/proof/surface_synthesis/tests.rs b/src/scaling_tests/surface/proof/surface_synthesis/tests.rs
+index 1dd56d3005..293a154b06 100644
+--- a/src/scaling_tests/surface/proof/surface_synthesis/tests.rs
++++ b/src/scaling_tests/surface/proof/surface_synthesis/tests.rs
+@@ -1898,3 +1898,90 @@ fn an_earlier_resource_description_is_raised_by_its_own_point() {
+         "raising a description visited unrelated points: {samples:?}"
+     );
+ }
++
++/// A value of unknown size written once and read back later is spelled `*p`
++/// by one version lookup, however many stores to a local came after it. Once
++/// its own object changes, the old read no longer has that spelling.
++#[test]
++fn a_read_of_unknown_size_is_spelled_without_walking_later_stores() {
++    use crate::kernel::{
++        AlgebraicTerm, AlgebraicTermNode, LocalBindingId, LocalFunctionId, LocalStorageInstance,
++        TypeParameterName,
++    };
++
++    let _session = crate::kernel::VerificationSession::enter();
++    let ty = TypeParameterName::intern("SpelledAfterStoresT");
++    let pointer = Address::new(
++        AddressBase::ExternalArgument,
++        AddressOffset::variable(Variable(941_000)),
++    );
++    let parameters = [crate::languages::interface::ImportedParameter::new(
++        InterfaceType::Parameter(ty).ptr(),
++        "p".into(),
++    )];
++    let arguments = [ProgramExpression::value(ProgramValue::typed_pointer(
++        pointer.clone(),
++        ProgramType::Parameter(ty).ptr(),
++    ))];
++    let binding = ParameterBinding::new(&parameters, &arguments);
++    let counter = LocalBindingId::new(
++        LocalFunctionId::new(None, "stores".into()),
++        false,
++        0,
++        Some("counter".into()),
++    );
++    counter.initialize_program_type(ProgramType::Int32);
++    let local = Address::new(
++        AddressBase::AutomaticLocal {
++            binding: counter,
++            instance: LocalStorageInstance::Implicit,
++        },
++        AddressOffset::constant(0),
++    );
++    let entry = ExecutionState::new().begin_function_entry_memory();
++    let start = entry
++        .clone()
++        .with_memory(entry.memory().clone().with_block(local.base.clone(), 4));
++    let write = |state: &ExecutionState, address: &Address, value: ProgramValue| {
++        state
++            .clone()
++            .with_memory(state.memory().clone().store(address.clone(), value))
++    };
++    let term = |node| AlgebraicTerm {
++        algebraic_type: ty.algebraic_type(),
++        node,
++    };
++    let value = |variable| {
++        ProgramValue::Parameter(Box::new(term(AlgebraicTermNode::Variable(Variable(
++            variable,
++        )))))
++    };
++    let written = write(&start, &pointer, value(942_000));
++    let read = term(AlgebraicTermNode::MemoryLoad {
++        point: written
++            .program_point()
++            .parameter_read_version(&pointer, ty)
++            .expect("the written cell has a version"),
++        pointer: Box::new(pointer.clone()),
++    });
++    let spell = |state: &ExecutionState| {
++        crate::instrumentation::measure_deterministic_work(|| {
++            synthesize_surface_algebraic(&read, binding, state, &BTreeMap::new())
++        })
++    };
++    let work = [4, 16, 64, 256].map(|stores| {
++        let state = (0..stores).fold(written.clone(), |state, bits| {
++            let bits = crate::kernel::test_terms::int32_literal_value(bits);
++            write(&state, &local, bits)
++        });
++        let (spelled, work) = spell(&state);
++        let spelled = spelled.expect("the unchanged read is spelled");
++        assert!(
++            !matches!(spelled, SyntaxTerm::Old(_) | SyntaxTerm::At { .. }),
++            "{spelled:?}"
++        );
++        assert_eq!(spell(&write(&state, &pointer, value(942_001))).0, None);
++        work
++    });
++    assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
++}
+-- 
+2.43.0
+

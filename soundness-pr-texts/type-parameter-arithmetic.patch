@@ -1,0 +1,135 @@
+From 8abc19e3d3fdf1998d1459503632c8a13a431ed2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 08:55:32 +0000
+Subject: [PATCH] Refuse arithmetic on a type parameter's value without
+ asserting
+
+`to_integer(a)`, `old(a)` or `result + 1` at an unbounded type parameter
+reached the elaborator's supported-operand assertion: the observation was
+only recognized when the operand's lowered type was already known. Take the
+declared type of the variable, through `old` and `at`, so the operand is
+refused with the type parameter's own message.
+
+A trait interface's refusal keeps its note that the clause does not mean
+something at every type.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43GX4iNDPUFxSKwxopm
+---
+ .../annotations/comparison_elaboration.rs     | 23 ++++++++++-
+ src/surface/verification.rs                   |  9 ++++-
+ tests/rust_import/generic_traits.rs           | 40 +++++++++++++++++++
+ 3 files changed, 69 insertions(+), 3 deletions(-)
+
+diff --git a/src/surface/lowering/annotations/comparison_elaboration.rs b/src/surface/lowering/annotations/comparison_elaboration.rs
+index 7dcb0c38ce..2e4f2d43dc 100644
+--- a/src/surface/lowering/annotations/comparison_elaboration.rs
++++ b/src/surface/lowering/annotations/comparison_elaboration.rs
+@@ -3392,7 +3392,28 @@ impl Elaborator<'_> {
+         operand: &SyntaxTerm,
+         typing: &TypingEnvironment<'_>,
+     ) -> Option<String> {
+-        match self.contract_expression_click_type(operand, typing)? {
++        // A contract's lowering context binds a parameter without its type,
++        // which its declaration still gives.
++        let declared = || {
++            let mut read = operand;
++            while let SyntaxTerm::Old(inner)
++            | SyntaxTerm::At {
++                expression: inner, ..
++            } = read
++            {
++                read = inner;
++            }
++            match read {
++                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => self
++                    .program_name_type(name.clone(), typing)
++                    .map(|ty| ClickType::Program(InterfaceType::from(ty))),
++                _ => None,
++            }
++        };
++        match self
++            .contract_expression_click_type(operand, typing)
++            .or_else(declared)?
++        {
+             ClickType::Algebraic(AlgebraicTypeApplication {
+                 rigid: true, name, ..
+             })
+diff --git a/src/surface/verification.rs b/src/surface/verification.rs
+index 7cd356d960..924212ff1c 100644
+--- a/src/surface/verification.rs
++++ b/src/surface/verification.rs
+@@ -6441,12 +6441,17 @@ pub(in crate::surface) fn build_function_environment(
+         )?;
+         let rule =
+             crate::kernel::program_external_function_rule(function.clone()).ok_or_else(|| {
+-                crate::surface::lowering::opaque_contract_refusal(
++                let error = crate::surface::lowering::opaque_contract_refusal(
+                     name,
+                     format!(
+                         "external function `{name}` has a contract that cannot be applied opaquely"
+                     ),
+-                )
++                );
++                if function_block.signature().has_abstract_types() {
++                    error.with_context(generic_interface_abstract_type_context(name))
++                } else {
++                    error
++                }
+             })?;
+         if dispatch == crate::kernel::CallDispatch::CppVirtual {
+             environment = environment.with_cpp_virtual_rule(rule);
+diff --git a/tests/rust_import/generic_traits.rs b/tests/rust_import/generic_traits.rs
+index 34a4b1ea9b..79582b600f 100644
+--- a/tests/rust_import/generic_traits.rs
++++ b/tests/rust_import/generic_traits.rs
+@@ -423,6 +423,46 @@ fn charon_a_copy_bound_the_source_lacks_is_refused() {
+     );
+ }
+ 
++// A value of an unbounded type parameter has no Integer value, at entry or
++// at exit. A trait interface's refusal says where such a clause belongs.
++#[test]
++fn charon_arithmetic_on_an_unbounded_type_parameter_is_refused() {
++    let refused = |fixture: &str, sidecar: &str, expected: &[&str]| {
++        let p = Project::from_fixture(fixture);
++        fs::write(p.root.join("borrow.click"), sidecar).unwrap();
++        let error =
++            ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
++                .err()
++                .unwrap_or_else(|| panic!("accepted:\n{sidecar}"));
++        let rendered = format!("{error:?} {error}");
++        let rendered = click::languages::rust::names::display_rust_names(&rendered);
++        for expected in expected {
++            assert!(rendered.contains(expected), "{rendered}");
++        }
++    };
++    let refusal = "Integer context cannot observe an operand of type parameter";
++    for operand in ["a", "old(a)"] {
++        refused(
++            "design/charon-trial/generic-impls",
++            &format!(
++                "verifying \"shapes.rs\";\nfn generic_impls::pick<U: Copy>(first: bool, a: U, b: U) -> U {{\n    \
++                 ensures to_integer({operand}) == 1;\n}}\n"
++            ),
++            &[refusal],
++        );
++    }
++    let clause = "        ensures result != x;\n    }\n}\n\n// The `i32`";
++    assert!(SIDECAR.contains(clause));
++    refused(
++        "design/charon-trial/generic-traits",
++        &SIDECAR.replacen(clause, &clause.replace("result != x", "result == x + 1"), 1),
++        &[
++            refusal,
++            "the generic interface `generic_traits::Scale<T>::scale` does not mean something at every type",
++        ],
++    );
++}
++
+ // Both native use_refs bodies retain the original two field-reference calls.
+ // This is a search refusal, so bound deterministic work rather than wall time.
+ #[test]
+-- 
+2.43.0
+
