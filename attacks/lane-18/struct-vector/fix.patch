@@ -287,16 +287,6 @@ index f169599a4c..c1cb05af13 100644
  - `Vec::new()` and `Vec::with_capacity(n)` produce an empty vector.
  - `v.push(x)` moves `T(x)` into the vector. The old vector owner is
    consumed and the extended vector owner returned. The length must be
-diff --git a/scripts/__pycache__/nightly-report.cpython-313.pyc b/scripts/__pycache__/nightly-report.cpython-313.pyc
-index f7c564ca4cd82cb59707ee60788baa73b77f7dab..43464ad99799decdabd5cb432d78671e68b8d306 100644
-GIT binary patch
-delta 74
-zcmZqNz%*|I6ZdCcUM>b8xF)Q(k$XL-p1XcYZh?MsPGV_Fs;+^4vA&_1nW>Svg@LJw
-cg^7M~a#3PQaz;U7ihjAVp>fjY)0}2~053!qp8x;=
-
-delta 45
-zcmbQYfvIr=6ZdCcUM>b8u!z#$$i1FZP)k1}KQ~psv^cd$KRG8eIeYU9PP0A$F6<6<
-
 diff --git a/src/languages/rust/charon.rs b/src/languages/rust/charon.rs
 index 3415bfb4a3..89a6f62714 100644
 --- a/src/languages/rust/charon.rs
