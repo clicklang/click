@@ -2276,3 +2276,4 @@ generated in resource bodies. Speed not measured.
 - 01:16 (real, 12-25): 305+323 PR #7920 OPEN head 6c7b0700f5 v115, no auto-merge yet (needs lane 5 gate, 11, 19). Row 308 + variable-length leftovers closed only by lane 5 "117" change.
 - 01:23 (real, 12-25): lane 26: all 22 of the #7880 false programs (+6 variants, 176 hand set) REFUSED on 56e7021f, no crash. Random generators running.
 - 01:24 (real, 12-25): 331 NEW (325 found). 305+323 lane 11 CLEAN (Rust 564/576, 722 attacks). #7920 left: lane 19, lane 5 gate, CI.
+- 01:26 (real, 12-25): row 72 9c42351e cJSON 30/30. #7903 new head c01504de98 CI green, waiting for lane 24 size report. Left for 72: lane 17 full run, lane 11 (01:45).
