@@ -2576,6 +2576,14 @@ id = "library.law.uintn::endpoints"
 path = "reference/library/index.md#clickint_range"
 
 [[item]]
+id = "library.theorem.int_range::half_range_minimum"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.range::signed_byte"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
 id = "library.function.integer::bits"
 path = "reference/library/index.md#integerbits"
 

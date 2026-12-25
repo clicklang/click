@@ -572,6 +572,16 @@ return the width as an `Integer`. Each family uses `to_integer(x)` for
 `IntRange::value(x)` at concrete types. See `mdtests/intn_endpoints.md`
 and `mdtests/uintn_endpoints.md`.
 
+With `T: intn`, an unsuffixed numeral in a T position must fit every
+signed word. The range is −128 through 127. The initializer of a typed
+`let`, an annotated expression and a literal compared to a T have the
+same check. The resulting term is `IntRange::clamp<T>(n)`. Apply
+`range::signed_byte<T>(n)` to read back its value. Ordering two
+operands of T compares their `to_integer` observations. Equality retains
+T for substitution. For an exact calculation, use an `Integer` context
+such as `let sum: Integer = x + y;`. A generic signed expression
+`(x + y : T)` has no implicit overflow policy. See `mdtests/intn_literal.md`.
+
 <!-- verified-example: mdtests/explicit_generic_calls.md -->
 ```click
 function kind<T>() -> type { type(T) }
