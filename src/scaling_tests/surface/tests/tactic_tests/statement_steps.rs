@@ -1499,3 +1499,47 @@ fn repeated_outcome_folds_keep_the_checked_cell() {
         previous = Some(work);
     }
 }
+
+/// A call asks of each cell whether it may write it. A cell some view holds is
+/// told apart by the fact about that view, not by a walk of all the facts,
+/// whether or not the written pointer has another name.
+#[test]
+fn a_call_beside_views_is_linear_in_them() {
+    let work = |views: usize, written: &str| {
+        let parameters = |star: &str| {
+            (0..=views)
+                .map(|i| format!("struct s{star}p{i}, "))
+                .collect::<String>()
+        };
+        let viewed: String = (1..=views).map(|i| format!("views p{i}[0..1]; ")).collect();
+        let c = format!(
+            "struct s {{ int a; int b; }};\nvoid fill(struct s *d);\n\
+             void f({}struct s *z) {{ fill({written}); }}",
+            parameters(" *")
+        );
+        let click = format!(
+            "verifying \"p.c\";\nextern void fill(struct s* d) {{ owns d[0..1]; }}\n\
+             void f({}struct s* z) {{ requires z == p0; owns p0[0..1]; {viewed} }}",
+            parameters("* ")
+        );
+        let (result, events) =
+            crate::instrumentation::collect(|| verify_c_sources(&click, &[("p.c", &c)]));
+        result.unwrap_or_else(|error| panic!("{views}: {error}"));
+        events
+            .iter()
+            .find_map(|event| match event {
+                crate::instrumentation::VerificationEvent::OperationFinished {
+                    name, work, ..
+                } if name == "verification statement: call" => Some(*work),
+                _ => None,
+            })
+            .expect("one call")
+    };
+    for written in ["p0", "z"] {
+        let work = [8, 16, 32].map(|views| work(views, written));
+        assert!(
+            work[2] - work[1] <= 2 * (work[1] - work[0]) + 200,
+            "{written}: {work:?}"
+        );
+    }
+}
