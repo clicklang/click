@@ -430,23 +430,35 @@ fn prove_library_part(part: usize) {
         .map(|result| (result.theorem_definition.name(), result.ensure_index))
         .collect::<BTreeSet<_>>();
     assert_eq!(proved, declared);
-    let library = full_library().unwrap();
-    for table in library.file.bounds.instances.values() {
-        for instance in table.values() {
-            for proof in instance.laws.values() {
-                assert!(
-                    proved.contains(&(proof.as_str(), 0)),
-                    "unproved witness {proof}"
-                );
-            }
-        }
-    }
 }
 
 #[test]
 fn standard_library_parts_cover_every_theorem_once() {
     let covered = (0..LIBRARY_PARTS).flat_map(library_part);
     assert!(covered.eq(0..standard_library_theorem_definitions().unwrap().len()));
+}
+
+/// Each part proves every ordinary theorem in it, so a law's witness is proved
+/// when it is one of them.
+#[test]
+fn standard_library_law_witnesses_are_ordinary_theorems() {
+    let ordinary = standard_library_theorem_definitions()
+        .unwrap()
+        .iter()
+        .filter(|theorem| !theorem.is_bound_law() && !theorem.ensures().is_empty())
+        .map(|theorem| theorem.name())
+        .collect::<BTreeSet<_>>();
+    let library = full_library().unwrap();
+    for table in library.file.bounds.instances.values() {
+        for instance in table.values() {
+            for proof in instance.laws.values() {
+                assert!(
+                    ordinary.contains(proof.as_str()),
+                    "unproved witness {proof}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
