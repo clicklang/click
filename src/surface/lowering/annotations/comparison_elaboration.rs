@@ -920,10 +920,10 @@ impl AnnotationLowerer<'_> {
                     })
                 }
                 SurfaceProposition::Contains { parent, child } => {
-                    lowered.push(SpecProposition::ResourceContains {
-                        parent: self.lower_surface_resource(parent, environment)?,
-                        child: self.lower_surface_resource(child, environment)?,
-                    })
+                    let parent = self.lower_surface_resource(parent, environment)?;
+                    let child = self.lower_surface_resource(child, environment)?;
+                    self.refuse_containment_in_abstract(&parent, &child)?;
+                    lowered.push(SpecProposition::ResourceContains { parent, child })
                 }
                 SurfaceProposition::ResourceViewable { resource } => {
                     environment.refuse_unplaced_read(None)?;
@@ -2505,6 +2505,52 @@ impl AnnotationLowerer<'_> {
     }
 
     /// Lower an elaborated resource subject.
+    /// An abstract resource names no memory and holds nothing, so
+    /// `contains(token(x), memory(p[0..1]))` is false however the token was
+    /// produced. A contract that says it would contradict the separation the
+    /// token always has from `p[0..1]`.
+    fn refuse_containment_in_abstract(
+        &self,
+        parent: &SpecResource,
+        child: &SpecResource,
+    ) -> Result<(), String> {
+        let resources = self.spec_definitions.resources;
+        let empty = |name: &str| resources.is_some_and(|resources| resources.names_no_memory(name));
+        let parents = star_leaves(parent);
+        let token = parents.iter().find_map(|parent| match parent {
+            SpecResource::Token { name, .. } => Some(name),
+            _ => None,
+        });
+        // A defined resource holds the tokens of its body, but no memory.
+        let nameless = parents
+            .iter()
+            .map(|parent| match parent {
+                SpecResource::Token { name, .. } => Some(name),
+                SpecResource::Composite { name, .. } if empty(name) => Some(name),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .and_then(|names| names.first().copied());
+        let holder = star_leaves(child)
+            .into_iter()
+            .filter(|child| !parents.contains(child))
+            .find_map(|child| match child {
+                SpecResource::Memory { .. } | SpecResource::Iterated { .. } => token.or(nameless),
+                SpecResource::Composite { name, .. } if resources.is_some() && !empty(name) => {
+                    token.or(nameless)
+                }
+                SpecResource::Composite { .. } | SpecResource::Token { .. } => token,
+                _ => None,
+            });
+        match holder {
+            Some(name) => Err(format!(
+                "`{name}` names no memory, so it cannot contain this resource. To keep memory in \
+                 an abstract resource, give it a field and write `owns p[0..1];` after it"
+            )),
+            None => Ok(()),
+        }
+    }
+
     fn lower_surface_resource(
         &mut self,
         resource: &crate::surface::SurfaceResource,
@@ -7192,4 +7238,17 @@ pub(in crate::surface) enum ContractLetKind {
     Algebraic(ClickType),
     /// A native value, at its declared or inferred type when known.
     Native(Option<ClickType>),
+}
+
+/// The resources a conjunction is written of.
+fn star_leaves(resource: &SpecResource) -> Vec<&SpecResource> {
+    let mut leaves = Vec::new();
+    let mut pending = vec![resource];
+    while let Some(resource) = pending.pop() {
+        match resource {
+            SpecResource::Star(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+            leaf => leaves.push(leaf),
+        }
+    }
+    leaves
 }

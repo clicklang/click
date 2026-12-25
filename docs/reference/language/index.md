@@ -2645,6 +2645,18 @@ fields that describe it stay true
 (`mdtests/abstract_resource_owned_memory_is_not_writable.md`). Any other
 clause, `views`, `fact`, another resource, or a guard, is refused.
 
+An abstract resource without such a clause names no memory and holds no other
+resource, so it is separate from every range. `contains(box(c), memory(p[0..1]))`
+is refused wherever it is written
+(`mdtests/an_abstract_resource_does_not_contain_memory.md`), and so is one whose
+container is a declared resource that owns only abstract ones
+(`mdtests/a_resource_of_abstract_resources_does_not_contain_memory.md`). A
+library handle that keeps a caller's memory owns it by the clause above
+(`mdtests/an_abstract_resource_keeps_the_memory_it_owns.md`). A declared
+resource holds what its body says and nothing else: a trusted contract that puts
+other memory in one is false, and Click does not refuse it when the body names
+some memory.
+
 Repeated owned clauses denote a quantity rather than a duplicate-ownership
 error. Omitting a coefficient transfers one unit. An owned user-declared
 token may instead transfer an `int32` quantity explicitly:
