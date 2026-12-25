@@ -2800,3 +2800,4 @@ generated in resource bodies. Speed not measured.
 - 17:47 (real, 12-25): #7970 MERGED, master 0c01454451.
 - 17:48 (real, 12-25): lane 12: master loses 317 true separate programs (10 of 327 were rightly refused); lane 17's old patch wins back 143, loses 249 MORE (vector push/set, fill loop, write to *q inside with). #11 stays on HOLD; struct-extents alone first. #7956 merge resolved on queue commit of #7949, pushed as claude/soundness-merge-7956-check.
 - 17:49 (real, 12-25): 328+337 combination clean (lane 24, 3,617 Rust programs, gate ok); C++ generic-struct copies on the merge untested (needs CI). Local-only merge a253f4c3cd.
+- 17:49 (real, 12-25): lane 16 PAUSED, 322 head d66131bb87, gate 11,118, +1254/-132 src (450 closes, 804 keeps proofs). Owed: Rust drop(v); d[i] needs hand step (must fix), ways round for 13, entry separation review, Clippy, cJSON.
