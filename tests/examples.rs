@@ -155,19 +155,23 @@ fn canonical_charon_examples_verify_locked_inputs() {
         let metadata: serde_json::Value =
             serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         let units = metadata["units"].as_object().unwrap();
-        assert!(!units.is_empty());
-        for unit in units.values() {
-            assert_eq!(unit["language"], "rust");
-            assert!(
-                unit.get("backend").is_none(),
-                "canonical Rust examples use the native default"
-            );
-        }
+        // A project can prove the same source in C++ beside its Rust unit.
+        let rust_units = units
+            .values()
+            .filter(|unit| unit["language"] == "rust")
+            .inspect(|unit| {
+                assert!(
+                    unit.get("backend").is_none(),
+                    "canonical Rust examples use the native default"
+                );
+            })
+            .count();
+        assert!(rust_units > 0, "{} has no Rust unit", directory.display());
         assert!(directory.join(".click/captures/manifest.json").is_file());
         run_example_in_thread(directory).unwrap_or_else(|error| panic!("{error}"));
         checked += 1;
     }
-    assert_eq!(checked, 19);
+    assert_eq!(checked, 20);
 }
 
 /// Examples the ten-minute gate leaves to the nightly run, with the
