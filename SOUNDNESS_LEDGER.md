@@ -2782,3 +2782,4 @@ generated in resource bodies. Speed not measured.
 - 17:32 (real, 12-25): 319 done as 034d6c28f7 (+52/-43) on lane 13 c46056026d; loss: take(&x); q=get(); same(q,&x). OPEN remainder: memory in recursive resource (list) taken then returned unwritten -> own row, lane 21 details.
 - 17:34 (real, 12-25): lane 26: 723b9ea24e (347 group) attack DONE, 0 false, 13 losses also on master when names linked plainly. cad0f7f92e: 0/328 false; 161 vs master 162 of 205 correct; 3 narrow losses, one (return p after wiping unrelated buffer) to mend.
 - 17:34 (real, 12-25): USER: halve the workers. PAUSED 15: 2 3 6 8 9 10 11 16 18 20 21 22 24 25 28 (push wip, stop, wait). ACTIVE 14: 1 4 5 7 12 13 14 15 17 19 23 26 27 29. Do not wake paused lanes without pausing another.
+- 17:35 (real, 12-25): lane 6 PAUSED at 4c601562dc (handoff/STATUS.md). 351 corrected: gate, scaling, Clippy, fact-stability ok; owed raise-lower, expansion, Rust, json-c, cJSON. 341 sketch only.
