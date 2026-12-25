@@ -5168,12 +5168,14 @@ impl SymbolicMemory {
     }
 
     /// Whether a program read at `pointer` must find an owner or a view: a
-    /// declared automatic scalar, or static storage another thread may write.
+    /// declared automatic scalar, or static storage that another thread may
+    /// write or a call took.
     pub(in crate::kernel) fn requires_explicit_read_authority(&self, pointer: &Address) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         self.blocks
             .get(&pointer.base)
             .is_some_and(|block| block.declared_scalar_type.is_some() || block.shared)
+            || self.forgotten.taken_static_blocks.contains(&pointer.base)
     }
 
     /// The declared class of the object `pointer` lies in, when its block
@@ -5456,6 +5458,25 @@ impl SymbolicMemory {
             std::sync::Arc::make_mut(&mut self.heap).initialized = record;
         }
         self
+    }
+
+    /// Makes a program read of the writable static object `pointer` lies in
+    /// find an owner or a view from now on: a call took bytes of it, and may
+    /// have left them unwritten.
+    pub(in crate::kernel) fn require_read_authority_for_static(&mut self, pointer: &Address) {
+        crate::instrumentation::record_deterministic_work(1);
+        if !pointer.base.is_static_storage_block() {
+            return;
+        }
+        let writable = self
+            .blocks
+            .get(&pointer.base)
+            .is_some_and(|block| !block.read_only);
+        if writable && !self.forgotten.taken_static_blocks.contains(&pointer.base) {
+            std::sync::Arc::make_mut(&mut self.forgotten)
+                .taken_static_blocks
+                .insert(pointer.base.clone());
+        }
     }
 
     /// The same for memory a call consumed that no range names, such as a
@@ -7038,6 +7059,12 @@ impl SymbolicMemory {
                 .iter()
                 .map(|memory| &memory.forgotten.retired_heap_blocks),
         );
+        let taken_static_blocks = union_of_arm_sets(
+            &first.forgotten.taken_static_blocks,
+            others
+                .iter()
+                .map(|memory| &memory.forgotten.taken_static_blocks),
+        );
         let live_allocations = union_of_arm_maps(
             &first.heap.live_allocations,
             others.iter().map(|memory| &memory.heap.live_allocations),
@@ -7294,6 +7321,7 @@ impl SymbolicMemory {
         forgotten.ended_local_blocks = ended_local_blocks;
         forgotten.ended_addressable_local_blocks = ended_addressable_local_blocks;
         forgotten.retired_heap_blocks = retired_heap_blocks;
+        forgotten.taken_static_blocks = taken_static_blocks;
         // A forget mark says this state is some earlier one with cached
         // values dropped and the memory itself unchanged. The joined memory
         // is no arm's memory: it is their abstraction, named by its own
@@ -7351,6 +7379,7 @@ impl SymbolicMemory {
             None,
             false,
             None,
+            &[],
             None,
         )
     }
@@ -7371,6 +7400,7 @@ impl SymbolicMemory {
             None,
             false,
             None,
+            &[],
             Some(resource_bound),
         )
     }
@@ -7405,6 +7435,7 @@ impl SymbolicMemory {
             assumptions,
             kept,
             initialization,
+            &[],
             None,
         )
     }
@@ -7418,6 +7449,7 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
         initialization: Option<&CallInitialization>,
+        taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         self.with_memory_havoc(
@@ -7427,6 +7459,7 @@ impl SymbolicMemory {
             kept,
             true,
             initialization,
+            taken_statics,
             resource_bound,
         )
     }
@@ -7440,6 +7473,7 @@ impl SymbolicMemory {
         kept: Option<&CallKeptOwnership>,
         preserve_local_slots: bool,
         initialization: Option<&CallInitialization>,
+        taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         let base = Some(intern_derivation_base(&mut self));
@@ -7505,6 +7539,9 @@ impl SymbolicMemory {
                 }
             },
         );
+        for object in taken_statics {
+            self.require_read_authority_for_static(object);
+        }
         let (opened, initialization) = match initialization {
             Some(CallInitialization::Padding { objects, rest }) => {
                 (objects.as_slice(), rest.as_deref())

@@ -9339,6 +9339,9 @@ pub struct ForgottenKnowledge {
     /// later state may still point into one, so the block counts as handed
     /// out ([`SymbolicMemory::heap_identity_allocated`]).
     pub(super) retired_heap_blocks: HashedOrdSet<AddressBase>,
+    /// Writable static objects a call took bytes of and may have left
+    /// unwritten, so a program read must find an owner or a view of them.
+    pub(super) taken_static_blocks: HashedOrdSet<AddressBase>,
     /// Set where cached values were dropped without the memory itself being
     /// known unchanged; see [`ForgottenFrom`]. Carried by later stores and by
     /// the projections used for load naming, so a state that has forgotten
@@ -9563,6 +9566,10 @@ impl SymbolicMemory {
                     && self.forgotten.retired_heap_blocks.eq_relative_to(
                         &other.forgotten.retired_heap_blocks,
                         &base.forgotten.retired_heap_blocks,
+                    )
+                    && self.forgotten.taken_static_blocks.eq_relative_to(
+                        &other.forgotten.taken_static_blocks,
+                        &base.forgotten.taken_static_blocks,
                     )))
             && (std::sync::Arc::ptr_eq(&self.heap, &other.heap)
                 || self.heap.eq_relative_to(&other.heap, &base.heap))
@@ -9658,6 +9665,9 @@ impl SymbolicMemory {
         if self.forgotten.retired_heap_blocks != other.forgotten.retired_heap_blocks {
             parts.push("heap blocks a call may have freed");
         }
+        if self.forgotten.taken_static_blocks != other.forgotten.taken_static_blocks {
+            parts.push("static objects a call took");
+        }
         if self.forgotten.forgotten_from != other.forgotten.forgotten_from {
             parts.push("which earlier memory each forgot values from");
         }
@@ -9706,6 +9716,10 @@ impl std::hash::Hash for SymbolicMemory {
         if !self.forgotten.retired_heap_blocks.is_empty() {
             "retired_heap_blocks".hash(state);
             self.forgotten.retired_heap_blocks.hash(state);
+        }
+        if !self.forgotten.taken_static_blocks.is_empty() {
+            "taken_static_blocks".hash(state);
+            self.forgotten.taken_static_blocks.hash(state);
         }
     }
 }
@@ -9781,6 +9795,11 @@ impl SymbolicMemory {
                 self.forgotten
                     .retired_heap_blocks
                     .cmp(&other.forgotten.retired_heap_blocks)
+            })
+            .then_with(|| {
+                self.forgotten
+                    .taken_static_blocks
+                    .cmp(&other.forgotten.taken_static_blocks)
             })
     }
 }
