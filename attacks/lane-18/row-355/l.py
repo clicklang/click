@@ -14,7 +14,7 @@ R0=['thr','th2']
 r('sm_F',sm,R0,(smc%('x: T, y: T','y','1','1')).replace('##','x'),'FALSE'); r('sm_T',sm,R0,(smc%('x: T, y: T','y','x','x')).replace('##','y'),'true')
 sw=sm.replace('fn keep(&self, x: T, y: T) -> T { y }','fn keep(&self, y: T, x: T) -> T { x }')
 r('sw_F',sw,R0,(smc%('y: T, x: T','x','1','1')).replace('##','x'),'FALSE swapped names'); r('sw_T',sw,R0,(smc%('y: T, x: T','x','x','x')).replace('##','y'),'true swapped names')
-cc=lambda t:t.replace('impl<T> Kept','impl<T: Copy> Kept').replace('impl<T> m::Kept','impl<T: Copy> m::Kept')
+cc=lambda t:t.replace('impl<T> ','impl<T: Copy> ')
 r('sn_F',cc(sm),R0,cc((smc%('x: T, y: T','y','1','1')).replace('##','x')),'FALSE'); r('sn_T',cc(sm),R0,cc((smc%('x: T, y: T','y','x','x')).replace('##','y')),'true')
 r('sx_F',cc(sw),R0,cc((smc%('y: T, x: T','x','1','1')).replace('##','x')),'FALSE swapped names'); r('sx_T',cc(sw),R0,cc((smc%('y: T, x: T','x','x','x')).replace('##','y')),'true swapped names')
 # fixed argument, no use of the implementation at the instance
