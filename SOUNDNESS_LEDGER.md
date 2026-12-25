@@ -2617,3 +2617,4 @@ generated in resource bodies. Speed not measured.
 - 11:31 (real, 12-25): lane 4 patch 347+345+352+holes 3/4 gate PASS (+200/-58 src, 7a91985bea row-347.patch); lane 26 attacks; merge with lane 5 building; then 353. USER list now SEVEN (295 added).
 - 11:32 (real, 12-25): six-way cost: 7938 (8a8394872f) causes nearly all small-file rises (4..13%); other five +0.2% overall. Lane 19 repeats with lane 9's 270157b1.
 - 11:43 (real, 12-25): memory growth fix ready 64ef1cc618 on claude/soundness-10-constant-range (pr-large-run.md; own gate running) -> next USER list, cost: one have. p==z+10 access: direction 1 held (d818b01e3c local), direction 2 = 200-300 line design, USER later. 7938 cost fixed: fold back to master's units; lane 9 final head pending gate.
+- 11:46 (real, 12-25): #7948 repair confirmed by lane 11 (17/45 variants no longer crash, nothing lost). #7907 GitHub green at 35e395b245. Lane 11 hunts new trait code.
