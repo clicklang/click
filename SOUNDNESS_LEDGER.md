@@ -2266,3 +2266,4 @@ generated in resource bodies. Speed not measured.
 - 01:06 (real, 12-25): row 72 9c42351e04 projects count as PASSED (differs from tested merge only in version, lane 19).
 - 01:07 (real, 12-25): 139 #7918 Rust fix +9 lines parser.rs + test + rust.md doc fix; TWO new refusals (loop over `*b` needs `owns *b;` in the loop; `views b[0..1]` must be `views *b`) -> USER asked again; HOLD.
 - 01:08 (real, 12-25): PATH FIX ready 8d646722a5 (no version bump), text pr-rust-paths.md; needs lane 11 Rust suite + USER. 139 Rust fix is +7/-1.
+- 01:10 (real, 12-25): 7880 revert READY 713aa37c07 gate ok (open only if #7902 not in by 02:00). Lane 26 runs random generators on the #7902 merge.
