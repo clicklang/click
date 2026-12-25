@@ -6027,8 +6027,9 @@ pub struct MemoryRange {
     /// Evidence only: it never changes the identity or authority of the range.
     pub(super) formation_coverage: Arc<[Proposition]>,
     /// The clause that named the range was `uninitialized(...)`: it promises
-    /// nothing about the bytes, so a folded resource that holds them gives
-    /// authority to read them only where the memory records them unwritten. Like the coverage, no part of the identity.
+    /// nothing about the bytes, so whoever reads, lends or returns them through
+    /// this range needs evidence of a write. Like the coverage, no part of the
+    /// identity.
     pub(super) promises_no_value: bool,
     /// Which of the range's bytes a checked claim says are written. Evidence
     /// only, and no part of the identity: see [`WrittenPart`].

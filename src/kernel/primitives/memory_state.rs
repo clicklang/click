@@ -5404,19 +5404,6 @@ impl SymbolicMemory {
     /// write or `defined` evidence too.
     pub const UNBOUNDED_UNWRITTEN_SPAN: u32 = u32::MAX;
 
-    /// Whether `range` is marked unwritten as one object from its own start.
-    pub(in crate::kernel) fn records_unwritten(&self, range: &MemoryRange) -> bool {
-        self.heap
-            .uninitialized_objects
-            .get(&range.start_pointer())
-            .is_some_and(|size| {
-                *size == Self::UNBOUNDED_UNWRITTEN_SPAN
-                    || range
-                        .constant_byte_count()
-                        .is_some_and(|bytes| bytes <= *size)
-            })
-    }
-
     /// A constructor's plain clauses name storage it has yet to write.
     pub fn distrusting_written_claims(mut self) -> Self {
         std::sync::Arc::make_mut(&mut self.heap).holds_copied_unwritten = true;

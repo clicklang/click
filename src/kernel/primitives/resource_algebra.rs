@@ -7042,15 +7042,6 @@ impl ResourceContext {
         let mut inserted = Vec::new();
         for fact in facts {
             debug_assert!(fact.is_view());
-            // The owner claims nothing about the value of these bytes. A read
-            // through it is checked only against the memory's own record, so
-            // without one it takes an unfold, which makes the record.
-            if fact
-                .memory_view_range()
-                .is_some_and(|range| range.promises_no_value && !memory.records_unwritten(range))
-            {
-                continue;
-            }
             let entry = self.storage.next_entry_id;
             let metadata = ResourceSupportMetadata {
                 memory_state_identity,

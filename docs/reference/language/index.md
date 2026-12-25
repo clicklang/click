@@ -2558,7 +2558,11 @@ A resource body follows the same rule. `owns p[a..b]` in a body holds written
 bytes: `fold` refuses it until every byte is written, and whoever unfolds the
 resource may read them. A body whose range may hold unwritten bytes, such as
 the spare capacity of a vector, says `owns uninitialized(p[a..b])`, and
-unfolding it gives no right to read them.
+unfolding it gives no right to read them. That holds however late a guard of
+the body is settled
+(`mdtests/a_c_test_does_not_make_a_guarded_resource_written.md`), and for a call
+that borrows the bytes from the folded resource
+(`mdtests/a_folded_guarded_box_cannot_lend_unwritten_bytes.md`).
 
 Folding does not forget what the function wrote, so a function that folds and
 unfolds its own resource may still read those bytes. Handing the folded

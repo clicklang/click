@@ -1016,6 +1016,31 @@ impl<'a> Lender<'a> {
         if let Some(answer) = no_value(self.resources) {
             return answer;
         }
+        if !self
+            .definitions
+            .first()
+            .is_some_and(|definition| definition.beside_unwritten)
+        {
+            return false;
+        }
+        // The one held body named from the same base answers without the
+        // others, as it does for the transfer.
+        if let Some(answer) = self
+            .resources
+            .unique_owned_composite_with_pointer_argument(range.base())
+            .and_then(|owner| {
+                expand_composite_resource_fact(
+                    self.resources,
+                    owner,
+                    self.definitions,
+                    &self.point,
+                    assumptions,
+                )
+            })
+            .and_then(|opened| no_value(&opened))
+        {
+            return answer;
+        }
         let Some(opened) = self.opened.get_or_init(|| self.open(assumptions)) else {
             return false;
         };

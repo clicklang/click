@@ -6,18 +6,37 @@ use super::*;
 /// inserted first. Supplier selection must not open their bodies.
 #[test]
 fn folded_view_preparation_uses_the_indexed_owner() {
+    assert_folded_view_preparation_uses_the_indexed_owner(Vec::new());
+}
+
+/// The caller also holds folded resources that may hold unwritten bytes.
+/// Whether the lent bytes are written is asked of their own owner.
+#[test]
+fn folded_view_preparation_beside_unwritten_bodies_uses_the_indexed_owner() {
+    let spare = MemorySegment::new(
+        crate::kernel::program_expression::variable("k"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    )
+    .with_uninitialized(true);
+    assert_folded_view_preparation_uses_the_indexed_owner(vec![ResourceSpec::owned_memory(spare)]);
+}
+
+fn assert_folded_view_preparation_uses_the_indexed_owner(decoy_body: Vec<ResourceSpec>) {
     let cell = cell_definition(1, Vec::new());
     let wide = wide_definition(2);
     let decoy = CompositeResourceDefinition::new(
         "decoy",
-        vec![program_parameter("k", ProgramType::Int32)],
+        vec![program_parameter("k", ProgramType::Int32.ptr())],
         None,
         false,
-        Vec::new(),
+        decoy_body,
         Vec::new(),
     );
-    let function = adapter_reader("indexed_adapter_reader", cell.clone(), wide.clone())
-        .with_composite_resource_definitions(vec![cell, decoy, wide]);
+    let mut definitions = vec![cell.clone(), decoy, wide.clone()];
+    crate::kernel::propagate_body_reach(&mut definitions);
+    let function = adapter_reader("indexed_adapter_reader", cell, wide)
+        .with_composite_resource_definitions(definitions);
     let samples = [4, 16, 64].map(|count| {
         let _session = crate::kernel::VerificationSession::enter();
         let assumptions = PureFactContext::new();
@@ -28,7 +47,13 @@ fn folded_view_preparation_uses_the_indexed_owner() {
         );
         let frame = ResourceContext::new()
             .unchecked_with_facts(
-                (0..count).map(|i| ResourceFact::own_composite("decoy".into(), vec![int32(i)])),
+                (0..count).map(|i| {
+                    let other = Address::symbolic(Variable(891_000 + i));
+                    ResourceFact::own_composite(
+                        "decoy".into(),
+                        vec![crate::kernel::test_terms::int32_pointer(other)],
+                    )
+                }),
             )
             .unchecked_with_fact(owner);
         let caller = adapter_caller(&pointer).with_resource_context(frame);
