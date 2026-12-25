@@ -1996,7 +1996,7 @@ fn an_aliased_field_inside_a_range_is_not_searched_for_a_separation() {
         let ranges = [external_range(ALIAS, 4, 5)];
         let pointer = external_field(OBJECT, 16);
         let (disjoint, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assumptions.ranges_proven_disjoint_from_pointer(&ranges, &pointer)
+            assumptions.ranges_proven_disjoint_from_access(&ranges, &pointer, 4)
         });
         assert!(
             !disjoint,
@@ -2010,6 +2010,47 @@ fn an_aliased_field_inside_a_range_is_not_searched_for_a_separation() {
         );
     }
     assert_constant_plus_log_growth("an aliased field inside a queried range", &samples, 16.0);
+}
+
+/// Placing a whole access, not its address, against a call's written bytes
+/// adds work for the access alone: whatever a one-byte query costs, a wide one
+/// costs a constant more at every number of unrelated separations.
+#[test]
+fn placing_a_wide_access_against_a_written_byte_ignores_unrelated_separations() {
+    const OBJECT: u64 = 5_000_000;
+    let byte = |offset| {
+        [crate::kernel::test_terms::int32_width_range(
+            external_field(OBJECT, offset),
+            int32_literal(0),
+            int32_literal(1),
+            1,
+        )]
+    };
+    for size in [8, 32, 128, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut assumptions = PureFactContext::new();
+        for index in 0..size as u64 {
+            assumptions = assumptions.assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(external_range(2 * index + 1, 0, 4))),
+                right: Box::new(Resource::Memory(external_range(2 * index + 2, 0, 4))),
+            });
+        }
+        let pointer = external_object(OBJECT);
+        let ask = |width| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                [3, 4].map(|offset| {
+                    assumptions.ranges_proven_disjoint_from_access(&byte(offset), &pointer, width)
+                })
+            })
+        };
+        let (narrow, narrow_work) = ask(1);
+        let (wide, wide_work) = ask(4);
+        assert_eq!((narrow, wide), ([true, true], [false, true]));
+        assert!(
+            wide_work <= narrow_work + 16,
+            "{size} separations: {wide_work} units for four bytes, {narrow_work} for one"
+        );
+    }
 }
 
 /// A fact context's stated propositions are a persistent set: a clone shares

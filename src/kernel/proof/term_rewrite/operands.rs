@@ -529,10 +529,18 @@ impl Operation for OperandRewrite<'_, '_> {
         _: &BindingStack,
         mut inputs: Vec<KernelTerm>,
     ) -> WalkResult<KernelTerm> {
-        if algebraic_choice(term)
-            && let Some(selected) = self.choices.pop().ok_or(WalkError::Invalid)?.selected
-        {
-            return Ok(inputs.swap_remove(selected));
+        if algebraic_choice(term) {
+            let choice = self.choices.pop().ok_or(WalkError::Invalid)?;
+            if let Some(selected) = choice.selected {
+                return Ok(inputs.swap_remove(selected));
+            }
+            // An exact rewrite can make both arms the very same term.
+            // Logical lowering would return that term. Preserve the
+            // explicitly retained closed guards as for Integer operands.
+            // Equality here compares interned identities in constant time.
+            if !choice.keep_equal && inputs[1] == inputs[2] {
+                return Ok(inputs.swap_remove(1));
+            }
         }
         term.rebuild(inputs).ok_or(WalkError::Invalid)
     }

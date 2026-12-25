@@ -8703,6 +8703,14 @@ fn raise_kernel_term_dispatch(
                 ) {
                     return synthesize_observation_operand(expression, element.ptr());
                 }
+                // An allocation's name has the type its call returned, which
+                // is not the byte type of an argument over its bytes.
+                let expression = match pointer.old_pointer_value() {
+                    Some(ProgramValue::Pointer(value)) => {
+                        spelled_at_character_view(expression, value, selected, element.ptr())?
+                    }
+                    _ => expression,
+                };
                 raise_array_argument_pointer(expression, element)
             };
             match point {
@@ -12117,10 +12125,11 @@ fn synthesize_cell_place(
                 raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?;
             synthesize_byte_offset(cast, bytes)
         })?;
-    // Keep the type arguments a reference to a program enum declares:
-    // *slot identifies the whole instantiation, while a load spelling
-    // with only the enum's base name would lose them.
-    if matches!(value_type, ProgramType::Parameter(ty) if ty.is_enum())
+    // Keep the type arguments a reference to a program enum, or to a library
+    // type such as `Vec<u32>`, declares: *slot identifies the whole
+    // instantiation, while a load spelling cannot write them.
+    if matches!(value_type, ProgramType::Parameter(ty)
+        if ty.is_enum() || ty.primitive_instance().is_some())
         && declared_pointee_of_named_pointer(&address, parameter_binding, state) == Some(value_type)
         && let SyntaxTerm::ProgramExpression(pointer) = address
     {

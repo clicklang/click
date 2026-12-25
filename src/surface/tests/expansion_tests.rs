@@ -15,6 +15,33 @@ fn replay_expanded_theorem(
 }
 
 #[test]
+fn a_true_antecedent_does_not_supply_a_rewrite_before_unfolding() {
+    let sources = [(
+        "search.c",
+        r"int compare_keys(int a, int b, unsigned *calls) {
+    *calls += 1;
+    if (a < b) return -1;
+    if (a > b) return 1;
+    return 0;
+}",
+    )];
+    let source = r#"verifying "search.c";
+function less(a: int32, b: int32) -> Bool { a < b }
+int32 compare_keys(int32 a, int32 b, uint32* calls) {
+    owns *calls;
+    ensures result > 0 implies less(b, a) by {
+        reveal(less(b, a));
+    }
+}
+"#;
+    // On the positive return path the antecedent reduces to true.
+    // The definition can be unfolded directly under that assumption.
+    let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result > 0");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    replay_expanded_claim(source, &expanded, &sources, &claim).unwrap();
+}
+
+#[test]
 fn expanded_rewrite_preserves_the_signed_byte_view_of_an_allocation() {
     let sources = [(
         "cast.c",
@@ -17332,18 +17359,30 @@ fn nested_early_returns_retain_only_the_boundaries_they_cross() {
         int32 f(int32 x, int32 y) {
             ensures result >= 1;
         }"#;
-    for (body, private) in [
-        ("if (x) { if (y) return 1; return 2; } return 3;", false),
-        ("if (x) { if (y) return 1; } return 3;", true),
+    for (body, finishes) in [
+        // return 3 belongs after the outer branch.
+        ("if (x) { if (y) return 1; return 2; } return 3;", 0),
+        // The inner false path needs the outer successor.
+        ("if (x) { if (y) return 1; } return 3;", 2),
+        // The inner arms share a return the outer arm holds. Each finishes,
+        // so the arm around them does too, as does its sibling.
+        (
+            "if (x) { int32 r; if (y) { r = 1; } else { r = 2; } return r; } return 3;",
+            4,
+        ),
+        // A decided branch between them, stepped through, passes the
+        // transfer on.
+        (
+            "if (x) { if (x) { int32 r; if (y) { r = 1; } else { r = 2; } return r; } } return 3;",
+            4,
+        ),
     ] {
         let c = format!("int32 f(int32 x, int32 y) {{ {body} }}");
         let sources = [("f.c", c.as_str())];
         let expanded = expand_function_proof_source(click, &sources, "f").unwrap();
-        // Only the second inner false path needs the outer successor.
-        // In the first proof return 3 belongs after the outer branch.
         assert_eq!(
             expanded.matches("finish();").count(),
-            if private { 2 } else { 0 },
+            finishes,
             "{body}\n{expanded}"
         );
         without_implicit_solve_for_claim(
@@ -27668,6 +27707,59 @@ fn an_array_argument_of_a_reassigned_pointer_expands_at_its_own_point() {
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
+/// An invariant that is itself an implication is a member stated whole. On a
+/// path whose facts refute its antecedent, its consequent alone is false.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_87")]
+fn an_implication_invariant_expands_with_the_antecedent_its_path_refutes() {
+    let sources = [(
+        "f.c",
+        "int32 f(int32 n) { int32 i = 0; int32 left = 1; while (i < n) { i = i + 1; if (i == n) { left = 0; } } return left; }",
+    )];
+    let source = r#"verifying "f.c";
+        int32 f(int32 n) {
+            requires n > 0;
+            ensures result == 0;
+        } by {
+            step_until(loop(0).entry);
+            loop {
+                decreases n - i;
+                invariant 0 <= i and i <= n;
+                invariant left == 0 or left == 1;
+                invariant left != 0 implies i < n;
+                invariant left == 0 implies i == n;
+                maintain by {
+                    step();
+                    if i == n {
+                        finish();
+                        step_until(loop.back_edge);
+                        have left == 0;
+                    } else {
+                        finish();
+                        step_until(loop.back_edge);
+                        have left == 1;
+                    }
+                }
+            }
+            step_until(function.exit);
+            close();
+        }"#;
+    let expanded = expand_function_proof_source(source, &sources, "f").unwrap();
+    // Once in `initialize` and once on each path of `maintain`.
+    assert_eq!(
+        expanded
+            .matches("have left != 0 implies i < n by {")
+            .count(),
+        3,
+        "{expanded}"
+    );
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by {"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_87")]
 fn structural_invariant_bundles_expand_as_ordered_member_haves() {
@@ -28624,6 +28716,7 @@ test_batches! {
     expansion_batch_87: [
         saved_word_equality_expansion_cold_replay,
         an_array_argument_of_a_reassigned_pointer_expands_at_its_own_point,
+        an_implication_invariant_expands_with_the_antecedent_its_path_refutes,
         structural_invariant_bundles_expand_as_ordered_member_haves,
         explicit_and_implicit_existential_requirements_expand_without_search,
     ],
