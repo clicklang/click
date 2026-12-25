@@ -2396,3 +2396,4 @@ generated in resource bodies. Speed not measured.
 - 04:49 (real, 12-25): row 340 NEW (334 found, 298 fixed, 1 documented).
 - 04:53 (real, 12-25): 295 new commit 1a14634caf (claude/soundness-23-passed-records, src +484/-86): by-value struct loss closed; checks ~05:20; lanes 1/11/19 must recheck; 4 programs from lane 11 being classified. #7944 in queue. #7945 clash with IntRange witness check: fix built locally in wt-pr (witness check moved to own test).
 - 04:55 (real, 12-25): #7938 candidate b5367f3009 (third commit; whole object >= 2 GiB); total +295/-59. Waits lane 9 gate + lane 6.
+- 04:56 (real, 12-25): 295: all 4 of lane 11 programs = approved case. Only waits checks on 1a14634caf. (+484/-86 vs approved +476/-85: told USER.)
