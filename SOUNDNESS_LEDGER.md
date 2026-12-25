@@ -2455,3 +2455,4 @@ generated in resource bodies. Speed not measured.
 - 06:23 (real, 12-25): lane 3 clean on lane 5's 08e6d2dae0 (87 false on master -> 0; 60 correct need have u == p; 143 gained). Lane 5 merges master next. Lane 3 attacks #7710.
 - 06:27 (real, 12-25): #7956 audits clean (lane 25; same 120/1 as base). Left: p == &s shape + text (lane 21).
 - 06:27 (real, 12-25): row 341: 27 lines, covers pointer differences, nothing lost, needs #7938 first; let-case stays open.
+- 06:30 (real, 12-25): row 337 loss WIDER: all non-int index types refused, no other spelling. Lane 28 to size a bounds-proof fix (<60 lines) before merging. Question to user withdrawn/corrected.
