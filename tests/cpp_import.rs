@@ -21141,7 +21141,7 @@ fn byte_vector_state_owns_the_vector_object() {
     // Two vectors each have their own state.
     verify(
         "unsigned long read(const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) noexcept { return a.size(); }",
-        "unsigned long read(const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) { owns s: vector_state(&a); owns t: vector_state(&b); ensures result == old(s.length); }",
+        "unsigned long read(const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) { owns s: vector_state(&a); owns t: vector_state(&b); ensures result == old(s.length); } by { step(std::vector<unsigned char>::size, { state: s }); step(); }",
     )
     .unwrap_or_else(|report| panic!("{report}"));
 }
