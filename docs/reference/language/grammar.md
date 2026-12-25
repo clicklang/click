@@ -135,6 +135,7 @@ documentation inventory keep the following accepted words synchronized.
 | `extends` | Lists the direct [parents of a bound](#declared-bounds). |
 | `law` | States a [proof required by a bound](#bound-laws) or names the theorem that proves it. |
 | `instance` | Provides a [declared bound](#declared-bounds) for one concrete logical type. |
+| `intn` | [Bound on a type parameter](#generic-calls) restricting instances to signed machine integers. |
 | `uintn` | [Bound on a type parameter](#generic-calls) restricting instances to unsigned machine integers. |
 | `pack`, `tag`, `unpack`, `Packable` | [Packages](index.md#packages) hold first-order specification values. A typed `match` on a package requires a final `_` arm. |
 | `int8`, `int16`, `int32`, `uint8`, `uint16`, `uint32`, `int64`, `uint64`, `short`, `int`, `signed int`, `long`, `long long`, `int8_t`, `int16_t`, `int32_t`, `int64_t`, `ssize_t`, `signed char`, `unsigned char`, `unsigned short`, `unsigned int`, `unsigned long`, `unsigned long long`, `uint8_t`, `uint16_t`, `uint32_t`, `uint64_t`, `size_t`, `void`, `struct` | Type words. The standard names alias the modeled Click's C types; `void` is available only where the detailed type rules allow it. |
@@ -476,7 +477,7 @@ Use one level of parents with the same type parameter. Cycles, repeated
 parents and missing instances are errors. Click checks unused declarations
 too. Only the module defining the bound or the concrete type may declare an
 instance. A second instance for the same logical type is a conflict,
-including across imports. Click supplies all `uintn` and `Packable` evidence.
+including across imports. Click supplies all `intn`, `uintn` and `Packable` evidence.
 
 Click checks the requirements after resolving the generic arguments.
 A proof of a type equality cannot supply a bound. See
@@ -561,6 +562,15 @@ cannot select an unsigned format. A forwarded parameter needs its own
 argument list. Equalities of type values supply no bounds. An explicit
 and an inferred call at the same type name the same instance
 (`mdtests/uintn_bound.md`).
+
+The sealed bound `T: intn` admits `int8`, `int16`, `int32`, `int64` and
+`int128`. Both native families imply `Packable` and the prelude's
+[`IntRange`](../library/index.md#clickint_range). For each family, apply
+its `width` law for the possible widths and `endpoints` for the exact
+limits. The nullary operations `intn::bits<T>()` and `uintn::bits<T>()`
+return the width as an `Integer`. Each family uses `to_integer(x)` for
+`IntRange::value(x)` at concrete types. See `mdtests/intn_endpoints.md`
+and `mdtests/uintn_endpoints.md`.
 
 <!-- verified-example: mdtests/explicit_generic_calls.md -->
 ```click

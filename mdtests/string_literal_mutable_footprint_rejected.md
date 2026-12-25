@@ -7,7 +7,8 @@ at the call: otherwise passing literal storage to a callee that owns it stores
 there, and the caller reads the stored value back.
 
 Click models a literal as an ordinary `uint8*`, so no qualifier catches this the
-way `const` catches a write through a pointer-to-const.
+way `const` catches a write through a pointer-to-const. The function holds its
+literals as views, so it has no ownership to pass on.
 
 ```c filename=string_literal_mutable_footprint_rejected.c
 void overwrite(uint8* p) {
@@ -37,5 +38,5 @@ int32 string_literal_mutable_footprint_rejected() {
 ```
 
 ```expect
-fail: mutable footprint covers read-only storage
+fail: write ownership required
 ```

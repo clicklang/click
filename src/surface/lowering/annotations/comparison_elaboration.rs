@@ -2678,7 +2678,42 @@ impl AnnotationLowerer<'_> {
                     .iter()
                     .map(|argument| self.lower_declared_resource_argument(argument, environment))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(super::declared_resource(*kind, name, arguments))
+                // A footprint read from memory is described in the state this
+                // spelling is read in.
+                let while_held = match self
+                    .spec_definitions
+                    .resources
+                    .and_then(|resources| resources.compiled_definitions.get())
+                {
+                    Some(definitions) => {
+                        crate::kernel::CompositeResourceDefinition::footprint_moment(
+                            definitions,
+                            name,
+                        )
+                    }
+                    None => Some(false),
+                };
+                let moment = while_held.map(|while_held| {
+                    let point = if environment.at_function_entry {
+                        SpecPoint::FunctionEntry
+                    } else {
+                        environment.current_point.clone()
+                    };
+                    let held = match &point {
+                        SpecPoint::At(_) => environment
+                            .reference_state
+                            .as_ref()
+                            .map(|state| state.held_record())
+                            .unwrap_or_default(),
+                        _ => Default::default(),
+                    };
+                    crate::kernel::SpecResourceMoment {
+                        point,
+                        while_held,
+                        held,
+                    }
+                });
+                Ok(super::declared_resource(*kind, name, arguments, moment))
             }
             R::Authority {
                 family,

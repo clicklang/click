@@ -72,6 +72,21 @@ The proofs cover these cases of the static `parse_string` function.
   - This proof and the unescaped proof use
     [byte cursor lemmas](cjson-byte-cursors.click) to relate the C pointer
     comparison at loop exit to the consumed length.
+- [Mixed literals and escapes](cjson-parse-string-mixed.click) covers a
+  quoted string at offset zero made of any number of literal bytes and
+  backslash pairs, in any order. For example, `"a\n\"b"` decodes to `a`,
+  newline, quote, `b` and NUL. The buffer may include trailing data and must
+  be shorter than 2,147,483,647 bytes. A selector can be any byte other than
+  `u`.
+  - Success sets the string tag and advances past the closing quote. For `n`
+    tokens it transfers the allocation and its `n + 2` bytes, with the exact
+    `n` decoded bytes followed by NUL. It makes no claim about the last spare
+    byte.
+  - Failure leaves both item fields unchanged and releases the entire
+    allocation if one was made. The offset is one, or the position of the first
+    unknown escape's backslash, with every earlier token recognized.
+  - The contract takes the list of token positions as a specification
+    parameter. The C code never sees it.
 - [Simple escapes](cjson-parse-string-simple-escape.click) covers a single
   quoted escape in a four-byte input starting at offset zero. For each of
   `\b`, `\f`, `\n`, `\r`, `\t`, `\"`, `\\` and `\/`, success sets the string

@@ -12937,6 +12937,7 @@ impl ExecutionState {
         );
         let point = std::mem::take(&mut self.state_at_mut().point);
         self.state_at_mut().point = point.with_materialized_view(&source, &view, verified);
+        self.keep_held_since_over(&source, &view);
         memory.pending_steps = None;
         self.with_materialized_memory(memory)
     }
@@ -13073,6 +13074,7 @@ impl ExecutionState {
         // The path goes on from `from`'s, so it carries the mints that path
         // made.
         self.mint_log = from.mint_log.clone();
+        self.held_since = from.held_since.clone();
     }
 
     /// Resume the caller with the callee's memory and the checked return
@@ -13118,6 +13120,7 @@ impl ExecutionState {
         self.mint_log = from.mint_log.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
+        self.held_since = from.held_since.clone();
         self.with_resource_context(resources)
     }
 
@@ -13173,6 +13176,7 @@ impl ExecutionState {
         fresh.install_memory(state.state_at().memory.clone());
         fresh.state_at_mut().memory.pending_steps = None;
         fresh.state_at_mut().point = point.path_link().clone();
+        fresh.held_since = state.held_since.clone();
         fresh
     }
 
@@ -13190,6 +13194,12 @@ impl ExecutionState {
             "a fact quotes a state with staged steps before its atomic region completes"
         );
         self.state_at().point.clone()
+    }
+
+    /// Whether an atomic region is in progress: this state stands between
+    /// points.
+    pub(super) fn has_staged_steps(&self) -> bool {
+        self.state_at().memory.pending_steps.is_some()
     }
 
     /// The identity of the point this state stands at, without interning its
@@ -13319,6 +13329,7 @@ impl ExecutionState {
     /// already accounted for its resources produced.
     pub fn keep_memory_of(&mut self, before: &Self) {
         self.at = before.at.clone();
+        self.held_since = before.held_since.clone();
     }
 
     /// Stand this state at a new point reached from both arms of a join.
@@ -13334,6 +13345,7 @@ impl ExecutionState {
             split,
             super::intern_memory_ref(&self.state_at().memory),
         );
+        self.join_held_since(&[left, right]);
     }
 
     pub fn prepare_interface_join_point(
@@ -13345,6 +13357,7 @@ impl ExecutionState {
         self.state_at_mut().memory.pending_steps = None;
         if let Some(other) = other_abstraction {
             self.state_at_mut().point = other.state_at().point.clone();
+            self.join_held_since(&arms);
         } else {
             self.join_program_points(arms[0], arms[1], split.path_link());
         }
@@ -13405,6 +13418,7 @@ impl ExecutionState {
             None,
             super::intern_memory_ref(&self.state_at().memory),
         );
+        self.join_held_since(exits);
     }
 
     /// Summarize the installed inputs while establishing an execution entry.
