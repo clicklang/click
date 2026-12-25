@@ -160,10 +160,21 @@ A use of `r` reached only through a longer chain, or through an equality such as
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning. That includes a pointer returned by a call whose contract does not say
-which block it points into. It also includes a pointer read from memory after
-the free, such as `b->p` under `requires b->p == p`: the read is a new value
-that nothing ties to the value before the free. That is a known unsound gap,
-since a compiler may assume such a pointer differs from a later allocation.
+which block it points into.
+
+A cell the function owns or views across a free keeps its value, so a pointer
+read from it afterwards is tied to the block as it was before: under
+`requires b->p == p`, `b->p` is refused after `free(p)`
+(`mdtests/a_freed_pointer_read_from_a_viewed_cell_is_refused.md`), also after
+later writes to other storage, loops and calls
+(`mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md`).
+
+This does not yet cover a cell at a symbolic index (`a[i]`), a global, or an
+owned cell read after a loop that neither declares its resources nor states the
+cell's value. There the read is a new value that nothing ties to the freed
+block. That is a known unsound gap, since a compiler may assume such a pointer
+differs from a later allocation. For the loop, `invariant b->p == p` keeps the
+value, and the use is refused.
 
 After branches that join under one interface, a block freed in either branch
 counts as freed.

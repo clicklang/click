@@ -5964,9 +5964,9 @@ impl ResourceContext {
     }
 
     /// Use the only member, or, for a concrete store or read with several
-    /// field widths under one base, nominate the owner of the first byte.
-    /// Borrowed views remain eligible only in singleton buckets. The caller
-    /// still has to check that the member covers the complete access.
+    /// field widths under one base, nominate the owner of the first byte, or
+    /// else the last view starting at or before it. The caller still has to
+    /// check that the member covers the complete access.
     fn memory_entry_with_base(
         &self,
         base: &Address,
@@ -5982,15 +5982,19 @@ impl ResourceContext {
         // In a valid partition the only possible owner is the last
         // nonempty interval starting at or before this byte. One keyed
         // predecessor lookup covers both exact starts and interiors.
-        let key = (origin, true, byte, i128::MAX);
-        let ((block, owned, _, end), candidates) =
-            self.storage.index.concrete_memory.get_less_than(&key)?;
-        if block != &key.0 || !owned || *end <= byte || candidates.len() != 1 {
-            return None;
-        }
-        let entry = *candidates.iter().next()?;
-        let fact = self.fact(entry);
-        (fact.memory_own_range()?.base() == base).then_some((entry, fact))
+        // Views have no such law, so theirs is only a candidate.
+        [true, false].into_iter().find_map(|owned| {
+            crate::instrumentation::record_deterministic_work(1);
+            let key = (origin.clone(), owned, byte, i128::MAX);
+            let ((block, kind, _, end), candidates) =
+                self.storage.index.concrete_memory.get_less_than(&key)?;
+            if block != &key.0 || *kind != owned || *end <= byte || candidates.len() != 1 {
+                return None;
+            }
+            let entry = *candidates.iter().next()?;
+            let fact = self.fact(entry);
+            (fact.memory_range()?.base() == base).then_some((entry, fact))
+        })
     }
 
     pub(in crate::kernel) fn unique_owned_memory_fact_with_base(
@@ -9427,6 +9431,29 @@ impl ResourceContext {
             return None;
         }
         None
+    }
+
+    /// Whether one entry, owned or viewed, holds all of an access.
+    pub(in crate::kernel) fn holds_whole_access(
+        &self,
+        pointer: &Address,
+        extent: crate::kernel::AccessExtent,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.owned_memory_member_covering_extent(pointer, extent, assumptions)
+            .is_some()
+            || extent.bytes().is_some_and(|bytes| {
+                self.read_access(pointer, bytes, assumptions)
+                    .is_some_and(|entries| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        entries
+                            .address()
+                            .zip(self.fact(entries.entry()).memory_view_range())
+                            .is_some_and(|(address, range)| {
+                                assumptions.kept_range_holds_access(range, &address, bytes)
+                            })
+                    })
+            })
     }
 
     /// [`Self::owned_memory_member_covering_access`] for an access of any

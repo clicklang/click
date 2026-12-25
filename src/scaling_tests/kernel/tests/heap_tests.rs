@@ -697,6 +697,49 @@ fn sequential_free_pointer_frames_stay_near_linear() {
     );
 }
 
+/// Frees one block while a pointer cell is viewed beside `count` others.
+#[test]
+fn a_free_finds_the_view_of_a_cached_cell_without_reading_the_others() {
+    let mut samples = Vec::new();
+    for count in [4, 64, 1024] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(955_000));
+        let view = |base: Address| {
+            ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(base, 0, 1, 8))
+        };
+        let freed = Address::new(AddressBase::Heap(956_000), AddressOffset::constant(0));
+        let memory = SymbolicMemory::new()
+            .store(
+                cell.clone(),
+                ProgramValue::pointer(Address::symbolic(Variable(955_001))),
+            )
+            .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(4))
+            .unwrap();
+        let facts = PureFactContext::new();
+        let kept = (0..count).fold(
+            ResourceContext::new().unchecked_with_fact(view(cell.clone())),
+            |kept, index| {
+                kept.unchecked_with_fact(view(Address::symbolic(Variable(957_000 + index))))
+            },
+        );
+        let free = || {
+            memory
+                .clone()
+                .free_heap_block_with_owned_frame(&freed, &facts, &kept)
+                .expect("a live block")
+        };
+        // The first read builds the context's access index.
+        free();
+        let (after, work) = crate::instrumentation::measure_deterministic_work(free);
+        assert!(after.cells.get(&cell).is_some());
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
+        "{samples:?}"
+    );
+}
+
 #[test]
 fn typed_validity_uses_one_storage_anchor_among_many_aliases() {
     let mut samples = Vec::new();

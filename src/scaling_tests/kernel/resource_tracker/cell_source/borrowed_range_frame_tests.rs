@@ -66,6 +66,27 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
         });
         assert!(kept);
         assert!(work < 200, "borrowed store read: size={size}, work={work}");
+        // Sibling fields under the descriptor's base do not hide its view,
+        // and one without a borrow keeps nothing.
+        let mut siblings = partition.clone();
+        for index in 0..size as u32 {
+            let range = t::int32_literal_range(field.clone(), 4 + index, 5 + index);
+            siblings = siblings.unchecked_with_fact(if index % 2 == 0 {
+                ResourceFact::view_memory(range)
+            } else {
+                ResourceFact::own_memory(range)
+            });
+        }
+        assert!(!keeps(&siblings, &field, 12));
+        assert!(!keeps(&siblings, &field.offset_by_bytes(16), 4));
+        assert!(keeps(&siblings, &field.offset_by_bytes(20), 4));
+        let facts = PureFactContext::new().with_store_owner(Some(siblings));
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let footprint = facts.owned_store_footprint(&write, 4);
+            facts.access_owned_apart_from_store(&footprint, &write, &field, 8)
+        });
+        assert!(kept);
+        assert!(work < 200, "view beside siblings: size={size}, work={work}");
 
         let authority = Proposition::ResourceComposition(partition);
         let context = PureFactContext::new()
