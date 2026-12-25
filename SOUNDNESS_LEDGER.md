@@ -2440,3 +2440,4 @@ generated in resource bodies. Speed not measured.
 - 06:01 (real, 12-25): #7955 merged (row 340).
 - 06:03 (real, 12-25): user's #7959 (padding follow-up, b8289851, auto-merge) REMOVES RESOURCE_SEMANTICS_VERSION: later merges take the deletion. Lanes 4, 28 recheck it (336 overlap).
 - 06:04 (real, 12-25): design D (#7869) NOT clean: refuses mdtests/stable_view_returned_pointer.md, 2 more nightly fails suspected. Not opened. Lane 2 one look; else drop, USER decides on the speed test.
+- 06:04 (real, 12-25): lane 6 clears #7938 (8,508 sampled, 0 holes; 165 vacuous losses; 2 real search misses: not defined(&n->m[i].b) at i == int16/int8 minimum) -> TELL/ASK USER. 341 ~40 lines, no losses -> lane 6 builds (standing approval). List: (h + j)->a refused with 'int32 has no fields' / debug panic elaborator.rs:95 (not soundness).
