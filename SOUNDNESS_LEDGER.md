@@ -2239,3 +2239,4 @@ generated in resource bodies. Speed not measured.
 - 00:35 (real, 12-25): #7918 + #7902 cf77016e: gate 11,057+5 PASS (29). 29 attacks 281+311 (0f8120c2fd).
 - 00:36 (real, 12-25): row 325 2a9f49b6ab gate 11,045+5 PASS; clippy only refusals.rs:60 (master); attack, projects, audit running. Row 295 9681dbc5ab gate 11,047 ok, audit ok, rbtree 15; equal-parameter loss: old build ALSO proved 0 == 1 there (only verified due to the hole) - put lane 23 wording in PR text; rerun on v114 + #7752.
 - 00:36 (real, 12-25): #7808 repair 10ced2e67b (+35/-7, 82 test lines): 9 nightly Rust failures fixed, gate 11,038 ok; asked lane 8 for declared property instead of 8 names -> USER.
+- 00:37 (real, 12-25): 281+311 head 44c138a1ca v118 +956/-174: Option<T> &param loss FIXED, no test edit any more; checks restarted, 29 attacks.
