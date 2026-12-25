@@ -26,9 +26,9 @@ int32 f() { ensures result == 1; }      // its proof folds box(&x) although nobo
 
 | | Lines |
 |---|---|
-| Verifier source, without tests | +3,120 / -231 |
+| Verifier source, without tests | +3,132 / -231 |
 | Its scaling, unit and audit tests | +320 / -11 |
-| New mdtests | 75 files, 3,186 lines |
+| New mdtests | 80 files, 3,296 lines |
 | Language reference | +20 / -2 |
 | Example proofs | +59 / -25, in 3 files |
 | Existing mdtests | +45 / -47, in 36 files |
@@ -140,7 +140,7 @@ correct mdtests would have to expect a refusal until the rest lands.
 
 ## How far to trust it
 
-- "No false proof found" has been wrong **four times** on this branch:
+- "No false proof found" has been wrong **five times** on this branch:
 
   | Hole | Found by | Fixed in |
   |---|---|---|
@@ -148,19 +148,24 @@ correct mdtests would have to expect a refusal until the rest lands.
   | A guarded clause taken for the written one | another session | c46056026d |
   | A claim outlived a call that unwrote part of its range, after a loop or a fold | another session | cfd562c68a |
   | A loop pass unwrote a byte, and the next pass held it as written | me, after merging master | 3a3e48a452 |
+  | Bytes lent as a struct came back with its padding still counted as written | another session | 57f2680e31 |
 
-- The branch now contains master 7cd2653e01, and the figures here are for 3a3e48a452
+- The branch now contains master 7cd2653e01, and the figures here are for 57f2680e31
   unless they say otherwise.
 - The full fast suite passes except 20 `rust_import` tests, all for want of the Rust front
-  end, which is not installed here. All 59 examples other than rbtree verify; rbtree was
-  last run at c46056026d.
-- 569 small test programs were run on it. None that claims something false verifies. The
-  three `hz` programs above were last run at ed39ded93f, one commit earlier. The correct
-  ones that are refused are covered by the lists above, or their proof scripts are faulty.
+  end, which is not installed here. In the full run two more tests hit their 30-second limit;
+  both pass when run alone. One of them,
+  `unfolding_children_with_unwritten_parts_scales_near_linearly`, is new on this branch and
+  takes 21 seconds alone, so it needs to be made smaller before this lands.
+- All 59 examples other than rbtree verify; rbtree was last run at c46056026d.
+- 527 earlier test programs give the same verdicts as at 3a3e48a452. The programs in
+  `programs/struct-loan` and the 20 false ones from the session that found the fifth hole
+  are now refused where they claim something false. The correct ones that are refused are
+  covered by the lists above, are refused by master too, or have faulty proof scripts.
 - Merging master also closed a hole that master had at f2cd06594b: a byte handed back
   unwritten could shorten the record of a longer unwritten range.
-- Other sessions attacked earlier heads: C++ at 5eded74e99 and C at c46056026d. 3a3e48a452
-  has not been attacked by anyone else yet.
+- Other sessions attacked earlier heads: C++ at 5eded74e99 and C at c46056026d and
+  3a3e48a452. Nobody else has attacked 57f2680e31 yet.
 - Rust import tests last ran at c46056026d: 81 of 82 passed, and the last also fails on the
   master that head was based on.
 - Not run at any recent head: the nightly suite.
