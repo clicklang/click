@@ -2875,3 +2875,4 @@ generated in resource bodies. Speed not measured.
 - 20:50 (real, 12-25): 368: lane 27's push refused twice; asked USER to tell session 27 directly to push 30ae3e931 to claude/soundness-27-range-item-type (final PR text in notification 78283081). Commit only in its container. Number 10: 0/2124 false, 212 gained, 0 lost; BUT accepts ONE false program master refuses (s1_lp_n2, row 335) -> tell user; land 335's fix with/right after it.
 - 20:53 (real, 12-25): #7987 extra loss: added requires on &self w/ state; no small repair in PR (guard repair ~15 lines = later list; lane 23 has 51 C programs). ASK USER. Nightlies split: lane 23 #7988, lane 7 #7987.
 - 20:54 (real, 12-25): #7983 MERGED (359).
+- 20:54 (real, 12-25): #7992 cJSON 33/33, +0.14% (max +3.8% row). Waits lane 19 attack+projects.
