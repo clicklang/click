@@ -2611,3 +2611,4 @@ generated in resource bodies. Speed not measured.
 - 11:07 (real, 12-25): 322 head 8e46b4fd39: 44/44 false refused, 96/106 true ok (was 64), 1 regression back to lane 16. pr-bool.md saved.
 - 11:11 (real, 12-25): lane 19 six-way (7956+7710+338+lane5+7938+295) passes projects, 177 mdtests ok; big proofs level; ~20 small files +2..16% ('composite child lowering'), 7938 or 7956 suspected, answer ~11:30.
 - 11:22 (real, 12-25): #7710 loss 7 (write to a global owned only via hidden pointer; globals only; workaround owns file::s) added to PR body; lane 14 repairs in follow-up. Lane 11: parity.rs repair +14/-7 local 08455c6c28 -> next USER list.
+- 11:24 (real, 12-25): row 335 attack (lane 29): 100/100 false refused; 32 true lost, 12 with an easy repair -> lane 3 takes it. parity repair pushed on claude/soundness-11-termination-and-induction 08455c6c28.
