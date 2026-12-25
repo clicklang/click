@@ -48,11 +48,17 @@ These land together: the first alone makes programs reachable that the second mu
 - `consumes r[i..i+1]; owns r[j..j+1];` with variable `i` and `j`, when the consumed element is left unwritten.
 - Memory written back through a pointer tied to it only by a variable offset, such as `requires q + i == gb + i`.
 
-Over generated programs, on a92745376e against master 178676e3: of 8,607 correct ones, 43 that `master` accepts are refused and 254 go the other way. Of 9,255 false ones, 121 are accepted against 976 on `master`, none of them new. PENDING: a smaller rerun on the final head.
+Over generated programs, on a92745376e against master 178676e3: of 8,607 correct ones, 43 that `master` accepts are refused and 254 go the other way. Of 9,255 false ones, 121 are accepted against 976 on `master`, none of them new. On the final code, about 1,200 generated false programs and more than 2,000 written by hand to attack these rules were rerun: none is accepted that `master` refuses.
 
 **Tests.** 90 mdtests: 53 must fail and 37 must pass. Scaling tests cover the equality lookups and the forgetting. `RESOURCE_SEMANTICS_VERSION` rises. No checked-in proof changes.
 
-**Checks.** PENDING: gate, Clippy, linux-rbtree, json-c, cJSON, Rust suite. The nightly suite was not run.
+**Checks.** All on the final code, by several sessions; the last commits only merge `master`.
+- `scripts/check.sh`: 11,056 tests and the 5 fixture tests pass. Clippy is clean.
+- linux-rbtree 13 of 13, json-c 8 of 8, cJSON 30 of 30, and the Bitcoin proofs verify with no proof edits. No measurable slowdown; on cJSON the verifier does 0.001% more work.
+- Rust imports, nightly tests included: 437 of 441 pass; the other four fail on `master` too. The slow `adler2` group last ran on an earlier head, with only its known failures.
+- 309 programs mixing this with #7910's reads: four verdicts differ from `master`, all false claims now refused.
+
+The rest of the nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
