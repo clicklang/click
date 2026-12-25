@@ -9650,6 +9650,7 @@ fn forget_produced_memory(
         assumptions,
         Some(&kept),
         None,
+        &[],
         None,
     );
     // A record passed by value is an object of the caller's, and a contract
