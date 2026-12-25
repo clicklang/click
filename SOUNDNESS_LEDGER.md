@@ -2851,3 +2851,4 @@ generated in resource bodies. Speed not measured.
 - 19:40 (real, 12-25): 339 (#7980) attack clean 0/4761 false, 0 lost: auto-merge ON (standing). LATER list: views *p on a 400 KB struct crashes (memory).
 - 19:43 (real, 12-25): 347 group merged gate 11,127 OK. 363: one message change + test edit (user told). Lane 27: 3a8ecd86 audits clean; row 368 choice A measured (+121/-64, 0 of 61 false, no checked-in changes) -> USER; texts 2/3,3/3 due.
 - 19:44 (real, 12-25): #7990 MERGED (212 lost programs back; no row).
+- 19:45 (real, 12-25): draft #7992 = 358+362 (84b7dabd71). USER ASKED: its two untold losses (128-bit branch beside other type; defined() of int32 fold w/ accumulator condition over non-constant range), row 368 choice A, 128-bit if crash 3a8ecd86, signed shift 81c61ce3 (patch in notification 7e9e9b11).
