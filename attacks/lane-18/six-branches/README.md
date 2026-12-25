@@ -26,3 +26,11 @@ false. `df_mem_F` there, and `lp_I` in `gen_joins_and_loops.py`, are correct.
   local of type `T`. Only `par_*` and `mess*_H` export.
 - `rust/`: contracts for `borrow::mess` that leave part of a borrowed value
   unwritten. Copy one to `v.click` beside `borrow.rs`, with `CLICK_CHARON` set.
+
+Written for the repaired #7956 (1620a0bcbc), run on it and on master 7cd2653e01:
+
+- `gen_taken_joins_calls.py`: a taken global read after branches, loops, `match`,
+  `with`, conditional contracts and callbacks. Master accepts most `_F`; the
+  repaired head refuses them all. `condu_G` is a correct program.
+- `gen_taken_mutex.py`, `gen_taken_threads.py`: the same through a mutex's
+  protected state and a worker thread. Both builds refuse every false one.
