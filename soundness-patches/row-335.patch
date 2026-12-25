@@ -1,4 +1,4 @@
-From 234a908232224e1d2a262c280f8b924decbb229c Mon Sep 17 00:00:00 2001
+From a0a4977df735a259468d3545859a79f07a122c86 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 04:34:04 +0000
 Subject: [PATCH] Refuse to return borrowed unwritten memory a call took away
@@ -23,6 +23,7 @@ Claude-Session: https://claude.ai/code/session_011RV43KQjZ8S7h38ySBg1xz
  ...unwritten_range_is_not_lost_on_one_path.md |  23 +++++
  ...n_range_is_not_returned_with_lost_bytes.md |  29 ++++++
  ...ten_range_may_be_lost_and_written_again.md |  83 +++++++++++++++
+ ..._back_in_pieces_is_not_returned_as_kept.md |  61 +++++++++++
  ..._may_not_lose_what_its_contract_borrows.md |  34 ++++++
  .../a_loop_exit_keeps_borrowed_bytes_lost.md  |  35 +++++++
  ...p_may_lose_bytes_a_later_write_produces.md |  34 ++++++
@@ -43,12 +44,13 @@ Claude-Session: https://claude.ai/code/session_011RV43KQjZ8S7h38ySBg1xz
  .../verified_call_initialization_tests.rs     |  47 +++++++++
  src/surface/checking.rs                       |  66 ++++++++----
  .../proof/execution_planning/loop_planning.rs |   1 +
- 26 files changed, 739 insertions(+), 37 deletions(-)
+ 27 files changed, 801 insertions(+), 36 deletions(-)
  create mode 100644 mdtests/a_borrowed_range_of_any_length_is_not_returned_lost.md
  create mode 100644 mdtests/a_borrowed_struct_is_not_returned_with_a_lost_field.md
  create mode 100644 mdtests/a_borrowed_unwritten_range_is_not_lost_on_one_path.md
  create mode 100644 mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md
  create mode 100644 mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md
+ create mode 100644 mdtests/a_buffer_handed_back_in_pieces_is_not_returned_as_kept.md
  create mode 100644 mdtests/a_callback_may_not_lose_what_its_contract_borrows.md
  create mode 100644 mdtests/a_loop_exit_keeps_borrowed_bytes_lost.md
  create mode 100644 mdtests/a_loop_may_lose_bytes_a_later_write_produces.md
@@ -304,6 +306,73 @@ index 0000000000..0b5c4d573b
 +```expect
 +pass
 +```
+diff --git a/mdtests/a_buffer_handed_back_in_pieces_is_not_returned_as_kept.md b/mdtests/a_buffer_handed_back_in_pieces_is_not_returned_as_kept.md
+new file mode 100644
+index 0000000000..9c7a707a78
+--- /dev/null
++++ b/mdtests/a_buffer_handed_back_in_pieces_is_not_returned_as_kept.md
+@@ -0,0 +1,61 @@
++# A buffer a call hands back in pieces is not returned as kept
++
++`ini` takes the whole buffer and hands most of it back unwritten, so `f` cannot
++say it only borrowed it: `top` would read a byte it lost.
++
++```c filename=t.c
++void spl(unsigned char *q, int n) { return; }
++void ini(unsigned char *q, int n) { q[0] = 1; }
++int f(int *w, unsigned char **out, unsigned char **pp, unsigned char *a, unsigned char *b, unsigned char *c, unsigned char *d) {
++    *w = 1;
++    ini(a + 1, 4);
++    int r = d[0];
++    int k = 0;
++    if (r < 128) { k = k + 1; }
++    if (r >= 128) { k = k + 1; }
++    return k;
++}
++int top(int *w, unsigned char **out, unsigned char **pp, unsigned char *a, unsigned char *b, unsigned char *c, unsigned char *d) {
++    a[2] = 7;
++    f(w, out, pp, a, b, c, d);
++    return a[2];
++}
++```
++
++```click
++verifying "t.c";
++
++void spl(uint8* q, int32 n) {
++    requires 2 <= n;
++    consumes uninitialized(q[0..n]);
++    produces uninitialized(q[0..1]);
++    produces uninitialized(q[1..n]);
++}
++void ini(uint8* q, int32 n) {
++    requires 2 <= n;
++    consumes uninitialized(q[0..n]);
++    produces q[0..1];
++    produces uninitialized(q[1..n]);
++}
++int32 f(int32* w, uint8** out, uint8** pp, uint8* a, uint8* b, uint8* c, uint8* d) {
++    owns w[0..1];
++    owns out[0..1];
++    owns pp[0..1];
++    requires out[0] + 2 == d + 2;
++    owns uninitialized(a[1..5]);
++    owns out[0][0..4];
++    ensures result == 1;
++}
++int32 top(int32* w, uint8** out, uint8** pp, uint8* a, uint8* b, uint8* c, uint8* d) {
++    owns w[0..1];
++    owns out[0..1];
++    owns pp[0..1];
++    requires out[0] + 2 == d + 2;
++    owns uninitialized(a[1..5]);
++    owns out[0][0..4];
++}
++```
++
++```expect
++fail: the function borrows `uninitialized(
++```
 diff --git a/mdtests/a_callback_may_not_lose_what_its_contract_borrows.md b/mdtests/a_callback_may_not_lose_what_its_contract_borrows.md
 new file mode 100644
 index 0000000000..87f594bf26
@@ -464,21 +533,20 @@ index 0000000000..cbba8d07de
 +fail: a call in the loop body returned bytes unwritten that the function's caller may have written
 +```
 diff --git a/mdtests/a_read_beside_a_buffer_filled_in_pieces.md b/mdtests/a_read_beside_a_buffer_filled_in_pieces.md
-index 6b50a45d95..bda810feb4 100644
+index 6b50a45d95..cac61dc64d 100644
 --- a/mdtests/a_read_beside_a_buffer_filled_in_pieces.md
 +++ b/mdtests/a_read_beside_a_buffer_filled_in_pieces.md
-@@ -25,9 +25,9 @@ void spl(uint8* q, int32 n) {
+@@ -34,7 +34,9 @@ int32 f(int32* w, uint8** out, uint8** pp, uint8* a, uint8* b, uint8* c, uint8*
+     owns out[0..1];
+     owns pp[0..1];
+     requires out[0] + 2 == d + 2;
+-    owns uninitialized(a[1..5]);
++    consumes uninitialized(a[1..5]);
++    produces a[1..2];
++    produces uninitialized(a[2..5]);
+     owns out[0][0..4];
+     ensures result == 1;
  }
- void ini(uint8* q, int32 n) {
-     requires 2 <= n;
--    consumes uninitialized(q[0..n]);
-+    consumes uninitialized(q[0..1]);
-     produces q[0..1];
--    produces uninitialized(q[1..n]);
-+    owns uninitialized(q[1..n]);
- }
- int32 f(int32* w, uint8** out, uint8** pp, uint8* a, uint8* b, uint8* c, uint8* d) {
-     owns w[0..1];
 diff --git a/mdtests/memset_writes_borrowed_bytes_a_call_lost.md b/mdtests/memset_writes_borrowed_bytes_a_call_lost.md
 new file mode 100644
 index 0000000000..0968896d70

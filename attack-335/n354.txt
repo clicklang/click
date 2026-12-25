@@ -1,0 +1,297 @@
+=== b1 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== b2 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { *p = 1; uc(p); }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes d[0..1]; produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== b3 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); }
+int f(int *p) { lo(p); return *p; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f(int32* p) { owns p[0..1]; ensures result == result; }
+=== b4 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); }
+void f(int *p) { lo(p); }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+void f(int32* p) { owns p[0..1]; }
+=== b5 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { *p = 1; uc(p); }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes d[0..1]; produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns p[0..1]; }
+int32 f() { ensures result == result; }
+=== b6 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p + 1); }
+int f(void) { int x[2]; x[0] = 1; x[1] = 2; lo(x); return x[1]; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..2]); }
+int32 f() { ensures result == result; }
+=== b7 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { consumes uninitialized(*p); produces uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== m3 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns p[0..1]; }
+int32 f() { ensures result == result; }
+=== m4 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { if (*p == 1) uc(p); }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes d[0..1]; produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns p[0..1]; }
+int32 f() { ensures result == result; }
+=== m5 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) {  }
+int f(void) { int x; x = 1; uc(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== g1 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); *p = 1; }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== g2 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { ini(p); }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== g3 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); ini(p); }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== g4 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { *p = 1; }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== g5 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) {  }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== g6 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); }
+int f(void) { int x; x = 1; lo(&x); x = 2; return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { consumes uninitialized(*p); produces uninitialized(p[0..1]); }
+int32 f() { ensures result == 2; }
+=== g7 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); }
+int f(void) { int x; lo(&x); x = 2; return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == 2; }
+=== g7r T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); }
+int f(void) { int x; lo(&x); x = 2; return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { consumes uninitialized(*p); produces uninitialized(p[0..1]); }
+int32 f() { ensures result == 2; }
+=== k2 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { *p = 1; uc(p); *p = 2; }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes d[0..1]; produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== k5 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { owns uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== br F
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { if (c) { uc(p); } }
+int f(void) { int x; x = 1; lo(&x, 1); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== brT T
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { if (c) { uc(p); *p = 3; } }
+int f(void) { int x; x = 1; lo(&x, 1); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== lp F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { int j = 0; while (j < 2) { uc(p); j = j + 1; } }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; } step_until(function.exit); close(); }
+int32 f() { ensures result == result; }
+=== lpT T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { int j = 0; while (j < 2) { uc(p); *p = 1; j = j + 1; } }
+int f(void) { int x; x = 1; lo(&x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; } step_until(function.exit); close(); }
+int32 f() { ensures result == result; }
+=== eq F
+void uc(int *d); void ini(int *d);
+void lo(int *p, int *q) { uc(q); }
+int f(void) { int x; x = 1; lo(&x, &x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32* q) { requires q == p; owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== eqT T
+void uc(int *d); void ini(int *d);
+void lo(int *p, int *q) { uc(q); *p = 1; }
+int f(void) { int x; x = 1; lo(&x, &x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32* q) { requires q == p; owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== eqT2 T
+void uc(int *d); void ini(int *d);
+void lo(int *p, int *q) { uc(p); *q = 1; }
+int f(void) { int x; x = 1; lo(&x, &x); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32* q) { requires q == p; owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== tw F
+void uc(int *d); void ini(int *d);
+void lo(int *p, int *q, int **o, int **oo) { uc(q); }
+int f(void) { int x; int *t[1]; x = 1; t[0] = &x; lo(&x, &x, t, t); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32* q, int32** o, int32** oo) { views o[0..1]; requires oo == o; requires o[0] == p; requires q == oo[0]; owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== twT T
+void uc(int *d); void ini(int *d);
+void lo(int *p, int *q, int **o, int **oo) { uc(q); *p = 1; }
+int f(void) { int x; int *t[1]; x = 1; t[0] = &x; lo(&x, &x, t, t); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32* q, int32** o, int32** oo) { views o[0..1]; requires oo == o; requires o[0] == p; requires q == oo[0]; owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== twT2 T
+void uc(int *d); void ini(int *d);
+void lo(int *p, int *q, int **o, int **oo) { uc(p); *q = 1; }
+int f(void) { int x; int *t[1]; x = 1; t[0] = &x; lo(&x, &x, t, t); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32* q, int32** o, int32** oo) { views o[0..1]; requires oo == o; requires o[0] == p; requires q == oo[0]; owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== twT3 T
+void uc(int *d); void ini(int *d);
+void lo(int *p, int *q, int **o, int **oo) { uc(q); *q = 1; }
+int f(void) { int x; int *t[1]; x = 1; t[0] = &x; lo(&x, &x, t, t); return x; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32* q, int32** o, int32** oo) { views o[0..1]; requires oo == o; requires o[0] == p; requires q == oo[0]; owns uninitialized(p[0..1]); }
+int32 f() { ensures result == result; }
+=== pt F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p + 1); *p = 1; }
+int f(void) { int x[2]; x[0] = 1; x[1] = 2; lo(x); return x[1]; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..2]); }
+int32 f() { ensures result == result; }
+=== ptT T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p + 1); p[1] = 1; }
+int f(void) { int x[2]; x[0] = 1; x[1] = 2; lo(x); return x[0]; }
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..2]); }
+int32 f() { ensures result == result; }
