@@ -2857,3 +2857,4 @@ generated in resource bodies. Speed not measured.
 - 19:49 (real, 12-25): USER 'Yes' = #7992 w/ extra losses, row 368 choice A, 128-bit if + signed shift (#7993, 6735b45531, auto-merge ON). Number 10 (8fafa18727) gate 11,125 OK (lane 15), audits running.
 - 19:50 (real, 12-25): #7980 MERGED. #7983 nightly clean (lane 7), waits lane 26. Three new nightly rust_import failures on master since 7cd2653e01; lane 7 bisects.
 - 19:51 (real, 12-25): nightly test a_call_result_is_refused_in_a_definition_opened_at_entry fails on master since user's #7973 (enum call result accepted at entry); lane 7 found no hole; loops/branch calls untested. Told user; owner decides (restore refusal or change test).
+- 19:52 (real, 12-25): 359 (#7983) attack clean: auto-merge ON (standing). LATER: matching same Rust variable twice 'match binding b_some_N is already in scope'.
