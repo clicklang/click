@@ -191,12 +191,24 @@ fn exact_call_havoc_ignores_disjoint_run_slots_and_holes() {
 fn a_call_over_a_constant_range_does_not_visit_the_elements_of_a_run() {
     // The callee may write elements 2..count - 2 of an `int32` array the
     // caller read before, or all of it; the other elements keep their values.
-    let facts = PureFactContext::new();
+    // A range at a symbolic offset, or named through an alias, may meet any.
+    let alias = Address::symbolic(Variable(944_033));
+    let facts = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::address_equal(
+            &alias,
+            &Address::symbolic(Variable(944_030)).offset_by_bytes(40),
+        ),
+        true,
+    );
     let mut samples = Vec::new();
     for count in [256i64, 4_096, 65_536, 1 << 24, 1 << 29] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(944_030));
         let other = Address::symbolic(Variable(944_031));
+        let at_symbolic_offset = base.with_offset(crate::kernel::test_terms::scale_int32(
+            crate::kernel::test_terms::int32_var(Variable(944_034)),
+            4,
+        ));
         let before = SymbolicMemory::new().with_seeded_cells(
             base.clone(),
             4,
@@ -216,6 +228,13 @@ fn a_call_over_a_constant_range_does_not_visit_the_elements_of_a_run() {
             (1, vec![range(&base, 0, count)], 0),
             // Another written block does not matter once the whole run goes.
             (2, vec![range(&other, 0, 1), range(&base, 0, count)], 0),
+            (
+                3,
+                vec![range(&base, 2, 5), range(&base, count - 5, count - 2)],
+                4,
+            ),
+            (4, vec![range(&at_symbolic_offset, 0, 30)], 0),
+            (5, vec![range(&alias, 0, 30)], 0),
         ] {
             let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
                 before
@@ -234,7 +253,7 @@ fn a_call_over_a_constant_range_does_not_visit_the_elements_of_a_run() {
             samples.push((case, count, work));
         }
     }
-    for case in 0..3 {
+    for case in 0..6 {
         let works = samples
             .iter()
             .filter(|sample| sample.0 == case)

@@ -4030,11 +4030,13 @@ fn call_havoc_run_window(write: Option<&(Address, u32)>, run: &CellRun) -> Optio
 /// The bound is a fixed amount of work for one run, not a semantic limit.
 const CALL_HAVOC_SLOT_BY_SLOT: u32 = 64;
 
-/// What a call leaves of a whole run when its write set has constant bounds
-/// on the run's own address line. The slots a range's bytes meet are dropped
-/// together, whatever else the call writes and whatever the run's length:
-/// dropping a slot only forgets its cached value. The other slots are kept
-/// only when every range is placed exactly, so their bytes miss them all.
+/// What a call leaves of a whole run longer than that, without visiting its
+/// slots. When every written range has constant bounds on the run's own
+/// address line, the slots outside the span from the first written slot to
+/// the last are kept: the written bytes miss them all. A range at a symbolic
+/// offset, or named through another pointer, may meet any slot, so the whole
+/// run is dropped. Dropping a slot only forgets its cached value; a later
+/// load is still framed across the call by its own separation evidence.
 /// `None` leaves the run to the per-slot rule.
 fn call_havoc_run_slots(mutable_ranges: &[MemoryRange], run: &CellRun) -> Option<SlotSet> {
     use crate::kernel::reasoning::memory_resolution::{
@@ -4099,13 +4101,13 @@ fn call_havoc_run_slots(mutable_ranges: &[MemoryRange], run: &CellRun) -> Option
         return Some(SlotSet::Nothing);
     }
     if !keeps_the_rest {
-        return None;
+        return Some(SlotSet::Nothing);
     }
-    match written.intervals().as_slice() {
-        [] => Some(SlotSet::All),
-        [(low, high)] => Some(SlotSet::Except(*low, *high)),
-        _ => None,
-    }
+    let written = written.intervals();
+    Some(match (written.first(), written.last()) {
+        (Some((low, _)), Some((_, high))) => SlotSet::Except(*low, *high),
+        _ => SlotSet::All,
+    })
 }
 
 /// What a caller keeps unchanged across one call: the residual resource context
