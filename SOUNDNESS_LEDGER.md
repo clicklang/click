@@ -2737,3 +2737,4 @@ generated in resource bodies. Speed not measured.
 - 16:00 (real, 12-25): lane 6 pointer hunt: ~5,760 random programs on master, 0 false accepted. Next: calls with aliased arguments.
 - 16:00 (real, 12-25): 355: 'and' and sibling modules recovered (local f3d753e75d, ~380 lines, checks running); arithmetic/or/implies/forall stay refused on generic impls. Match repair b28e98b346 ~75 lines.
 - 16:03 (real, 12-25): #7710 f29bc1d786: GitHub green; lane 10: 265 programs, 0/154 false, 1 correct lost vs master; READY. Lane 10 now hunts 'constant vs variable meaning' (pattern of 358, 362).
+- 16:04 (real, 12-25): lane 8 3304d91bd3 (+98/-17; append pr-expand-member-elements.md to pr-expand-member.md): checks clean, 3 slow tests time out locally on master too, same for 7aad90bb94 (number 4). Audits same as master. For the NEXT list.
