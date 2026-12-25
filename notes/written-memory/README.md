@@ -41,6 +41,10 @@ verdict. Not run: the full suite, unit tests, examples, timings. Not covered:
 refolding one of several resources with equal arguments whose body directly owns
 the hidden pointer's bytes.
 
+## Open hole
+
+Unwritten bytes under a guard that is settled after entry: see `programs/README.md`.
+
 ## Still to check
 
 - Lane 5, once landed: it records what was held when a clause left memory unwritten,

@@ -136,3 +136,12 @@ x3/z_mid	refused	refused	refused
 x3/z_midp	refused	refused	refused
 x3/z_shift	refused	refused	refused
 x3/z_viap	refused	refused	refused
+guard/box	verifies	refused	refused
+guard/box_u	refused	verifies	verifies
+guard/chain	verifies	refused	refused
+guard/chain_u	refused	refused	refused
+guard/auto	refused	verifies	verifies
+guard/call	refused	verifies	verifies
+guard/nested	refused	verifies	verifies
+guard/auto_nn	refused	refused	refused
+guard/closed	refused	verifies	verifies

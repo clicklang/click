@@ -24,3 +24,11 @@ clang 18 at -O1 or -O2, `fv` returns 0; `fv2` was not compiled.
 `trashed` or `other_written` in the name, and `inst2` and `nest`, as it must; it
 verifies the rest. Master refuses many of the `hid` programs only because it has no
 `uninitialized(...)` in resource bodies.
+
+`guard` shows an **open hole in this branch** (0538cdc431). A guarded body that holds
+`uninitialized(...)` is marked only where its guard is already known, at entry or when
+a call returns it. If a later `if` in the C code settles the guard, the bytes were never
+marked and a read is accepted. `box_u`, `auto`, `call`, `nested` and `closed` must be
+refused and verify here. `closed` proves `result == 1`; clang 18 gives 0 at -O1 and -O2.
+The cause is `folded_unwritten_ranges` in `call_initialization.rs`: the expansion of a
+body whose guard is undecided is `None`, and that counts as no unwritten bytes.
