@@ -2654,7 +2654,7 @@ fn evaluate_retained_memory_load_case(
                 facts,
                 obligations,
             }];
-        } else if !pointer_cell_defers_to_symbolic(&value.native()) {
+        } else if !selected_by_facts.get() && !pointer_cell_defers_to_symbolic(&value.native()) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
                     pointer: pointer.clone(),
