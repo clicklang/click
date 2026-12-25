@@ -2673,3 +2673,4 @@ generated in resource bodies. Speed not measured.
 - 13:27 (real, 12-25): PR #7949 (307) head da20357a9d, kernel +58/-7, no true loss in lane 21's batches; body updated; lane 3 reruns -> standing approval if clean.
 - 13:31 (real, 12-25): expand reassigned fix now 7aad90bb94 (on top of ebb9d1f2b3; cherry-pick alone onto master for the PR); nightly expansion tests running.
 - 13:32 (real, 12-25): six-way 6643b5a4 DONE, all pass (rbtree 13/13, json-c 8/8, Bitcoin 15, 179 mdtests, cost flat). Eleven-way build started, will be pushed on claude/soundness-19-floating-point.
+- 13:33 (real, 12-25): lane 5 main fix GROWS: 388d980d42 (+12/-8, owners-alone lookup) recovers fill-then-view with a second unwritten buffer (60 of 60 lost programs, +44 gained); new head + full gate pending; user told.
