@@ -2890,3 +2890,4 @@ generated in resource bodies. Speed not measured.
 - 21:32 (real, 12-25): #7988 MERGED (356). #7989: lane 4 merge 8c9c00c606 pushed, gate running; then update PR branch+text.
 - 21:40 (real, 12-25): 46/95 head 3a3e48a452 REGRESSION: struct padding lent back counts written -> lane 13 RESUMED to fix; lane 12 idle until lane 17's head. #7996 CI green. 370 go-ahead resent.
 - 21:41 (real, 12-25): #7994 cJSON 33/33, +0.0002%. Lane 1 on #7996.
+- 21:42 (real, 12-25): #7994 lane 26: 0 false of 237 random (master 73), nothing worse; BUT way round in text WRONG: 'requires n == 3'/'n >= 3' with r == p + n still refused (only r == p + 3, or allocation(p, n*4)). HOLD, user must be told/asked; still-accepted list needs widening. Random run going.
