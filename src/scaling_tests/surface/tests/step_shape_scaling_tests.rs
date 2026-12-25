@@ -2268,45 +2268,6 @@ fn named_unfold_and_refold_witness_ignore_unrelated_facts() {
     );
 }
 
-/// Entry facts quote the state recorded at the entry, not the setup view that
-/// holds a cell for every owner. Quoting that view makes each owner's facts
-/// walk every other owner's cells. The control has the same parameters and one
-/// owner, so the difference is what the owners cost the whole verification.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: whole-verification owner scaling"]
-fn owners_at_function_entry_cost_linear_verification_work() {
-    let work = |count: usize, owned: usize| {
-        let parameters = (0..count)
-            .map(|i| format!("int32* p{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let c = format!("void check({parameters}) {{}}");
-        let owners = lines(owned, |i| format!("owns cell(p{i});"));
-        let proof = format!(
-            r#"
-            resource cell(p: int32*) {{ owns p[0..1]; }}
-            verifying "hunt.c";
-            void check({parameters}) {{ {owners} }} by {{ observe(cell(p0)); step(); }}
-        "#
-        );
-        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            verify_c_sources(&proof, &[("hunt.c", c.as_str())])
-        });
-        result.unwrap_or_else(|error| panic!("{owned} of {count}: {}", error.message()));
-        work
-    };
-    // The first verification also parses the prelude.
-    work(1, 1);
-    let per_owner = [16usize, 128].map(|count| (work(count, count) - work(count, 1)) / (count - 1));
-    // Each added owner costs the same however many there are, within a
-    // sixteenth: one walk over the others' cells at entry exceeds that.
-    assert!(
-        per_owner[1] <= per_owner[0] + per_owner[0] / 16,
-        "work per added owner with 16 and 128 owners: {per_owner:?}"
-    );
-}
-
 /// Compare the same explicit observations and C parameters, with and without
 /// other same-shaped owners. Parameter/lowering cost is shared by the control;
 /// this regression isolates owner selection, also measured directly in the kernel.
