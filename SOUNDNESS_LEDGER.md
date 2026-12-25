@@ -452,6 +452,7 @@ local libc++ copy, which is not included.
 | 346 | 18 | SEVERE: `with(vec(n, d)) { *n = 2; }` keeps the old `separate(vec(n, d), memory(*slot))` though the write makes the resource longer and it now covers `slot`: a closed program returns 9, `result == 4` proved | #7927's rule for resources without fields treats `with` as keeping the instance; `unfold`/`fold` is refused | on master f9b0b5d7d7 and with the row 313 patch | OPEN, lane 17 |
 | 347 | 26 | A struct's padding byte nobody wrote is read as written when the struct is owned/viewed as `p` and read as `z`, the two linked by two stored pointers (`oo == o`, `o[0] == p`, `z == oo[0]`); closed (`g` returns a padding byte) | the padding check does not find the owner under the second name; refused once the proof states `z == p` | on 2af8df7833, 562cab361a, lane 5's 3a0006b256 and its 345 fix; #7959 to test | OPEN, lane 4 |
 | 348 | 17 | inside `with (cell(p)) { have separate(cell(p), memory(*p)) by close(); }` a resource without fields is proved separate from its own open body; the false fact is usable after the scope; no write needed; also Rust | the open resource and its body count as two owners | on master f9b0b5d7d7; older than #7927 | OPEN, lane 17, one fix with 346 |
+| 349 | user's session | in a generic C++ method `produces p[0u64..sizeof(T)]` on a `T*` is proved as bytes but read at `Box<int>` as 4 ints: a caller claims memory it never got back | the range's unit depends on the instance | on master 86c7faf888 | OPEN, user's own PR #7966; lane 22 probes Rust |
 
 ## Large findings
 
@@ -2538,3 +2539,4 @@ generated in resource bodies. Speed not measured.
 - 08:21 (real, 12-25): row 322: B1/B2 hit std::vector too; 42 of 106 correct refused, 30 of 33 false refused. Lane 20's push of its programs denied by auto mode; asking the user in its own session; NOT routed around.
 - 08:22 (real, 12-25): #7710 repair (local claude/soundness-14-kept-pointers on 9a71784188): nested child covered, 1,128 + 458 clean; gate etc running; waits #7710 + row 346 fix + USER.
 - 08:23 (real, 12-25): row 295 a0e97895a4: lane 24 clean (777 new + 1,193 old; +8 gained, 0 lost of old). THIRD small loss (place under A or B / not(..) / c+1==2); in pr295.md; check with lane 23 that 'and' is followed. Lanes 11, 19 left.
+- 08:24 (real, 12-25): row 349 found and fixed by the user's session, PR #7966 (theirs, not ours to touch). Found 347, fixed 303.
