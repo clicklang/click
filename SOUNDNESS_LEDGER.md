@@ -2491,3 +2491,4 @@ generated in resource bodies. Speed not measured.
 - 07:26 (real, 12-25): #7956 final head pushed, body updated; waits: CI, lane 29 rerun, USER answer.
 - 07:27 (real, 12-25): #7710 repair of losses 1-3 works: +84/-8 local, 21 false variants refused; attack+gate running; lane 3's 1,072 programs to be run on it.
 - 07:27 (real, 12-25): row 338 e0f3f116eb: lane 24: 91 ordinary + 46/47 selected Rust pass (1 fails on master too: charon_generic_trait_instances_refine_their_interfaces, elaborator.rs:95 assertion); 0 correct lost, 4 gained. Stack::pop names from lane 11.
+- 07:27 (real, 12-25): lane 11: #7710 Rust 584/588 (3 pop + 1 master failure). Master failure charon_generic_trait_instances... suspected #7948 (user's codex PR), bisecting. 338: 141 false C++ refused; full Rust suite running.
