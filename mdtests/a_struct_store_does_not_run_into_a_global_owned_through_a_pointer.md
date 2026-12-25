@@ -21,7 +21,7 @@ int32 f(int32* p) {
     owns g;
     owns *p;
     requires p == &h;
-    requires (&h as (uint8*)) == (&g as (uint8*)) + 4;
+    requires address(&h) == address(&g) + 4;
     ensures result == 0;
 }
 ```

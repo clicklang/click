@@ -1,6 +1,6 @@
 # A struct store does not run into an object owned past the end of a global
 
-`r` may point to another object that starts where `g` ends, as `k` shows.
+`r` may point to another object at the address where `g` ends, as in `k`.
 
 ```c filename=a.c
 struct q { int a; int b; };
@@ -22,14 +22,14 @@ int32 f(int32* r) {
     views s;
     owns g;
     owns *r;
-    requires r == &g + 1;
+    requires address(r) == address(&g) + 4;
     ensures result == 0;
 }
 int32 k() {
     views s;
     owns g;
     owns h;
-    requires (&h as (uint8*)) == (&g as (uint8*)) + 4;
+    requires address(&h) == address(&g) + 4;
     ensures result == 0;
 }
 ```
