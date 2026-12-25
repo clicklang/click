@@ -2228,3 +2228,4 @@ generated in resource bodies. Speed not measured.
 - 00:15 (real, 12-25): lane 24 clears #7902 dd5dc0e0: 0 new false; only shape still refused: named resource at entry + call that produces uninitialized + owned UNTOUCHED global; plus rare two variable-index entry ranges. ASKING USER now.
 - 00:15 (real, 12-25): #7902 final size measured +1373/-190; user question SENT 00:17 with losses.
 - 00:16 (real, 12-25): row 321 GO from lane 22 (721/723 nightly C++, 2 = limits.h digest). Row 100 at ef76969d98 claude/soundness-22-abstract-resource-owns contains 321, v121 placeholder.
+- 00:17 (real, 12-25): lane 26: 01911842 CLEAN; dd5dc0e0 clean so far (1,500 + 889 programs), final by 00:45. #7880 revert updated, gate result 01:15.
