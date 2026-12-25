@@ -14987,7 +14987,8 @@ fn initialize_produced_memory(
         }
         let Some(byte_span) = byte_span else {
             // All that a clause left unwritten was written, whatever its length.
-            for object in [start.clone(), storage_address(range.base())] {
+            let spelled = unwritten_overlap::base_spellings(&start, assumptions);
+            for object in spelled.into_iter().chain([storage_address(range.base())]) {
                 if segment.value_runs().is_none()
                     && !unwritten_starts.contains(&object)
                     && post_state.resources().is_unwritten_clause(&object, range)

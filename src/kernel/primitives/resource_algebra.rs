@@ -8504,6 +8504,7 @@ impl ResourceContext {
         let (Some((_, clause)), None) = (clauses.next(), clauses.next()) else {
             return false;
         };
+        // From two equal pointers, both have to start at them.
         let same_line = clause.base() == range.base()
             || (clause.starts_at_base() && range.starts_at_base() && clause.base() == object);
         *clause == range
