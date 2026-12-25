@@ -1,0 +1,850 @@
+From 350d45e33b1e3cc4011f1ce9bfcca011cf501593 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:00:16 +0000
+Subject: [PATCH] Refuse a freed pointer used through an equal pointer
+
+A known equality (a call's ensures, a requires, a comparison) now ties a
+pointer to the freed block it points into, so using it after the free is
+refused as using the freed pointer itself already was. gcc returned values
+Click had disproved for such programs.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
+---
+ docs/concepts/undefined-behavior.md           | 23 +++++-
+ ...ee_in_one_branch_is_kept_after_the_join.md | 59 ++++++++++++++
+ ...ne_branch_leaves_the_other_branch_alone.md | 60 ++++++++++++++
+ ...inter_a_precondition_equates_is_refused.md | 31 ++++++++
+ ...ter_equated_in_both_branches_is_refused.md | 42 ++++++++++
+ ...eed_pointer_inside_the_block_is_refused.md | 31 ++++++++
+ ...d_pointer_returned_by_a_call_is_refused.md | 37 +++++++++
+ ..._neighbour_of_a_freed_block_is_compared.md | 31 ++++++++
+ ...w_block_at_a_freed_address_stays_usable.md | 46 +++++++++++
+ ...equal_to_a_reallocated_block_is_refused.md | 46 +++++++++++
+ ..._branch_does_not_free_the_other_pointer.md | 33 ++++++++
+ src/kernel/equality_graph.rs                  | 78 +++++++++++++++++++
+ src/kernel/equality_graph/terms.rs            | 15 ++++
+ src/kernel/eval/expression.rs                 |  7 +-
+ src/kernel/primitives/memory_state.rs         | 41 ++++++++++
+ src/scaling_tests/kernel/tests/heap_tests.rs  | 60 ++++++++++++++
+ .../transition_certification.rs               |  3 +
+ 17 files changed, 640 insertions(+), 3 deletions(-)
+ create mode 100644 mdtests/a_free_in_one_branch_is_kept_after_the_join.md
+ create mode 100644 mdtests/a_free_in_one_branch_leaves_the_other_branch_alone.md
+ create mode 100644 mdtests/a_freed_pointer_a_precondition_equates_is_refused.md
+ create mode 100644 mdtests/a_freed_pointer_equated_in_both_branches_is_refused.md
+ create mode 100644 mdtests/a_freed_pointer_inside_the_block_is_refused.md
+ create mode 100644 mdtests/a_freed_pointer_returned_by_a_call_is_refused.md
+ create mode 100644 mdtests/a_live_neighbour_of_a_freed_block_is_compared.md
+ create mode 100644 mdtests/a_new_block_at_a_freed_address_stays_usable.md
+ create mode 100644 mdtests/a_pointer_equal_to_a_reallocated_block_is_refused.md
+ create mode 100644 mdtests/an_equality_in_one_branch_does_not_free_the_other_pointer.md
+
+diff --git a/docs/concepts/undefined-behavior.md b/docs/concepts/undefined-behavior.md
+index 8743ab7f90..e724d58a0e 100644
+--- a/docs/concepts/undefined-behavior.md
++++ b/docs/concepts/undefined-behavior.md
+@@ -131,8 +131,27 @@ return q == p;
+ A pointer counts as freed when its own block holds an allocation base the
+ path has deallocated by the current point: the exact base, or an offset into it.
+ Copies count too, so a pointer restored through a byte-representation copy
+-is refused in the same way. A symbolic pointer the verifier cannot tie to a
+-freed block keeps its ordinary meaning.
++is refused in the same way.
++
++A known equality ties a pointer to the freed block as well: the result of a
++call whose contract ensures `result == x`, a parameter with `requires r == p`,
++or a pointer equal to a place inside the block. The equality can be learned
++before or after the free
++(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). A pointer whose
++known place is outside the block stays usable, since a live object can start
++where the freed one ended
++(`mdtests/a_live_neighbour_of_a_freed_block_is_compared.md`). When the
++verifier cannot tell whether the place is inside, it refuses the use.
++
++A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
++meaning. That includes a pointer returned by a call whose contract does not say
++which block it points into. It also includes a pointer read from memory after
++the free, such as `b->p` under `requires b->p == p`: the read is a new value
++that nothing ties to the value before the free. That is a known unsound gap,
++since a compiler may assume such a pointer differs from a later allocation.
++
++After branches that join under one interface, a block freed in either branch
++counts as freed.
+ 
+ The same operations are refused on a pointer to a local whose lifetime has
+ ended, by the end of its block or the return of its function
+diff --git a/mdtests/a_free_in_one_branch_is_kept_after_the_join.md b/mdtests/a_free_in_one_branch_is_kept_after_the_join.md
+new file mode 100644
+index 0000000000..4c406f5b88
+--- /dev/null
++++ b/mdtests/a_free_in_one_branch_is_kept_after_the_join.md
+@@ -0,0 +1,59 @@
++# A free in one branch is kept after the join
++
++`r` equals `p`, and one branch frees the block. After the branches `r` may be freed, so comparing it is refused.
++
++```c filename=a_free_in_one_branch_is_kept_after_the_join.c
++#include <stdlib.h>
++
++int h(int *p, int *r, int error) {
++    int c;
++    if (error != 0) {
++        free(p);
++        c = 1;
++    } else {
++        c = 0;
++    }
++    int e = r == 0;
++    return c;
++}
++```
++
++```click
++resource maybe(p: int32*, error: int32) {
++    if error == 0 {
++        owns allocation(p, 4);
++        owns p[0..1];
++    }
++}
++
++verifying "a_free_in_one_branch_is_kept_after_the_join.c";
++
++int32 h(int32* p, int32* r, int32 error) {
++    requires r == p;
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    produces maybe(p, error);
++} by {
++    step();
++    branch ensuring {
++        owns maybe(p, error);
++    } {
++        true => {
++            step();
++            step();
++            fold(maybe(p, error));
++        }
++        false => {
++            step();
++            fold(maybe(p, error));
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation: its value is indeterminate after the free
++  operation: `r == 0`
++```
+diff --git a/mdtests/a_free_in_one_branch_leaves_the_other_branch_alone.md b/mdtests/a_free_in_one_branch_leaves_the_other_branch_alone.md
+new file mode 100644
+index 0000000000..08221558ba
+--- /dev/null
++++ b/mdtests/a_free_in_one_branch_leaves_the_other_branch_alone.md
+@@ -0,0 +1,60 @@
++# A free in one branch leaves the other branch alone
++
++`r` equals `p`. The first branch frees the block; the second does not and may still compare `r`.
++
++```c filename=a_free_in_one_branch_leaves_the_other_branch_alone.c
++#include <stdlib.h>
++
++int h(int *p, int *r, int error) {
++    int c;
++    if (error != 0) {
++        free(p);
++        c = 1;
++    } else {
++        int e = r == 0;
++        c = 0;
++    }
++    return c;
++}
++```
++
++```click
++resource maybe(p: int32*, error: int32) {
++    if error == 0 {
++        owns allocation(p, 4);
++        owns p[0..1];
++    }
++}
++
++verifying "a_free_in_one_branch_leaves_the_other_branch_alone.c";
++
++int32 h(int32* p, int32* r, int32 error) {
++    requires r == p;
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    produces maybe(p, error);
++} by {
++    step();
++    branch ensuring {
++        owns maybe(p, error);
++    } {
++        true => {
++            step();
++            step();
++            fold(maybe(p, error));
++        }
++        false => {
++            step();
++            step();
++            step();
++            fold(maybe(p, error));
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_freed_pointer_a_precondition_equates_is_refused.md b/mdtests/a_freed_pointer_a_precondition_equates_is_refused.md
+new file mode 100644
+index 0000000000..99fa7b669b
+--- /dev/null
++++ b/mdtests/a_freed_pointer_a_precondition_equates_is_refused.md
+@@ -0,0 +1,31 @@
++# A parameter equal to a freed parameter is refused
++
++`requires r == p` makes `free(p)` end the block `r` points to. The comparison is refused although only `p` was freed.
++
++```c filename=a_freed_pointer_a_precondition_equates_is_refused.c
++void free(void *ptr);
++
++int h(int *p, int *r) {
++    free(p);
++    if (r == 0) {
++        return 1;
++    }
++    return 0;
++}
++```
++
++```click
++verifying "a_freed_pointer_a_precondition_equates_is_refused.c";
++
++int32 h(int32* p, int32* r) {
++    requires r == p;
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    ensures 0 == 0;
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation: its value is indeterminate after the free
++  operation: `r == 0`
++```
+diff --git a/mdtests/a_freed_pointer_equated_in_both_branches_is_refused.md b/mdtests/a_freed_pointer_equated_in_both_branches_is_refused.md
+new file mode 100644
+index 0000000000..720748c41f
+--- /dev/null
++++ b/mdtests/a_freed_pointer_equated_in_both_branches_is_refused.md
+@@ -0,0 +1,42 @@
++# A pointer equated with the freed one in both branches is refused
++
++Each branch sets `r` to a pointer equal to `p`. Both paths free the block after the branches, and `r` is refused.
++
++```c filename=a_freed_pointer_equated_in_both_branches_is_refused.c
++void free(void *ptr);
++
++int *id(int *x) { return x; }
++
++int h(int *p, int c) {
++    int *r = p;
++    if (c) {
++        r = id(p);
++    } else {
++        r = id(p);
++    }
++    free(p);
++    if (r == 0) {
++        return 1;
++    }
++    return 0;
++}
++```
++
++```click
++verifying "a_freed_pointer_equated_in_both_branches_is_refused.c";
++
++int32* id(int32* x) {
++    ensures result == x;
++}
++
++int32 h(int32* p, int32 c) {
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    ensures 0 == 0;
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation: its value is indeterminate after the free
++  operation: `r == 0`
++```
+diff --git a/mdtests/a_freed_pointer_inside_the_block_is_refused.md b/mdtests/a_freed_pointer_inside_the_block_is_refused.md
+new file mode 100644
+index 0000000000..2629d0a3e5
+--- /dev/null
++++ b/mdtests/a_freed_pointer_inside_the_block_is_refused.md
+@@ -0,0 +1,31 @@
++# A pointer into the middle of a freed block is refused
++
++`r` equals `p + 1`, inside the four-element block that `free(p)` ends.
++
++```c filename=a_freed_pointer_inside_the_block_is_refused.c
++void free(void *ptr);
++
++int h(int *p, int *r) {
++    free(p);
++    if (r == 0) {
++        return 1;
++    }
++    return 0;
++}
++```
++
++```click
++verifying "a_freed_pointer_inside_the_block_is_refused.c";
++
++int32 h(int32* p, int32* r) {
++    requires r == p + 1;
++    consumes p[0..4];
++    consumes allocation(p, 16);
++    ensures 0 == 0;
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation: its value is indeterminate after the free
++  operation: `r == 0`
++```
+diff --git a/mdtests/a_freed_pointer_returned_by_a_call_is_refused.md b/mdtests/a_freed_pointer_returned_by_a_call_is_refused.md
+new file mode 100644
+index 0000000000..df37ff62c9
+--- /dev/null
++++ b/mdtests/a_freed_pointer_returned_by_a_call_is_refused.md
+@@ -0,0 +1,37 @@
++# A pointer a call returned is freed with the pointer it equals
++
++`id` promises `result == x`, so `r` holds the address of the block `free(p)` ends, and comparing `r` afterwards uses an indeterminate value (C11 6.2.4p2). The verifier knows `r` under its own name; the equality ties it to the freed block. Without this rule Click proved results that gcc at `-O1` does not give.
++
++```c filename=a_freed_pointer_returned_by_a_call_is_refused.c
++void free(void *ptr);
++
++int *id(int *x) { return x; }
++
++int h(int *p) {
++    int *r = id(p);
++    free(p);
++    if (r == 0) {
++        return 1;
++    }
++    return 0;
++}
++```
++
++```click
++verifying "a_freed_pointer_returned_by_a_call_is_refused.c";
++
++int32* id(int32* x) {
++    ensures result == x;
++}
++
++int32 h(int32* p) {
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    ensures 0 == 0;
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation: its value is indeterminate after the free
++  operation: `r == 0`
++```
+diff --git a/mdtests/a_live_neighbour_of_a_freed_block_is_compared.md b/mdtests/a_live_neighbour_of_a_freed_block_is_compared.md
+new file mode 100644
+index 0000000000..a15a12e9e8
+--- /dev/null
++++ b/mdtests/a_live_neighbour_of_a_freed_block_is_compared.md
+@@ -0,0 +1,31 @@
++# The block next to a freed block is still compared
++
++`b` starts where the block at `p` ends. Its address is the freed block's one-past-the-end address, but `b` points to live memory, so comparing it with null after `free(p)` is allowed.
++
++```c filename=a_live_neighbour_of_a_freed_block_is_compared.c
++void free(void *ptr);
++
++int h(int *p, int *b) {
++    free(p);
++    if (b == 0) {
++        return 1;
++    }
++    return 0;
++}
++```
++
++```click
++verifying "a_live_neighbour_of_a_freed_block_is_compared.c";
++
++int32 h(int32* p, int32* b) {
++    requires b == p + 1;
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    views b[0..1];
++    ensures 0 <= result;
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_new_block_at_a_freed_address_stays_usable.md b/mdtests/a_new_block_at_a_freed_address_stays_usable.md
+new file mode 100644
+index 0000000000..fce2eca86e
+--- /dev/null
++++ b/mdtests/a_new_block_at_a_freed_address_stays_usable.md
+@@ -0,0 +1,46 @@
++# A new block at a freed address stays usable
++
++`malloc` may return the address `free(p)` gave up. The integers compare equal then, which says nothing about the pointers, so `q` and its copy `s` keep their ordinary meaning while `p` stays unusable.
++
++```c filename=a_new_block_at_a_freed_address_stays_usable.c
++#include <stdlib.h>
++
++int *id(int *x) { return x; }
++
++int h(int *p) {
++    unsigned long u = (unsigned long)p;
++    free(p);
++    int *q = malloc(4);
++    if (q == 0) {
++        return 0;
++    }
++    *q = 1;
++    int x = 0;
++    if ((unsigned long)q == u) {
++        int *s = id(q);
++        if (s == q) {
++            x = *s - 1;
++        }
++    }
++    free(q);
++    return x;
++}
++```
++
++```click
++verifying "a_new_block_at_a_freed_address_stays_usable.c";
++
++int32* id(int32* x) {
++    ensures result == x;
++}
++
++int32 h(int32* p) {
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    ensures result == 0;
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_pointer_equal_to_a_reallocated_block_is_refused.md b/mdtests/a_pointer_equal_to_a_reallocated_block_is_refused.md
+new file mode 100644
+index 0000000000..27a398c84f
+--- /dev/null
++++ b/mdtests/a_pointer_equal_to_a_reallocated_block_is_refused.md
+@@ -0,0 +1,46 @@
++# A pointer equal to a reallocated block is refused
++
++`r` equals `p`. When `realloc` succeeds it ends the old block, so comparing `r` is refused although only `p` was passed to `realloc`.
++
++```c filename=a_pointer_equal_to_a_reallocated_block_is_refused.c
++#include <stdlib.h>
++
++int *id(int *x) { return x; }
++
++int f(void) {
++    int *p = malloc(4);
++    if (p == 0) {
++        return 0;
++    }
++    *p = 1;
++    int *r = id(p);
++    int *q = realloc(p, 8);
++    if (q == 0) {
++        free(p);
++        return 0;
++    }
++    int x = 0;
++    if (r == 0) {
++        x = 1;
++    }
++    free(q);
++    return x;
++}
++```
++
++```click
++verifying "a_pointer_equal_to_a_reallocated_block_is_refused.c";
++
++int32* id(int32* x) {
++    ensures result == x;
++}
++
++int32 f() {
++    ensures 0 == 0;
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation: its value is indeterminate after the free
++  operation: `r == 0`
++```
+diff --git a/mdtests/an_equality_in_one_branch_does_not_free_the_other_pointer.md b/mdtests/an_equality_in_one_branch_does_not_free_the_other_pointer.md
+new file mode 100644
+index 0000000000..672d8e4f9b
+--- /dev/null
++++ b/mdtests/an_equality_in_one_branch_does_not_free_the_other_pointer.md
+@@ -0,0 +1,33 @@
++# An equality learned in one branch does not free the other pointer
++
++`b == p` is tested before the free. On the path where they differ `b` stays usable, and on the path where they are equal the function returns before using it.
++
++```c filename=an_equality_in_one_branch_does_not_free_the_other_pointer.c
++void free(void *ptr);
++
++int h(int *p, int *b) {
++    if (p == b) {
++        free(p);
++        return 2;
++    }
++    free(p);
++    if (b == 0) {
++        return 1;
++    }
++    return 0;
++}
++```
++
++```click
++verifying "an_equality_in_one_branch_does_not_free_the_other_pointer.c";
++
++int32 h(int32* p, int32* b) {
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    ensures 0 <= result;
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/equality_graph.rs b/src/kernel/equality_graph.rs
+index a0c4a4073f..b7abb1215e 100644
+--- a/src/kernel/equality_graph.rs
++++ b/src/kernel/equality_graph.rs
+@@ -730,6 +730,11 @@ struct EqualityGraphState {
+     // None records an ambiguous class. Append-only merges cannot regain a
+     // unique anchor; no member enumeration is needed to answer a query.
+     storage_anchors: crate::persistent::PersistentMap<AddressBase, Option<AddressBase>>,
++    /// The freed allocations filed in `freed_anchors` and in the address
++    /// classes, as the last memory that asked recorded them.
++    filed_freed: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
++    /// One freed allocation base per affine class.
++    freed_anchors: crate::persistent::PersistentMap<AddressBase, Address>,
+     loads: crate::persistent::PersistentMap<AddressBase, LoadApplication>,
+     uses: crate::persistent::PersistentMap<
+         AddressBase,
+@@ -1375,6 +1380,75 @@ impl EqualityGraph {
+         state.storage_anchor(&coordinate.representative)
+     }
+ 
++    /// File in the graph the allocations freed since the last call. Class
++    /// merges carry the entries from here on.
++    pub(in crate::kernel) fn file_freed(
++        &self,
++        freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
++    ) {
++        let mut state = self.state.lock().expect("equality graph");
++        if state.filed_freed.ptr_eq(freed) {
++            return;
++        }
++        let filed = std::mem::replace(&mut state.filed_freed, freed.clone());
++        for change in filed.diff(freed) {
++            let base = change.key();
++            if !freed.contains_key(base) {
++                continue;
++            }
++            self.register_logical_read_values(&mut state, [base]);
++            state.register_blocks([base.base.clone()]);
++            let id = state.register_pointer_address(base);
++            state.terms.retain_freed_address(id, base);
++            // Every external argument shares one block.
++            if base.base != AddressBase::ExternalArgument {
++                let (root, _) = state.find(&base.base);
++                state.freed_anchors.insert(root, base.clone());
++            }
++        }
++    }
++
++    /// Up to four spellings of `pointer`, through the equalities this graph
++    /// holds, that may lie in one of the `freed` allocations. They select what
++    /// to ask the memory and prove nothing. After [`Self::file_freed`] a query
++    /// is a fixed number of lookups. A class keeps the last freed base it is
++    /// given.
++    pub(in crate::kernel) fn freed_spellings(
++        &self,
++        pointer: &Address,
++        freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
++    ) -> Vec<Address> {
++        let Some(class) = self.address_class(pointer) else {
++            return Vec::new();
++        };
++        let additive = self.additive_address(pointer);
++        self.file_freed(freed);
++        let mut state = self.state.lock().expect("equality graph");
++        let mut spellings: Vec<_> = state
++            .terms
++            .freed_address(class)
++            .cloned()
++            .into_iter()
++            .collect();
++        if let Some(sum) = additive {
++            // `sum` is its left operand displaced: find that operand's class.
++            if let OffsetView::Add(left, right) = sum.offset.view() {
++                let id = state.register_pointer_address(&sum.with_offset(left.clone()));
++                spellings.extend(state.terms.freed_address(id).map(|base| {
++                    base.with_offset(AddressOffset::raw_add(base.offset.clone(), right.clone()))
++                }));
++            }
++            spellings.push(sum);
++        }
++        spellings.extend(state.canonical(pointer).and_then(|coordinate| {
++            let base = state.freed_anchors.get(&coordinate.representative)?;
++            let (_, delta) = state.find(&base.base);
++            let offset = coordinate.offset.checked_sub(&delta)?.to_offset_term()?;
++            Some(base.with_offset(offset))
++        }));
++        spellings
++    }
++
+     /// Preserve the supplied address unless its class has one concrete storage
+     /// anchor. Re-expression uses the checked affine class relation, never an
+     /// arbitrary representative or an alias walk. This does not establish
+@@ -3627,6 +3701,10 @@ impl EqualityGraphState {
+             self.storage_anchors.insert(kept.clone(), anchors);
+         }
+         self.storage_anchors.remove(&moved);
++        if let Some(freed) = self.freed_anchors.get(&moved).cloned() {
++            self.freed_anchors.remove(&moved);
++            self.freed_anchors.insert(kept.clone(), freed);
++        }
+         crate::instrumentation::record_deterministic_work(deltas.len());
+         let mut kept_members = self.members.get(&kept).cloned().unwrap_or_default();
+         self.weights
+diff --git a/src/kernel/equality_graph/terms.rs b/src/kernel/equality_graph/terms.rs
+index e9653edee2..b8c72e5d2b 100644
+--- a/src/kernel/equality_graph/terms.rs
++++ b/src/kernel/equality_graph/terms.rs
+@@ -542,6 +542,9 @@ pub(super) struct TermClasses {
+     // Retained concrete address evidence follows typed class merges. This
+     // disambiguates parameters sharing the external address-space block.
+     storage_addresses: PersistentMap<u64, Option<Address>>,
++    // One freed allocation base per address class; see
++    // `EqualityGraph::freed_spellings`.
++    freed_addresses: PersistentMap<u64, Address>,
+     // One producer-registered additive spelling per index width and address
+     // class. A narrow spelling must not discard the wide coordinate whose
+     // bounds justify a borrow. Queries never enumerate class members.
+@@ -1095,6 +1098,14 @@ impl TermClasses {
+             .flatten()
+     }
+ 
++    pub(super) fn retain_freed_address(&mut self, id: u64, freed: &Address) {
++        self.freed_addresses.insert(self.root(id), freed.clone());
++    }
++
++    pub(super) fn freed_address(&self, id: u64) -> Option<&Address> {
++        self.freed_addresses.get(&self.root(id))
++    }
++
+     fn merge_address_offsets(&mut self, moved: u64, kept: u64, pending: &mut PendingUnions) {
+         let Some(moved_offsets) = self.offsets_by_address_block.get(&moved).cloned() else {
+             return;
+@@ -2852,6 +2863,10 @@ impl TermClasses {
+                 self.addresses_by_offset.insert(kept, kept_addresses);
+             }
+             self.merge_storage_addresses(moved, kept);
++            if let Some(freed) = self.freed_addresses.get(&moved).cloned() {
++                self.freed_addresses.remove(&moved);
++                self.freed_addresses.insert(kept, freed);
++            }
+             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
+                 self.numeric_addresses.remove(&moved);
+                 self.retain_numeric_address(kept, pointer);
+diff --git a/src/kernel/eval/expression.rs b/src/kernel/eval/expression.rs
+index 36e13b5275..dbca3a43e7 100644
+--- a/src/kernel/eval/expression.rs
++++ b/src/kernel/eval/expression.rs
+@@ -1235,7 +1235,12 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
+     }
+     state
+         .memory()
+-        .deallocated_heap_allocation_holding(&address, assumptions)?;
++        .deallocated_heap_allocation_holding(&address, assumptions)
++        .or_else(|| {
++            state
++                .memory()
++                .deallocated_heap_allocation_equal_to(&address, assumptions)
++        })?;
+     Some(UndefinedBehavior::FreedPointerUse)
+ }
+ 
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 692244242e..30c94eca7e 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -6289,6 +6289,47 @@ impl SymbolicMemory {
+         found
+     }
+ 
++    /// [`Self::deallocated_heap_allocation_holding`] for a pointer that a
++    /// known equality places in the freed block, such as the result of a call
++    /// whose `ensures` gives it. A live neighbour's address may equal the freed
++    /// block's end, so a place known to be outside the block does not count.
++    pub(in crate::kernel) fn deallocated_heap_allocation_equal_to(
++        &self,
++        pointer: &Address,
++        assumptions: &PureFactContext,
++    ) -> Option<Address> {
++        assumptions
++            .equality_graph
++            .freed_spellings(pointer, &self.heap.deallocated_allocations)
++            .iter()
++            .find_map(|spelling| {
++                let base = self.deallocated_heap_allocation_holding(spelling, assumptions)?;
++                let size = self.heap.deallocated_allocations.get(&base)?;
++                let distance =
++                    crate::kernel::reasoning::shared_pointer_byte_offset_from_base(spelling, &base);
++                let at_end = distance.is_some()
++                    && size.byte_operand().try_retain(MachineIntegerType::Int32) == distance;
++                let offset = spelling
++                    .offset_from_base(&base)
++                    .and_then(|by| by.as_const());
++                let outside = offset.is_some_and(|offset| {
++                    offset < 0
++                        || size
++                            .constant_bytes()
++                            .is_some_and(|size| offset >= i64::from(size))
++                });
++                (!at_end && !outside).then_some(base)
++            })
++    }
++
++    /// File this memory's freed allocations in a context that outlives one
++    /// evaluation, so that each is filed once on a path and not once per use.
++    pub fn retain_freed_allocations(&self, assumptions: &PureFactContext) {
++        assumptions
++            .equality_graph
++            .file_freed(&self.heap.deallocated_allocations);
++    }
++
+     /// Registers the exact base named by an allocation contract. Unlike a
+     /// fresh `malloc`, this does not create a concrete block or imply that its
+     /// existing bytes are uninitialized; access remains governed by the
+diff --git a/src/scaling_tests/kernel/tests/heap_tests.rs b/src/scaling_tests/kernel/tests/heap_tests.rs
+index abb5c70460..9d83dfc79b 100644
+--- a/src/scaling_tests/kernel/tests/heap_tests.rs
++++ b/src/scaling_tests/kernel/tests/heap_tests.rs
+@@ -752,3 +752,63 @@ fn typed_validity_uses_one_storage_anchor_among_many_aliases() {
+         "{samples:?}"
+     );
+ }
++
++/// Asks whether a pointer equal to a freed block is freed, beside `count`
++/// other pointers of the same class, unrelated equalities and freed blocks.
++#[test]
++fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees() {
++    let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
++    let equal = |left: &Address, right: &Address| {
++        Proposition::condition_is(StoredConditionTerm::address_equal(left, right), true)
++    };
++    let mut first = Vec::new();
++    let mut repeated = Vec::new();
++    for count in [16, 64, 256] {
++        let mut facts = PureFactContext::new();
++        let mut memory = SymbolicMemory::new();
++        let freed = heap(980_000);
++        for index in 0..count {
++            let alias = Address::symbolic(Variable(981_000 + index));
++            facts = facts.assume_proposition(equal(&alias, &freed));
++            let other = heap(982_000 + index);
++            let result = Address::symbolic(Variable(983_000 + index));
++            facts = facts.assume_proposition(equal(&result, &other));
++            memory = memory
++                .with_heap_allocation_claim(other.clone(), AllocationSize::int32(int32_literal(4)))
++                .expect("a fresh claim")
++                .free_heap_block(&other, &facts)
++                .expect("a live block");
++        }
++        let query = Address::symbolic(Variable(981_000));
++        let live = heap(984_000);
++        // File the other frees; the measured delta is the last one.
++        assert_eq!(
++            memory.deallocated_heap_allocation_equal_to(&query, &facts),
++            None
++        );
++        let memory = memory
++            .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(int32_literal(4)))
++            .expect("a fresh claim")
++            .free_heap_block(&freed, &facts)
++            .expect("a live block");
++        for samples in [&mut first, &mut repeated] {
++            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
++                assert_eq!(
++                    memory.deallocated_heap_allocation_equal_to(&query, &facts),
++                    Some(freed.clone())
++                );
++                assert_eq!(
++                    memory.deallocated_heap_allocation_equal_to(&live, &facts),
++                    None
++                );
++            });
++            samples.push(work);
++        }
++    }
++    for samples in [&first, &repeated] {
++        assert!(
++            samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
++            "first {first:?}, repeated {repeated:?}"
++        );
++    }
++}
+diff --git a/src/surface/proof/execution_planning/transition_certification.rs b/src/surface/proof/execution_planning/transition_certification.rs
+index bb6b79af18..f7751ba34d 100644
+--- a/src/surface/proof/execution_planning/transition_certification.rs
++++ b/src/surface/proof/execution_planning/transition_certification.rs
+@@ -595,6 +595,9 @@ pub(in crate::surface) fn certified_statement_transitions(
+     // slice then carries only the statement-local delta bookkeeping.
+     // Without one, the list's own context is extended by the facts it
+     // gained since it was last consulted.
++    if let Some(context) = context {
++        state.memory().retain_freed_allocations(context);
++    }
+     let mut assumptions = context.cloned().unwrap_or_else(|| pure_facts.context());
+     if matches!(prerequisite_policy, StatementPrerequisitePolicy::Exact) {
+         assumptions = assumptions.defer_non_exact_loadability_obligations();
+-- 
+2.43.0
+

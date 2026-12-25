@@ -19,4 +19,67 @@ P('T_blk',ID+'int h(void) { int y = 1; int *r = id(&y); { int z = 5; int *s = id
 P('T_re','int h(int *p) { int *q = realloc(p, 8); if (q == 0) { free(p); return 1; } if (q == 0) { return 3; } free(q); return 1; }\n',f'int32 h(int32* p) {{ {A}ensures 0 == 0; }}\n',M)
 # undefined C, cleanup style
 P('U_cp','int h(int *p) { int *q = p; free(p); if (q == p) { return 1; } return 0; }\n',f'int32 h(int32* p) {{ {A}ensures 0 == 0; }}\n',M); P('U_eqp','int h(int *p, int *q) { free(p); if (q == p) { return 1; } return 0; }\n',f'int32 h(int32* p, int32* q) {{ {A}ensures 0 == 0; }}\n',M.replace('h(a)','h(a, a)')); P('U_fld','struct bx { int *p; };\nint h(struct bx *b, int *p) { free(p); if (b->p == 0) { return 1; } return 0; }\n',f'int32 h(struct bx* b, int32* p) {{ views b->p; requires b->p == p; {A}ensures 0 == 0; }}\n','int main(void) { struct bx b; b.p = malloc(4); printf("%d", h(&b, b.p)); }')
+
+SM='void same(int *a, int *b);\n'; SK='extern void same(int32* a, int32* b) { ensures a == b; }\n'
+GG='int *get(void);\n'; GK='extern int32* get() { ensures result != 0; produces result[0..1]; produces allocation(result, 4); }\n'
+B4='consumes b[0..1]; consumes allocation(b, 4); '
+def H(n,c,k): P(n,c,k,'int main(void) { return 0; }')
+def R(n,b,top=ID,ktop=IK,sig='int *p',ks='int32* p',res=A,en='0 == 0'): H(n,top+f'int h({sig}) {{ {b} }}\n',ktop+f'int32 h({ks}) {{ {res}ensures {en}; }}\n')
+Z='if (r == 0) { return 1; } return 0;'
+# undefined: r is freed
+R('U_join','int *r = p; if (c) { r = id(p); } else { r = id(p); } free(p); '+Z,sig='int *p, int c',ks='int32* p, int32 c'); R('U_join2','int *r = id(p); if (c) { c = 0; } free(p); '+Z,sig='int *p, int c',ks='int32* p, int32 c'); R('U_join3','int *r = id(p); if (c) { free(p); } else { free(p); } '+Z,sig='int *p, int c',ks='int32* p, int32 c')
+R('U_loop','int *r = id(p); free(p); int i = 0; while (i < 2) { i = i + 1; } '+Z); C[-1]=(C[-1][0],C[-1][1],C[-1][2].rstrip('\n')+' by { step_until(loop(0).entry); loop { invariant 0 <= i and i <= 2; decreases 2 - i; } step_until(function.exit); close(); }\n',C[-1][3])
+R('U_late',"free(p); same(p, r); "+Z,top=SM,ktop=SK,sig='int *p, int *r',ks='int32* p, int32* r'); R('U_chain','int *s = id(p); int *t = id(s); int *r = id(t); free(p); '+Z); R('U_r','int *r = id(p); free(r); if (p == 0) { return 1; } return 0;')
+R('U_two','int *r = id(p); int *s = id(b); free(p); free(b); '+Z,sig='int *p, int *b',ks='int32* p, int32* b',res=A+B4); R('U_two2','int *r = id(b); int *s = id(p); free(p); free(b); '+Z,sig='int *p, int *b',ks='int32* p, int32* b',res=A+B4)
+R('U_mal2','int *p = malloc(4); if (p == 0) { return 0; } int *b = malloc(4); if (b == 0) { free(p); return 0; } int *r = id(b); free(b); free(p); '+Z,sig='void',ks='',res='')
+P8='consumes p[0..4]; consumes allocation(p, 16); '
+R('U_off','int *r = id(p + 1); free(p); '+Z,res=P8); R('U_off2','int *r = id(p); free(p); int *e = r + 1; return 0;',res=P8); R('U_off3','free(p); '+Z,res='requires r == p + 1; '+P8,sig='int *p, int *r',ks='int32* p, int32* r'); R('U_moff','int *p = malloc(16); if (p == 0) { return 0; } int *r = id(p + 2); free(p); '+Z,sig='void',ks='',res='')
+R('U_offi','int *r = id(p + i); free(p); '+Z,res='requires 0 <= i and i < 4; '+P8,sig='int *p, int i',ks='int32* p, int32 i'); R('U_sym','int *r = id(p + 1); free(p); '+Z,res='requires 2 <= n and n <= 9; consumes p[0..n]; consumes allocation(p, n * 4); ',sig='int *p, int n',ks='int32* p, int32 n')
+R('U_end','int *r = id(p + 4); free(p); '+Z,res=P8)
+BX='struct bx { int *p; };\n'
+R('U_fldget','int *r = b->p; free(p); '+Z,top=BX,ktop='',sig='struct bx *b, int *p',ks='struct bx* b, int32* p',res='views b->p; requires b->p == p; '+A); R('U_fldf','free(b->p); '+Z,top=BX,ktop='',sig='struct bx *b, int *r',ks='struct bx* b, int32* r',res='views b->p; requires b->p == r; consumes r[0..1]; consumes allocation(r, 4); ')
+R('U_real','int *r = id(p); int *q = realloc(p, 8); if (r == q) { return 1; } if (q == 0) { free(p); return 0; } free(q); return 0;',res='consumes uninitialized(p[0..1]); consumes allocation(p, 4); '); R('U_real2','int *r = id(p); int *q = realloc(p, 8); if (q == 0) { free(p); return 0; } if (r == q) { free(q); return 1; } free(q); return 0;',res='consumes uninitialized(p[0..1]); consumes allocation(p, 4); ')
+# correct
+R('T_arm','int *r = id(b); if (c) { free(p); } else { free(p); } if (r == b) { return 1; } return 0;',sig='int *p, int *b, int c',ks='int32* p, int32* b, int32 c',res=A+'views b[0..1]; '); R('T_arm2','int *r = id(p); if (c) { int *t = id(p); if (t == r) { c = 0; } } if (r == p) { free(p); return 1; } free(p); return 0;',sig='int *p, int c',ks='int32* p, int32 c')
+R('T_armeq','int x = 0; if (c) { if (p == b) { x = 1; } } free(p); if (b == 0) { return 1; } return 0;',sig='int *p, int *b, int c',ks='int32* p, int32* b, int32 c',res=A+'views b[0..1]; ')
+R('T_ngh','int *a = get(); int *b = get(); int c = 0; if (a + 1 == b) { c = 1; } free(a); if (b == 0) { c = 2; } free(b); return c;',top=GG,ktop=GK,sig='void',ks='',res=''); R('T_ngh2','int *a = get(); int *b = get(); int c = 0; if (b + 1 == a) { c = 1; } free(a); if (b == 0) { c = 2; } free(b); return c;',top=GG,ktop=GK,sig='void',ks='',res=''); R('T_ngh3','free(p); if (b == 0) { return 1; } int *e = b + 1; return 0;',sig='int *p, int *b',ks='int32* p, int32* b',res='requires b == p + 1; '+A+'views b[0..1]; ')
+R('T_nghn','int *e = id(p + n); free(p); if (b == 0) { return 1; } return 0;',sig='int *p, int *b, int n',ks='int32* p, int32* b, int32 n',res='requires 1 <= n and n <= 9; requires b == p + n; consumes p[0..n]; consumes allocation(p, n * 4); views b[0..1]; ')
+R('T_reuse','int *q = re(p); if (q == 0) { return 0; } int v = *q; free(q); return 1;',top='int *re(int *p) { return p; }\n',ktop='int32* re(int32* p) { consumes p[0..1]; consumes allocation(p, 4); produces result[0..1]; produces allocation(result, 4); ensures result == p; }\n'); R('T_reusex','int *q = re(p); if (q == 0) { return 0; } int v = *q; free(q); return 1;',top='int *re(int *p);\n',ktop='extern int32* re(int32* p) { consumes p[0..1]; consumes allocation(p, 4); produces result[0..1]; produces allocation(result, 4); ensures result == p; }\n')
+R('T_lp','int i = 0; while (i < 3) { int *q = malloc(4); if (q != 0) { int *r = id(q); if (r == q) { *q = 1; } free(q); } i = i + 1; } return 0;',sig='void',ks='',res=''); C[-1]=(C[-1][0],C[-1][1],C[-1][2].rstrip('\n')+' by { step_until(loop(0).entry); loop { invariant 0 <= i and i <= 3; decreases 3 - i; } step_until(function.exit); close(); }\n',C[-1][3])
+R('T_copy','int *r = id(p); free(p); int *t = r; r = 0; t = 0; return 0;'); R('T_ens','int *r = id(p); int v = (r == p); free(p); return v;',en='result == 1'); R('T_first','int v = *p; int *r = id(p); int w = *r; free(r); return w - v;',en='result == 0')
+
+V2='views b->p; requires b->p == p; '+A
+R('F_pre','int *z = b->p; free(p); int *r = b->p; '+Z,top=BX,ktop='',sig='struct bx *b, int *p',ks='struct bx* b, int32* p',res=V2)
+R('F_eq','int *r = b->p; free(p); int *s = b->p; if (r == s) { return 1; } return 0;',top=BX,ktop='',sig='struct bx *b, int *p',ks='struct bx* b, int32* p',res='views b->p; '+A,en='result == 1')
+R('F_old','free(p); return 0;',top=BX,ktop='',sig='struct bx *b, int *p',ks='struct bx* b, int32* p',res='views b->p; requires b->p == p; '+A,en='b->p == p')
+R('F_old2','free(p); return 0;',top=BX,ktop='',sig='struct bx *b, int *p',ks='struct bx* b, int32* p',res='views b->p; '+A,en='b->p == old(b->p)')
+R('F_old3','free(p); int *s = b->p; if (s == q) { return 1; } return 0;',top=BX,ktop='',sig='struct bx *b, int *p, int *q',ks='struct bx* b, int32* p, int32* q',res='views b->p; requires b->p == q; '+A,en='result == 1')
+R('F_own','free(p); int *s = b->p; '+Z,top=BX,ktop='',sig='struct bx *b, int *p',ks='struct bx* b, int32* p',res='owns b->p; requires b->p == p; '+A)
+
+ML='int *p = malloc(4); if (p == 0) { return 0; } *p = 1; int *r = id(p); int *q = realloc(p, 8); '
+R('U_re1',ML+'if (q == 0) { free(p); return 0; } int x = 0; if (r == 0) { x = 1; } free(q); return x;',sig='void',ks='',res='')
+R('U_re2',ML+'if (q == 0) { free(p); return 0; } int x = 0; if (r == q) { x = 1; } free(q); return x;',sig='void',ks='',res='')
+R('U_re3',ML+'int x = 0; if (r == p) { x = 1; } if (q == 0) { free(p); return 0; } free(q); return x;',sig='void',ks='',res='')
+R('T_re1',ML+'if (q == 0) { int x = 2; if (r == p) { x = 0; } free(p); return x; } int y = *q; free(q); return y - 1;',sig='void',ks='',res='',en='result == 0')
+R('T_re2',ML+'if (q == 0) { free(p); return 0; } int *s = id(q); int x = 1; if (s == q) { x = 0; } free(q); return x;',sig='void',ks='',res='',en='result == 0')
+R('T_re3',ML+'if (q == 0) { free(p); return 0; } p = q; int *s = id(p); int x = 1; if (s == q) { x = *s; } free(p); return x - 1;',sig='void',ks='',res='',en='result == 0')
+RP='unsigned long u = (unsigned long)p; int *r = id(p); free(p); int *q = malloc(4); if (q == 0) { return 0; } *q = 1; '
+R('T_ru1',RP+'int x = 0; if ((unsigned long)q == u) { int *s = id(q); if (s == q) { x = *s - 1; } } free(q); return x;',en='result == 0')
+R('T_ru2',RP+'int x = 0; if ((unsigned long)q == u) { if (q == 0) { x = 5; } int *e = q + 1; } free(q); return x;',en='result == 0')
+R('U_ru3',RP+'int x = 0; if ((unsigned long)q == u) { if (r == 0) { x = 5; } } free(q); return x;')
+R('U_ru4',RP+'int x = 0; if ((unsigned long)q == u) { if (r == q) { x = 5; } } free(q); return x;')
+R('T_ru5',RP+'free(q); int *w = malloc(4); if (w == 0) { return 0; } int *s = id(w); int x = 1; if (s == w) { x = 0; } free(s); return x;',en='result == 0')
+JR='resource maybe(p: int32*, error: int32) { if error == 0 { owns allocation(p, 4); owns p[0..1]; } }\n'
+def J(n,arm1,arm2,tail,ens='',sig='int *p, int *r, int error',ks='int32* p, int32* r, int32 error',res='requires r == p; ',s1=2,s2=1,end='step_until(function.exit); close();'):
+    H(n,f'int h({sig}) {{ int c; if (error != 0) {{ {arm1} }} else {{ {arm2} }} {tail} }}\n',JR+f'int32 h({ks}) {{ {res}consumes p[0..1]; consumes allocation(p, 4); produces maybe(p, error); }} by {{ step(); branch ensuring {{ owns maybe(p, error); {ens}}} {{ true => {{ {"step(); "*s1}fold(maybe(p, error)); }} false => {{ {"step(); "*s2}fold(maybe(p, error)); }} }} {end} }}\n')
+J('J_plain','free(p); c = 1;','c = 0;','return c;')
+E2='if error == 0 { step_until(function.exit); close(); } else { step_until(function.exit); close(); }'
+J('U_jr','free(p); c = 1;','c = 0;','int e = (r == 0); return c;'); J('U_jp','free(p); c = 1;','c = 0;','int e = (p == 0); return c;')
+J('U_jarm','free(p); int e = (r == 0); c = 1;','c = 0;','return c;',s1=4)
+J('T_jarm2','free(p); c = 1;','int e = (r == 0); c = 0;','return c;',s2=3)
+J('T_jarm4','free(p); c = 1;','int e = (p == 0); c = 0;','return c;',s2=3)
+J('T_jlive','free(p); c = 1;','c = 0;','int e = (r == 0); return c;',res='')
+J('T_jarm3','free(p); int e = (r == 0); c = 1;','c = 0;','return c;',res='',s1=4)
+J('J_keepp','free(p); c = 1;','c = 0;','if (error == 0) { int e = (p == 0); } return c;',end=E2); J('J_keepr','free(p); c = 1;','c = 0;','if (error == 0) { int e = (r == 0); } return c;',end=E2)
+J('U_goner','free(p); c = 1;','c = 0;','if (error != 0) { int e = (r == 0); } return c;',end=E2)
 if __name__=='__main__': exec(open('w.py').read().split("if __name__=='__main__':")[1].replace('\n    ','\n'))

@@ -50,6 +50,18 @@ for nm,lead in (('blk','int *r; { int z = 5; r = id(&z); } int y = 1; '),('blkd'
         P(f'l_{nm}_{m}',ID+'int h(void) { '+(lead%b if '%' in lead else lead+b)+' }\n',IK+f'int32 h() {{ ensures {"result == 0" if m!="null" else "0 == 0"}; }}\n',M0)
 for m,b in (('null','if (r == 0) { return 9; } return 0;'),('cp','int *e = r; return 0;'),('call','int *e = id(r); return 0;')):
     P(f'l_ret_{m}',ID+'int *mk(void) { int z = 5; return id(&z); }\nint h(void) { int *r = mk(); '+b+' }\n',IK+'int32* mk() { ensures 0 == 0; }\nint32 h() { ensures 0 == 0; }\n',M0)
+
+B0='struct bx { int *p; };\n'
+MB='int main(void) { struct bx b; b.p = malloc(4); b.p[0] = 5; printf("%d", (int)h(&b, b.p)); }'
+FB='requires b->p == p; '
+for nm,b,en in W:
+    if nm in('v7','v8','v9','w6','w7'): continue
+    e2=en+' or result == 2'
+    bb=re.sub(r'\br\b','b->p',b)
+    P('f_'+nm,B0+'int h(struct bx *b, int *p) { free(p); '+bb+' }\n',f'int32 h(struct bx* b, int32* p) {{ views b->p; {FB}{A}ensures {e2}; }}\n',MB)
+    P('k_'+nm,B0+'int h(struct bx *b, int *p) { free(p); int *r = b->p; '+b+' }\n',f'int32 h(struct bx* b, int32* p) {{ views b->p; {FB}{A}ensures {e2}; }}\n',MB)
+    P('o_'+nm,B0+'int h(struct bx *b, int *p) { free(b->p); '+bb+' }\n',f'int32 h(struct bx* b, int32* p) {{ views b->p; {FB}{A}ensures {e2}; }}\n',MB)
+    P('j_'+nm,B0+'int h(struct bx *b, int *p) { b->p = p; free(p); '+bb+' }\n',f'int32 h(struct bx* b, int32* p) {{ owns b->p; {A}ensures {e2}; }}\n',MB)
 if __name__=='__main__':
     rx=re.compile(sys.argv[2] if len(sys.argv)>2 else '')
     for n,c,k,m in C:
