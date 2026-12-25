@@ -2770,3 +2770,4 @@ generated in resource bodies. Speed not measured.
 - 17:13 (real, 12-25): 46/95 fixed cfd562c68a (2 false kinds closed; index way round by rewrite), merging master next; then 21 replays 319, 23/27/29 attack. 347 cJSON 33/33 +0.31%.
 - 17:13 (real, 12-25): 326/330/332 PUSHED 7725b2bd0b (claude/soundness-09-whole-block-bounds, on #7938 head), gate 11,121, 3 proofs + 2 tests change (USER), 167 examples ok; keep 330. cJSON/json-c/Bitcoin + attacks 3, 6 pending. Open remains: p->z + i after malloc(n); p[n].a + k.
 - 17:14 (real, 12-25): rows 364, 365 filed (UB pointer arithmetic, no value consequence).
+- 17:17 (real, 12-25): lane 18 vector-field-facts fix.patch at cbb3d74886 (11 lines, gate 11,121), 356 patch cleaned there. NEXT list.
