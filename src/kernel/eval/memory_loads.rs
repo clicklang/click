@@ -1806,6 +1806,10 @@ struct DistinctLoadCase {
 /// reports it as the uninitialized read it would be. The facts decide only
 /// whether the obligation is owed, never the value read.
 ///
+/// A held body's projection owes none: its fold showed that its clauses read
+/// written bytes. The bytes themselves stay as they are marked for every
+/// other read.
+///
 /// The evaluation a `defined` question makes keeps the obligation open: to
 /// discharge it here would ask that same question again, without end.
 fn owe_initialized_read(
@@ -1817,6 +1821,9 @@ fn owe_initialized_read(
     pointer: &Address,
     value_type: ProgramType,
 ) {
+    if assumptions.should_assume_held_resource_domains() {
+        return;
+    }
     let context = format!(
         "undefined behavior: {}",
         UndefinedBehavior::UninitializedRead.description()
@@ -2007,12 +2014,14 @@ fn evaluate_retained_memory_load_case(
                 value_type,
             )
     };
-    // A clause that claims written bytes opens the route by claiming them.
+    // A clause that claims written bytes opens the route by claiming them, and
+    // a held body's clauses read bytes its fold showed written.
     // Whether they include these is asked below, as an obligation.
     let claims_written_bytes = read_authority.claims_written_bytes(memory);
     let allow_symbolic_external_load = read_authority.held
         && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
             || purpose == LoadPurpose::Logical
+            || assumptions.should_assume_held_resource_domains()
             || claims_written_bytes
             || written.has_initialized_bytes_at(&pointer, value_type.byte_width()));
     // Storage only the facts place under this address owes its writes here:

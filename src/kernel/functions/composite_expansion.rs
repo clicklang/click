@@ -1080,8 +1080,26 @@ pub fn composite_body_unwritten_range<'a>(
 }
 
 /// The state after opening a held `composite` into `children`, with the
-/// initialization its body claims.
+/// initialization its body claims, and what each folded child claims.
 pub fn open_composite_body_initialization(
+    composite: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    children: &[ResourceFact],
+    state: ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<ExecutionState, String> {
+    let state =
+        open_composite_memory_initialization(composite, definitions, children, state, assumptions)?;
+    Ok(call_initialization::with_folded_body_initialization(
+        state,
+        children.iter(),
+        definitions,
+        assumptions,
+    ))
+}
+
+/// [`open_composite_body_initialization`] for the body's own memory clauses.
+pub(super) fn open_composite_memory_initialization(
     composite: &Resource,
     definitions: &[CompositeResourceDefinition],
     children: &[ResourceFact],
@@ -1093,6 +1111,7 @@ pub fn open_composite_body_initialization(
     Ok(call_initialization::open_body_initialization(
         state,
         call_initialization::child_segments(definition.contains(), memory_children(children)),
+        definition.beside_unwritten,
         assumptions,
     ))
 }
@@ -1128,7 +1147,12 @@ pub fn open_instance_body_initialization(
             child.memory_range()?,
         ))
     });
-    call_initialization::open_body_initialization(state, segments, assumptions)
+    call_initialization::open_body_initialization(
+        state,
+        segments,
+        definition.beside_unwritten,
+        assumptions,
+    )
 }
 
 /// The memory children of a held instance's body that its premises decide,
@@ -1252,14 +1276,25 @@ pub fn instance_body_memory_children(
             children
                 .iter()
                 .filter(|(_, fact)| {
-                    rest.iter()
-                        .all(|(_, other)| other.iter().any(|(_, candidate)| candidate == fact))
+                    // Equal ranges may still differ in whether they claim
+                    // written bytes.
+                    rest.iter().all(|(_, other)| {
+                        other.iter().any(|(_, candidate)| {
+                            candidate == fact
+                                && promises_no_value(candidate) == promises_no_value(fact)
+                        })
+                    })
                 })
                 .map(|(index, fact)| (Some(first.variant.clone()), *index, fact.clone()))
                 .collect()
         }
         ResourceModelArmDecision::Open => Vec::new(),
     }
+}
+
+pub(super) fn promises_no_value(fact: &ResourceFact) -> bool {
+    fact.memory_range()
+        .is_some_and(|range| range.promises_no_value)
 }
 
 /// Each own or view memory clause of `contains` evaluated at `evaluation`, in
@@ -1317,6 +1352,7 @@ pub(super) fn with_body_clauses_written(
     Some(call_initialization::open_body_initialization(
         state,
         children,
+        false,
         assumptions,
     ))
 }

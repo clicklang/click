@@ -133,7 +133,8 @@ fn propagate_population_reach_with(
 }
 
 /// Marks each definition whose body, in any arm, has an `uninitialized(...)`
-/// clause, or contains or names a definition so marked.
+/// clause, or contains or names a definition so marked, and all of them where
+/// one is.
 fn propagate_unwritten_bytes_with(
     definitions: &mut [CompositeResourceDefinition],
     dependents: &[Vec<usize>],
@@ -152,6 +153,12 @@ fn propagate_unwritten_bytes_with(
                 holding.push_back(parent);
             }
         }
+    }
+    let beside_unwritten = definitions
+        .iter()
+        .any(|definition| definition.may_hold_unwritten);
+    for definition in definitions {
+        definition.beside_unwritten = beside_unwritten;
     }
 }
 

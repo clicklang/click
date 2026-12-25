@@ -38,6 +38,13 @@ extern void put(struct region* r, int32 i) {
 int32 put_two(struct region* r) {
     owns region(r);
     ensures result == result;
+} by {
+    step();
+    step();
+    unfold(region(r));
+    step();
+    fold(region(r));
+    close();
 }
 ```
 

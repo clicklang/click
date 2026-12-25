@@ -4585,6 +4585,49 @@ fn calls_returning_an_unwritten_body_scale_near_linearly() {
     assert_near_linear_scaling("calls returning an unwritten body", &samples);
 }
 
+/// Unfolding a body gives out `children` folded resources, each with spare
+/// capacity `uninitialized(...)`. What each child claims is recorded once.
+fn unfolding_children_with_unwritten_parts(children: usize) -> (String, String) {
+    let list =
+        |item: &dyn Fn(usize) -> String| (0..children).map(item).collect::<Vec<_>>().join(", ");
+    let c_source = format!(
+        "struct r {{ int *d; int n; }};\nint f({}) {{\n    return q0->n;\n}}\n",
+        list(&|index| format!("struct r *q{index}"))
+    );
+    let click_source = format!(
+        "verifying \"children.c\";\n\
+         resource reg(q: struct r*) {{\n    owns *q;\n    owns uninitialized(q->d[0..q->n]);\n    fact 0 <= q->n;\n}}\n\
+         resource all({}) {{\n{}}}\n\
+         int32 f({}) {{\n    owns all({arguments});\n    ensures result == result;\n}} by {{\n\
+         \u{20}   unfold(all({arguments}));\n    unfold(reg(q0));\n    step();\n    fold(reg(q0));\n\
+         \u{20}   fold(all({arguments}));\n    close();\n}}\n",
+        list(&|index| format!("q{index}: struct r*")),
+        (0..children)
+            .map(|index| format!("    owns reg(q{index});\n"))
+            .collect::<String>(),
+        list(&|index| format!("struct r* q{index}")),
+        arguments = list(&|index| format!("q{index}")),
+    );
+    (c_source, click_source)
+}
+
+#[test]
+fn unfolding_children_with_unwritten_parts_scales_near_linearly() {
+    let samples = [4, 8, 16, 32]
+        .into_iter()
+        .map(|children| {
+            let (c_source, click_source) = unfolding_children_with_unwritten_parts(children);
+            let (verified, sample) = scaling_sample(children, || {
+                verify_c_sources(&click_source, &[("children.c", c_source.as_str())])
+            });
+            verified
+                .unwrap_or_else(|error| panic!("{children} children failed: {}", error.message()));
+            sample
+        })
+        .collect::<Vec<_>>();
+    assert_near_linear_scaling("unfolding children with unwritten parts", &samples);
+}
+
 /// The frozen byte-representation round trip
 /// (`mdtests/byte_representation_roundtrip.md`) beside `unrelated` live heap
 /// allocations, each null-checked with every failure path freeing the earlier

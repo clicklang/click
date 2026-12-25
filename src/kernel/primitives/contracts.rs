@@ -2356,6 +2356,7 @@ impl CompositeResourceDefinition {
             reaches_population: false,
             may_own_allocation: false,
             may_hold_unwritten: false,
+            beside_unwritten: false,
             owned_footprint_unnamed: false,
             facts_claim_liveness: false,
             contains,

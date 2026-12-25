@@ -406,7 +406,6 @@ pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
 };
 mod statement_sequence;
-pub(in crate::kernel) use memory_state::CallKeptOwnership;
 pub use memory_state::CallKeptRanges;
 pub(crate) use memory_state::{
     BlockRegistriesState, block_is_never_address_taken_local, capture_block_registries,
@@ -414,6 +413,7 @@ pub(crate) use memory_state::{
     never_address_taken_locals_key, register_aggregate_argument_source, registered_block_alignment,
     registered_block_alignment_charged, restore_block_registries,
 };
+pub(in crate::kernel) use memory_state::{CallKeptOwnership, HandedOverBytes};
 pub use memory_state::{
     register_block_alignment, registered_aggregate_argument_source, set_never_address_taken_locals,
     withdraw_never_address_taken_locals,
@@ -7065,6 +7065,9 @@ pub struct CompositeResourceDefinition {
     /// Whether the body has an `uninitialized(...)` clause, itself or through
     /// a contained family. Computed when definitions are installed.
     pub(super) may_hold_unwritten: bool,
+    /// Whether some family of the same definition set may hold unwritten
+    /// bytes. Computed when definitions are installed.
+    pub(super) beside_unwritten: bool,
     /// Whether the owned footprint reaches memory no clause instance names:
     /// the definition is on a cycle of families, binds an existential witness
     /// in an instance body, or contains or names a child of such a
@@ -10720,7 +10723,8 @@ pub enum MemoryDerivation {
         /// call output whose value is unknown.
         call_output: Option<LoadKind>,
     },
-    /// `base` with some cached cell values forgotten at one program point:
+    /// `base` with some cached cell values, or some of what is known about
+    /// which bytes were written, forgotten at one program point:
     /// the write path narrows the cell map before storing
     /// (`without_possible_aliasing_cells`), which changes the form but
     /// not the state, so every load still reads exactly what it read in

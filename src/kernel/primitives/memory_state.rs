@@ -4681,6 +4681,15 @@ impl CallKeptOwnership {
     }
 }
 
+/// What a caller stops knowing about the bytes a call takes
+/// ([`crate::kernel::functions::handed_over_bytes`]).
+pub(in crate::kernel) struct HandedOverBytes {
+    /// Ranges where it may have recorded its own writes.
+    pub(in crate::kernel) written: Vec<MemoryRange>,
+    /// Objects it recorded as unwritten.
+    pub(in crate::kernel) unwritten: Vec<Address>,
+}
+
 /// How the call havoc rule treats one cell.
 enum CallHavocCellRule {
     /// Kept by separation or the checked flat caller frame.
@@ -5437,20 +5446,12 @@ impl SymbolicMemory {
 
     /// Forget the unwritten object recorded at `pointer`, whose bytes this
     /// memory's holder gave up.
-    pub(in crate::kernel) fn without_uninitialized_object(mut self, pointer: &Address) -> Self {
-        if self.heap.uninitialized_objects.get(pointer).is_none() {
-            return self;
+    fn forget_uninitialized_object(&mut self, pointer: &Address) {
+        if self.heap.uninitialized_objects.get(pointer).is_some() {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .uninitialized_objects
+                .remove(pointer);
         }
-        let diagnostic_base = self.clone();
-        std::sync::Arc::make_mut(&mut self.heap)
-            .uninitialized_objects
-            .remove(pointer);
-        self.record_diagnostic_transform(
-            "hand over uninitialized object",
-            vec![diagnostic_base],
-            vec![ProgramValue::pointer(pointer.clone())],
-        );
-        self
     }
 
     /// Drops the evidence that the `size` bytes at `pointer` were written: a
@@ -5483,12 +5484,33 @@ impl SymbolicMemory {
 
     /// [`Self::forget_written_record`] for whole ranges, each under every
     /// address the facts state equal to its own. A footprint no clause names
-    /// may be anywhere, so it drops all evidence.
+    /// may be anywhere, so it drops all evidence. Returns whether any went.
     pub(in crate::kernel) fn forget_written_ranges<'a>(
         &mut self,
         ranges: impl Iterator<Item = &'a MemoryRange>,
         assumptions: &PureFactContext,
     ) -> bool {
+        let mut before = self.clone();
+        let changed = self.drop_written_records(ranges, None, assumptions);
+        if changed {
+            let base = intern_derivation_base(&mut before);
+            record_memory_derivation(self, MemoryDerivation::CellsForgotten { base });
+        }
+        changed
+    }
+
+    /// [`Self::forget_written_ranges`] as part of a transition its caller
+    /// records. A call's footprint may cover more than was handed over:
+    /// evidence for bytes `kept` still holds stays.
+    fn drop_written_records<'a>(
+        &mut self,
+        ranges: impl Iterator<Item = &'a MemoryRange>,
+        kept: Option<&CallKeptOwnership>,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let is_kept = |at: &Address, bytes: u32| {
+            kept.is_some_and(|kept| kept.member_holding(at, bytes, assumptions).is_some())
+        };
         let mut changed = false;
         for range in ranges {
             if range.is_unnamed_footprint() {
@@ -5503,7 +5525,11 @@ impl SymbolicMemory {
                 .unwrap_or(Self::UNBOUNDED_UNWRITTEN_SPAN);
             let start = range.start_pointer();
             for spelling in crate::kernel::functions::base_spellings(&start, assumptions) {
-                changed |= self.forget_written_record(&spelling, span);
+                let mut record = self.heap.initialized.clone();
+                if record.forget_in_object_unless(&spelling, span, is_kept) {
+                    std::sync::Arc::make_mut(&mut self.heap).initialized = record;
+                    changed = true;
+                }
             }
         }
         changed
@@ -7300,6 +7326,7 @@ impl SymbolicMemory {
             false,
             None,
             None,
+            None,
         )
     }
 
@@ -7318,6 +7345,7 @@ impl SymbolicMemory {
             assumptions,
             None,
             false,
+            None,
             None,
             Some(resource_bound),
         )
@@ -7341,11 +7369,21 @@ impl SymbolicMemory {
         kept: Option<&CallKeptOwnership>,
         copy: Option<&RepresentationCopyRange>,
     ) -> Self {
-        self.with_bounded_call_memory_havoc(variable, mutable_ranges, assumptions, kept, copy, None)
+        self.with_bounded_call_memory_havoc(
+            variable,
+            mutable_ranges,
+            assumptions,
+            kept,
+            copy,
+            None,
+            None,
+        )
     }
 
     /// [`Self::with_call_memory_havoc_with_copy`] for a call whose writes all
-    /// lie inside `resource_bound`, which its step records.
+    /// lie inside `resource_bound`, which its step records, and that forgets
+    /// what the caller knew of the bytes `handed_over`.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::kernel) fn with_bounded_call_memory_havoc(
         self,
         variable: Variable,
@@ -7353,6 +7391,7 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
         copy: Option<&RepresentationCopyRange>,
+        handed_over: Option<&HandedOverBytes>,
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         self.with_memory_havoc(
@@ -7362,6 +7401,7 @@ impl SymbolicMemory {
             kept,
             true,
             copy,
+            handed_over,
             resource_bound,
         )
     }
@@ -7375,6 +7415,7 @@ impl SymbolicMemory {
         kept: Option<&CallKeptOwnership>,
         preserve_local_slots: bool,
         copy: Option<&RepresentationCopyRange>,
+        handed_over: Option<&HandedOverBytes>,
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         let base = Some(intern_derivation_base(&mut self));
@@ -7442,6 +7483,13 @@ impl SymbolicMemory {
         );
         if let (Some(copy), Some(before)) = (copy, &base) {
             self.replace_initialization_for_representation_copy(before, copy);
+        }
+        // Published with this edge too: it already describes the transfer.
+        if let Some(handed_over) = handed_over {
+            self.drop_written_records(handed_over.written.iter(), kept, assumptions);
+            for object in &handed_over.unwritten {
+                self.forget_uninitialized_object(object);
+            }
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
         self.forget_zeroed_allocations_written_by(
@@ -9361,10 +9409,12 @@ impl SymbolicMemory {
             return true;
         }
         // Constructor storage and a `malloc` block keep their identity under
-        // argument aliases and returned pointers.
+        // argument aliases and returned pointers. So does a local: a call may
+        // hand it back written under its result.
         // Query only this pointer's indexed equality class, never all facts.
-        !(self.heap.uninitialized_objects.is_empty()
-            && self.heap.uninitialized_allocations.is_empty())
+        (pointer.base.is_local_block()
+            || !self.heap.uninitialized_objects.is_empty()
+            || !self.heap.uninitialized_allocations.is_empty())
             && assumptions
                 .equality_graph
                 .pointer_spellings(pointer)
@@ -12891,8 +12941,17 @@ impl ExecutionState {
             return self;
         }
         self.with_same_bytes(|mut memory| {
-            for range in unwritten {
-                memory = crate::kernel::with_unwritten_range(memory, range);
+            if unwritten.peek().is_some() {
+                let base = intern_derivation_base(&mut memory);
+                for range in unwritten {
+                    memory = crate::kernel::with_unwritten_range(memory, range);
+                }
+                if !memory.same_storage_roots(base.memory()) {
+                    record_memory_derivation(
+                        &mut memory,
+                        MemoryDerivation::CellsForgotten { base },
+                    );
+                }
             }
             for (pointer, bytes) in written {
                 memory = memory.with_initialized_object(&pointer, bytes);
@@ -12935,7 +12994,10 @@ impl ExecutionState {
 
     /// Install at this point a view of its memory that `change` makes without
     /// changing a byte.
-    fn with_same_bytes(mut self, change: impl FnOnce(SymbolicMemory) -> SymbolicMemory) -> Self {
+    pub(in crate::kernel) fn with_same_bytes(
+        mut self,
+        change: impl FnOnce(SymbolicMemory) -> SymbolicMemory,
+    ) -> Self {
         assert!(
             self.state_at().memory.pending_steps.is_none(),
             "a proof-only view is installed at a settled point"

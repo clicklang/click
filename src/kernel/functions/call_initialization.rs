@@ -201,9 +201,16 @@ fn range_is_written_as_owned(
 /// Every fold checked the plain clauses, so their bytes are written: a range
 /// of known size is recorded so, and the clause of a symbolic one claims it.
 /// An `uninitialized(...)` clause marks its bytes unwritten.
+///
+/// A plain clause of bytes no mark can meet needs no record, except where
+/// `marks_may_follow`: a body opened later may mark bytes under a pointer not
+/// known to differ, and then nothing would say that these are written. A local
+/// the clause names, by its address or a pointer equal to it, does need one: a
+/// call that took the local left it with no value, and here it gets one back.
 pub(in crate::kernel) fn open_body_initialization<'a>(
     mut state: ExecutionState,
     segments: impl Iterator<Item = (&'a MemorySegment, &'a MemoryRange)>,
+    marks_may_follow: bool,
     assumptions: &PureFactContext,
 ) -> ExecutionState {
     let (unwritten, written): (Vec<_>, Vec<_>) =
@@ -211,22 +218,27 @@ pub(in crate::kernel) fn open_body_initialization<'a>(
     // Marked first: the marks decide which plain clauses need the record.
     state = state.with_initialization_view(unwritten.into_iter().map(|(_, range)| range), []);
     let mut recorded = Vec::new();
+    let mut returned_locals = Vec::new();
     for (segment, range) in written {
         let Some(bytes) = range.constant_byte_count() else {
             continue;
         };
         let start = range.start_pointer();
+        let valueless = locals_without_value(&state, &start, assumptions);
         // Bytes with no unwritten record under this address need none that
         // says they are written.
         let memory = state.memory();
-        if memory
-            .unwritten_objects_in_block(&start.base)
-            .next()
-            .is_none()
+        if !marks_may_follow
+            && valueless.is_empty()
+            && memory
+                .unwritten_objects_in_block(&start.base)
+                .next()
+                .is_none()
             && !own_storage_is_tracked(memory, &start, 1, widest_span(range), assumptions)
         {
             continue;
         }
+        returned_locals.extend(valueless);
         recorded.extend(
             segment
                 .value_runs()
@@ -238,7 +250,33 @@ pub(in crate::kernel) fn open_body_initialization<'a>(
                 .map(|&(offset, length)| (start.offset_by_bytes(offset), length)),
         );
     }
-    state.with_initialization_view([], recorded)
+    state = state.with_initialization_view([], recorded);
+    for slot in &returned_locals {
+        crate::kernel::eval::refresh_scalar_local_from_memory(&mut state, slot, assumptions);
+    }
+    state
+}
+
+/// The scalar locals at `start`, or at an address the facts state equal to it,
+/// that hold no value. One index lookup.
+fn locals_without_value(
+    state: &ExecutionState,
+    start: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    let blocks = if start.base.is_local_block() {
+        vec![start.base.clone()]
+    } else {
+        assumptions.equality_graph.local_slot_alias_blocks(start)
+    };
+    blocks
+        .into_iter()
+        .map(|block| Address::new(block, AddressOffset::constant(0)))
+        .filter(|slot| {
+            let name = state.locals.name_for_slot(slot);
+            name.is_some_and(|name| state.locals.is_uninitialized_object(name.clone()))
+        })
+        .collect()
 }
 
 /// `state`, a scratch frame that evaluates one body's clauses in order, once
@@ -254,44 +292,107 @@ pub(in crate::kernel) fn with_evaluated_body_clause(
         return state;
     }
     let segment = clause.term().memory_segment().zip(child.memory_range());
-    open_body_initialization(state, segment.into_iter(), assumptions)
+    open_body_initialization(state, segment.into_iter(), false, assumptions)
 }
 
 /// `state` with the bytes its folded `owners` hold as `uninitialized(...)`
-/// recorded as unwritten. A call and a loop head give out resources whose
-/// bodies this function never opened, and every check that looks through a
-/// folded resource asks the memory. One level: a nested resource is recorded
-/// when it is opened. Cost is the clauses of those owners whose definition has
-/// such a clause.
-pub(in crate::kernel) fn with_folded_bodies_unwritten<'a>(
-    state: ExecutionState,
-    owners: impl Iterator<Item = &'a ResourceFact>,
+/// recorded as unwritten, and those of their plain clauses as written. A call,
+/// a loop head and an unfold give out resources whose bodies this function
+/// never opened, and every read through a folded resource asks the memory. One
+/// level: what a nested resource holds is recorded when its owner is opened.
+/// Cost is the clauses of the owners, and none where no definition has an
+/// `uninitialized(...)` clause.
+pub(in crate::kernel) fn with_folded_body_initialization<'a>(
+    mut state: ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact> + Clone,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> ExecutionState {
-    let unwritten = folded_unwritten_ranges(&state, owners, definitions, assumptions);
-    state.with_initialization_view(unwritten.iter(), [])
+    let unwritten = folded_unwritten_ranges(&state, owners.clone(), definitions, assumptions);
+    state = state.with_initialization_view(unwritten.iter(), []);
+    if !state.holds_unwritten_objects() {
+        return state;
+    }
+    for owner in owners.filter(|fact| fact.is_own()) {
+        state = match owner.resource() {
+            Resource::Instance(instance) => {
+                let children = super::composite_expansion::instance_body_memory_children(
+                    instance,
+                    definitions,
+                    &state,
+                    assumptions,
+                );
+                super::composite_expansion::open_instance_body_initialization(
+                    instance,
+                    definitions,
+                    &children,
+                    state,
+                    assumptions,
+                )
+            }
+            // A guarded body claims nothing until its guard is known.
+            composite @ Resource::Composite { name, .. }
+                if definitions
+                    .binary_search_by(|definition| definition.name().cmp(name))
+                    .is_ok_and(|index| definitions[index].condition.is_none()) =>
+            {
+                let Ok(children) = super::composite_expansion::lower_composite_resource_contained(
+                    composite,
+                    definitions,
+                    &state,
+                    assumptions,
+                ) else {
+                    continue;
+                };
+                super::composite_expansion::open_composite_memory_initialization(
+                    composite,
+                    definitions,
+                    &children,
+                    state.clone(),
+                    assumptions,
+                )
+                .unwrap_or(state)
+            }
+            _ => state,
+        };
+    }
+    state
 }
 
-/// `memory` without the marks of what `state` holds unwritten inside the
-/// folded `owners` it hands to a call. Those bytes are the callee's now, and
-/// what comes back is marked where the returned clause names it. A mark that
-/// stayed would be compared with every later read.
-pub(in crate::kernel) fn without_transferred_unwritten_bodies<'a>(
-    memory: SymbolicMemory,
-    state: &ExecutionState,
+/// What a call that takes `effects` makes the caller forget about which bytes
+/// are written, where a folded resource goes or comes back: what it wrote
+/// itself outside the memory clauses `lent`, and what it held unwritten inside
+/// the folded `owners`. The returned clauses say again what they establish. A
+/// mark that stayed would be compared with every later read.
+pub(in crate::kernel) fn handed_over_bytes<'a>(
+    caller: &ExecutionState,
     owners: impl Iterator<Item = &'a ResourceFact>,
+    effects: &[MemoryRange],
+    lent: &[CheckedResourceFact],
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-) -> SymbolicMemory {
-    if !state.holds_unwritten_objects() {
-        return memory;
-    }
-    folded_unwritten_ranges(state, owners, definitions, assumptions)
+) -> HandedOverBytes {
+    // Memory a clause of its own lends stays apart from every folded body, so
+    // what the caller wrote there is still written.
+    let lent = lent
         .iter()
-        .fold(memory, |memory, range| {
-            memory.without_uninitialized_object(&range.start_pointer())
-        })
+        .filter_map(|input| input.fact.memory_range())
+        .collect::<BTreeSet<_>>();
+    HandedOverBytes {
+        written: effects
+            .iter()
+            .filter(|range| !lent.contains(range))
+            .cloned()
+            .collect(),
+        unwritten: if caller.holds_unwritten_objects() {
+            folded_unwritten_ranges(caller, owners, definitions, assumptions)
+                .iter()
+                .map(MemoryRange::start_pointer)
+                .collect()
+        } else {
+            Vec::new()
+        },
+    }
 }
 
 /// Whether `fact` owns a folded resource that may hold unwritten bytes, at
@@ -307,10 +408,18 @@ pub(in crate::kernel) fn owns_hidden_unwritten_bytes(
         Resource::Instance(instance) => instance.name(),
         _ => return false,
     };
-    fact.is_own()
-        && definitions
-            .binary_search_by(|definition| definition.name().cmp(name))
-            .map_or(true, |index| definitions[index].may_hold_unwritten())
+    fact.is_own() && family_may_hold_unwritten(name, definitions)
+}
+
+/// Whether a resource of family `name` may hold unwritten bytes at any depth.
+/// A family without a definition here counts.
+pub(in crate::kernel) fn family_may_hold_unwritten(
+    name: &str,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    definitions
+        .binary_search_by(|definition| definition.name().cmp(name))
+        .map_or(true, |index| definitions[index].may_hold_unwritten())
 }
 
 /// `memory` after `given`, whose footprint is `ranges`, went to another
