@@ -726,6 +726,9 @@ family without exporting arithmetic DAGs or using ambient facts to select an arm
 A Boolean or 32/64-bit machine conditional can retain identical arms after an
 exact rewrite. Logical lowering keeps that conditional when its guard is
 representable and symbolic. Checking can then use the common value.
+For an algebraic conditional, rewriting both arms to the same interned
+term returns that term, as ordinary lowering does. Explicitly retained
+closed guards keep their arms. See `mdtests/rewrite_equal_constructor_arms.md`.
 Closed machine equality guards keep the comparison and both arms when
 the result is a retained scalar. A 32-bit equality retains a conditional
 whose arms have the same 32-bit or 64-bit machine integer type. Introducing

@@ -94,6 +94,7 @@ impl Compared {
     /// functions. Each function of a program is compared once.
     pub(super) fn same_function(
         &mut self,
+        our_program: &PreparedProgram,
         ours: &PreparedExecution,
         module: &str,
         program: &PreparedProgram,
@@ -103,7 +104,7 @@ impl Compared {
             self.ours = index(ours);
         }
         if !self.theirs.contains_key(module) {
-            let execution = program.prepare_execution()?;
+            let execution = program.execution_comparable_with(our_program)?;
             let by_name = index(&execution);
             let theirs = Theirs {
                 execution,

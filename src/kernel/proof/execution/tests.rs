@@ -3186,6 +3186,7 @@ fn opening_a_pointer_cell_names_its_full_width_after_an_upper_word_store() {
         field_count: None,
         fields: None,
         plain_integer: false,
+        padding: None,
     };
     let after = before.naming_resource_cells([(&layout, &range)], &PureFactContext::new());
     let expected = Pointer::from_point_read(point.pointer_read_point(&slot), ty, &slot);
@@ -3217,6 +3218,7 @@ fn observation_names_the_declared_fields_at_the_input_point() {
             (24, ProgramType::Float32, 1),
         ])),
         plain_integer: false,
+        padding: None,
     }));
     let definition =
         CompositeResourceDefinition::new("record", vec![], None, false, vec![spec], vec![]);

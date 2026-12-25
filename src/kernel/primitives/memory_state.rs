@@ -3928,7 +3928,7 @@ impl MemoryBlock {
 
 /// The cells [`call_havoc_keeps_cell`] can drop: those in a block not
 /// proven distinct from some mutable range's base. Every other cell is kept
-/// by the first rung of `range_proven_disjoint_from_pointer`, so the producer
+/// by the first rung of `range_proven_disjoint_from_access`, so the producer
 /// and the checker both visit these alone.
 fn call_havoc_candidates(mutable_ranges: &[MemoryRange]) -> AliasCandidates {
     AliasCandidates::of_blocks(mutable_ranges.iter().map(|range| &range.base().base))
@@ -4758,7 +4758,7 @@ fn call_havoc_keeps_cell(
         return CallHavocCellRule::Separate;
     }
     if assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
-        || assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
+        || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
     {
         return CallHavocCellRule::Separate;
     }
@@ -4972,6 +4972,19 @@ pub(in crate::kernel) fn indexed_byte_bounds(
     let [atom] = atoms.as_slice() else {
         return None;
     };
+    let (low, high) = scaled_index_bounds(atom, assumptions)?;
+    let start = low.checked_add(shift)?;
+    let end = high
+        .checked_add(shift)?
+        .checked_add(i64::from(byte_width))?;
+    Some((start, end))
+}
+
+/// The least and greatest byte offsets one scaled index gives.
+pub(super) fn scaled_index_bounds(
+    atom: &AddressOffset,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
     let (interval, scale) = match atom.view() {
         OffsetView::Int32Scaled {
             index: value,
@@ -5000,12 +5013,7 @@ pub(in crate::kernel) fn indexed_byte_bounds(
         return None;
     }
     let (low, high) = interval?;
-    let start = low.checked_mul(scale)?.checked_add(shift)?;
-    let end = high
-        .checked_mul(scale)?
-        .checked_add(shift)?
-        .checked_add(i64::from(byte_width))?;
-    Some((start, end))
+    Some((low.checked_mul(scale)?, high.checked_mul(scale)?))
 }
 
 fn heap_allocation_may_contain_pointer(
@@ -7040,6 +7048,11 @@ impl SymbolicMemory {
         )
         .map_err(|base| format!("interface arms disagree on unwritten object size at {base:?}"))?;
 
+        let padded_objects = super::object_padding::join_padded_objects(
+            &first.heap.padded_objects,
+            others.iter().map(|memory| &memory.heap.padded_objects),
+        );
+
         let uninitialized_allocations = union_of_arm_sets(
             &first.heap.uninitialized_allocations,
             others
@@ -7254,6 +7267,7 @@ impl SymbolicMemory {
             pending_object_classes,
             uninitialized_allocations,
             uninitialized_objects,
+            padded_objects,
             initialized,
             zeroed_allocations,
             zeroed_prefix_allocations,
@@ -7443,6 +7457,12 @@ impl SymbolicMemory {
                 }
             },
         );
+        let (opened, initialization) = match initialization {
+            Some(CallInitialization::Padding { objects, rest }) => {
+                (objects.as_slice(), rest.as_deref())
+            }
+            initialization => (&[][..], initialization),
+        };
         match initialization {
             Some(CallInitialization::Copy(copy)) => {
                 self.replace_initialization_for_representation_copy(
@@ -7461,7 +7481,20 @@ impl SymbolicMemory {
                     self.record_raw_write(start, *bytes);
                 }
             }
-            None => {}
+            Some(CallInitialization::WrittenBut {
+                destination,
+                bytes,
+                unwritten,
+            }) => {
+                self.write_padding(destination, *bytes);
+                for &(offset, length) in unwritten {
+                    self.forget_written_padding(&destination.offset_by_bytes(offset), length);
+                }
+            }
+            Some(CallInitialization::Padding { .. }) | None => {}
+        }
+        for (start, count, padding) in opened {
+            self.open_padding(start, *count, padding);
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
         self.forget_zeroed_allocations_written_by(
@@ -7555,7 +7588,7 @@ impl SymbolicMemory {
     /// A raw write can leave holes in previously initialized storage.
     /// Automatic objects always track initialization. Other storage
     /// (for example a zeroed allocation) may need a marker for the span.
-    fn record_raw_write(&mut self, start: &Address, bytes: u32) {
+    pub(super) fn record_raw_write(&mut self, start: &Address, bytes: u32) {
         let heap = Arc::make_mut(&mut self.heap);
         heap.initialized.forget_symbolic_offsets(&start.base);
         if !start.base.is_local_block() {
@@ -8976,6 +9009,7 @@ impl SymbolicMemory {
         }
         self.retains_written_cells |= value.keeps_written_machine_producer();
         std::sync::Arc::make_mut(&mut self.cells).insert_retained(pointer.clone(), value.clone());
+        self.write_padding(&pointer, value.byte_width());
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized
@@ -9867,6 +9901,7 @@ impl SymbolicMemory {
         bytes: u32,
         call_output: Option<LoadKind>,
     ) -> Self {
+        self.write_padding(pointer, bytes);
         if call_output.is_some() || !self.heap.initialized.covers(pointer, bytes) {
             let base = intern_derivation_base(&mut self);
             std::sync::Arc::make_mut(&mut self.heap)
@@ -9888,7 +9923,7 @@ impl SymbolicMemory {
     /// Forgets the initialization of the `byte_width` bytes at `pointer`
     /// (see [`InitializedBytes::forget`]), leaving the heap shared when the
     /// record holds none of them.
-    fn forget_initialized_bytes(&mut self, pointer: &Address, byte_width: u32) {
+    pub(super) fn forget_initialized_bytes(&mut self, pointer: &Address, byte_width: u32) {
         let mut record = self.heap.initialized.clone();
         if record.forget(pointer, byte_width) {
             std::sync::Arc::make_mut(&mut self.heap).initialized = record;

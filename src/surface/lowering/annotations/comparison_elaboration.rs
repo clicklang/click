@@ -2944,7 +2944,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        if let Some(value) = self.unsigned_primitive(&term, typing) {
+        if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }
         let boxed_integer = |child: SyntaxTerm| Box::new(self.integer_surface_term(child, typing));
@@ -3598,7 +3598,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        if let Some(value) = self.unsigned_primitive(&term, typing) {
+        if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }
         let boxed_native = |child: SyntaxTerm| Box::new(self.native_surface_term(child, typing));
@@ -6362,7 +6362,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        if let Some(value) = self.unsigned_primitive(&term, typing) {
+        if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }
         if let SyntaxTerm::MachineContext(ty @ InterfaceType::Parameter(p), value) = term {

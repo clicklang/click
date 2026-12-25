@@ -1818,6 +1818,12 @@ impl ProgramFunction {
         storage
     }
 
+    /// A storage-only function that holds `string_literals`.
+    pub fn string_literal_storage(name: &str, string_literals: Vec<StringLiteral>) -> Self {
+        ProgramFunction::new(ProgramType::Void, name, vec![], ProgramStatement::Skip)
+            .with_string_literals(string_literals)
+    }
+
     /// This storage-only function without the globals and literals `owner`
     /// declares, which `owner`'s entry installs itself; none when nothing is
     /// left.
@@ -3103,7 +3109,7 @@ impl MemorySegment {
             element_width: 4,
             guard: None,
             uninitialized: false,
-            value_runs: super::SegmentValueRuns(None),
+            value_runs: Default::default(),
         }
     }
 
@@ -3135,12 +3141,22 @@ impl MemorySegment {
     }
 
     pub fn with_value_runs(mut self, value_runs: Option<std::sync::Arc<[(u32, u32)]>>) -> Self {
-        self.value_runs = super::SegmentValueRuns(value_runs);
+        self.value_runs.runs = value_runs;
         self
     }
 
+    pub fn with_padding(mut self, padding: Option<ObjectPadding>) -> Self {
+        self.value_runs.padding = padding;
+        self
+    }
+
+    /// The gaps in each element of the range, which hold no value.
+    pub fn padding(&self) -> Option<&ObjectPadding> {
+        self.value_runs.padding.as_ref()
+    }
+
     pub fn value_runs(&self) -> Option<&[(u32, u32)]> {
-        self.value_runs.0.as_deref()
+        self.value_runs.runs.as_deref()
     }
 }
 
