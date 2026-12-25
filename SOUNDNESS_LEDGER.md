@@ -2518,3 +2518,4 @@ generated in resource bodies. Speed not measured.
 - 07:53 (real, 12-25): row 338 cost clean (lane 19: nothing refused, max +0.12%, C++ -0.92%). Only cJSON (lane 1) and full Rust (lane 11) left -> ASKED USER as Q6 at 07:54.
 - 07:55 (real, 12-25): lane 9: sums 14885 and 1206 clean. PERFORMANCE defect on master (not soundness): cost grows with a constant offset B (p == z + B): 1.4 GB at B=100000 -> lane 10 finds the cause -> USER.
 - 07:57 (real, 12-25): row 313 cJSON clean, cost flat (lane 1). Row 338 cJSON running.
+- 08:01 (real, 12-25): row 295 final a0e97895a4 (src +588/-94, kernel +454/-92, total +2107/-109); all lane 23 checks pass; new loss: 34-43 returned resources placed via ensures. Rechecks lanes 11/19/24; lane 23 merges master 86e7443cde -> USER for size + second loss.
