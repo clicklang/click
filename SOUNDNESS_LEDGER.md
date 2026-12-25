@@ -2644,3 +2644,4 @@ generated in resource bodies. Speed not measured.
 - 12:47 (real, 12-25): nightly test repairs assembled lane 2 c093332f3f local (7 files +102/-28; src +9/-1), gate ok, pr-nightly-tests.md. Lane 2 has one branch: push merge of both, coordinator extracts to separate PR branches.
 - 12:47 (real, 12-25): lane 25 survey: 3 gate tests near stack limit (next blocker raise_kernel_term_dispatch, 34 KiB free) -> second pure move locally; C nested ~220-430 deep aborts click (no false proof), depth limit = USER choice later.
 - 12:49 (real, 12-25): large-run fix 64ef1cc618 gate done (only missing Rust tools), ok with lane 4's patch. Lane 10 rechecks all old open rows on master.
+- 12:51 (real, 12-25): lane 1 cJSON: #7938 270157b1 33/33, units flat (-0.0002%), +12.8% on calls gone; row 350 patch 33/33 +0.0003%. Lane 8 &gs.b fix ebb9d1f2b3 on claude/soundness-08-assumption-reasoning, rerunning C++/Rust tests (stale exporter).
