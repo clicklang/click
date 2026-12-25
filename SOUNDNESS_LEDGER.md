@@ -2555,3 +2555,4 @@ generated in resource bodies. Speed not measured.
 - 08:50 (real, 12-25): row 345 to be closed by lane 4's 347 fix; lane 5's follow-up dropped. Lane 5 gate: one timeout (slow machine?) being compared with master.
 - 08:53 (real, 12-25): 313+346+348 patch pushed (claude/soundness-17-allocation 4c097b4d5d, on 86e7443cde): lists kept (+72/-26), Rust covered; full run going; lane 18 attacks, lane 14 reruns 54.
 - 08:55 (real, 12-25): lane 4's 40dc24ea closes 347, padding hole 3 AND 345 without lane 5's branch; ~100 lines, 1 correct needs extra step; gate running; lane 26 attacks on top of 443d0b9f7a.
+- 09:00 (real, 12-25): lane 4 patch dbce521272 (soundness-patches/row-347.patch) fails kernel stack test (8,208 KB); to move its index behind a pointer. Lane 25: main task = win real stack room, own small PR -> next USER list.
