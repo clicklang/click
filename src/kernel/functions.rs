@@ -3880,6 +3880,22 @@ fn execute_verified_function_applications_with_suspension(
         // An unnamed byte projection can still have a checked resource
         // bound. Separate that bound from the entire retained borrow frame.
         let caller_borrows = caller_state.borrow_ledger();
+        // The call writes what its bound covers in the caller's state here.
+        let described = |requirement: Proposition| match requirement {
+            Proposition::ResourceSeparate { left, right } => {
+                let describe = |resource: &Resource| {
+                    Box::new(resource.described_in(
+                        &interface.composite_resource_definitions,
+                        &caller_state.description(),
+                    ))
+                };
+                Proposition::ResourceSeparate {
+                    left: describe(&left),
+                    right: describe(&right),
+                }
+            }
+            other => other,
+        };
         let first_write_ordinal = interface.contract_requires().len();
         let written_write_requirements = transfer.written_write_bounds.as_ref().map(|bounds| {
             let site = Arc::new(call_site());
@@ -3891,7 +3907,8 @@ fn execute_verified_function_applications_with_suspension(
                     let mut requirement = match bound {
                         Resource::Memory(range) => ledger.memory_access_requirement(range),
                         _ => ledger.resource_access_requirement(bound),
-                    }?;
+                    }
+                    .map(described)?;
                     if let Some(guard) = guard {
                         requirement =
                             Proposition::Implies(Box::new(guard.clone()), Box::new(requirement));
@@ -3921,6 +3938,7 @@ fn execute_verified_function_applications_with_suspension(
                         && interface.construction_parameter().is_none()
                 })
                 .and_then(|bound| ledger.resource_access_requirement(bound))
+                .map(described)
             else {
                 paths.push(FunctionPath::new(
                     FunctionOutcome::RuntimeError(RuntimeError::UnboundedWriteWithLiveView {
@@ -25583,7 +25601,7 @@ pub(super) fn function_outcome_from_body(
             restore_ledgers(&mut caller_state);
         }
         if return_resources.is_none() {
-            caller_state.instance_field_scope = state.instance_field_scope;
+            caller_state.instance_field_scope = state.instance_field_scope.clone();
         }
         for block in &retired_local_blocks {
             let slot = Address::new(block.clone(), AddressOffset::constant(0));
@@ -25604,7 +25622,7 @@ pub(super) fn function_outcome_from_body(
             )?;
         }
         caller_state.population_access = state.population_access.clone();
-        caller_state.observed_population_families = state.observed_population_families;
+        caller_state.observed_population_families = state.observed_population_families.clone();
 
         caller_state.restore_population_creation_after_call(
             original_creation.as_ref(),
@@ -25612,6 +25630,10 @@ pub(super) fn function_outcome_from_body(
         );
         caller_state.next_local_frame = state.next_local_frame;
         caller_state.next_local_lifetime = state.next_local_lifetime;
+        if return_resources.is_none() {
+            // Leaving the frame ends its automatic objects and nothing else.
+            caller_state.continue_held_since(&state);
+        }
         Ok(caller_state)
     };
     match outcome {

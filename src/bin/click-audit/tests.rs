@@ -1883,9 +1883,9 @@ uint32 count_live(struct cell* node) {
         have separate(tagged(child), memory(node->word)) by { close(); }
         let before_call = statement(1).region(1).entry;
         step();
-        have contains(tagged(child), statement(1).region(1).footprint) by { close(); }
+        have contains(at(before_call, tagged(child)), statement(1).region(1).footprint) by { close(); }
         apply(separation::contains_refl(memory(node->word)));
-        apply(separation::separate_restrict(tagged(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
+        apply(separation::separate_restrict(at(before_call, tagged(child)), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
         have load<Pointer>(&node->word) == at(before_call, load<Pointer>(&node->word)) by {
             close();
         }
