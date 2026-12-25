@@ -514,6 +514,7 @@ impl<'a> Proof<'a> {
             &assertions,
             &mut execution,
             context,
+            &self.state().locals().integer_values,
             &mut facts,
             None,
             join_next_kernel_variable,
@@ -811,6 +812,7 @@ impl<'a> Proof<'a> {
             written,
             &mut execution,
             context,
+            &self.state().locals().integer_values,
             self.facts(),
             result,
         )
@@ -980,7 +982,7 @@ impl<'a> Proof<'a> {
                         &common_states,
                         context.parameter_binding(),
                         context.spec_definitions,
-                        // It binds no Click names of the proof.
+                        &self.state().locals().integer_values,
                         &crate::surface::lowering::elaborate_proof_clause(
                             fact,
                             context.parsed_function,
@@ -992,7 +994,7 @@ impl<'a> Proof<'a> {
                                     || context.parsed_function.body_end_scope(),
                                     |site| site.scope(),
                                 ),
-                            &PersistentBinderMap::default(),
+                            &self.state().locals().integer_values,
                             &Default::default(),
                             &Default::default(),
                             false,
@@ -1051,6 +1053,7 @@ impl<'a> Proof<'a> {
                 &written_assertions,
                 &mut execution,
                 context,
+                &self.state().locals().integer_values,
                 &mut facts,
                 Some(
                     crate::surface::proof::cursor_execution::BranchInterfaceJoinInputs {
@@ -3823,7 +3826,9 @@ impl<'a> Proof<'a> {
         let owner = &record.parent_execution.core.frontier;
         if !matches!(
             owner.region,
-            ExecutionRegionKind::Function | ExecutionRegionKind::LoopBody
+            ExecutionRegionKind::Function
+                | ExecutionRegionKind::LoopBody
+                | ExecutionRegionKind::BranchArm
         ) || !record.arm_branches.contains(&Some(owner_id))
         {
             return Err(self

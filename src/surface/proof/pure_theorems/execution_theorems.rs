@@ -60,6 +60,11 @@ pub(super) fn verify_execution_theorem(
 ) -> Result<VerifiedPureTheorem, ClickError> {
     let _automation_scope =
         super::super::implicit_solve_scope::ClaimScope::enter(&theorem.ensure_claim_label(0));
+    // A bound's instance is available only after its laws are proved.
+    let spec_definitions = SpecDefinitions {
+        proving: Some(theorem.name()),
+        ..spec_definitions
+    };
     let execution = theorem.executes.as_ref().expect("execution declaration");
     let error = |message: &str| {
         ClickError::new(format!("theorem `{}` executes: {message}", theorem.name()))

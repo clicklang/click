@@ -1,6 +1,6 @@
 # A refused call on another generic object names its field
 
-`run` gives away `o`'s first field through `sink` but promises all of `o` back.
+`run` gives away `o`'s first field through `sink` but does not own `o`.
 The refusal names the field, whose offset depends on `T`.
 
 ```cpp filename=box.cpp function=use profile=normal_only templates=Box<T>
@@ -23,7 +23,6 @@ template<class T> void Box<T>::sink() {
 
 template<class T> void Box<T>::run(Box<T>& o) {
     owns *this;
-    owns o;
 }
 
 int32 use(Box<int>& b, Box<int>& c) {

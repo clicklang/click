@@ -25,6 +25,7 @@ and superseded proposals in Git.
 | [Kernel term operations](kernel-term-operations.md) | Implemented | Typed operand order, scopes, checked reconstruction, fact keys and congruence |
 | [Kernel pure functions](kernel-pure-functions.md) | Proposed | Representation of logical functions |
 | [Typed Surface](typed-surface.md) | Proposed | Stages between parsing and kernel terms |
+| [Typeclasses](typeclasses.md) | Proposed | Bounds with proved laws, integer families and contracts for Rust traits, C callbacks and C++ concepts |
 | [Machine integers](machine-integers.md) | Implemented | Width-independent rules and conversions |
 | [Abstract types](abstract-types.md) | Accepted | Layout, ownership and verification over a type parameter |
 | [Tuples](tuples.md) | Accepted | Logical tuples, program values and library results |
@@ -41,6 +42,8 @@ and superseded proposals in Git.
 | [Pointer cleanup cases](pointer-cleanup.md) | Deferred | cJSON loop exits and read identity, rbtree rewrites and packed parents |
 | [Subobject bounds](pointer-subobject-bounds.md) | Implemented | Permitted arithmetic and pointer origins |
 | [Pointers in integers](pointer-integer-representations.md) | Implemented | Packed words and designation |
+| [Object representations](representation.md) | Implemented subset | Direct copy contracts and initialized byte loops |
+| [Typed reads from representation equality](representation-decode.md) | Accepted | Recovering typed values after `memcpy` by a law, not contract shape |
 | [Typed indices](typed-indices.md) | Implemented | Index widths and offsets |
 | [Heap allocation sizes](heap-allocation-sizes.md) | Implemented | Byte counts and checked extents |
 | [Place-based clauses](place-based-resource-clauses.md) | Implemented | Fields, referents and ranges |

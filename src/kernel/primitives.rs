@@ -191,6 +191,9 @@ impl Hash for RetainedMachineVariable {
     }
 }
 
+/// The primitive snapshot function declared in `library/primitives.click`.
+pub const REPRESENTATION_FUNCTION_NAME: &str = "representation";
+
 pub const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
 pub const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
@@ -201,6 +204,11 @@ pub const POINTER_DISTANCE_PREDICATE_NAME: &str = "__click_pointer_distance";
 /// `element_width`-byte elements: `{prefix}{element_width}(start, from, to)`
 /// (`design/pointer-subobject-bounds.md`, Phase C).
 pub const SUBOBJECT_COVERS_PREDICATE_PREFIX: &str = "__click_subobject_covers_";
+/// `defined(p + i)`: the opaque bounds of `p` contain the sum, one past their
+/// end included. It shares the coverage facts' index by its prefix. It names
+/// both positions, never the range between them: an empty or reversed range
+/// is held for free, and would claim nothing about either end.
+pub const SUBOBJECT_REACHES_PREDICATE: &str = "__click_subobject_covers_position";
 
 /// The Click spelling of the kernel predicate `name`: `same_allocation`
 /// for the built-in, the declared name for a contract or a
@@ -401,6 +409,7 @@ pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::held_read_fingerprint;
+pub(in crate::kernel) use memory_state::indexed_byte_bounds;
 pub(crate) use memory_state::placing_kept_range;
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
@@ -1996,7 +2005,57 @@ impl<'a> RetainedPointerMetadata<'a> {
     }
 }
 
+/// What a claim about opaque bounds says of them.
+pub enum OpaqueBoundsClaim {
+    /// `defined(&p->f)`: they cover the `width` bytes at `start`.
+    Covers { start: Address, width: u32 },
+    /// `defined(p + i)`: they contain this position.
+    Contains(Address),
+}
+
+/// The bounds identity a claim names, and what it says of them. A claim of
+/// another width or of symbolic extent is a held range's own coverage, which
+/// no `defined(...)` states.
+pub fn opaque_bounds_claim(proposition: &Proposition) -> Option<(Address, OpaqueBoundsClaim)> {
+    let Proposition::Predicate { arguments, .. } = proposition else {
+        return None;
+    };
+    let Some(Term::ProgramValue(owner)) = arguments.first() else {
+        return None;
+    };
+    let claim = match SubobjectBounds::claimed_position(proposition) {
+        Some([_, to]) => OpaqueBoundsClaim::Contains(to.clone()),
+        None => match SubobjectBounds::covered_range(proposition)? {
+            (start, count, 1) => OpaqueBoundsClaim::Covers {
+                start,
+                width: count.operand_view().word32_constant()?,
+            },
+            _ => return None,
+        },
+    };
+    Some((owner.pointer()?.address().clone(), claim))
+}
+
+/// Whether `pointer` keeps the opaque bounds `owner` identifies.
+pub fn pointer_keeps_opaque_bounds(pointer: &Pointer, owner: &Address) -> bool {
+    !pointer.bounds_are_known() && pointer.bounds_owner() == Some(owner)
+}
+
 impl SubobjectBounds {
+    /// The positions `[from, to]` a `defined(p + i)` claim names.
+    pub(crate) fn claimed_position(proposition: &Proposition) -> Option<[&Address; 2]> {
+        let Proposition::Predicate { name, arguments } = proposition else {
+            return None;
+        };
+        if name != SUBOBJECT_REACHES_PREDICATE {
+            return None;
+        }
+        let [_, Term::ProgramValue(from), Term::ProgramValue(to)] = arguments.as_slice() else {
+            return None;
+        };
+        Some([from.pointer()?.address(), to.pointer()?.address()])
+    }
+
     /// The fact that these opaque bounds cover `range`.
     pub(crate) fn coverage_fact(&self, range: &MemoryRange) -> Proposition {
         let pointer = |pointer: Address| {
@@ -2276,6 +2335,27 @@ impl Pointer {
         }
         let origin = self.bounds_owner()?;
         Some(SubobjectBounds::constant(origin.clone(), 0).coverage_fact(range))
+    }
+
+    /// The claim that this pointer's opaque bounds contain `position`.
+    pub(in crate::kernel) fn opaque_position_fact(
+        &self,
+        position: &Address,
+    ) -> Option<Proposition> {
+        if self.bounds_are_known() {
+            return None;
+        }
+        let origin = self.bounds_owner()?;
+        let pointer = |address: &Address| {
+            Term::ProgramValue(
+                ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Void.ptr()))
+                    .into(),
+            )
+        };
+        Some(Proposition::Predicate {
+            name: SUBOBJECT_REACHES_PREDICATE.to_string(),
+            arguments: vec![pointer(origin), pointer(self.address()), pointer(position)],
+        })
     }
 
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {
@@ -6619,6 +6699,7 @@ impl AggregateLayout {
 /// execute (or even inspect) the concrete body.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct FunctionContractInterface {
+    pub(super) representation_copy: Option<RepresentationCopyEffect>,
     pub(crate) object_type_requirements: ObjectTypeRequirements,
     pub(crate) return_object_type_guarantee: Option<crate::kernel::effective_type::CAccessClass>,
     pub(crate) return_type: ProgramType,
@@ -6841,19 +6922,21 @@ impl ProgramFunction {
             .get_or_init(|| crate::kernel::termination::address_taken_locals(&self.body))
     }
 
-    /// The scalar and pointer parameters that own storage once the function
-    /// is entered: those whose address the body takes, and volatile ones,
-    /// whose accesses are events. Every other one is only a value.
+    /// An address-taken scalar, pointer or fixed-width datatype parameter
+    /// needs a private slot at entry. A rigid parameter of unknown size
+    /// cannot use the fixed-width storage path.
     pub(crate) fn stored_scalar_parameters(&self) -> impl Iterator<Item = &ProgramParameter> {
         let address_taken = self.address_taken_locals();
         self.parameters().iter().filter(move |parameter| {
             (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
                 && (parameter.program_type().is_thin_pointer()
-                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits())
+                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits()
+                    || matches!(parameter.program_type(), ProgramType::Parameter(name)
+                        if !name.has_abstract_size()))
         })
     }
 
-    /// Whether entering the function gives a scalar or pointer parameter
+    /// Whether entering the function gives a direct value parameter
     /// storage that its caller's state does not have.
     pub fn stores_a_scalar_parameter(&self) -> bool {
         self.stored_scalar_parameters().next().is_some()
@@ -7317,6 +7400,16 @@ impl VerifiedLoopRules {
     }
 }
 
+/// Promises that also constrain helpers run inside this proof.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ProvedFunction {
+    pub(super) name: Arc<str>,
+    pub(super) diverges: bool,
+    /// Exact writable input ranges that may receive unwritten fragments.
+    /// Conservative unwritten-object markers alone cannot confer this right.
+    pub(super) raw_outputs: HashedOrdSet<MemoryRange>,
+}
+
 #[derive(Clone, Default)]
 pub struct ExecutionEnvironment {
     // A proof-local rule choice. This is not installed in the project environment.
@@ -7371,10 +7464,8 @@ pub struct ExecutionEnvironment {
     /// [`FunctionInstanceBinders`]. It is part of this environment's
     /// identity, since it decides the identity a produced instance takes.
     pub(super) function_binders: Option<std::sync::Arc<FunctionInstanceBinders>>,
-    /// The function whose proof steps the body, and whether it is marked
-    /// `diverges`. Without the marker nothing it executes may call through a
-    /// pointer under a contract that has it.
-    pub(super) proved_function: Option<(std::sync::Arc<str>, bool)>,
+    /// The function whose proof steps the body.
+    pub(super) proved_function: Option<ProvedFunction>,
     /// Exact contract certification may split an undecided conditional
     /// resource effect at a verified call boundary. Ordinary proof execution
     /// leaves this off, so an undecided guard remains an actionable call
@@ -7621,21 +7712,31 @@ impl Ord for FunctionContract {
     }
 }
 
-/// A recognized byte-representation copy primitive's checked effect.
-///
-/// The effect transfers initialized typed cells from the source byte range of
-/// a call to its destination byte range whenever the copy covers each cell's
-/// complete representation. It is attached to the exact declaration the
-/// surface matched, not inferred from a function name, so a user function that
-/// happens to be called `memcpy` never acquires it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// An unconditional equality between a final and an entry byte range.
+/// Constructed only after matching both parameter ranges to borrowed inputs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct RepresentationCopyEffect {
+    pub(super) destination_input: usize,
+    /// Plain views are checked by the ordinary initialization obligation.
+    pub(super) raw_source_input: Option<usize>,
     /// Argument position of the destination byte pointer (`uint8[]`).
     pub destination_argument: usize,
     /// Argument position of the source byte pointer (`uint8[]`).
     pub source_argument: usize,
     /// Argument position of the runtime byte count (`uint64` in the library contract).
     pub bytes_argument: usize,
+}
+
+/// Initialization changes to borrowed storage in a call. Ordinary typed
+/// borrows retain initialization. Raw output has no such guarantee.
+pub(super) enum CallInitialization {
+    Copy(RepresentationCopyRange),
+    /// A copy whose source bytes are all written initializes this span.
+    Written {
+        destination: Address,
+        bytes: u32,
+    },
+    Forget(Vec<(Address, u32)>),
 }
 
 /// An exact byte span of a checked representation copy whose source may
@@ -7657,24 +7758,11 @@ pub struct ExternalFunctionRule {
     /// outside the current partial-verification selection. It never escapes
     /// that selection's environment.
     pub(super) scoped_unselected: bool,
-    /// Set only for a recognized byte-copy declaration whose checked effect
-    /// the kernel applies after the external contract.
-    pub(super) representation_copy: Option<RepresentationCopyEffect>,
 }
 
 impl ExternalFunctionRule {
     pub(in crate::kernel) fn is_scoped_unselected(&self) -> bool {
         self.scoped_unselected
-    }
-    /// Attaches the checked representation-copy effect to this rule. The
-    /// caller must have matched an exact declaration, not a bare name.
-    pub fn with_representation_copy(mut self, effect: RepresentationCopyEffect) -> Self {
-        self.representation_copy = Some(effect);
-        self
-    }
-
-    pub(in crate::kernel) fn representation_copy(&self) -> Option<RepresentationCopyEffect> {
-        self.representation_copy
     }
 }
 
@@ -9075,6 +9163,9 @@ pub struct LocalEnvironment {
         Address,
         crate::persistent::PersistentMap<BindingName, ()>,
     >,
+    /// The snapshot carried by a direct unsigned-byte load into a private
+    /// automatic. Rebinding the local drops it, even for the same number.
+    pub(super) byte_origins: PersistentMap<BindingName, StoredAlgebraicTerm>,
     pub(super) visible_names: PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>,
 }
 
@@ -13027,6 +13118,11 @@ pub(super) struct ResourceContextStorage {
     /// index still decides which changed facts it actually supplies.
     pub(super) observable_projection_source:
         Option<(std::sync::Arc<()>, std::sync::Arc<ResourceContextStorage>)>,
+    /// In a loop body, what the enclosing frame holds and the loop did not
+    /// take. It grants nothing, and is omitted from semantic equality, hashing
+    /// and ordering: it says only that those bytes are not the body's. A loop
+    /// exit rebuilds the enclosing frame's own context, without it.
+    pub(super) withheld: Option<std::sync::Arc<ResourceContext>>,
     /// Legacy callers that explicitly enumerate every fact pay the
     /// output-sized materialization once per immutable state.
     pub(super) materialized: std::sync::OnceLock<Vec<ResourceFact>>,
@@ -14786,6 +14882,9 @@ pub struct ResourceSpec {
     quantity: ResourceQuantity,
     quantity_state_source: ResourceStateSource,
     role: ResourceTransferRole,
+    /// An assumed transfer changes custody without changing the memory
+    /// or retiring the allocations the resource covers.
+    pub(in crate::kernel) intact_transfer: bool,
     state_source: ResourceStateSource,
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
@@ -14940,6 +15039,7 @@ impl ResourceSpec {
             quantity,
             quantity_state_source: ResourceStateSource::Current,
             role,
+            intact_transfer: false,
             state_source,
             guard: None,
             view_iteration: None,
@@ -15257,6 +15357,23 @@ impl ResourceSpec {
         self.role
     }
 
+    /// A library promise on a consumed or produced owner. In particular,
+    /// this is never a way to turn an owned loan into a read-only one.
+    pub fn with_intact_transfer(mut self) -> Option<Self> {
+        if self.access != ResourceAccessMode::Own
+            || self.role == ResourceTransferRole::Borrow
+            || !matches!(
+                self.term,
+                ResourceTerm::Composite { .. } | ResourceTerm::Token { .. }
+            )
+            || self.quantity != ResourceQuantity::One
+        {
+            return None;
+        }
+        self.intact_transfer = true;
+        Some(self)
+    }
+
     pub fn state_source(&self) -> ResourceStateSource {
         self.state_source
     }
@@ -15524,6 +15641,7 @@ impl ResourceSpec {
 
     pub fn with_role(mut self, role: ResourceTransferRole) -> Self {
         self.role = role;
+        self.intact_transfer &= role != ResourceTransferRole::Borrow;
         self
     }
 
@@ -15552,6 +15670,7 @@ impl PartialEq for ResourceSpec {
             && self.quantity == other.quantity
             && self.quantity_state_source == other.quantity_state_source
             && self.role == other.role
+            && self.intact_transfer == other.intact_transfer
             && self.state_source == other.state_source
             && self.guard == other.guard
             && self.view_iteration == other.view_iteration
@@ -15571,6 +15690,7 @@ impl Hash for ResourceSpec {
         self.quantity.hash(state);
         self.quantity_state_source.hash(state);
         self.role.hash(state);
+        self.intact_transfer.hash(state);
         self.state_source.hash(state);
         self.guard.hash(state);
         self.view_iteration.hash(state);
@@ -15588,7 +15708,7 @@ impl Ord for ResourceSpec {
             self.access,
             &self.quantity,
             self.quantity_state_source,
-            self.role,
+            (self.role, self.intact_transfer),
             self.state_source,
             &self.guard,
             &self.view_iteration,
@@ -15602,7 +15722,7 @@ impl Ord for ResourceSpec {
                 other.access,
                 &other.quantity,
                 other.quantity_state_source,
-                other.role,
+                (other.role, other.intact_transfer),
                 other.state_source,
                 &other.guard,
                 &other.view_iteration,
@@ -15896,9 +16016,11 @@ impl Term {
             _ => None,
         }
     }
-    pub(crate) fn program_value_native(&self) -> Option<&ProgramValue> {
+    /// The pointer this argument holds. Other values are not exported: a
+    /// machine word may have no native value to export.
+    pub(crate) fn pointer_value(&self) -> Option<&Pointer> {
         match self {
-            Self::ProgramValue(value) => Some(value.old_form()),
+            Self::ProgramValue(value) => value.pointer(),
             _ => None,
         }
     }
@@ -17450,6 +17572,15 @@ impl ReasoningPolicy {
     pub(super) const RETAIN_REQUIRED_OBLIGATIONS: Self = Self(1 << 10);
     pub(super) const RETAIN_ARGUMENT_DOMAINS: Self = Self(1 << 11);
     pub(super) const RETAIN_WRITTEN_STATEMENT_DOMAINS: Self = Self(1 << 12);
+    /// Evaluate the address `defined(&p->f)` claims: the member lies in `p`'s
+    /// own bounds.
+    pub(super) const CLAIM_MEMBER_COVERAGE: Self = Self(1 << 13);
+    /// Evaluate a resource clause that entry or an unfold assumes: the
+    /// members its place selects lie in their pointers' bounds.
+    pub(super) const ASSUME_CLAUSE_PLACES: Self = Self(1 << 14);
+    /// Evaluate the place of any other resource clause, such as one a call or
+    /// a fold supplies, which owes what [`Self::ASSUME_CLAUSE_PLACES`] assumes.
+    pub(super) const OWE_CLAUSE_PLACES: Self = Self(1 << 15);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0

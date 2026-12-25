@@ -2,6 +2,7 @@ use crate::languages::c::address_taken::mentioned_names;
 use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
 use crate::languages::c::thread_runtime::PthreadName;
 use crate::languages::interface::row_major_index_path;
+mod bound_items;
 mod cpp_class_objects;
 mod cpp_generic_templates;
 mod cpp_model;
@@ -13,6 +14,7 @@ mod packages;
 mod result_binders;
 mod rust_generic_functions;
 mod rust_generic_resources;
+mod rust_generic_states;
 mod rust_generic_traits;
 mod rust_literals;
 mod rust_reference_authority;
@@ -472,6 +474,8 @@ pub(in crate::surface) struct ProgramLayouts {
     /// The type of each crate enum a Rust import's signatures take or
     /// return, by its name: a sidecar signature names it as Rust does.
     pub(in crate::surface) rust_enums: crate::languages::rust::EnumInstances,
+    /// The type parameters each imported Rust function bounds by `Copy`.
+    pub(in crate::surface) rust_copy_parameters: BTreeMap<String, BTreeSet<String>>,
     pub(in crate::surface) rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
     /// Each C++ function's calls of methods on a receiver that may be an
     /// object of a derived class, by sidecar names: the function called, and
@@ -741,6 +745,7 @@ pub(in crate::surface) enum ImportedCallee<'a> {
 /// source scope used to parse references when inherited by an implementation.
 #[derive(Default)]
 pub(super) struct ObjectModels {
+    bound_names: BTreeSet<String>,
     cpp: BTreeMap<String, object_model::ObjectModel>,
     rust: BTreeMap<String, object_model::ObjectModel>,
     scopes: BTreeMap<String, std::sync::Arc<names::ReferenceScope>>,
@@ -766,6 +771,7 @@ impl ObjectModels {
     }
 
     pub(super) fn import(&mut self, models: &Self) {
+        self.bound_names.extend(models.bound_names.iter().cloned());
         for (name, model) in &models.cpp {
             self.cpp
                 .entry(name.clone())
@@ -841,6 +847,10 @@ pub(super) fn parse_file_items_for_module(
             ImportedCallee::Function(block) => (false, *block),
             ImportedCallee::Tactic(tactic) => (false, tactic.function_block()),
             ImportedCallee::Contract(definition) => {
+                parser.contract_parameter_types.insert(
+                    definition.name().to_string(),
+                    spec_parameter_types(definition.function_block().signature().parameters()),
+                );
                 parser.contract_proof_bindings.insert(
                     definition.name().to_string(),
                     definition.proof_parameters.clone().unwrap_or_default(),
@@ -1308,6 +1318,8 @@ struct Parser {
     c_library_globals: std::sync::Arc<BTreeMap<String, (syntax::CGlobal, u64)>>,
     c_library_values: BTreeMap<String, CLibraryValue>,
     in_pure_theorem: bool,
+    /// While parsing laws, short calls name operations of this bound.
+    bound_members: Option<bound_items::Members>,
     /// The type parameters `T` whose `sizeof(T)` the clause being read may
     /// name: those a pure theorem has a `T*` parameter for, in its statement.
     theorem_element_types: BTreeSet<String>,
@@ -1344,6 +1356,9 @@ struct Parser {
     /// can tell `name(args)` applying one from other syntax.
     tactic_names: BTreeSet<String>,
     contract_proof_bindings: BTreeMap<String, Vec<ResourceClause>>,
+    /// The parameter types of each named contract. A proof that a function
+    /// meets a contract reads the contract's parameters by name.
+    contract_parameter_types: BTreeMap<String, BinderMap<InterfaceType>>,
     resource_ids: crate::kernel::ResourceBinderIds,
     /// How many `at(point, ..)` expressions enclose the one being parsed.
     /// Inside one, a resource instance name whose block has ended names
@@ -1424,6 +1439,10 @@ struct Parser {
     /// The type parameters of the generic `trait` block being read, `T` of
     /// `trait p::Scale<T>`: a value of one is an abstract value.
     rust_abstract_type_parameters: BTreeSet<String>,
+    /// Those of them the current Rust head bounds by `Copy`.
+    rust_copy_bounds: BTreeSet<String>,
+    /// See [`ProgramLayouts::rust_copy_parameters`].
+    rust_copy_parameters: BTreeMap<String, BTreeSet<String>>,
     /// The generic Rust function instances the import declares, as the
     /// layouts give them.
     rust_generic_instances: Vec<GenericInstance>,
@@ -1485,6 +1504,12 @@ struct Parser {
     struct_value_types: BTreeMap<String, AlgebraicTypeDefinition>,
     /// See [`ProgramLayouts::rust_enum_types`].
     rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
+    /// A typed load in an expanded proof names the logical application,
+    /// not the source type (which may also carry ownership information).
+    rust_load_types: std::collections::HashMap<
+        AlgebraicTypeApplication,
+        Option<crate::kernel::TypeParameterName>,
+    >,
     union_layouts: BTreeMap<String, syntax::CUnionLayout>,
     object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
     /// The signature takes precedence over body locals of the same name.
@@ -2113,6 +2138,23 @@ impl Parser {
         parser.c_library_names_by_function = layouts.c_library_names_by_function;
         parser.c_library_globals = layouts.c_library_globals;
         parser.rust_enum_types = layouts.rust_enum_types;
+        for &ty in parser.rust_enum_types.values() {
+            if let Some(application) =
+                AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::Parameter(ty))
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                parser
+                    .rust_load_types
+                    .entry(application)
+                    .and_modify(|entry| {
+                        if *entry != Some(ty) {
+                            *entry = None;
+                        }
+                    })
+                    .or_insert(Some(ty));
+            }
+        }
+        parser.rust_copy_parameters = layouts.rust_copy_parameters;
         parser.rust_bodies = layouts.rust_bodies;
         parser.recursion_peers_by_function = layouts.recursion_peers;
         parser
@@ -2338,6 +2380,8 @@ impl Parser {
             }
         }
         let (tokens, positions) = rewrite_model_accessors(tokens, positions, &struct_layouts);
+        let (tokens, positions) =
+            bound_items::qualify(tokens, positions, &imported_models.bound_names);
         let names::ResolvedLibraryTokens {
             tokens,
             positions,
@@ -2435,6 +2479,7 @@ impl Parser {
             rust_object_traits,
             cpp_object_methods,
             object_models: ObjectModels {
+                bound_names: BTreeSet::new(),
                 cpp: cpp_models,
                 rust: rust_models,
                 scopes: BTreeMap::new(),
@@ -2450,6 +2495,7 @@ impl Parser {
             signature_name: None,
             tactic_names: BTreeSet::new(),
             contract_proof_bindings: BTreeMap::new(),
+            contract_parameter_types: BTreeMap::new(),
             resource_ids: Default::default(),
             at_depth: 0,
             child_slot_identities: BTreeSet::new(),
@@ -2476,6 +2522,8 @@ impl Parser {
             rust_trait_interface: None,
             rust_trait_type_parameters: BTreeSet::new(),
             rust_abstract_type_parameters: BTreeSet::new(),
+            rust_copy_bounds: BTreeSet::new(),
+            rust_copy_parameters: BTreeMap::new(),
             rust_generic_instances: Vec::new(),
             cpp_overloads: BTreeMap::new(),
             cpp_signatures: Default::default(),
@@ -2501,6 +2549,7 @@ impl Parser {
             struct_layouts,
             struct_value_types: BTreeMap::new(),
             rust_enum_types: BTreeMap::new(),
+            rust_load_types: Default::default(),
             union_layouts,
             loop_name_context: None,
             loop_proof_value_names: Default::default(),
@@ -2519,6 +2568,7 @@ impl Parser {
             c_library_globals: Default::default(),
             c_library_values: BTreeMap::new(),
             in_pure_theorem: false,
+            bound_members: None,
             theorem_element_types: BTreeSet::new(),
             recursion_peers_by_function: BTreeMap::new(),
             implied_library_modules: path_library_modules,
@@ -2758,6 +2808,7 @@ impl Parser {
         let mut resource_definitions = Vec::new();
         let mut theorem_definitions = Vec::new();
         let mut deferred_theorems = Vec::new();
+        let mut bounds = bounds::Catalog::default();
         let mut contract_definitions = Vec::new();
         let mut function_blocks = Vec::new();
         let mut cpp_virtual_interfaces = BTreeMap::new();
@@ -2860,6 +2911,14 @@ impl Parser {
                 }
                 self.record_runtime_resource_binders(runtime);
                 thread_runtime = Some(runtime);
+            } else if self.peek_ident() == Some("bound") {
+                self.parse_bound(
+                    &mut bounds,
+                    &mut click_function_definitions,
+                    &mut theorem_definitions,
+                )?;
+            } else if self.peek_ident() == Some("instance") {
+                self.parse_instance(&mut bounds)?;
             } else if self.peek_ident() == Some("spec") {
                 algebraic_type_definitions.push(self.parse_algebraic_type_definition()?);
             } else if self.peek_ident() == Some("type")
@@ -2874,7 +2933,7 @@ impl Parser {
             } else if self.peek_ident() == Some("predicate") {
                 predicate_definitions.push(self.parse_predicate_definition()?);
             } else if self.peek_ident() == Some("function") {
-                click_function_definitions.push(self.parse_click_function_definition()?);
+                click_function_definitions.push(self.parse_click_function_definition(None)?);
             } else if self.peek_ident() == Some("theorem")
                 || (self.peek_ident() == Some("axiom")
                     && matches!(self.peek_next(), Some(Token::Ident(_))))
@@ -3198,7 +3257,7 @@ impl Parser {
         let end = self.position;
         for position in deferred_theorems {
             self.position = position;
-            theorem_definitions.push(self.parse_theorem_definition()?);
+            theorem_definitions.push(self.parse_theorem_definition(None)?);
         }
         self.position = end;
         let mut program_function_names = self
@@ -3256,6 +3315,7 @@ impl Parser {
                 c_library_values,
                 c_target,
                 thread_runtime: thread_runtime.unwrap_or_default(),
+                bounds: bounds.into(),
                 algebraic_type_definitions,
                 predicate_definitions,
                 click_function_definitions,
@@ -3271,6 +3331,7 @@ impl Parser {
                 termination_span,
                 declaration_owners: BTreeMap::new(),
                 entry_module: None,
+                imported_sidecars: Vec::new(),
                 addressed_names: std::mem::take(&mut self.addressed_names)
                     .into_iter()
                     .collect(),
@@ -3463,6 +3524,10 @@ impl Parser {
             self.contract_resource_binders
                 .entry(name.clone())
                 .or_default();
+            self.contract_parameter_types.insert(
+                name.clone(),
+                spec_parameter_types(definition.function_block().signature().parameters()),
+            );
             self.contract_proof_bindings.insert(
                 name,
                 definition.proof_parameters.clone().unwrap_or_default(),
@@ -4038,6 +4103,12 @@ impl Parser {
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.expect(Token::RBrace)?;
+        if let Some(owner) = rust_generic_states::owner_read_at_a_point(&parameters, &body) {
+            return Err(self.error(format!(
+                "predicate `{name}` reads `{owner}` at another program point, where its type \
+                 parameter can own memory; take the two values as two parameters"
+            )));
+        }
         Ok(PredicateDefinition {
             name,
             type_parameters,
@@ -4047,10 +4118,21 @@ impl Parser {
         })
     }
 
-    fn parse_click_function_definition(&mut self) -> Result<ClickFunctionDefinition, ClickError> {
+    fn parse_click_function_definition(
+        &mut self,
+        member: Option<(&str, &str)>,
+    ) -> Result<ClickFunctionDefinition, ClickError> {
         self.expect_ident_spelling("function")?;
-        let name = self.expect_ident("function name")?;
-        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
+        let mut name = self.expect_ident("function name")?;
+        let (type_parameters, type_bounds) = if let Some((owner, parameter)) = member {
+            if name.contains("::") {
+                return Err(self.error("a bound declares an unqualified operation name"));
+            }
+            name = format!("{owner}::{name}");
+            bound_items::member_parameters(owner, parameter)
+        } else {
+            self.parse_click_type_parameters()?
+        };
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -4085,10 +4167,13 @@ impl Parser {
         } else {
             None
         };
+        if member.is_some() && self.peek() != Some(&Token::Semicolon) {
+            return Err(self.error("a bound declares a signature ending with `;`"));
+        }
         // A primitive operation of the Click library, `function len<T>(v:
         // Vec<T>) -> uint64;`, has no definition: its axioms say what it is.
         if self.peek() == Some(&Token::Semicolon) {
-            if !self.library_primitives {
+            if member.is_none() && !self.library_primitives {
                 return Err(self.error(format!(
                     "function `{name}` needs a body; only the Click library declares a function without one"
                 )));
@@ -4164,8 +4249,10 @@ impl Parser {
         // A generic resource's instance binds its abstract arguments, which
         // its parameters and body read as abstract types.
         let previous_abstract = self.rust_abstract_type_parameters.clone();
+        let previous_copy = self.rust_copy_bounds.clone();
         let definition = self.parse_resource_definition_binding(is_abstract);
         self.rust_abstract_type_parameters = previous_abstract;
+        self.rust_copy_bounds = previous_copy;
         definition
     }
 
@@ -5039,7 +5126,10 @@ impl Parser {
         }
     }
 
-    fn parse_theorem_definition(&mut self) -> Result<TheoremDefinition, ClickError> {
+    fn parse_theorem_definition(
+        &mut self,
+        law: Option<(&str, &str)>,
+    ) -> Result<TheoremDefinition, ClickError> {
         let interface = self.in_interface_file();
         // `axiom` states a trusted fact about the library's primitive
         // operations; it has the shape of a theorem without proofs.
@@ -5052,11 +5142,19 @@ impl Parser {
             }
             self.position += 1;
         } else {
-            self.expect_ident_spelling("theorem")?;
+            self.expect_ident_spelling(if law.is_some() { "law" } else { "theorem" })?;
         }
         let name_position = self.here();
-        let name = self.expect_ident("theorem name")?;
-        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
+        let mut name = self.expect_ident("theorem name")?;
+        let (type_parameters, type_bounds) = if let Some((owner, parameter)) = law {
+            if name.contains("::") {
+                return Err(self.error("a bound declares an unqualified law name"));
+            }
+            name = format!("{owner}::{name}");
+            bound_items::member_parameters(owner, parameter)
+        } else {
+            self.parse_click_type_parameters()?
+        };
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -5357,7 +5455,30 @@ impl Parser {
                 )));
             }
         }
-        let kind = if axiom {
+        let kind = if law.is_some() {
+            if executes.is_some()
+                || parameters.iter().any(|p| {
+                    !bound_items::value_type(p.click_type())
+                        || parameter_carries_click_memory_state(p)
+                })
+                || ensure_kinds
+                    .iter()
+                    .any(|kind| *kind != ClaimClauseKind::Ensures)
+                || requires
+                    .iter()
+                    .any(|r| !matches!(r, Requirement::Proposition(_)))
+                || ensures.iter().any(|e| {
+                    !matches!(e.ensure(), Ensure::Proposition(_))
+                        || !matches!(e.proof, SourceProof::Default)
+                        || e.condition.is_some()
+                })
+            {
+                return Err(self.error(format!(
+                    "law `{name}` requires a pure statement without a proof"
+                )));
+            }
+            TheoremKind::BoundLaw
+        } else if axiom {
             TheoremKind::Axiom
         } else if interface
             && ensures
@@ -5476,9 +5597,11 @@ impl Parser {
         // A generic Rust function's abstract type parameters, which its
         // signature declares, are in scope for its contract too.
         let previous_abstract = self.rust_abstract_type_parameters.clone();
+        let previous_copy = self.rust_copy_bounds.clone();
         let previous_entry_targets = std::mem::take(&mut self.entry_resource_targets);
         let block = self.parse_function_block_in_scope(external);
         self.rust_abstract_type_parameters = previous_abstract;
+        self.rust_copy_bounds = previous_copy;
         self.entry_resource_targets = previous_entry_targets;
         block
     }
@@ -5598,6 +5721,8 @@ impl Parser {
         let mut contract_lets = Vec::new();
         let mut contract_let_names = BTreeSet::new();
         let mut requires = Vec::new();
+        let mut moves_in = BTreeSet::new();
+        let mut moves_out = BTreeSet::new();
         let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
         let mut shared_object_view = None;
@@ -5750,6 +5875,10 @@ impl Parser {
                                 binding.name
                             ))),
                         };
+                        // A contract value parameter remains in scope in the
+                        // grouped proof, including loop initialization.
+                        self.names
+                            .set_scoped(NameKind::ContractBinding, &binding.name, true);
                         self.contract_value_parameters.push(FunctionParameter {
                             click_type,
                             name: binding.name.clone(),
@@ -6000,7 +6129,10 @@ impl Parser {
                     if self.value_binder_follows(true) {
                         return Err(self.value_binder_refusal(true));
                     }
-                    let resource = self.parse_resource_target(ResourceAccessMode::View)?;
+                    self.uninitialized_memory_allowed = true;
+                    let resource = self.parse_resource_target(ResourceAccessMode::View);
+                    self.uninitialized_memory_allowed = false;
+                    let resource = resource?;
                     if self.peek_ident() == Some("as") {
                         self.position += 1;
                         if !matches!(
@@ -6034,6 +6166,55 @@ impl Parser {
                         )
                         .map_err(|message| self.error(message))?,
                     );
+                }
+                Some(keyword @ ("moves_in" | "moves_out")) => {
+                    // An assumed transfer has the same resource requirement
+                    // or return as a consume or produce, with one additional
+                    // promise about its effects. Never infer it from a body.
+                    if !external
+                        || self.in_contract_definition
+                        || self.in_override_contract
+                        || self.rust_trait_interface.is_some()
+                    {
+                        return Err(self.error(
+                            "moves_in and moves_out require an assumed function interface",
+                        ));
+                    }
+                    let input = keyword == "moves_in";
+                    self.position += 1;
+                    let resource = self.parse_owned_resource_target()?;
+                    if !matches!(
+                        resource,
+                        ResourceClause::Declared {
+                            access: ResourceAccessMode::Own,
+                            ..
+                        }
+                    ) {
+                        return Err(self.error_at(
+                            clause_start,
+                            "moves_in and moves_out require an owned declared resource",
+                        ));
+                    }
+                    self.expect(Token::Semicolon)?;
+                    let resource = apply_contract_lets_to_resource_clause(resource, &contract_lets)
+                        .map_err(|message| self.error(message))?;
+                    if input {
+                        self.record_entry_resource_target(&resource);
+                        moves_in.insert(requires.len());
+                        requirement_positions.push(clause_start);
+                        requires.push(Requirement::Resource(resource));
+                    } else {
+                        moves_out.insert(ensures.len());
+                        ensure_kinds.push(ClaimClauseKind::Produces);
+                        clause_positions.push(clause_start);
+                        ensures.push(resource_ensure(
+                            resource,
+                            SourceProof::Default,
+                            &contract_lets,
+                            false,
+                            None,
+                        ));
+                    }
                 }
                 Some("consumes") => {
                     self.position += 1;
@@ -6423,6 +6604,19 @@ impl Parser {
             })
             .collect();
 
+        if self.verifies_rust()
+            && !self.rust_abstract_type_parameters.is_empty()
+            && rust_generic_states::reads_value_not_held(&ensures, signature.parameters())
+        {
+            return Err(self.error(format!(
+                "`{}`: a clause reads a quantified value at another program point, where a \
+                 type parameter can own memory; say which parameter it came from, and compare \
+                 `old(v)` with `result` or a place, not with `v`: \
+                 `o == Option<T>::Some(v) implies result == old(v)`",
+                signature.name(),
+            )));
+        }
+
         let mut object_alignment_facts = Vec::new();
         for requirement in &requires {
             requirement_object_alignment_facts(requirement, &mut object_alignment_facts);
@@ -6537,6 +6731,8 @@ impl Parser {
                 (!calls.is_empty()).then(|| std::sync::Arc::new(calls))
             },
             requirement_source_clauses,
+            moves_in,
+            moves_out,
             iterated_views,
             decreases,
             structural_clauses: StructuralClauses::default(),
@@ -6676,6 +6872,7 @@ impl Parser {
             return Ok(ParsedFunctionSignature {
                 signature: FunctionSignature {
                     c_source: None,
+                    origin: None,
                     return_type: InterfaceType::Void,
                     return_pointee_constant: false,
                     return_reference: false,
@@ -6873,6 +7070,7 @@ impl Parser {
         let parsed = ParsedFunctionSignature {
             signature: FunctionSignature {
                 c_source,
+                origin: None,
                 return_type,
                 return_pointee_constant: parsed_return_type.pointee_constant,
                 return_reference: parsed_return_type.reference,
@@ -7682,14 +7880,20 @@ impl Parser {
             let parameter = self.expect_ident("type parameter")?;
             if self.peek() == Some(&Token::Colon) {
                 self.position += 1;
-                let bound = match self.expect_ident("type parameter bound")?.as_str() {
-                    "Packable" => TypeBound::Packable,
-                    "uintn" => TypeBound::Uintn,
-                    other => return Err(self.error(format!(
-                        "unknown bound `{other}` on `{parameter}`; expected `Packable` or `uintn`"
-                    ))),
-                };
-                bounds.insert(parameter.clone(), bound);
+                let mut required = TypeBound::new();
+                loop {
+                    let name = self.expect_ident("type parameter bound")?;
+                    if !required.insert(name.clone()) {
+                        return Err(
+                            self.error(format!("duplicate bound `{name}` on `{parameter}`"))
+                        );
+                    }
+                    if self.peek() != Some(&Token::Plus) {
+                        break;
+                    }
+                    self.position += 1;
+                }
+                bounds.insert(parameter.clone(), required);
             }
             parameters.push(parameter);
             match self.peek() {
@@ -8445,19 +8649,14 @@ impl Parser {
     }
 
     /// `uninitialized(p[a..b])`: memory held with no claim that its bytes
-    /// are initialized. A viewed range is read, so it is always initialized.
+    /// are initialized. A raw view authorizes a snapshot, never a load.
     fn parse_uninitialized_memory_target(
         &mut self,
         access: ResourceAccessMode,
     ) -> Result<ResourceClause, ClickError> {
-        if access == ResourceAccessMode::View {
-            return Err(self.error(
-                "a viewed range is read, so its bytes are initialized: write `views p[a..b]`; `uninitialized(p[a..b])` is for owned memory",
-            ));
-        }
         if !self.uninitialized_memory_allowed {
             return Err(self.error(
-                "`uninitialized(p[a..b])` is accepted only in a function contract's `owns`, `consumes`, or `produces` clause",
+                "`uninitialized(p[a..b])` is accepted only in a function contract's `views`, `owns`, `consumes`, or `produces` clause",
             ));
         }
         self.position += 2;
@@ -8472,12 +8671,14 @@ impl Parser {
         if segments.len() > 1 {
             return Ok(ResourceClause::MemoryAggregate { access, segments });
         }
-        Ok(ResourceClause::OwnMemory(
-            segments
-                .into_iter()
-                .next()
-                .expect("resource target parser returns at least one segment"),
-        ))
+        let segment = segments
+            .into_iter()
+            .next()
+            .expect("resource target parser returns at least one segment");
+        Ok(match access {
+            ResourceAccessMode::View => ResourceClause::ViewMemory(segment),
+            ResourceAccessMode::Own => ResourceClause::OwnMemory(segment),
+        })
     }
 
     fn parse_named_call_step(
@@ -9796,6 +9997,16 @@ impl Parser {
             Some(names) => self.introduce_execution_target_instances(&ensure, names)?,
             None => Vec::new(),
         };
+        // The proof that a function meets a named contract is written in the
+        // contract's scope.
+        if self.in_pure_theorem
+            && let Ensure::Proposition(SyntaxProposition::PredicateCall { name, .. }) = &ensure
+            && let Some(parameters) = self.contract_parameter_types.get(name).cloned()
+        {
+            for (name, ty) in parameters.iter() {
+                self.names.set_scoped_spec_type(name, Some(*ty));
+            }
+        }
         let proof = self.parse_proof_clause_or_default();
         self.names.end_declaration(scope);
         let proof = proof?;
@@ -10803,8 +11014,8 @@ impl Parser {
                 "ambiguous comparison or generic call `{name}<{value}>(...)`"
             )));
         }
-        let name = self.expect_reference_name(expected_name)?;
-        let types = if self.peek() == Some(&Token::LessThan) {
+        let mut name = self.expect_reference_name(expected_name)?;
+        let mut types = if self.peek() == Some(&Token::LessThan) {
             if self.peek_next() == Some(&Token::GreaterThan) {
                 return Err(self.error(format!("empty type argument list for `{name}`")));
             }
@@ -10812,7 +11023,33 @@ impl Parser {
         } else {
             Box::default()
         };
-        let arguments = self.parse_call_argument_list()?;
+        // A byte span is shorthand for the three arguments of the ordinary
+        // snapshot function. In particular, old(...) scopes the entire call.
+        let arguments = if name == crate::kernel::REPRESENTATION_FUNCTION_NAME
+            && matches!(
+                &self.tokens[self.position..],
+                [Token::LParen, Token::Ident(_), Token::LBracket, ..]
+            ) {
+            self.expect(Token::LParen)?;
+            let base = self.parse_contract_non_match_primary()?;
+            self.expect(Token::LBracket)?;
+            let lo = self.parse_contract_expression()?;
+            self.expect(Token::DotDot)?;
+            let hi = self.parse_contract_expression()?;
+            self.expect(Token::RBracket)?;
+            self.expect(Token::RParen)?;
+            vec![base, lo, hi]
+        } else {
+            self.parse_call_argument_list()?
+        };
+        if let Some(scope) = &self.bound_members
+            && scope.operations.contains(&name)
+        {
+            name = format!("{}::{name}", scope.owner);
+            if types.is_empty() {
+                types = Box::new([ClickType::Parameter(scope.parameter.clone())]);
+            }
+        }
         let arguments = self.observe_integer_arguments(&name, types, arguments)?;
         Ok((name, arguments))
     }
@@ -12660,6 +12897,7 @@ impl Parser {
                     otherwise_proof,
                     ensuring,
                     scope: BinderMap::new(),
+                    algebraic_scope: Default::default(),
                 },
             )));
         }
@@ -16241,9 +16479,35 @@ impl Parser {
         }
         // Expansion spells the held contents of a generic object as
         // exact(load<T>(p)). Resolve T in the same scope as its binder.
-        let parsed = match self.parse_rust_click_type()? {
-            Some(rust) => rust,
-            None => self.parse_type()?,
+        let parsed = if let Some(rust) = self.parse_rust_click_type()? {
+            rust
+        } else if self.verifies_rust()
+            && self.peek_ident().is_some()
+            && self.peek_next() == Some(&Token::LessThan)
+        {
+            let application = self.parse_algebraic_type_application()?;
+            crate::instrumentation::record_deterministic_work(1);
+            let ty = self
+                .rust_load_types
+                .get(&application)
+                .copied()
+                .flatten()
+                .ok_or_else(|| {
+                    self.error(format!(
+                        "`load<T>` requires an unambiguous imported value type, found `{}`",
+                        crate::surface::validation::describe_click_type(&ClickType::Algebraic(
+                            application
+                        ))
+                    ))
+                })?;
+            ParsedType {
+                interface_type: InterfaceType::Parameter(ty),
+                reference: false,
+                constant: false,
+                pointee_constant: false,
+            }
+        } else {
+            self.parse_type()?
         };
         if parsed.reference {
             return Err(self.error("`load<T>` reads an object; `T` cannot be a reference"));
@@ -20759,14 +21023,16 @@ mod integer_quantifier_parser_tests {
 /// element is already at the base, so `p[0].f` designates exactly the
 /// subobject of `p->f`, even when only that field is held. The written
 /// subscripts remain on the surface term. For a displacement, match
-/// the source's widened byte stride and restore the record pointer.
+/// the source's widened byte stride and restore the record pointer. As in
+/// the source, scaling only retypes the pointer: it is no conversion to a
+/// character pointer, which would forget the bounds of `p`.
 fn record_element_address(
     base: ProgramExpression,
     index: ProgramExpression,
     tag: &str,
     width: u32,
 ) -> ProgramExpression {
-    use crate::kernel::program_expression::cast;
+    use crate::kernel::program_expression::{array_data, cast};
     if let ProgramExpression::Value(value) = &index
         && value
             .machine_literal()
@@ -20781,10 +21047,10 @@ fn record_element_address(
         )),
     );
     let bytes = ProgramExpression::Add(
-        Box::new(cast(base, ProgramType::UInt8.ptr())),
+        Box::new(array_data(base, ProgramType::UInt8)),
         Box::new(stride),
     );
-    cast(bytes, ProgramType::struct_type(tag).ptr())
+    array_data(bytes, ProgramType::struct_type(tag))
 }
 
 #[cfg(test)]

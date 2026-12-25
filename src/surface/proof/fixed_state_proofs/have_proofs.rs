@@ -79,6 +79,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
     available: &(impl crate::kernel::proof::PropositionSource + ?Sized),
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(Proposition, Vec<Proposition>), String> {
     let assumptions = available.pure_context();
@@ -94,6 +95,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
         spec_definitions,
         FixedStateLoweringOptions {
             assumed_interface: true,
+            integer_values: Some(integer_values),
             ..Default::default()
         },
     )?;

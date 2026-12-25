@@ -38,6 +38,8 @@ contract int32 RecomputeTree(struct sized_node* node, int32 exit) {
     consumes tree: sized_recompute_at(node as (uint8 *) as (struct rb_node *));
     produces checked: sized_at(node as (uint8 *) as (struct rb_node *));
     requires node != 0;
+    requires defined(&node->rb);
+    requires defined(&node->size);
     requires 0 <= sized_value(sized_left(tree.model));
     requires 0 <= sized_value(sized_right(tree.model));
     requires sized_value(sized_right(tree.model)) <= 2147483646;
