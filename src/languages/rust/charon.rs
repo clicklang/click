@@ -730,7 +730,7 @@ impl Adapter<'_> {
     /// the import declares it: a trait implementation's method is named for
     /// the instance of its trait, `<Echo as Keep<i32>>::keep`; another
     /// function, by its path then each type argument.
-    fn generic_instance(
+    pub(super) fn generic_instance(
         &self,
         id: a::FunDeclId,
         callee: &a::FunDecl,
@@ -4797,6 +4797,13 @@ pub(super) fn decode_with_interfaces(
             functions.push(function);
         }
     }
+    // A call through `Keep<i32>` may run a generic implementation's method
+    // at `i32`, whether or not one names that instance, so each is declared
+    // and checked against that instance's interface.
+    let mut instance_interfaces = BTreeMap::new();
+    for imp in krate.trait_impls.iter() {
+        adapter.generic_implementation_instances(imp, &mut instance_interfaces)?;
+    }
     // Each instance of a generic function a call names is declared at its
     // types, with the generic function's parameter names; its contract is
     // the generic function's, which is verified once for every type.
@@ -4827,6 +4834,7 @@ pub(super) fn decode_with_interfaces(
             .collect();
         functions.push(out::Function {
             instance_of: Some(generic_name.clone()),
+            implements: instance_interfaces.remove(&name),
             ..external_declaration(name, output, parameters, generic.span.clone())
         });
     }

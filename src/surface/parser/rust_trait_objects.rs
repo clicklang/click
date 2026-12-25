@@ -1118,6 +1118,25 @@ fn rewrite_implementation(
         };
         let instance_segments = substituted_segments(type_segments, &substitution);
         let state = state.substituted(&substitution);
+        // The instance at the implementation's own parameters is the generic
+        // interface, stated above.
+        let concrete = arguments.iter().all(|argument| {
+            super::rust_generic_traits::INSTANCE_SCALARS.contains(&argument.as_str())
+        });
+        // A caller of `Bag<i32>` relies on that instance's own clauses too,
+        // so its interface is stated on `Wrap<i32>`'s memory as well.
+        let instance_trait_segments = substituted_segments(trait_segments, &substitution);
+        for method in &implemented {
+            if concrete && instance_object.methods.contains_key(&method.name) {
+                output.extend(state.interface_contract(
+                    instance_object,
+                    &instance_trait_segments,
+                    &instance_segments,
+                    None,
+                    &method.substituted(&substitution),
+                ));
+            }
+        }
         output.extend(coercion_contracts(
             instance_object,
             &instance_trait,
@@ -1139,6 +1158,25 @@ struct ImplementedMethod {
     parameters: Vec<Parameter>,
     receiver: Option<bool>,
     head: Vec<Spanned>,
+}
+
+impl ImplementedMethod {
+    fn substituted(&self, substitution: &BTreeMap<String, String>) -> Self {
+        Self {
+            name: self.name.clone(),
+            parameters: self
+                .parameters
+                .iter()
+                .map(|parameter| Parameter {
+                    name: parameter.name.clone(),
+                    receiver: parameter.receiver,
+                    tokens: rename(&parameter.tokens, substitution),
+                })
+                .collect(),
+            receiver: self.receiver,
+            head: rename(&self.head, substitution),
+        }
+    }
 }
 
 /// How an implementation holds its object's state: its definitions of the

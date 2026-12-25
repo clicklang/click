@@ -372,6 +372,73 @@ impl Adapter<'_> {
         ))
     }
 
+    /// Declares each method of the generic implementation `imp` at the scalar
+    /// instances of its trait the import names, `<Echo as Keep<i32>>::keep`
+    /// for `impl<T> Keep<T> for Echo`, and records the interface function
+    /// each implements.
+    pub(super) fn generic_implementation_instances(
+        &self,
+        imp: &a::TraitImpl,
+        interfaces: &mut BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        let id = imp.impl_trait.id;
+        if imp.generics.types.is_empty()
+            || self.krate.trait_decls.get(id).is_none()
+            || !self.interface_trait(id)?
+        {
+            return Ok(());
+        }
+        let arguments = imp.impl_trait.generics.types.iter().skip(1);
+        for (instance, _) in self.trait_instances(id)? {
+            let types = self.instance_types.borrow()[&instance].clone();
+            // The instance at an implementation's own parameters is checked
+            // once for every type.
+            if !types.iter().all(restricted_scalar) {
+                continue;
+            }
+            // The implementation covers the instance when each argument it
+            // fixes is the instance's; each other is one of its parameters.
+            let mut parameters = vec![None; imp.generics.types.len()];
+            let mut covers = true;
+            for (argument, ty) in arguments.clone().zip(&types) {
+                match argument.kind() {
+                    a::TyKind::TypeVar(
+                        a::DeBruijnVar::Bound(_, parameter) | a::DeBruijnVar::Free(parameter),
+                    ) => parameters[parameter.index()] = Some(ty.clone()),
+                    _ => covers &= self.ty(argument)? == *ty,
+                }
+            }
+            if !covers {
+                continue;
+            }
+            for method in imp.methods.iter() {
+                let function = method.skip_binder.id;
+                // One that was not imported is refused below.
+                let Some(callee) = self
+                    .trait_impl_methods
+                    .contains_key(&function)
+                    .then(|| &self.krate.fun_decls[function])
+                else {
+                    continue;
+                };
+                let name = self.generic_instance(function, callee, &parameters)?;
+                let a::FunSource::TraitImpl { item_id, .. } = &callee.src else {
+                    return Err(unsupported("trait implementation method of another kind"));
+                };
+                let mut interface = instance.clone();
+                super::super::names::push_path_segment(
+                    &mut interface,
+                    &self.krate.trait_decls[id].methods[*item_id]
+                        .skip_binder
+                        .name
+                        .0,
+                );
+                interfaces.insert(name, interface);
+            }
+        }
+        Ok(())
+    }
+
     /// The interface function a call through a trait bound names, `s.area(x)`
     /// for `T: Shape`; `None` for any other call.
     pub(super) fn interface_call(&self, pointer: &a::FnPtr) -> Result<Option<String>, String> {
