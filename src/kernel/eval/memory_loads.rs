@@ -5714,8 +5714,9 @@ fn holds_pointer_cell(memory: &SymbolicMemory, address: &Address) -> bool {
 /// The value stored at exactly `address`, as the read at `point` sees it,
 /// when the recorded history shows it: the touch index names the step after
 /// which nothing could have changed these bytes, and that step stored this
-/// whole cell. Anything else, a havoc that kept a cell because a fact showed
-/// it separate included, gives nothing here; the read-over-write authority
+/// whole cell, or made the loop head that gave a local this value. Anything
+/// else, a havoc that kept a cell because a fact showed it separate included,
+/// gives nothing here; the read-over-write authority
 /// never stands in for a frame fact.
 pub(in crate::kernel) fn memory_shown_cell_value(
     point: &ProgramPoint,
@@ -5755,10 +5756,14 @@ pub(in crate::kernel) fn with_memory_shown_cell<T>(
             inspect_store(value).or_else(|| Some(inspect_value(value.value().clone())))
         }
         // A narrower store to the cell changed some of these bytes whatever
-        // a cached cell still says; a havoc kept a cell only where a fact
-        // showed it separate.
+        // a cached cell still says; a call havoc kept a cell only where a
+        // fact showed it separate.
         Some(MemoryDerivation::Store { pointer, .. }) if pointer == address => None,
-        Some(MemoryDerivation::CallHavoc { .. } | MemoryDerivation::LoopHavoc { .. }) => None,
+        Some(MemoryDerivation::CallHavoc { .. }) => None,
+        // A loop head keeps a local's cell by its block alone, no fact
+        // consulted, and the cell holds the value the head gave the local.
+        // Any other cell it kept answers through the frame rules.
+        Some(MemoryDerivation::LoopHavoc { .. }) if !address.base.is_local_block() => None,
         // Nothing changed these bytes after `version`, so what its own state
         // holds there, as a cell or a union's pointer view, is their value.
         _ => {
