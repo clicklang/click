@@ -168,6 +168,7 @@ pub(super) fn refinement_preserves_initialization(
     let entry = function_entry.clone().with_memory(memory);
     if call_initialization::call_input_initialization(
         &entry,
+        None,
         function,
         inputs.iter().filter(|input| {
             input
@@ -187,6 +188,7 @@ pub(super) fn refinement_preserves_initialization(
         function_entry,
         function_post,
         function,
+        &[],
         &mut returned,
         assumptions,
         budget,
