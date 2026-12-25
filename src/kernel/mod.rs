@@ -22,7 +22,6 @@ pub use source_access::{
 };
 pub use source_access::{StatementAssignSource, StatementStoreSource};
 
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 130;
 pub mod assumptions;
 mod difference_graph;
 pub mod effective_type;
