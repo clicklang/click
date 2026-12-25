@@ -2067,6 +2067,29 @@ fn execute_program_aggregate_copy_paths(
                 ));
                 continue;
             }
+            let bounds =
+                aggregate_copy_bounds_duty(state, source_pointer, layout, false, &copy_assumptions)
+                    .and_then(|read| {
+                        let write = aggregate_copy_bounds_duty(
+                            state,
+                            target_pointer,
+                            layout,
+                            true,
+                            &copy_assumptions,
+                        )?;
+                        Ok(read.into_iter().chain(write))
+                    });
+            match bounds {
+                Ok(duties) => obligations.extend(duties.map(ProofObligation::new)),
+                Err(refusal) => {
+                    paths.push(StatementExecutionPath::new(
+                        StatementOutcome::UndefinedBehavior(refusal),
+                        facts,
+                        obligations,
+                    ));
+                    continue;
+                }
+            }
             if matches!(destination, AggregateCopyDestination::Assignment)
                 && let Some(duty) = aggregate_copy_overlap_duty(
                     state,
@@ -2134,6 +2157,60 @@ fn current_store_owner(
             Proposition::ResourceComposition(owner) => Some(owner),
             _ => None,
         })
+}
+
+/// What a copy of `layout` still owes for the bytes it reads or, for `write`,
+/// stores at `pointer`: that all of them lie in the object there, as a field's
+/// own access owes. Storage this function reaches without a resource has no
+/// owned range to bound the copy, only its block. `Err` when a layout of
+/// unknown size is not the whole of its block.
+pub(in crate::kernel) fn aggregate_copy_bounds_duty(
+    state: &ExecutionState,
+    pointer: &Pointer,
+    layout: &AggregateLayout,
+    write: bool,
+    assumptions: &PureFactContext,
+) -> Result<Option<Proposition>, UndefinedBehavior> {
+    let memory = state.memory();
+    let logical = !write
+        && assumptions.should_allow_symbolic_contract_loads()
+        && !assumptions.should_require_owned_expression_loads();
+    if logical
+        || is_external_memory_pointer(pointer)
+        || memory.access_extent_in_bounds(pointer, layout.size().extent())
+    {
+        return Ok(None);
+    }
+    let Some(bytes) = layout.size().bytes() else {
+        let whole = pointer.offset.as_const() == Some(0)
+            && memory.block_allocation_size(&pointer.base)
+                == Some(&AllocationSize::of_layout(layout.size()));
+        return if whole {
+            Ok(None)
+        } else {
+            Err(UndefinedBehavior::InvalidMemory)
+        };
+    };
+    let duty = if write {
+        Proposition::MemoryCanStore {
+            memory: memory.clone(),
+            point: state.memory_point(),
+            pointer: pointer.address().clone(),
+            byte_width: bytes,
+        }
+    } else {
+        Proposition::memory_loadable(
+            memory,
+            state.memory_point(),
+            pointer.address().clone(),
+            crate::kernel::StoredMachineTerm::from(bytes),
+            false,
+        )
+    };
+    Ok(
+        (!assumptions.proves_exact(&duty) && !assumptions.proves_atomic_memory_or_resource(&duty))
+            .then_some(duty),
+    )
 }
 
 fn missing_aggregate_copy_write_resource(

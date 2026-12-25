@@ -1951,6 +1951,40 @@ impl PureFactContext {
         };
         let base = pointer.with_offset(AddressOffset::constant(0));
         self.proves_loadable_cell_from_region(&base, bytes, pointer, byte_width)
+            || bytes.word32_constant().is_some_and(|size| {
+                self.proves_offset_within_constant_size(&pointer.offset, size, byte_width)
+            })
+    }
+
+    /// Whether every byte an access at `offset` can reach lies in a block of
+    /// `size` bytes: the offset's summands, each an index times its stride,
+    /// are added as exact integer intervals from the recorded bounds of the
+    /// indexes. This reads an index of any integer type, a shift by whole
+    /// elements, and a sum of indexes.
+    fn proves_offset_within_constant_size(
+        &self,
+        offset: &AddressOffset,
+        size: u32,
+        byte_width: u32,
+    ) -> bool {
+        let mut constant = 0i128;
+        let mut indexes = Vec::new();
+        let mut pending = vec![offset];
+        while let Some(term) = pending.pop() {
+            match term.view() {
+                OffsetView::Add(left, right) => pending.extend([left, right]),
+                OffsetView::Constant(bytes) => constant += i128::from(bytes),
+                _ => match crate::kernel::reasoning::scaled_element_offset(term) {
+                    Some(element) => indexes.push(element),
+                    None => return false,
+                },
+            }
+        }
+        self.condition_difference_graph()
+            .scaled_index_sum(&indexes)
+            .is_some_and(|(low, high)| {
+                low + constant >= 0 && high + constant + i128::from(byte_width) <= i128::from(size)
+            })
     }
 
     /// Coverage through an element count whose byte span has its validity
