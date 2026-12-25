@@ -2873,3 +2873,4 @@ generated in resource bodies. Speed not measured.
 - 20:42 (real, 12-25): lane 17 causes: loop+child 20 lines, contains search 90 (separate commit), raise-lower gap 10. #7994 CI done.
 - 20:46 (real, 12-25): 359 (#7983) attack clean on 6c3ed78290: auto-merge ON again.
 - 20:50 (real, 12-25): 368: lane 27's push refused twice; asked USER to tell session 27 directly to push 30ae3e931 to claude/soundness-27-range-item-type (final PR text in notification 78283081). Commit only in its container. Number 10: 0/2124 false, 212 gained, 0 lost; BUT accepts ONE false program master refuses (s1_lp_n2, row 335) -> tell user; land 335's fix with/right after it.
+- 20:53 (real, 12-25): #7987 extra loss: added requires on &self w/ state; no small repair in PR (guard repair ~15 lines = later list; lane 23 has 51 C programs). ASK USER. Nightlies split: lane 23 #7988, lane 7 #7987.
