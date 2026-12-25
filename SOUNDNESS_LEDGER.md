@@ -2400,3 +2400,4 @@ generated in resource bodies. Speed not measured.
 - 04:58 (real, 12-25): 327 narrow: THREE open shapes (also global handed over inside a recursive list); loop-after-call refused. Local commit lane 21 claude/soundness-21-taken-globals. USER told.
 - 05:02 (real, 12-25): #7945 pushed witness-check fix, auto-merge still on. #7918 CI green on 77caa0f43d. Lane 6: f03411ab97 clean, now b5367f3009.
 - 04:46 (real, 12-25): 295 c2a763d6bd: lane 11 full Rust suite clean, 74 false programs refused; asked it to recheck 1a14634caf. Stack::pop passes on f2cd06594b, fails on f7c93fe553 (#7930).
+- 04:47 (real, 12-25): lane 5 A+B+C head bc3dcccee9 (+520/-53 src, 35 mdtests, NOT gated; snapshot per unknown-length unwritten range; correct lost vs master 30). Asked: snapshot cost + scaling at call/join, fact-stability audit, both-arms if. Reruns 26, 28 (after 337/336), 3 (after #7949). Then USER as design change; open: store after call refused (40-80 lines, on master too).
