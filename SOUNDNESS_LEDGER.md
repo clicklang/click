@@ -2724,3 +2724,4 @@ generated in resource bodies. Speed not measured.
 - 15:18 (real, 12-25): #11 CLEARED alone (A,B,D verify on master + its commits); loss needs lane 5's. USER question now NINE: stack, nightly, 338, expand, D, 7907, 7938, with(#11, instance-moments.patch), 7949. HELD: 7956, 7710, lane 5's.
 - 15:29 (real, 12-25): 347 growth was only lane 4's, mended locally 9e9e0eef8 (2.6% over master, flat). MASTER slowness: six calls beside N views 11k/22k/62k/211k (superlinear), lane 4 investigates after 347; reads through equal pointer beside unwritten buffers ~1,200 units/buffer/read.
 - 15:32 (real, 12-25): #7956: C mended (9a9a38f7e5, +25/-17, gate running, to be pushed to claude/soundness-21-taken-globals-join; then move PR head and add E to loss list in body). 319 small rule being tried on lane 13's branch.
+- 15:34 (real, 12-25): A,B,D = lane 5's fix alone; ~10-line repair mends all; new head + gate pending; 388d980d42 superseded.
