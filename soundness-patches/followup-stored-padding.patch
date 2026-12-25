@@ -1,0 +1,104 @@
+diff --git a/mdtests/a_struct_copy_unwrites_the_padding_of_an_indexed_element.md b/mdtests/a_struct_copy_unwrites_the_padding_of_an_indexed_element.md
+new file mode 100644
+index 000000000..28ad1f5c5
+--- /dev/null
++++ b/mdtests/a_struct_copy_unwrites_the_padding_of_an_indexed_element.md
+@@ -0,0 +1,30 @@
++# A struct copy unwrites the padding of an indexed element
++
++Copying a struct leaves the padding of the element it writes unwritten.
++
++```c filename=padding.c
++struct s { char a; int b; };
++
++int f(struct s *p, struct s *r, int i) {
++    struct s *d = p + i;
++    unsigned char *w = (unsigned char *)(void *)(p + i);
++    w[1] = 7;
++    *d = *r;
++    return w[1];
++}
++```
++
++```click
++verifying "padding.c";
++int32 f(struct s* p, struct s* r, int32 i) {
++    owns p[0..2];
++    owns r[0..1];
++    requires 0 <= i;
++    requires i < 2;
++    ensures 0 <= result;
++}
++```
++
++```expect
++fail: undefined behavior: read of uninitialized storage
++```
+diff --git a/mdtests/padding_written_at_an_indexed_element_reads_back.md b/mdtests/padding_written_at_an_indexed_element_reads_back.md
+new file mode 100644
+index 000000000..ddac9709e
+--- /dev/null
++++ b/mdtests/padding_written_at_an_indexed_element_reads_back.md
+@@ -0,0 +1,30 @@
++# Padding written at an indexed element reads back
++
++The store of a member writes no byte of the padding, so the value stays.
++
++```c filename=padding.c
++struct s { char a; int b; };
++
++int f(struct s *p, struct s *r, int i) {
++    struct s *d = p + i;
++    unsigned char *w = (unsigned char *)(void *)(p + i);
++    w[1] = 7;
++    d->b = 3;
++    return w[1];
++}
++```
++
++```click
++verifying "padding.c";
++int32 f(struct s* p, struct s* r, int32 i) {
++    owns p[0..2];
++    owns r[0..1];
++    requires 0 <= i;
++    requires i < 2;
++    ensures result == 7;
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/functions/unwritten_overlap.rs b/src/kernel/functions/unwritten_overlap.rs
+index 89b4c5b06..39cc6f456 100644
+--- a/src/kernel/functions/unwritten_overlap.rs
++++ b/src/kernel/functions/unwritten_overlap.rs
+@@ -303,16 +303,24 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
+ 
+ /// Whether a read of `width` bytes at `pointer` may take a padding byte no
+ /// one has written, by its own spelling or one the facts state equal to it.
++/// A gap's own record holds writes at constant offsets alone. One at an index
++/// leaves its cell, which whatever may write the byte later removes.
+ pub(in crate::kernel) fn read_may_meet_unwritten_padding(
+     memory: &SymbolicMemory,
+     pointer: &Address,
+     width: u32,
+     assumptions: &PureFactContext,
+ ) -> bool {
+-    memory.has_padded_objects()
+-        && padded_object_spellings(memory, pointer, assumptions)
++    if !memory.has_padded_objects() {
++        return false;
++    }
++    let spellings = padded_object_spellings(memory, pointer, assumptions);
++    spellings
++        .iter()
++        .any(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)))
++        && !spellings
+             .iter()
+-            .any(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)))
++            .any(|spelling| holds_a_stored_cell(memory, spelling, width))
+ }
+ 
+ /// Whether the clauses held together, or a stated separation, keep the whole
