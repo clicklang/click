@@ -12,6 +12,7 @@ void *prev(void *q) {
 verifying "void_pointer_spec_subtraction_steps_one_byte.c";
 
 void *prev(void *q) {
+    requires defined(q - 1);
     ensures result == q - 1;
 }
 ```

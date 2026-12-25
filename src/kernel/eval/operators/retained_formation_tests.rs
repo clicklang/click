@@ -220,7 +220,7 @@ fn retained_block_bounds_require_the_full_index_and_preserve_missing_bounds() {
         ));
         let root = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
-        let guards = address_base_bounds(&state, &pointer, 4, &root).unwrap();
+        let guards = address_base_bounds(&state, &pointer, 4, true, &root).unwrap();
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(guards.iter().any(|g| {
             root.decide_boolean_operand(g.condition.producer_view())

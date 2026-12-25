@@ -2585,6 +2585,7 @@ void check(struct link* node, struct sized* other) {
     fn void_pointer_arithmetic_raises_as_a_pointer_sum() {
         let source = r#"verifying "prev.c";
 void *prev(void *q) {
+    requires defined(q - 1);
     ensures result == q - 1;
 } by {
     have q - 1 == q - 1 by close();

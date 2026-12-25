@@ -4235,10 +4235,20 @@ fn pointer_offset_by_elements_paths(
     // been materialized in the byte map yet. Let that explicit memory range
     // extend the concrete materialization bound; it is still only consulted
     // when the result (including a range endpoint) is provably in the range.
-    let membership =
-        held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width);
+    let whole =
+        assumptions.pointer_domain(&value) == crate::kernel::assumptions::PointerDomain::Root;
+    let membership = held_range_membership(
+        state,
+        assumptions,
+        &facts,
+        &pointer,
+        &checked,
+        byte_width,
+        whole,
+    );
     if !matches!(membership, HeldRangeMembership::Inside) {
-        let Some(bounds) = address_base_bounds(state, &checked, byte_width, assumptions) else {
+        let Some(bounds) = address_base_bounds(state, &checked, byte_width, whole, assumptions)
+        else {
             return Vec::new();
         };
         guards.extend(bounds);
@@ -4257,7 +4267,14 @@ fn pointer_offset_by_elements_paths(
         // with no range that resolves the result owes nothing here; the
         // access through the pointer is what is refused then. Displacing by
         // zero is left alone, as for null.
-        if displaces && !state.memory().has_block(&checked.base) {
+        // For a pointer whose object is the block, a stated `defined(p + i)`
+        // is the evidence.
+        if displaces
+            && !state.memory().has_block(&checked.base)
+            && !(whole
+                && assumptions_with_path_context(assumptions, &facts, &obligations)
+                    .proves_exact(&value.block_position_fact(&checked)))
+        {
             match membership {
                 HeldRangeMembership::Inside => {
                     unreachable!("a contained pointer owes no formation guard")
@@ -4281,6 +4298,31 @@ fn pointer_offset_by_elements_paths(
                     owed = refused;
                 }
                 HeldRangeMembership::Outside => {
+                    return vec![ExpressionPath {
+                        outcome: ExpressionOutcome::UndefinedBehavior(
+                            UndefinedBehavior::PointerArithmetic,
+                        ),
+                        facts,
+                        obligations,
+                    }];
+                }
+                // The object of a pointer that keeps no member's bounds, such
+                // as a byte view, is the whole block. This state knows
+                // neither its size nor a range of it, so C owes evidence. A
+                // specification term names an address, and a claim is stated
+                // by `pointer_position_claims`.
+                HeldRangeMembership::Unknown
+                    if whole
+                        && !assumptions.claims_member_coverage()
+                        && !assumptions.should_assume_entry_clause_spans()
+                        && !crate::kernel::eval::SpecificationAccessScope::is_active()
+                        && !state.resources().permits_designated_pointer_position(
+                            &checked,
+                            value.address(),
+                            value.access_provenance(),
+                            &assumptions_with_path_context(assumptions, &facts, &obligations),
+                        ) =>
+                {
                     return vec![ExpressionPath {
                         outcome: ExpressionOutcome::UndefinedBehavior(
                             UndefinedBehavior::PointerArithmetic,
@@ -4400,7 +4442,7 @@ pub(in crate::kernel) fn pointer_offset_by_bytes_paths(
         }];
     }
     let result = pointer.offset_by_layout(bytes);
-    let Some(mut guards) = address_base_bounds(state, &result, 1, assumptions) else {
+    let Some(mut guards) = address_base_bounds(state, &result, 1, false, assumptions) else {
         return Vec::new();
     };
     match subobject_formation_guards(
@@ -4725,10 +4767,15 @@ fn wide_allocation_element_limit(
     KernelTerm::machine_binary_shared(format, MachineBinaryOp::Divide, [bytes, divisor])
 }
 
+/// The conditions that keep `pointer` in its block, one past the end included.
+/// `whole` says that the block is the pointer's own object. A pointer into a
+/// member is bounded by the member too, and owes no bound here for an offset
+/// that is not spelled in the block's elements.
 fn address_base_bounds(
     state: &ExecutionState,
     pointer: &Address,
     byte_width: u32,
+    whole: bool,
     assumptions: &PureFactContext,
 ) -> Option<Vec<PointerFormationGuard>> {
     // The block's byte count is read through its size kind: a 32-bit
@@ -4889,8 +4936,7 @@ fn address_base_bounds(
         element_count_from_byte_operand(block_size, byte_width),
     ) else {
         // The offset or the size is not spelled in elements. A struct array is
-        // bounded by its count, and a constant offset in bytes. A symbolic
-        // index in another block is not bounded here.
+        // bounded by its count, and another offset in bytes.
         if let Some(guards) = strided_block_bounds(&pointer.offset, block_size) {
             return Some(guards);
         }
@@ -4905,6 +4951,7 @@ fn address_base_bounds(
             }],
             // No `int32` size reaches an offset that no `int32` holds.
             Some(_) => vec![never_formed()],
+            None if whole => return byte_block_bounds(pointer, block_size),
             None => Vec::new(),
         });
     };
@@ -4927,6 +4974,39 @@ fn address_base_bounds(
             value: true,
         },
     ])
+}
+
+/// The bound of a symbolic offset in a block of `block_size` bytes, an
+/// `int32`. One index in a block of a symbolic size is compared in `int32`,
+/// after the range of the index in which its byte offset is exact; that is the
+/// form a contract writes. Any other offset is compared exactly.
+fn byte_block_bounds(
+    pointer: &Address,
+    block_size: MachineOperandView<'_>,
+) -> Option<Vec<PointerFormationGuard>> {
+    use crate::kernel::reasoning::offset_atoms_and_constant;
+    let (atoms, shift) = offset_atoms_and_constant(&pointer.offset);
+    if block_size.word32_constant().is_none()
+        && shift >= 0
+        && let [atom] = atoms.as_slice()
+        && let OffsetView::Int32Scaled { byte_width, .. } = atom.view()
+        && byte_width > 0
+        && let Some(mut guards) = scaled_index_position_guards(atom, shift, i64::from(i32::MAX))
+        && let Some(offset) = shared_byte_offset_from_pointer_offset(&pointer.offset)
+    {
+        guards.push(PointerFormationGuard {
+            condition: crate::kernel::assumptions::index_comparison(
+                CompareRelation::LessEqual,
+                offset.operand_view(),
+                block_size,
+            ),
+            value: true,
+        });
+        return Some(guards);
+    }
+    let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, block_size);
+    let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+    subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width))
 }
 
 /// Reuse the written element bounds of an exactly accumulated signed index.
@@ -5231,8 +5311,27 @@ impl HeldRangeSurvey {
                 [left, right],
             )
         };
-        let lower = order(start, index);
-        let upper = order(index, end);
+        let bounds = [order(start, index), order(index, end)];
+        self.record(
+            assumptions,
+            facts,
+            bounds,
+            judge,
+            from_operand,
+            guard_source,
+        )
+    }
+
+    /// [`Self::consider`] for the bounds as conditions.
+    fn record(
+        &mut self,
+        assumptions: &PureFactContext,
+        facts: &(impl ExecutionFactSource + ?Sized),
+        [lower, upper]: [StoredConditionTerm; 2],
+        judge: bool,
+        from_operand: bool,
+        guard_source: bool,
+    ) -> bool {
         match (
             decide_stored_with_facts(assumptions, facts, &lower),
             decide_stored_with_facts(assumptions, facts, &upper),
@@ -5266,13 +5365,15 @@ impl HeldRangeSurvey {
         }
     }
 
-    fn membership(self) -> HeldRangeMembership {
+    /// The formation of a `whole` pointer owes a held range, so there an open
+    /// range is its guard even beside an undecided span.
+    fn membership(self, whole: bool) -> HeldRangeMembership {
         let Self {
             refuted,
             mut undecided,
             undecided_span,
         } = self;
-        if undecided_span {
+        if undecided_span && (!whole || undecided.is_empty()) {
             return HeldRangeMembership::Unknown;
         }
         match undecided.len() {
@@ -5311,6 +5412,7 @@ fn held_range_membership(
     operand: &Address,
     pointer: &Address,
     byte_width: u32,
+    whole: bool,
 ) -> HeldRangeMembership {
     let mut survey = HeldRangeSurvey::default();
     let object = pointer.object_base();
@@ -5328,6 +5430,33 @@ fn held_range_membership(
                 continue;
             };
             if range.element_width() != byte_width {
+                // A byte view of the block is judged by the bytes of a range of
+                // wider elements.
+                if whole
+                    && byte_width == 1
+                    && let Some(offset) =
+                        assumptions.exact_byte_offset_from_base(pointer, range.base())
+                    && let Some([lower, upper, strict]) =
+                        byte_range_bounds(range, offset.operand_view())
+                    && survey.record(
+                        assumptions,
+                        facts,
+                        // A loop's `offset < end * k` is the bound too.
+                        [
+                            lower,
+                            if decide_stored_with_facts(assumptions, facts, &strict) == Some(true) {
+                                StoredConditionTerm::constant(true)
+                            } else {
+                                upper
+                            },
+                        ],
+                        range.base().object_base() == object,
+                        range.base() == operand,
+                        true,
+                    )
+                {
+                    return HeldRangeMembership::Inside;
+                }
                 continue;
             }
             if let Some((start, end)) = range.wide_bound_operands() {
@@ -5421,7 +5550,37 @@ fn held_range_membership(
             return HeldRangeMembership::Inside;
         }
     }
-    survey.membership()
+    survey.membership(whole)
+}
+
+/// `start * k <= offset`, `offset <= end * k` and `offset < end * k` for a
+/// range of `k`-byte elements, over Integers: a product of 32-bit words may
+/// wrap.
+pub(in crate::kernel) fn byte_range_bounds(
+    range: &MemoryRange,
+    offset: MachineOperandView<'_>,
+) -> Option<[StoredConditionTerm; 3]> {
+    let (format, bounds) = match range.wide_bound_operands() {
+        Some((start, end)) => (MachineIntegerType::UInt64, [start, end]),
+        None => (
+            MachineIntegerType::Int32,
+            [range.start_operand(), range.end_operand()],
+        ),
+    };
+    let bytes = |bound: MachineOperandView<'_>| {
+        Some(IntegerTerm::multiply(
+            IntegerTerm::from_machine(format, bound)?,
+            IntegerTerm::constant_i64(i64::from(range.element_width())),
+        ))
+    };
+    let offset = IntegerTerm::from_machine(MachineIntegerType::Int32, offset)?;
+    let end = bytes(bounds[1])?;
+    use crate::kernel::IntegerComparisonOperator::{LessEqual, LessThan};
+    Some([
+        LessEqual.condition(bytes(bounds[0])?, offset.clone()),
+        LessEqual.condition(offset.clone(), end.clone()),
+        LessThan.condition(offset, end),
+    ])
 }
 
 fn pointer_index_from_base(
@@ -8006,12 +8165,20 @@ pub(in crate::kernel) fn pointer_position_claims(
     if result == pointer.address() {
         return Some(Vec::new());
     }
+    let pointer = &gnu_void_arithmetic_operand(pointer.clone());
     let guards = match assumptions.pointer_domain(pointer) {
         PointerDomain::Unknown => {
             return Some(pointer.opaque_position_fact(result).into_iter().collect());
         }
         PointerDomain::Selected(bounds) => subobject_position_guards(result, 0, &bounds)?,
-        PointerDomain::Root => address_base_bounds(state, result, byte_width, assumptions)?,
+        PointerDomain::Root => {
+            // Without the block's size the claim is stated as such: entry
+            // must not assume less than a caller that knows the size owes.
+            if state.memory().block_allocation_size(&result.base).is_none() {
+                return Some(vec![pointer.block_position_fact(result)]);
+            }
+            address_base_bounds(state, result, byte_width, true, assumptions)?
+        }
     };
     Some(
         guards
@@ -8561,6 +8728,7 @@ mod held_range_scaling_tests {
                         &base,
                         &pointer,
                         4,
+                        false,
                     ),
                     HeldRangeMembership::Inside
                 )

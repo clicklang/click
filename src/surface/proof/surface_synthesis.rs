@@ -7370,6 +7370,9 @@ fn raise_opaque_bounds_claim(
 ) -> Option<SyntaxTerm> {
     let (start, width) = match claim {
         crate::kernel::OpaqueBoundsClaim::Covers { start, width } => (start, *width),
+        crate::kernel::OpaqueBoundsClaim::BlockContains([from, to]) => {
+            return raise_block_position(from, to, parameter_binding, state, bound_variables);
+        }
         crate::kernel::OpaqueBoundsClaim::Contains(position) => {
             named_pointer_bases(parameter_binding, Some(state)).find(|(_, pointer, _)| {
                 crate::kernel::pointer_keeps_opaque_bounds(pointer, bounds)
@@ -7399,6 +7402,43 @@ fn raise_opaque_bounds_claim(
             None => field.interface_type().to_kernel_type(),
         })?;
     synthesize_member_address_in(start, width, member.ptr(), || [owner])
+}
+
+/// `(from as (uint8*)) + i`, or through the pointer type of the index's own
+/// stride: a view of the whole block, displaced to `to`.
+fn raise_block_position(
+    from: &Address,
+    to: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let base =
+        synthesize_surface_pointer_expression(from, parameter_binding, state, bound_variables)?;
+    let bytes = synthesize_observation_operand(base, ProgramType::UInt8.ptr())?;
+    let displacement = to.offset_from_base(from)?;
+    let raise = |index: MachineOperandView<'_>| {
+        raise_written_word(index, parameter_binding, state, bound_variables)
+    };
+    let (index, stride) = match displacement.view() {
+        OffsetView::Constant(bytes) => {
+            let bytes = KernelTerm::int32_literal(i32::try_from(bytes).ok()? as u32);
+            (raise(MachineOperandView::Shared(&bytes))?, 1)
+        }
+        OffsetView::Int32Scaled { index, byte_width }
+        | OffsetView::Int64Scaled {
+            index, byte_width, ..
+        } => (raise(index.operand_view())?, byte_width),
+        OffsetView::Add(..) | OffsetView::Variable(_) => return None,
+    };
+    let view = match stride {
+        1 => bytes,
+        2 => synthesize_observation_operand(bytes, ProgramType::Int16.ptr())?,
+        4 => synthesize_observation_operand(bytes, ProgramType::Int32.ptr())?,
+        8 => synthesize_observation_operand(bytes, ProgramType::Int64.ptr())?,
+        _ => return None,
+    };
+    Some(SyntaxTerm::Add(Box::new(view), Box::new(index)))
 }
 
 fn raise_predicate_pointer_argument(

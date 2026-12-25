@@ -15372,7 +15372,10 @@ fn static_array_addresses_do_not_require_the_callee_local_bindings() {
                     .map(|object| object.kernel_name())
             })
             .unwrap();
-        crate::kernel::test_terms::assert_static_array_decay(binding);
+        crate::kernel::test_terms::assert_static_array_decay(
+            &function.to_kernel_function(),
+            binding,
+        );
     }
 }
 

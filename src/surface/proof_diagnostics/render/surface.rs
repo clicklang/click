@@ -659,6 +659,15 @@ impl Printer<'_> {
                         origin.text, to.text,
                     )));
                 }
+                if name == crate::kernel::BLOCK_REACHES_PREDICATE
+                    && let [_, from, to] = arguments.as_slice()
+                {
+                    let from = self.term(from, depth)?;
+                    let to = self.term(to, depth)?;
+                    return Some(atom(
+                        format!("block of {} contains {}", from.text, to.text,),
+                    ));
+                }
                 if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME
                     && let [_, left, right] = arguments.as_slice()
                 {

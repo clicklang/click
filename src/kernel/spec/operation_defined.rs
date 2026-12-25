@@ -1048,10 +1048,13 @@ fn place_operand<'a>(
 fn displaced_pointer(expression: &SpecExpression) -> Option<(&Pointer, u32)> {
     fn object(value: &crate::kernel::StoredProgramValue) -> Option<(&Pointer, u32)> {
         let pointer = value.pointer()?;
-        let element = pointer.program_type().pointee_type()?;
-        pointer
-            .program_type()
-            .is_object_pointer()
+        let ty = pointer.program_type();
+        // A `void *` steps by one byte, as in C.
+        if ty == ProgramType::Void.ptr() {
+            return Some((pointer, 1));
+        }
+        let element = ty.pointee_type()?;
+        ty.is_object_pointer()
             .then(|| (pointer, element.byte_width().max(1)))
     }
     match expression {
@@ -1063,6 +1066,13 @@ fn displaced_pointer(expression: &SpecExpression) -> Option<(&Pointer, u32)> {
             SpecExpression::Value(value) => value.pointer().map(|pointer| (pointer, *byte_width)),
             _ => None,
         },
+        SpecExpression::Add(left, right) | SpecExpression::Subtract(left, right) => {
+            match (left.as_ref(), right.as_ref()) {
+                (SpecExpression::Value(left), _) if object(left).is_some() => object(left),
+                (_, SpecExpression::Value(right)) => object(right),
+                _ => None,
+            }
+        }
         SpecExpression::ProgramExpression(
             ProgramExpression::Add(left, right) | ProgramExpression::Subtract(left, right),
         ) => match (left.as_ref(), right.as_ref()) {

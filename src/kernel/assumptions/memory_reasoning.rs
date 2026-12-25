@@ -5239,7 +5239,10 @@ impl PureFactContext {
         else {
             return false;
         };
-        if let Some([from, to]) = SubobjectBounds::claimed_position(claim) {
+        // What the pointer's own bounds contain, its block contains too.
+        if let Some([from, to]) = SubobjectBounds::claimed_position(claim)
+            .or_else(|| crate::kernel::primitives::claimed_block_position(claim))
+        {
             return self.opaque_domain_covers(origin.address(), from, to, 0);
         }
         let Some((start, count, 1)) = SubobjectBounds::covered_range(claim) else {
@@ -5309,7 +5312,36 @@ impl PureFactContext {
                                 width,
                             )
                         };
-                        contains(position, bytes)
+                        // A byte position in a range of wider elements.
+                        let contains_byte = || {
+                            bytes == 0
+                                && width > 1
+                                && self
+                                    .exact_byte_offset_from_base(position, &from)
+                                    .and_then(|offset| {
+                                        crate::kernel::eval::byte_range_bounds(
+                                            &MemoryRange::from_bound_operands(
+                                                from.clone(),
+                                                StoredMachineTerm::from_operand(
+                                                    MachineOperandView::Shared(&zero),
+                                                )?,
+                                                StoredMachineTerm::from_operand(
+                                                    count.operand_view(),
+                                                )?,
+                                                width,
+                                                RangeIndexKind::Int32,
+                                            ),
+                                            offset.operand_view(),
+                                        )
+                                    })
+                                    .is_some_and(|[lower, upper, strict]| {
+                                        self.decide(&lower) == Some(true)
+                                            && [upper, strict]
+                                                .iter()
+                                                .any(|end| self.decide(end) == Some(true))
+                                    })
+                        };
+                        (contains(position, bytes) || contains_byte())
                             && (bytes > 0
                                 || contains(address, 0)
                                 || contains(position, 1)

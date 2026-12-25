@@ -23,14 +23,17 @@ void *as_bytes(void *q) {
 verifying "void_pointer_spec_addition_steps_one_byte.c";
 
 void *next(void *q) {
+    requires defined(q + 1);
     ensures result == q + 1;
 }
 
 void *also_next(void *q) {
+    requires defined(1 + q);
     ensures result == 1 + q;
 }
 
 void *as_bytes(void *q) {
+    requires defined(q + 1);
     ensures result == q + 1;
 }
 ```

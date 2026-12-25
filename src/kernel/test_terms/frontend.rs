@@ -25,7 +25,11 @@ pub fn assert_static_table_cells(function: &ProgramFunction) {
     }
 }
 
-pub fn assert_static_array_decay(binding: &BindingName) {
+/// `binding` is a static array of `function`. Its address needs no storage in
+/// the state; a step through its bytes needs the block's size.
+pub fn assert_static_array_decay(function: &ProgramFunction, binding: &BindingName) {
+    let unallocated = ExecutionState::new();
+    let allocated = initialize_program_function_globals(&unallocated, function);
     let base = ProgramExpression::Variable(binding.clone());
     let bytes = ProgramExpression::Cast {
         expression: Box::new(base.clone()),
@@ -36,10 +40,11 @@ pub fn assert_static_array_decay(binding: &BindingName) {
         pointee_constant: false,
         explicit_qualification: false,
     };
-    for (expression, offset) in [
-        (base, 0),
-        (bytes.clone(), 0),
+    for (state, expression, offset) in [
+        (&unallocated, base, 0),
+        (&unallocated, bytes.clone(), 0),
         (
+            &allocated,
             ProgramExpression::Add(
                 Box::new(bytes),
                 Box::new(ProgramExpression::value(crate::kernel::int32(4))),
@@ -48,7 +53,7 @@ pub fn assert_static_array_decay(binding: &BindingName) {
         ),
     ] {
         let paths = crate::kernel::eval::evaluate_expression_value_paths(
-            &ExecutionState::new(),
+            state,
             &expression,
             &PureFactContext::new(),
             &mut ExecutionBudget::new(),

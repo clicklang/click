@@ -257,6 +257,11 @@ fn a_member_or_position_claim_reads_its_own_coverage_bucket() {
             (coverage(&p, 6, 10), false),
             (end(8), true),
             (end(9), false),
+            (p.block_position_fact(&p.address().offset_by_bytes(8)), true),
+            (
+                p.block_position_fact(&p.address().offset_by_bytes(9)),
+                false,
+            ),
             (coverage(&opaque(1_090_000), 0, 4), false),
         ]
         .map(|(claim, holds)| {
