@@ -2304,6 +2304,25 @@ impl EqualityGraph {
         query(&state.terms, ids)
     }
 
+    /// Files `pointer` as an endpoint of a stated pointer equality, so
+    /// `stated_pointers` finds it from any equal pointer.
+    pub(in crate::kernel) fn record_stated_pointer(&self, pointer: &Address) {
+        if let Some(class) = self.address_class(pointer) {
+            let mut state = self.state.lock().expect("equality graph");
+            state.terms.record_stated_pointer(class, pointer.clone());
+        }
+    }
+
+    /// The endpoints of stated pointer equalities in an address class.
+    pub(in crate::kernel) fn stated_pointers(&self, class: u64) -> Vec<Address> {
+        let state = self.state.lock().expect("equality graph");
+        let stated = state.terms.stated_pointers_of_class(class);
+        let pointers = stated.iter().cloned();
+        pointers
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .collect()
+    }
+
     /// Files `term` as an endpoint of a recorded true 64-bit equality, so
     /// `wide_equation_endpoints_equal_to` finds it from any equal word.
     pub(in crate::kernel) fn record_wide_equation_endpoint(&self, operand: MachineOperandView<'_>) {

@@ -487,30 +487,37 @@ pub(super) fn bytes_are_written(
             && (0..bytes).all(|at| written(at, 1)))
 }
 
-/// Every spelling of `base` that a chain of exact equalities reaches, about
-/// the pointer itself or the one it was computed from. Each link is one
-/// indexed lookup, and each root pointer is visited once, so facts that
-/// contradict each other cannot extend the chain without end.
+/// Every spelling of `base` the facts give, about the pointer itself or the
+/// one it was computed from: along a chain of exact equalities, and in any
+/// equality about a pointer that congruence makes equal, as two loads of one
+/// cell are. Each step is an indexed lookup. Each root pointer and each class
+/// is visited once, so facts that contradict each other cannot extend the
+/// chain without end.
 pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> Vec<Address> {
     let mut spellings = vec![base.clone()];
     let mut roots = BTreeSet::from([base.object_base()]);
+    let mut classes = BTreeSet::new();
     let mut next = 0;
     while let Some(pointer) = spellings.get(next).cloned() {
         crate::instrumentation::record_deterministic_work(1);
         next += 1;
         let root = pointer.object_base();
-        let displacement = pointer.offset_from_base(&root);
-        let through_root = displacement.into_iter().flat_map(|displacement| {
-            assumptions.exact_pointer_aliases(&root).map(move |alias| {
-                let offset = AddressOffset::add(alias.offset.clone(), displacement.clone());
-                alias.with_offset(offset)
-            })
-        });
-        for alias in assumptions
+        let mut aliases: Vec<_> = assumptions
             .exact_pointer_aliases(&pointer)
             .cloned()
-            .chain(through_root)
-        {
+            .collect();
+        aliases.extend(assumptions.stated_pointers_in_new_class(&pointer, &mut classes));
+        if let Some(displacement) = pointer.offset_from_base(&root) {
+            let of_root = assumptions
+                .exact_pointer_aliases(&root)
+                .cloned()
+                .chain(assumptions.stated_pointers_in_new_class(&root, &mut classes));
+            aliases.extend(of_root.map(|alias| {
+                let offset = AddressOffset::add(alias.offset.clone(), displacement.clone());
+                alias.with_offset(offset)
+            }));
+        }
+        for alias in aliases {
             if roots.insert(alias.object_base()) {
                 spellings.push(alias);
             }

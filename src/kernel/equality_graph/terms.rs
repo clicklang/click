@@ -623,6 +623,10 @@ pub(super) struct TermClasses {
     // from `word == address(p)`) finds the facts of every word equal to it.
     // A merge moves the smaller set.
     wide_equation_endpoints: PersistentMap<u64, PersistentSet<MachineAtom>>,
+    // The endpoints of stated pointer equalities, by class. A read finds the
+    // names of the objects it may meet here even where only congruence makes
+    // them equal to its own. A merge moves the smaller set.
+    stated_pointers: PersistentMap<u64, PersistentSet<Address>>,
     pending_pointer_calls: Vec<(u64, crate::kernel::SharedPureApplication)>,
     pending_pointer_identities: Vec<(u64, crate::kernel::SharedPureApplication)>,
     registering_dependencies: bool,
@@ -1906,6 +1910,41 @@ impl TermClasses {
             .unwrap_or_default()
     }
 
+    pub(super) fn record_stated_pointer(&mut self, id: u64, pointer: Address) {
+        let root = self.root(id);
+        let stated = self.stated_pointers_of_class(root);
+        if !stated.contains(&pointer) {
+            self.stated_pointers
+                .insert(root, stated.with_value(pointer));
+        }
+    }
+
+    /// The endpoints of stated pointer equalities in the class.
+    pub(super) fn stated_pointers_of_class(&self, id: u64) -> PersistentSet<Address> {
+        self.stated_pointers
+            .get(&self.root(id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn merge_stated_pointers(&mut self, moved: u64, kept: u64) {
+        let Some(moved_endpoints) = self.stated_pointers.get(&moved).cloned() else {
+            return;
+        };
+        self.stated_pointers.remove(&moved);
+        let kept_endpoints = self.stated_pointers.get(&kept).cloned().unwrap_or_default();
+        let (mut larger, smaller) = if moved_endpoints.len() > kept_endpoints.len() {
+            (moved_endpoints, kept_endpoints)
+        } else {
+            (kept_endpoints, moved_endpoints)
+        };
+        for endpoint in smaller.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            larger = larger.with_value(endpoint.clone());
+        }
+        self.stated_pointers.insert(kept, larger);
+    }
+
     fn merge_wide_equation_endpoints(&mut self, moved: u64, kept: u64) {
         let Some(moved_endpoints) = self.wide_equation_endpoints.get(&moved).cloned() else {
             return;
@@ -2836,6 +2875,7 @@ impl TermClasses {
             let weight = self.weight(kept) + self.weight(moved);
             self.merge_address_offsets(moved, kept, &mut pending);
             self.merge_wide_equation_endpoints(moved, kept);
+            self.merge_stated_pointers(moved, kept);
             if let Some(moved_addresses) = self.addresses_by_offset.get(&moved).cloned() {
                 let mut kept_addresses = self
                     .addresses_by_offset

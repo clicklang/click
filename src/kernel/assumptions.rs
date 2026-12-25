@@ -3741,6 +3741,9 @@ impl PureFactContext {
             };
         }
         for (key, alias) in [(left, right), (right, left)] {
+            if source.is_some() {
+                self.equality_graph.record_stated_pointer(key);
+            }
             let aliases = self
                 .equality_graph
                 .admitted
@@ -4621,6 +4624,22 @@ impl PureFactContext {
         pointer: &Address,
     ) -> impl Iterator<Item = &Address> {
         self.equality_graph.aliased_pointers_on_line_of(pointer)
+    }
+
+    /// The pointers that stated equalities name in `pointer`'s class, or none
+    /// when `classes` already holds the class.
+    pub(in crate::kernel) fn stated_pointers_in_new_class(
+        &self,
+        pointer: &Address,
+        classes: &mut BTreeSet<u64>,
+    ) -> Vec<Address> {
+        if !self.has_address_base_aliases() {
+            return Vec::new();
+        }
+        match self.equality_graph.address_class(pointer) {
+            Some(class) if classes.insert(class) => self.equality_graph.stated_pointers(class),
+            _ => Vec::new(),
+        }
     }
 
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
