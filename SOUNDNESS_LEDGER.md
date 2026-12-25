@@ -2347,3 +2347,4 @@ generated in resource bodies. Speed not measured.
 - 03:07: #7933 merged.
 - 03:08 (real, 12-25): lane 4 built a duplicate prototype of the #7917 follow-up (+464/-56, 18 mdtests, 2 new reads A3/B2, 1 refused true): told to stop at reference; tests and findings sent to #7917 session, which owns the follow-up. #7934 in queue.
 - 03:11 (real, 12-25): lane 3: combination 72+325+320+7921 HOLDS (340 new crossing programs, no new false; no extra true lost). #7903 CI green at 50855d610c v120, held for #7917 (~03:30).
+- 03:14 (real, 12-25): #7710 401d3281a1 full run OK (11,078 unit, projects, 458 attacks same, raise-lower 128 vs master 120). observing_one_composite_ignores_same_shape_owners (nightly scaling) fails on master 2411003daf too: +4 units per same-shaped owner, limit 64 broken only at 64 owners -> master defect, assign after. Rerun on c5b7b09373 running.
