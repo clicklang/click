@@ -2550,3 +2550,4 @@ generated in resource bodies. Speed not measured.
 - 08:39 (real, 12-25): internal error on _Bool to integer casts (master): cause found, <50 lines, lane 29 finishes locally -> next USER list. Next list so far: #7902 audit fix, #7948 repair (+29/-3), _Bool error, loop invariant on T, memory growth (lane 10), 347 (lane 4).
 - 08:40 (real, 12-25): lane 5's 443d0b9f7a passes cJSON 33/33; cost ~09:15.
 - 08:43 (real, 12-25): design D (#7869) repaired: +42/-26 src, fixes nightly speed test (724 flat vs 746/794/986) and a correct proof master refuses; final checks local -> next USER list.
+- 08:48 (real, 12-25): lane 26 on 443d0b9f7a: 564 two-name programs 0 false 0 lost, 108 gained; 26 padded repaired. ORDER: lane 5 lands before (or with) lane 4's 347 fix (345 also via index arithmetic on master; lane 5's head refuses it).
