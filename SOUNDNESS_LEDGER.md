@@ -2237,3 +2237,4 @@ generated in resource bodies. Speed not measured.
 - 00:30 (real, 12-25): row 320 HOLD: lane 3 found write to q[n..m] with 1 <= n still keeps the int; lane 28 fixes. Merge with #7902 ok otherwise.
 - 00:32 (real, 12-25): #7917 took v114 + merged master; CI restarted ~00:31, could merge ~00:55. That session also asks the user the order. #7902 Rust 437/441 ok on dd5dc0e0.
 - 00:35 (real, 12-25): #7918 + #7902 cf77016e: gate 11,057+5 PASS (29). 29 attacks 281+311 (0f8120c2fd).
+- 00:36 (real, 12-25): row 325 2a9f49b6ab gate 11,045+5 PASS; clippy only refusals.rs:60 (master); attack, projects, audit running. Row 295 9681dbc5ab gate 11,047 ok, audit ok, rbtree 15; equal-parameter loss: old build ALSO proved 0 == 1 there (only verified due to the hole) - put lane 23 wording in PR text; rerun on v114 + #7752.
