@@ -2360,4 +2360,4 @@ generated in resource bodies. Speed not measured.
 - 03:32: pthread test fix pushed claude/soundness-02-arithmetic-tactics 7c7cf71804, text saved; lint text saved; both wait USER.
 - 03:34: library test split ready 56d4ce1ec9 (claude/soundness-01-integer-model), gate 11,085 ok, text saved -> USER. #7918 CI green at f4a36288b0.
 - 03:38 (real, 12-25): row 335 NEW (329 found, 294 fixed, 1 documented). Lane 3: lane 5 C 1f0d1d06d2 holds (1,500 programs). 325 READY 230d0de701 v120 -> number 123?; TWO things beyond USER yes: 3 new raise-lower failures (subobject bounds fact, older gap #7886), second true contract lost (`requires defined((n->t + 3) - u); ensures u <= 3`). ASK. Lane 19 merge test 7903+72+100 projects PASS.
-- 03:40: opened # (row 325, 230d0de701 v120 placeholder = #7903 number, TRAP), auto-merge OFF until USER answers second loss.
+- 03:40: opened #7938 (row 325, 230d0de701 v120 placeholder = #7903 number, TRAP), auto-merge OFF until USER answers second loss.
