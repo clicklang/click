@@ -8632,10 +8632,12 @@ pub(in crate::surface) fn check_signature(
         .zip(parsed_function.parameters())
         .enumerate()
     {
+        // An unnamed source parameter has only a position. The sidecar
+        // supplies its binding name; named source parameters still match.
         if expected.interface_type() != actual.interface_type()
             || expected.pointee_is_constant() != actual.pointee_is_constant()
             || expected.is_reference() != actual.is_reference()
-            || expected.name() != actual.name()
+            || (!actual.name().is_empty() && expected.name() != actual.name())
         {
             return Err(ClickError::new(format!(
                 "signature mismatch for `{}` parameter {} in `{source_path}`: .click has `{}`, C has `{}`",
