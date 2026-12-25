@@ -2553,3 +2553,4 @@ generated in resource bodies. Speed not measured.
 - 08:48 (real, 12-25): lane 26 on 443d0b9f7a: 564 two-name programs 0 false 0 lost, 108 gained; 26 padded repaired. ORDER: lane 5 lands before (or with) lane 4's 347 fix (345 also via index arithmetic on master; lane 5's head refuses it).
 - 08:49 (real, 12-25): #7966 merged (row 349, Rust too). Lane 22: ~85 programs clean, 338+#7966 clean; full gate on 338 + master 7cd2653e01 running. Display defect fix ca0d23558f on claude/soundness-22-generic-byte-address.
 - 08:50 (real, 12-25): row 345 to be closed by lane 4's 347 fix; lane 5's follow-up dropped. Lane 5 gate: one timeout (slow machine?) being compared with master.
+- 08:53 (real, 12-25): 313+346+348 patch pushed (claude/soundness-17-allocation 4c097b4d5d, on 86e7443cde): lists kept (+72/-26), Rust covered; full run going; lane 18 attacks, lane 14 reruns 54.
