@@ -2729,3 +2729,4 @@ generated in resource bodies. Speed not measured.
 - 15:38 (real, 12-25): eleven from Rust (lane 23): 0 false of ~230 new + 862 negated, 0 correct lost, 128 sidecars fine. 359 one-liner breaks design/charon-trial/owned-options/slot.click -> lane 7 to narrow to borrowed locals. Lane 23 next: 46/95 from Rust.
 - 15:41 (real, 12-25): 46/95 new head c46056026d (closes lane 27's false proof; 64-bit lengths, array fields verify; memset fold needs one step, memcpy to non-local refused). Lanes 23, 27 attack.
 - 15:45 (real, 12-25): #7710 repair gate ok (f29bc1d786, src +82/-97), told lane 14 to push to the draft PR; then body: drop item 8, add 361; lane 10 attacks; then USER.
+- 15:45 (real, 12-25): lane 10 attack on #7710 repair: 0 of 118 false accepted (master 62), 1 correct lost vs master (owns 2 of two(0), open one, not refolded).
