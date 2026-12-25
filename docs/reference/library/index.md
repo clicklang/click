@@ -843,7 +843,7 @@ because `read` gives the exact result inside its limits. This bound alone
 supplies neither literal syntax nor machine arithmetic.
 
 See [a user-defined instance](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md)
-and [all five unsigned formats](https://github.com/clicklang/click/blob/master/mdtests/int_range_native.md).
+and [the ten native formats](https://github.com/clicklang/click/blob/master/mdtests/int_range_native.md).
 
 ```click
 // Total conversions between a logical value and its inclusive interval.
@@ -906,6 +906,256 @@ Each declaration selects `to_integer` for its observation. Clipping keeps the
 input of every exact conversion in range.
 
 ```click
+function lo_int8() -> Integer { -128 }
+function hi_int8() -> Integer { 127 }
+function clamp_int8(n: Integer) -> int8 {
+    to_int8(int_range::clip(n, -128, 127))
+}
+
+theorem limits_int8() {
+    ensures int_range::lo_int8() <= int_range::hi_int8() by {
+        reveal(int_range::lo_int8());
+        reveal(int_range::hi_int8());
+        close();
+    }
+}
+
+theorem read_int8(n: Integer) {
+    ensures to_integer(int_range::clamp_int8(n)) == int_range::clip(n, int_range::lo_int8(), int_range::hi_int8()) by {
+        reveal(int_range::lo_int8());
+        reveal(int_range::hi_int8());
+        rewrite(int_range::lo_int8(), (-128 : Integer));
+        rewrite(int_range::hi_int8(), (127 : Integer));
+        apply(int_range::clip_range(n, -128, 127));
+        have to_integer(to_int8(int_range::clip(n, -128, 127))) == int_range::clip(n, -128, 127);
+        reveal(int_range::clamp_int8(n));
+        close();
+    }
+}
+
+theorem rebuild_int8(x: int8) {
+    ensures int_range::clamp_int8(to_integer(x)) == x by {
+        reveal(int_range::lo_int8());
+        reveal(int_range::hi_int8());
+        have int_range::lo_int8() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int8();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int8(), int_range::hi_int8()));
+        apply(int_range::read_int8(to_integer(x)));
+        have to_integer(int_range::clamp_int8(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int8> {
+    function lo = int_range::lo_int8;
+    function hi = int_range::hi_int8;
+    function value = to_integer;
+    function clamp = int_range::clamp_int8;
+    law limits = int_range::limits_int8;
+    law read = int_range::read_int8;
+    law rebuild = int_range::rebuild_int8;
+}
+
+function lo_int16() -> Integer { -32768 }
+function hi_int16() -> Integer { 32767 }
+function clamp_int16(n: Integer) -> int16 {
+    to_int16(int_range::clip(n, -32768, 32767))
+}
+
+theorem limits_int16() {
+    ensures int_range::lo_int16() <= int_range::hi_int16() by {
+        reveal(int_range::lo_int16());
+        reveal(int_range::hi_int16());
+        close();
+    }
+}
+
+theorem read_int16(n: Integer) {
+    ensures to_integer(int_range::clamp_int16(n)) == int_range::clip(n, int_range::lo_int16(), int_range::hi_int16()) by {
+        reveal(int_range::lo_int16());
+        reveal(int_range::hi_int16());
+        rewrite(int_range::lo_int16(), (-32768 : Integer));
+        rewrite(int_range::hi_int16(), (32767 : Integer));
+        apply(int_range::clip_range(n, -32768, 32767));
+        have to_integer(to_int16(int_range::clip(n, -32768, 32767))) == int_range::clip(n, -32768, 32767);
+        reveal(int_range::clamp_int16(n));
+        close();
+    }
+}
+
+theorem rebuild_int16(x: int16) {
+    ensures int_range::clamp_int16(to_integer(x)) == x by {
+        reveal(int_range::lo_int16());
+        reveal(int_range::hi_int16());
+        have int_range::lo_int16() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int16();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int16(), int_range::hi_int16()));
+        apply(int_range::read_int16(to_integer(x)));
+        have to_integer(int_range::clamp_int16(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int16> {
+    function lo = int_range::lo_int16;
+    function hi = int_range::hi_int16;
+    function value = to_integer;
+    function clamp = int_range::clamp_int16;
+    law limits = int_range::limits_int16;
+    law read = int_range::read_int16;
+    law rebuild = int_range::rebuild_int16;
+}
+
+function lo_int32() -> Integer { -2147483648 }
+function hi_int32() -> Integer { 2147483647 }
+function clamp_int32(n: Integer) -> int32 {
+    to_int32(int_range::clip(n, -2147483648, 2147483647))
+}
+
+theorem limits_int32() {
+    ensures int_range::lo_int32() <= int_range::hi_int32() by {
+        reveal(int_range::lo_int32());
+        reveal(int_range::hi_int32());
+        close();
+    }
+}
+
+theorem read_int32(n: Integer) {
+    ensures to_integer(int_range::clamp_int32(n)) == int_range::clip(n, int_range::lo_int32(), int_range::hi_int32()) by {
+        reveal(int_range::lo_int32());
+        reveal(int_range::hi_int32());
+        rewrite(int_range::lo_int32(), (-2147483648 : Integer));
+        rewrite(int_range::hi_int32(), (2147483647 : Integer));
+        apply(int_range::clip_range(n, -2147483648, 2147483647));
+        have to_integer(to_int32(int_range::clip(n, -2147483648, 2147483647))) == int_range::clip(n, -2147483648, 2147483647);
+        reveal(int_range::clamp_int32(n));
+        close();
+    }
+}
+
+theorem rebuild_int32(x: int32) {
+    ensures int_range::clamp_int32(to_integer(x)) == x by {
+        reveal(int_range::lo_int32());
+        reveal(int_range::hi_int32());
+        have int_range::lo_int32() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int32();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int32(), int_range::hi_int32()));
+        apply(int_range::read_int32(to_integer(x)));
+        have to_integer(int_range::clamp_int32(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int32> {
+    function lo = int_range::lo_int32;
+    function hi = int_range::hi_int32;
+    function value = to_integer;
+    function clamp = int_range::clamp_int32;
+    law limits = int_range::limits_int32;
+    law read = int_range::read_int32;
+    law rebuild = int_range::rebuild_int32;
+}
+
+function lo_int64() -> Integer { -9223372036854775808 }
+function hi_int64() -> Integer { 9223372036854775807 }
+function clamp_int64(n: Integer) -> int64 {
+    to_int64(int_range::clip(n, -9223372036854775808, 9223372036854775807))
+}
+
+theorem limits_int64() {
+    ensures int_range::lo_int64() <= int_range::hi_int64() by {
+        reveal(int_range::lo_int64());
+        reveal(int_range::hi_int64());
+        close();
+    }
+}
+
+theorem read_int64(n: Integer) {
+    ensures to_integer(int_range::clamp_int64(n)) == int_range::clip(n, int_range::lo_int64(), int_range::hi_int64()) by {
+        reveal(int_range::lo_int64());
+        reveal(int_range::hi_int64());
+        rewrite(int_range::lo_int64(), (-9223372036854775808 : Integer));
+        rewrite(int_range::hi_int64(), (9223372036854775807 : Integer));
+        apply(int_range::clip_range(n, -9223372036854775808, 9223372036854775807));
+        have to_integer(to_int64(int_range::clip(n, -9223372036854775808, 9223372036854775807))) == int_range::clip(n, -9223372036854775808, 9223372036854775807);
+        reveal(int_range::clamp_int64(n));
+        close();
+    }
+}
+
+theorem rebuild_int64(x: int64) {
+    ensures int_range::clamp_int64(to_integer(x)) == x by {
+        reveal(int_range::lo_int64());
+        reveal(int_range::hi_int64());
+        have int_range::lo_int64() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int64();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int64(), int_range::hi_int64()));
+        apply(int_range::read_int64(to_integer(x)));
+        have to_integer(int_range::clamp_int64(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int64> {
+    function lo = int_range::lo_int64;
+    function hi = int_range::hi_int64;
+    function value = to_integer;
+    function clamp = int_range::clamp_int64;
+    law limits = int_range::limits_int64;
+    law read = int_range::read_int64;
+    law rebuild = int_range::rebuild_int64;
+}
+
+function lo_int128() -> Integer { -170141183460469231731687303715884105728 }
+function hi_int128() -> Integer { 170141183460469231731687303715884105727 }
+function clamp_int128(n: Integer) -> int128 {
+    to_int128(int_range::clip(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727))
+}
+
+theorem limits_int128() {
+    ensures int_range::lo_int128() <= int_range::hi_int128() by {
+        reveal(int_range::lo_int128());
+        reveal(int_range::hi_int128());
+        close();
+    }
+}
+
+theorem read_int128(n: Integer) {
+    ensures to_integer(int_range::clamp_int128(n)) == int_range::clip(n, int_range::lo_int128(), int_range::hi_int128()) by {
+        reveal(int_range::lo_int128());
+        reveal(int_range::hi_int128());
+        rewrite(int_range::lo_int128(), (-170141183460469231731687303715884105728 : Integer));
+        rewrite(int_range::hi_int128(), (170141183460469231731687303715884105727 : Integer));
+        apply(int_range::clip_range(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727));
+        have to_integer(to_int128(int_range::clip(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727))) == int_range::clip(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727);
+        reveal(int_range::clamp_int128(n));
+        close();
+    }
+}
+
+theorem rebuild_int128(x: int128) {
+    ensures int_range::clamp_int128(to_integer(x)) == x by {
+        reveal(int_range::lo_int128());
+        reveal(int_range::hi_int128());
+        have int_range::lo_int128() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int128();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int128(), int_range::hi_int128()));
+        apply(int_range::read_int128(to_integer(x)));
+        have to_integer(int_range::clamp_int128(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int128> {
+    function lo = int_range::lo_int128;
+    function hi = int_range::hi_int128;
+    function value = to_integer;
+    function clamp = int_range::clamp_int128;
+    law limits = int_range::limits_int128;
+    law read = int_range::read_int128;
+    law rebuild = int_range::rebuild_int128;
+}
+
 function lo_uint8() -> Integer { 0 }
 function hi_uint8() -> Integer { 255 }
 function clamp_uint8(n: Integer) -> uint8 {
