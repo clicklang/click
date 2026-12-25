@@ -2566,3 +2566,4 @@ generated in resource bodies. Speed not measured.
 - 09:07 (real, 12-25): row 337 HELD: lane 27: 0 false of ~4,100 but refuses correct struct copies at index +- whole element (a+i-1, a+i+j, p=a+1;p+k, shift-down loop). Lane 28 repairs; Q1 withdrawn from USER until then. Lane 1's merge includes f246f8d68c, fine for cJSON.
 - 09:09 (real, 12-25): row 338 e0f3f116eb READY: + master 7cd2653e01 gate 11,122+5 and Clippy pass; waits only for USER. #7966 attacks finished clean.
 - 09:09 (real, 12-25): #7710 repair cad98c3c71 (local, lane 14): src +129/-9, 8 mdtests, all checks clean alone; false with-programs are all row 346 -> being tested with lane 17's fix.
+- 09:12 (real, 12-25): #7956 FINAL head bf2cb02553 (+90/-31, one visited set, gate pass); lane 29 quick rerun, CI running, USER Q. Row 307 repair regating. Row 319: ~19-line prototype (lane 21).
