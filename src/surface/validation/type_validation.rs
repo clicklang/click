@@ -2742,7 +2742,10 @@ pub(super) fn validate_to_nat_argument_type(
     // conversion's expected Integer type instead of selecting C arithmetic.
     let valid = match argument {
         SyntaxTerm::IntegerLiteral(_) => true,
-        SyntaxTerm::Binding(name) => !variables.contains_key(name),
+        SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        )) => !variables.contains_key(name),
         SyntaxTerm::Negate(inner)
         | SyntaxTerm::Old(inner)
         | SyntaxTerm::Exact(inner)

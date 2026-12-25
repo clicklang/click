@@ -126,10 +126,8 @@ with a diagnostic naming the built-in one. A compiler import remains the way
 to verify a program whose own headers carry code under verification; the
 calls that code makes to pthread still use this interface.
 
-The complete binding digest must participate in certificate and cache identity,
-along with the concurrency semantics version. Reuse the existing invalidation
-path and bump the affected artifact/resource versions when interpretation
-changes. Copying a proof to another runtime profile must force rechecking.
+The complete binding digest must participate in certificate and cache identity.
+Reuse the existing invalidation path. Copying a proof to another runtime profile must force rechecking.
 
 ## Evidence and work bounds
 

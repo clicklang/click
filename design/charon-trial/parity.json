@@ -5,6 +5,11 @@
     "diagnostic": ""
   },
   {
+    "sidecar": "examples/ordered-keys/compare.click",
+    "outcome": "verified",
+    "diagnostic": ""
+  },
+  {
     "sidecar": "examples/rust-array-slices/arrays.click",
     "outcome": "verified",
     "diagnostic": ""

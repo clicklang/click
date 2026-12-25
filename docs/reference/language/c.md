@@ -1627,7 +1627,11 @@ expressions used for their values are outside this subset.
 Copies between same-type local records, including `struct tag copy = object`
 and `*destination = *source`, transfer the named fields and their initialization
 state. Assigning a record with an unwritten field leaves that field unwritten
-in the destination. Typed assignment supplies no padding bits.
+in the destination. Typed assignment supplies no padding bits: the
+destination may keep a padding byte or take the source's, so the byte is
+written afterwards only where both were
+(`mdtests/a_struct_assignment_leaves_written_padding_unwritten.md`). A local's
+padding is always unwritten after it.
 
 A character pointer cast from the address of a local record observes that
 record's representation. A byte write initializes all eight bits of its
