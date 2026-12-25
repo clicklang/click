@@ -4884,11 +4884,15 @@ fn address_base_bounds(
     } else {
         shared_element_index_from_offset(&pointer.offset, byte_width)
     };
-    let Some(offset) = offset else {
-        return Some(Vec::new());
-    };
-    let Some(size) = element_count_from_byte_operand(block_size, byte_width) else {
-        return Some(Vec::new());
+    let (Some(offset), Some(size)) = (
+        offset,
+        element_count_from_byte_operand(block_size, byte_width),
+    ) else {
+        // The offset or the block is not a whole number of elements, or an
+        // `int32` does not hold the offset. The bound is owed all the same.
+        let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, block_size);
+        let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+        return subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width));
     };
 
     Some(vec![
