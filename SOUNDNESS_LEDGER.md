@@ -2362,3 +2362,4 @@ generated in resource bodies. Speed not measured.
 - 03:38 (real, 12-25): row 335 NEW (329 found, 294 fixed, 1 documented). Lane 3: lane 5 C 1f0d1d06d2 holds (1,500 programs). 325 READY 230d0de701 v120 -> number 123?; TWO things beyond USER yes: 3 new raise-lower failures (subobject bounds fact, older gap #7886), second true contract lost (`requires defined((n->t + 3) - u); ensures u <= 3`). ASK. Lane 19 merge test 7903+72+100 projects PASS.
 - 03:40: opened #7938 (row 325, 230d0de701 v120 placeholder = #7903 number, TRAP), auto-merge OFF until USER answers second loss.
 - 03:42 (real, 12-25): lane 15: allocate_fresh counter confirmed cause of varying derived facts; 5 shifts over 8,551 files: 0 verdict or output changes. Leave as is; work-count fix coming. OPEN QUESTIONS TO USER: lint, pthread test, library split, version number, #7938 second loss + 3 raise-lower.
+- 03:43: 327 rule 75e04359: Rust suite no cost (lane 11). Needs lane 21 final C count, then USER.
