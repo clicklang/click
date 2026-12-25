@@ -443,6 +443,81 @@ fn unwritten_ranges_of_unknown_length_are_checked_by_their_own_clauses() {
     );
 }
 
+/// Work of one read beside a buffer whose unwritten rest, from the fourth byte
+/// on, is held by one owner with its start, and of the return of a range that
+/// a fact states written, among `unrelated` facts and objects of each kind.
+fn stated_length_work(unrelated: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = |index: u64| crate::kernel::test_terms::int32_var(Variable(index));
+    let range = |base: &Address, end: &KernelTerm| {
+        MemoryRange::new_with_element_width(base.clone(), &KernelTerm::int32_literal(0), end, 1)
+    };
+    let (length, four) = (variable(980_000), KernelTerm::int32_literal(4));
+    let buffer = range(&parameter_address(990_000), &length);
+    let cell = range(&parameter_address(990_001), &four);
+    let unknown = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+    let mut memory =
+        SymbolicMemory::new().with_uninitialized_object(buffer.base().offset_by_bytes(4), unknown);
+    let mut held = ResourceContext::new()
+        .unchecked_with_fact(ResourceFact::own_memory(buffer.clone()))
+        .unchecked_with_fact(ResourceFact::own_memory(cell.clone()));
+    let at_most = |left: &KernelTerm, right: &KernelTerm| {
+        KernelTerm::int32_less_equal(left.clone(), right.clone())
+    };
+    let mut assumptions = PureFactContext::new().assume_condition(at_most(&four, &length), true);
+    for index in 0..u64::from(unrelated) {
+        let other = range(
+            &parameter_address(1_000_000 + index),
+            &variable(2_000_000 + index),
+        );
+        memory = memory.with_uninitialized_object(other.base().clone(), unknown);
+        assumptions =
+            assumptions.assume_condition(at_most(&four, &variable(2_000_000 + index)), true);
+        held = held.unchecked_with_fact(ResourceFact::own_memory(other));
+    }
+    let (meets, read) = crate::instrumentation::measure_deterministic_work(|| {
+        let authority = held.designated_memory_read(cell.base(), None, 4, &assumptions);
+        super::read_may_meet_unwritten_object(&memory, cell.base(), 4, authority, &assumptions)
+    });
+    assert!(!meets, "{unrelated} unrelated");
+
+    let state = ExecutionState::new().with_memory(
+        SymbolicMemory::new().with_uninitialized_object(buffer.base().clone(), unknown),
+    );
+    let written = |range: &MemoryRange| {
+        crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact(
+            &state,
+            range,
+            ProgramType::UInt8,
+        )
+    };
+    let returned = |assumptions: &PureFactContext| {
+        returned_range_is_initialized(&state, &state, &buffer, None, assumptions)
+    };
+    for index in 0..u64::from(unrelated) {
+        let other = range(&parameter_address(1_000_000 + index), &length);
+        assumptions = assumptions.assume_proposition(written(&other));
+        let shorter = range(buffer.base(), &variable(2_000_000 + index));
+        assumptions = assumptions.assume_proposition(written(&shorter));
+    }
+    assert!(!returned(&assumptions), "{unrelated} unrelated");
+    assumptions = assumptions.assume_proposition(written(&buffer));
+    let (holds, returned) =
+        crate::instrumentation::measure_deterministic_work(|| returned(&assumptions));
+    assert!(holds, "{unrelated} unrelated");
+    [read, returned]
+}
+
+#[test]
+fn a_length_only_the_facts_bound_is_checked_by_direct_lookups() {
+    let samples = [16, 32, 64, 128].map(stated_length_work);
+    for sizes in samples.windows(2) {
+        // A read asks about each unwritten object once.
+        assert!(sizes[1][0] <= 2 * sizes[0][0] + 64, "{samples:?}");
+        assert!(sizes[1][1] <= sizes[0][1] + 16, "{samples:?}");
+    }
+}
+
 /// One equality puts an object inside the element. Every read beside many
 /// other unwritten objects still asks the facts once.
 #[test]

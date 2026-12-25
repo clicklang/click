@@ -8406,10 +8406,14 @@ impl ResourceContext {
     }
 
     /// Every owner written from the pointer of an object of unknown length, if
-    /// one of them starts where the object does. The clause that left the object
-    /// unwritten is one of them, or was split into several, and a stricter
-    /// answer only refuses more. Two index lookups, which ask the facts nothing.
-    fn owners_from_object(&self, object: &Address) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
+    /// they hold it from its start on with no gap. A missing piece may be held
+    /// under another name, and so may the rest of one that ends at a constant.
+    /// Two index lookups, and two order queries for each owner found.
+    fn owners_from_object(
+        &self,
+        object: &Address,
+        assumptions: &PureFactContext,
+    ) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
         let root = object.object_base();
         let mut owners = Vec::new();
         for base in std::iter::once(object).chain((root != *object).then_some(&root)) {
@@ -8425,10 +8429,23 @@ impl ResourceContext {
                 Some((*entry, self.fact(*entry).memory_own_range()?))
             }));
         }
-        owners
-            .iter()
-            .any(|(_, range)| range.start_pointer() == *object)
-            .then_some(owners)
+        let starting_at = |at: &Address| {
+            let starts = |(_, range): &&(_, &MemoryRange)| range.start_pointer() == *at;
+            owners.iter().find(starts).map(|(_, range)| *range)
+        };
+        // A written prefix and the unwritten rest may be one owner.
+        let around = || {
+            let mut ranges = owners.iter().map(|(_, range)| *range);
+            ranges.find(|range| range.is_known_around(object, assumptions))
+        };
+        let mut last = starting_at(object).or_else(around)?;
+        for _ in 1..owners.len() {
+            let Some(next) = starting_at(&last.end_pointer()) else {
+                break;
+            };
+            last = next;
+        }
+        (!last.ends_at_a_constant()).then_some(owners)
     }
 
     /// The independent owners that together hold the `size` bytes at
@@ -8444,7 +8461,7 @@ impl ResourceContext {
             (self.source_entry(owner) == Some(owner)).then_some((owner, range))
         };
         if size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN {
-            let owners = self.owners_from_object(object)?;
+            let owners = self.owners_from_object(object, assumptions)?;
             return owners.into_iter().map(independent).collect();
         }
         let whole = self
