@@ -9,7 +9,7 @@ use crate::kernel::{
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 
 /// An abstract parameter, a keyed symbolic layout, an opaque library
 /// instance, or a complete program datatype such as a Rust enum.
@@ -19,29 +19,23 @@ pub struct TypeParameterName(u32);
 struct Carrier {
     ty: AlgebraicType,
     layout_name: Option<String>,
-    // Only diagnostics and retained program spellings need this expansion.
-    primitive_name: OnceLock<String>,
-    instance_name: OnceLock<String>,
+    /// The name with its type arguments, which select the size, for a type
+    /// that has some.
+    instance_name: Option<String>,
 }
 
 impl Carrier {
     fn name(&self) -> &str {
         match self.ty.primitive_instance() {
-            Some(app) => self.primitive_name.get_or_init(|| app.instance_spelling()),
+            Some(_) => self.instance_name(),
             None => self.ty.name(),
         }
     }
 
-    /// The name with its type arguments, which select the size.
     fn instance_name(&self) -> &str {
-        match self.ty.application() {
-            Some(app) => self.primitive_name_of(app),
-            None => self.ty.name(),
-        }
-    }
-
-    fn primitive_name_of(&self, app: &crate::kernel::TypeApplication) -> &str {
-        self.instance_name.get_or_init(|| app.instance_spelling())
+        self.instance_name
+            .as_deref()
+            .unwrap_or_else(|| self.ty.name())
     }
 
     // The same logical type can introduce fields with different declared
@@ -93,13 +87,17 @@ struct Names {
 }
 
 impl Names {
-    fn insert(&mut self, ty: AlgebraicType, layout_name: Option<String>) -> TypeParameterName {
+    fn insert(
+        &mut self,
+        ty: AlgebraicType,
+        layout_name: Option<String>,
+        instance_name: Option<String>,
+    ) -> TypeParameterName {
         let slot = u32::try_from(self.carriers.len()).expect("program type identity exhausted");
         self.carriers.push(Box::leak(Box::new(Carrier {
             ty,
             layout_name,
-            primitive_name: OnceLock::new(),
-            instance_name: OnceLock::new(),
+            instance_name,
         })));
         TypeParameterName(slot)
     }
@@ -143,6 +141,7 @@ impl TypeParameterName {
         let id = names.insert(
             AlgebraicType::parameter(name.to_owned()),
             Some(term_name.clone()),
+            None,
         );
         names.keyed.insert(term_name, id);
         id
@@ -160,14 +159,17 @@ impl TypeParameterName {
         if let Some(known) = NAMES.lock().expect("type parameter names").lookup(ty) {
             return known;
         }
-        // Spelled before the lock: an argument's name resolves through it.
-        let spelling = ty.application().map(|app| app.instance_spelling());
+        // Spelled before the lock: an argument's name resolves through it. The
+        // process does this once a type, so no function's work includes it.
+        let spelling = crate::instrumentation::without_charging(|| {
+            ty.application().map(|app| app.instance_spelling())
+        });
         let mut names = NAMES.lock().expect("type parameter names");
         // Another thread may have admitted it since the counted lookup.
         if let Some(known) = names.find(ty) {
             return known;
         }
-        let id = names.insert(ty.clone(), None);
+        let id = names.insert(ty.clone(), None, spelling.clone());
         if ty.is_parameter() {
             names.rigid.insert(ty.name().to_owned(), id);
         } else {
