@@ -441,6 +441,11 @@ remain outside the supported surface slice.
 
 ## Callbacks and nested calls
 
+The [ordered keys example](https://github.com/clicklang/click/blob/master/examples/ordered-keys/boolean.click) checks the result of a
+Boolean function pointer in both directions. When neither direction
+holds, the keys are equal by the pure [order laws](https://github.com/clicklang/click/blob/master/examples/ordered-keys/order.click).
+The argument says nothing about equality of the whole records.
+
 A function-pointer parameter is a callback, as in C. Its type is a pointer to a
 `noexcept`, non-variadic function whose parameters and result are bools,
 supported integers or mutable native element pointers, `int (*f)(int) noexcept`;
