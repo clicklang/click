@@ -1484,7 +1484,7 @@ impl PureFactStore {
         let described = state.description();
         if !self.contains(goal)
             && self.assumptions.proves_held_resources_separate(
-                state.resources(),
+                &state.owner_partition(),
                 &left.held_in(&described),
                 &right.held_in(&described),
             )

@@ -4,7 +4,10 @@
 
 use super::*;
 use crate::kernel::PureFactContext;
-use crate::kernel::primitives::{Address, SymbolicMemory, Variable};
+use crate::kernel::primitives::{
+    Address, AlgebraicValue, InstanceId, IntegerTerm, ResourceFieldSchema, ResourceFieldType,
+    ResourceInstance, SymbolicMemory, Variable,
+};
 use crate::kernel::test_terms as t;
 
 const SIZES: [u64; 4] = [16, 64, 256, 1024];
@@ -16,7 +19,23 @@ fn folded(index: u64) -> Resource {
     }
 }
 
-fn holding(count: u64) -> ExecutionState {
+fn folded_with_a_field(index: u64) -> Resource {
+    Resource::Instance(
+        ResourceInstance::new(
+            InstanceId::from_variable(Variable(950_000 + index)),
+            format!("folded_{index:05}"),
+            Vec::<crate::kernel::AlgebraicValue>::new().into(),
+            ResourceFieldSchema::new(vec![("tag".into(), ResourceFieldType::Integer)]).unwrap(),
+            vec![AlgebraicValue::Integer(IntegerTerm::Variable(Variable(
+                970_000 + index,
+            )))]
+            .into(),
+        )
+        .unwrap(),
+    )
+}
+
+fn holding(folded: fn(u64) -> Resource, count: u64) -> ExecutionState {
     ExecutionState::new()
         .with_memory(SymbolicMemory::new())
         .with_resource_context(
@@ -47,10 +66,16 @@ fn assert_logarithmic(what: &str, samples: &[usize]) {
 
 #[test]
 fn a_write_and_a_description_visit_no_other_resource_or_earlier_write() {
+    for folded in [folded, folded_with_a_field] {
+        check_writes_and_descriptions(folded);
+    }
+}
+
+fn check_writes_and_descriptions(folded: fn(u64) -> Resource) {
     let _session = crate::kernel::VerificationSession::enter();
     let (mut writes, mut refolds, mut lookups) = (Vec::new(), Vec::new(), Vec::new());
     for size in SIZES {
-        let start = holding(size);
+        let start = holding(folded, size);
         let first = start.description().moment_of(&folded(1), true);
         let mut state = start;
         for index in 0..size {
@@ -106,11 +131,19 @@ fn a_write_and_a_description_visit_no_other_resource_or_earlier_write() {
 
 #[test]
 fn loop_entry_and_a_join_visit_only_what_changed() {
+    for folded in [folded, folded_with_a_field] {
+        check_loop_entry_and_joins(folded);
+    }
+}
+
+fn check_loop_entry_and_joins(folded: fn(u64) -> Resource) {
     let _session = crate::kernel::VerificationSession::enter();
     let (mut loops, mut joins, mut interfaces) = (Vec::new(), Vec::new(), Vec::new());
     for size in SIZES {
-        let entry = write(&holding(size), 0);
-        let first = holding(size).description().moment_of(&folded(1), true);
+        let entry = write(&holding(folded, size), 0);
+        let first = holding(folded, size)
+            .description()
+            .moment_of(&folded(1), true);
         let withheld = entry
             .resources()
             .clone()
@@ -194,4 +227,75 @@ fn loop_entry_and_a_join_visit_only_what_changed() {
         assert_logarithmic(what, &left);
         assert_logarithmic(what, &right);
     }
+}
+
+/// A `with` scope costs what it opens and closes. The member it opened starts
+/// again after a write inside, and every other resource stays as it was.
+#[test]
+fn a_scope_restarts_only_the_member_it_opened() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let name = |index: u64| format!("folded_{index:05}");
+    let no_arguments = || Vec::<crate::kernel::AlgebraicValue>::new().into();
+    let open = |state: &ExecutionState, index| {
+        state
+            .clone()
+            .open_population_body(name(index), no_arguments())
+            .unwrap()
+    };
+    let close = |state: &ExecutionState, index| {
+        state
+            .clone()
+            .close_population_body(name(index), no_arguments())
+            .unwrap()
+    };
+    let (mut opens, mut writes, mut closes) = (Vec::new(), Vec::new(), Vec::new());
+    for size in SIZES {
+        let mut start = write(&holding(folded, size), 0);
+        // Outer scopes that stay open are not revisited by an inner one.
+        for index in 3..size / 2 {
+            start = open(&start, index);
+        }
+        let start = write(&start, 1);
+        let first = start.description().moment_of(&folded(1), true);
+        let opened_state = open(&start, 2);
+        let mut opened = write(&opened_state, 2);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            opened.continue_held_since(&opened_state)
+        });
+        opens.push(work);
+        let described = opened.description();
+        assert_eq!(described.moment_of(&folded(1), true), first);
+        // While its body is open the member covers what memory now says.
+        assert_eq!(
+            described.moment_of(&folded(2), true).memory,
+            intern_memory_ref(opened.memory())
+        );
+        let mut later = write(&opened, 3);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            later.continue_held_since(&opened)
+        });
+        writes.push(work + 1);
+        assert_eq!(
+            later.description().moment_of(&folded(2), true).memory,
+            intern_memory_ref(later.memory())
+        );
+        let closed = close(&later, 2);
+        let mut after = write(&closed, 4);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            after.continue_held_since(&closed)
+        });
+        closes.push(work);
+        let described = after.description();
+        assert_eq!(described.moment_of(&folded(1), true), first);
+        assert_eq!(
+            described.moment_of(&folded(2), true).memory,
+            intern_memory_ref(closed.memory())
+        );
+        // A scope that closes with memory unchanged is no new state.
+        let unchanged = write(&close(&open(&start, 2), 2), 5);
+        assert_eq!(unchanged.description().moment_of(&folded(2), true), first);
+    }
+    assert_logarithmic("an opening", &opens);
+    assert_logarithmic("a write inside a scope", &writes);
+    assert_logarithmic("a closing", &closes);
 }

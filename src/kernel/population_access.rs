@@ -14,6 +14,63 @@ enum Key {
     Family(String, ResourceArguments),
     Instance(Arc<super::ResourceInstance>),
 }
+impl Key {
+    /// The member this opening leaves listed beside its exposed body. An open
+    /// instance is not listed: opening it consumed it.
+    fn member(&self) -> Option<Resource> {
+        match self {
+            Self::Family(name, arguments) => Some(Resource::Composite {
+                name: name.clone(),
+                arguments: arguments.clone(),
+            }),
+            Self::Instance(_) => None,
+        }
+    }
+}
+/// The members of an ownership partition whose bodies are open. Each is listed
+/// beside its own exposed body, so it is not another owner of what the body
+/// owns.
+#[derive(Clone, Default, Eq, PartialEq)]
+pub(super) struct OpenMembers(PersistentSet<Key>);
+impl OpenMembers {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub(super) fn contains(&self, resource: &Resource) -> bool {
+        if self.0.is_empty() {
+            return false;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        matches!(resource, Resource::Composite { name, arguments }
+            if self.0.contains(&Key::Family(name.clone(), arguments.clone())))
+    }
+    pub(super) fn renamed(&self, rename: impl Fn(&Resource) -> Resource) -> Self {
+        Self(
+            self.members()
+                .filter_map(|member| match rename(&member) {
+                    Resource::Composite { name, arguments } => Some(Key::Family(name, arguments)),
+                    _ => None,
+                })
+                .fold(PersistentSet::default(), |set, key| set.with_value(key)),
+        )
+    }
+    pub(super) fn members(&self) -> impl Iterator<Item = Resource> + '_ {
+        self.0.iter().filter_map(Key::member)
+    }
+}
+impl PartialOrd for OpenMembers {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for OpenMembers {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if self.0.shares_root_with(&other.0) {
+            return std::cmp::Ordering::Equal;
+        }
+        self.0.iter().cmp(other.0.iter())
+    }
+}
 /// Why a transition that would take an open member is refused.
 pub(in crate::kernel) const OPEN_MEMBER_REFUSAL: &str =
     "population body is open; pass explicit body pieces instead of population membership";
@@ -91,6 +148,28 @@ impl std::fmt::Debug for PopulationAccess {
     }
 }
 impl PopulationAccess {
+    /// The heads of the members whose scopes closed and opened between this
+    /// state and `after`. Scopes nest and their identities rise, so only the
+    /// scopes the two do not share are visited.
+    pub(super) fn member_changes(&self, after: &Self) -> (Vec<Resource>, Vec<Resource>) {
+        let (mut old, mut new) = (self, after);
+        let (mut closed, mut opened) = (Vec::new(), Vec::new());
+        while old.id() != new.id() {
+            crate::instrumentation::record_deterministic_work(1);
+            let (from, into) = if old.id() > new.id() {
+                (&mut old, &mut closed)
+            } else {
+                (&mut new, &mut opened)
+            };
+            let Some(frame) = from.0.as_deref() else {
+                break;
+            };
+            into.extend(frame.key.member());
+            *from = &frame.parent;
+        }
+        (closed, opened)
+    }
+
     pub(super) fn checks_rewrite(&self, after: &Self, key: &(String, ResourceArguments)) -> bool {
         self.checks_key(after, &Key::Family(key.0.clone(), key.1.clone()))
     }
@@ -158,19 +237,24 @@ impl ExecutionState {
             .as_ref()?
             .entry_count_acquired_point(variable)
     }
-    /// The heads of this state's open members, innermost scope first. An
-    /// open instance is not among them: opening it consumed it.
+    /// What this state owns as a partition: its resources, with the members
+    /// `with` scopes hold open marked, since each is listed beside the body it
+    /// covers. Separation of two owners is read from this, not from the bare
+    /// resources. Shares both roots.
+    pub fn owner_partition(&self) -> ResourceContext {
+        let mut partition = self.resources.clone();
+        if let Some(frame) = &self.population_access.0 {
+            partition.mark_open_members(OpenMembers(frame.active.clone()));
+        }
+        partition
+    }
+
+    /// The heads of this state's open members, innermost scope first.
     fn open_population_members(&self) -> impl Iterator<Item = ResourceFact> + '_ {
         std::iter::successors(self.population_access.0.as_deref(), |frame| {
             frame.parent.0.as_deref()
         })
-        .filter_map(|frame| match &frame.key {
-            Key::Family(name, arguments) => Some(ResourceFact::own(Resource::Composite {
-                name: name.clone(),
-                arguments: arguments.clone(),
-            })),
-            Key::Instance(_) => None,
-        })
+        .filter_map(|frame| frame.key.member().map(ResourceFact::own))
     }
 
     /// The owners in `resources` that may keep a cell across another

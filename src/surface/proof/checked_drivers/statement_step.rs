@@ -98,7 +98,7 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
         }
     }
     for resource_fact in state
-        .resources()
+        .owner_partition()
         .observable_facts_assuming_valid(assumptions)
     {
         if listed.insert(resource_fact.clone()) {

@@ -7,6 +7,11 @@
 //! state of that stretch. All of them are described at its first state, and a
 //! fact survives a write to anything else.
 //!
+//! A `with` scope lists the resource it opened beside its exposed body, which
+//! a step can write. Such a resource covers the same bytes only until a step
+//! writes anything but a local whose address is never taken, and starts again
+//! when its scope closes, as after a `fold`.
+//!
 //! The record is extended one step at a time, only by the steps that call
 //! [`ExecutionState::continue_held_since`], enter or leave a loop, or join.
 //! It names the memory and program point it was last extended to, so a state
@@ -15,9 +20,11 @@
 //! one.
 use super::program_point::ProgramPointId;
 use super::{
-    CompositeResourceDefinition, ExecutionState, ProgramPoint, Resource, ResourceContext,
-    ResourceFact, ResourceMoment, ResourceOccurrenceId, SharedMemory, SpecPoint, intern_memory_ref,
+    CompositeResourceDefinition, ExecutionState, MemoryDerivation, ProgramPoint, Resource,
+    ResourceContext, ResourceFact, ResourceMoment, ResourceOccurrenceId, SharedMemory, SpecPoint,
+    block_is_never_address_taken_local, intern_memory_ref,
 };
+use crate::kernel::population_access::PopulationAccess;
 use crate::persistent::PersistentMap;
 use std::sync::Arc;
 
@@ -32,6 +39,14 @@ pub(in crate::kernel) struct HeldSince {
     seen: ResourceContext,
     /// The memory and point the record was last extended to.
     reached: (SharedMemory, Option<ProgramPointId>),
+    /// The memory the last step to change what a resource can cover left.
+    /// `reached` can name a proof-only view of it, or one that differs in
+    /// locals whose address is never taken.
+    written: SharedMemory,
+    /// The scopes open when the record was last extended.
+    scopes: PopulationAccess,
+    /// The members `scopes` holds open, with `written` where each was opened.
+    open: PersistentMap<Resource, SharedMemory>,
     /// In a loop body, the record of what the loop leaves with the enclosing
     /// frame, which the body cannot open or write.
     withheld: Option<Arc<HeldSince>>,
@@ -40,23 +55,76 @@ pub(in crate::kernel) struct HeldSince {
 impl HeldSince {
     fn starting_at(state: &ExecutionState) -> Self {
         let base = ResourceMoment::current(state);
-        Self {
+        let mut started = Self {
             reached: base.place(),
-            base,
+            written: base.memory.clone(),
             produced: PersistentMap::default(),
             seen: state.resources().clone(),
+            scopes: PopulationAccess::default(),
+            open: PersistentMap::default(),
             withheld: None,
+            base: base.clone(),
+        };
+        started.see_scopes(&state.population_access, &base);
+        started
+    }
+
+    /// Name `now` as the place the record is extended to.
+    fn reach(&mut self, now: &ResourceMoment) {
+        if now.memory != self.reached.0 && !writes_only_private_locals(&self.reached.0, &now.memory)
+        {
+            self.written = now.memory.clone();
         }
+        self.reached = now.place();
     }
 
     /// The first state of the stretch `resource` has been held for. A
     /// constant number of indexed lookups per enclosing loop.
     fn first_state(&self, resource: &Resource) -> Option<&ResourceMoment> {
+        self.first_state_in(resource, &self.written)
+    }
+
+    /// As `first_state`, where memory is now `written`: a loop's body changes
+    /// it while the enclosing frame's record stays as it was.
+    fn first_state_in(
+        &self,
+        resource: &Resource,
+        written: &SharedMemory,
+    ) -> Option<&ResourceMoment> {
         crate::instrumentation::record_deterministic_work(1);
-        match self.seen.holding_occurrence(resource) {
-            Some(occurrence) => Some(self.produced.get(&occurrence).unwrap_or(&self.base)),
-            None => self.withheld.as_ref()?.first_state(resource),
+        let Some(occurrence) = self.seen.holding_occurrence(resource) else {
+            return self.withheld.as_ref()?.first_state_in(resource, written);
+        };
+        // The body of an open member can have been written. One opened from a
+        // view cannot.
+        if !self.open.is_empty()
+            && self
+                .open
+                .get(resource)
+                .is_some_and(|opened| opened != written)
+            && self.seen.owned_fact_for_occurrence(occurrence).is_some()
+        {
+            return None;
         }
+        Some(self.produced.get(&occurrence).unwrap_or(&self.base))
+    }
+
+    /// Take `scopes` as what is open at `now`, whose memory this record has
+    /// reached. The cost is the scopes that opened or closed.
+    fn see_scopes(&mut self, scopes: &PopulationAccess, now: &ResourceMoment) {
+        let (closed, opened) = self.scopes.member_changes(scopes);
+        for member in closed {
+            if self.first_state(&member).is_none()
+                && let Some(occurrence) = self.seen.holding_occurrence(&member)
+            {
+                self.produced.insert(occurrence, now.clone());
+            }
+            self.open.remove(&member);
+        }
+        for member in opened {
+            self.open.insert(member, self.written.clone());
+        }
+        self.scopes = scopes.clone();
     }
 
     fn shares_frame_with(&self, other: &Self) -> bool {
@@ -95,7 +163,7 @@ impl HeldSince {
                 ended.push(occurrence);
                 continue;
             }
-            let Some(resource @ Resource::Composite { .. }) =
+            let Some(resource @ (Resource::Composite { .. } | Resource::Instance(_))) =
                 resources.resource_of_occurrence(occurrence)
             else {
                 continue;
@@ -113,6 +181,40 @@ impl HeldSince {
         }
         self.seen = resources.clone();
     }
+}
+
+/// Whether the step from `before` to `after` changed only locals whose address
+/// is never taken, which no resource covers or is read from. Reads the step's
+/// own writes and gives up after a constant number.
+fn writes_only_private_locals(before: &SharedMemory, after: &SharedMemory) -> bool {
+    const STEP_WRITES: usize = 8;
+    let mut memory = after.clone();
+    for _ in 0..STEP_WRITES {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(derivation) = memory.derivation() else {
+            return false;
+        };
+        let (base, block) = match derivation.as_ref() {
+            MemoryDerivation::Store { base, pointer, .. }
+            | MemoryDerivation::ObjectInitializationRecorded { base, pointer, .. } => {
+                (base, Some(&pointer.base))
+            }
+            MemoryDerivation::BlockDeclared { base, block } => (base, Some(block)),
+            // The same state in another form.
+            MemoryDerivation::CellsForgotten { base } | MemoryDerivation::CellObserved { base } => {
+                (base, None)
+            }
+            _ => return false,
+        };
+        if block.is_some_and(|block| !block_is_never_address_taken_local(block)) {
+            return false;
+        }
+        if base == before {
+            return true;
+        }
+        memory = base.clone();
+    }
+    false
 }
 
 impl ResourceMoment {
@@ -211,6 +313,41 @@ impl std::hash::Hash for HeldRecord {
     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
+/// The compiled definitions of the file a specification is written in. Not part
+/// of the specification's identity.
+#[derive(Clone, Default)]
+pub struct DescriptionDefinitions(pub Arc<std::sync::OnceLock<Vec<CompositeResourceDefinition>>>);
+
+impl DescriptionDefinitions {
+    pub(in crate::kernel) fn get(&self) -> &[CompositeResourceDefinition] {
+        self.0.get().map_or(&[], |definitions| definitions)
+    }
+}
+impl PartialEq for DescriptionDefinitions {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for DescriptionDefinitions {}
+impl PartialOrd for DescriptionDefinitions {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for DescriptionDefinitions {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
+}
+impl std::hash::Hash for DescriptionDefinitions {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+impl std::fmt::Debug for DescriptionDefinitions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("DescriptionDefinitions")
+    }
+}
+
 /// The state a specification describes a resource in.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SpecResourceMoment {
@@ -249,7 +386,22 @@ impl Resource {
                     None => self.clone(),
                 }
             }
+            Self::Instance(instance) if instance.arguments.moment().is_none() => {
+                match CompositeResourceDefinition::footprint_moment(definitions, instance.name()) {
+                    Some(while_held) => self.with_moment(Some(state.moment_of(self, while_held))),
+                    None => self.clone(),
+                }
+            }
             _ => self.clone(),
+        }
+    }
+
+    /// The state this named resource is described in.
+    pub fn moment(&self) -> Option<&ResourceMoment> {
+        match self {
+            Self::Composite { arguments, .. } => arguments.moment(),
+            Self::Instance(instance) => instance.arguments.moment(),
+            _ => None,
         }
     }
 
@@ -257,7 +409,7 @@ impl Resource {
     /// where its definition is not at hand. At most two.
     pub(in crate::kernel) fn descriptions_in(&self, state: &StateDescription) -> Vec<Self> {
         match self {
-            Self::Composite { arguments, .. } if arguments.moment().is_none() => [true, false]
+            Self::Composite { .. } | Self::Instance(_) if self.moment().is_none() => [true, false]
                 .map(|while_held| self.with_moment(Some(state.moment_of(self, while_held))))
                 .into(),
             _ => vec![self.clone()],
@@ -266,10 +418,13 @@ impl Resource {
 
     /// Whether this description names the resource of `state`.
     pub fn names_resource_of(&self, state: &StateDescription) -> bool {
-        matches!(self, Self::Composite { arguments, .. }
-            if arguments
-                .moment()
-                .is_some_and(|moment| state.is_described_by(&self.with_moment(None), moment)))
+        self.moment()
+            .is_some_and(|moment| state.is_described_by(&self.with_moment(None), moment))
+    }
+
+    /// This resource as a state holds it, described in none.
+    pub fn undescribed(&self) -> Self {
+        self.with_moment(None)
     }
 
     pub(in crate::kernel) fn with_moment(&self, moment: Option<ResourceMoment>) -> Self {
@@ -278,6 +433,11 @@ impl Resource {
                 name: name.clone(),
                 arguments: arguments.with_moment(moment),
             },
+            Self::Instance(instance) => {
+                let mut described = instance.clone();
+                described.arguments = instance.arguments.with_moment(moment);
+                Self::Instance(described)
+            }
             _ => self.clone(),
         }
     }
@@ -321,7 +481,9 @@ impl ExecutionState {
         match self.live_held_since() {
             Some(record) => {
                 let mut record = (**record).clone();
-                record.see(self.resources(), &ResourceMoment::current(self), true);
+                let now = ResourceMoment::current(self);
+                record.see(self.resources(), &now, true);
+                record.see_scopes(&self.population_access, &now);
                 record
             }
             None => HeldSince::starting_at(self),
@@ -341,8 +503,9 @@ impl ExecutionState {
         let mut record = before.held_since_here();
         let after = ResourceMoment::current(self);
         let same_memory = after.memory == record.reached.0;
+        record.reach(&after);
         record.see(self.resources(), &after, same_memory);
-        record.reached = after.place();
+        record.see_scopes(&self.population_access, &after);
         self.held_since = Some(Arc::new(record));
     }
 
@@ -372,10 +535,9 @@ impl ExecutionState {
             .live_held_since()
             .and_then(|record| record.withheld.as_deref())
             .map(|frame| {
-                Arc::new(HeldSince {
-                    reached: ResourceMoment::current(self).place(),
-                    ..frame.clone()
-                })
+                let mut frame = frame.clone();
+                frame.reach(&ResourceMoment::current(self));
+                Arc::new(frame)
             });
     }
 
@@ -394,7 +556,7 @@ impl ExecutionState {
         };
         let mut joined = first.clone();
         for arm in arms {
-            if !first.shares_frame_with(&arm) {
+            if !first.shares_frame_with(&arm) || first.scopes != arm.scopes {
                 return;
             }
             for occurrence in first.differences_from(&arm) {
@@ -408,7 +570,7 @@ impl ExecutionState {
         }
         // An interface join installs what this state holds later, so the next
         // use of the record takes the changes from the arms, not this.
-        joined.reached = now.place();
+        joined.reach(&now);
         self.held_since = Some(Arc::new(joined));
     }
 
@@ -435,6 +597,7 @@ impl ExecutionState {
         let head = ResourceMoment::current(top);
         let outer = entry.held_since_here();
         let mut record = outer.clone();
+        record.reach(&head);
         if may_write {
             match withheld {
                 Some(withheld) => {
@@ -450,7 +613,6 @@ impl ExecutionState {
                 }
             }
         }
-        record.reached = head.place();
         let mut inside = HeldSince::starting_at(body);
         if let Some(withheld) = withheld {
             if !may_write {
@@ -463,7 +625,7 @@ impl ExecutionState {
             inside = record.clone();
             inside.see(body.resources(), &head, true);
         }
-        inside.reached = ResourceMoment::current(body).place();
+        inside.reach(&ResourceMoment::current(body));
         top.held_since = Some(Arc::new(record));
         body.held_since = Some(Arc::new(inside));
     }
@@ -477,7 +639,8 @@ fn declared_first_states(
     let mut first = PersistentMap::default();
     for fact in body.resources().facts() {
         crate::instrumentation::record_deterministic_work(1);
-        if let ResourceFact::Own(resource @ Resource::Composite { .. }, _) = fact
+        if let ResourceFact::Own(resource @ (Resource::Composite { .. } | Resource::Instance(_)), _) =
+            fact
             && let Some((occurrence, _)) = body.resources().unique_owned_occurrence_for_fact(fact)
             && let Some(moment) = record.first_state(resource)
         {

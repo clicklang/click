@@ -7059,9 +7059,25 @@ impl AnnotationLowerer<'_> {
             Some(instance) => instance,
             None => self.unheld_point_instance(state, Some(selector), identity.into(), name)?,
         };
-        Ok(Some(SpecResource::Value(Resource::Instance(
-            instance.clone(),
-        ))))
+        let described = self.described_instance(instance, state);
+        Ok(Some(SpecResource::Value(described)))
+    }
+
+    /// The definitions a description of a resource consults.
+    fn description_definitions(&self) -> &[crate::kernel::CompositeResourceDefinition] {
+        self.spec_definitions
+            .resources
+            .and_then(|resources| resources.compiled_definitions.get())
+            .map_or(&[], |definitions| definitions)
+    }
+
+    fn described_instance(
+        &self,
+        instance: &crate::kernel::ResourceInstance,
+        state: &crate::kernel::ExecutionState,
+    ) -> Resource {
+        Resource::Instance(instance.clone())
+            .described_in(self.description_definitions(), &state.description())
     }
 
     /// The held resource instance `identity`: `at(point, name)` reads the
@@ -7090,10 +7106,18 @@ impl AnnotationLowerer<'_> {
                 Some(instance) => instance,
                 None => self.unheld_point_instance(state, point, identity.into(), name)?,
             };
-            Ok(SpecResource::Value(Resource::Instance(instance.clone())))
+            Ok(SpecResource::Value(
+                self.described_instance(instance, state),
+            ))
         } else {
             Ok(SpecResource::Instance {
                 identity,
+                definitions: crate::kernel::DescriptionDefinitions(
+                    self.spec_definitions
+                        .resources
+                        .map(|resources| resources.compiled_definitions.clone())
+                        .unwrap_or_default(),
+                ),
                 at_entry: environment.at_function_entry,
             })
         }
