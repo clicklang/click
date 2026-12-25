@@ -63,7 +63,9 @@ writes to other memory, to locals, and by a loop that does not declare the
 resource cannot change what it covers
 (`mdtests/a_separation_of_a_held_resource_survives_writes_to_other_cells.md`).
 The same holds of a resource with fields named by its binder
-(`mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md`).
+(`mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md`),
+recursive lists and trees included
+(`mdtests/a_separation_of_a_held_list_survives_writes_to_other_cells.md`).
 The plain spelling stops proving it when:
 
 - a write is made while the resource is unfolded, or a loop or one arm of a
@@ -78,8 +80,10 @@ The plain spelling stops proving it when:
   `mdtests/a_separation_survives_a_scope_that_changes_no_memory.md`);
 - a call takes the resource and returns it;
 - any memory changes and the body does not own a cell its extent is read from,
-  or has a `match`, a named child, a witness, or a condition that reads memory
-  (`mdtests/a_separation_does_not_outlive_a_write_to_a_length_the_resource_does_not_own.md`).
+  itself or in a `match` arm or a child, or has a witness or a condition that
+  reads memory
+  (`mdtests/a_separation_does_not_outlive_a_write_to_a_length_the_resource_does_not_own.md`,
+  `mdtests/a_separation_of_a_matched_resource_does_not_outlive_a_length_it_views.md`).
 
 Then name the earlier state with `at(point, resource)`, or prove the fact again
 (`mdtests/a_separation_of_a_resource_is_kept_at_the_state_it_names.md`).
