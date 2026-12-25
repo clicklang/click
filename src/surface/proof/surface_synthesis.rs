@@ -4919,11 +4919,8 @@ fn synthesize_surface_atomic_proposition(
                 Some((selector.clone(), recorded.clone(), "its recorded point"))
             })
         };
-        let recorded_here = recorded_view_of_current_point(state, memory, point.id().as_ref());
-        let here = recorded_here.is_none() && (current_point || holds(state));
-        let historical = if let Some((selector, recorded)) = recorded_here {
-            Some((selector, recorded, "its recorded point"))
-        } else if here {
+        let here = current_point || holds(state);
+        let historical = if here {
             None
         } else {
             let found = entry_holding()
