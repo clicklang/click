@@ -1,0 +1,423 @@
+From e5d55ac2dffcf36ca95a1e4ace43fc8fdb26d10e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 11:02:01 +0000
+Subject: [PATCH] Hold a claimed member to the block it lies in
+
+`defined(n->z)` says that all of member z lies in its object. For a pointer
+into a block whose size is known, the call checked only where z starts, so
+the callee could be handed a member the block is too short for. A claim, and
+a clause a call owes, now also show that the member's end is inside the
+block. C's own member selection is unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43Jy2UvXTEtckuHQe8S
+---
+ ...a_short_block_is_not_handed_on_rejected.md | 42 +++++++++
+ ...ort_block_is_shown_at_the_call_rejected.md | 42 +++++++++
+ ...r_of_a_sized_block_is_shown_at_the_call.md | 85 +++++++++++++++++++
+ src/kernel/eval/expression.rs                 |  2 +-
+ src/kernel/eval/operators.rs                  | 74 +++++++++++++---
+ .../kernel/eval/operators/pointer_domains.rs  | 44 +++++++++-
+ 6 files changed, 275 insertions(+), 14 deletions(-)
+ create mode 100644 mdtests/a_member_of_a_short_block_is_not_handed_on_rejected.md
+ create mode 100644 mdtests/a_member_of_a_short_block_is_shown_at_the_call_rejected.md
+ create mode 100644 mdtests/a_member_of_a_sized_block_is_shown_at_the_call.md
+
+diff --git a/mdtests/a_member_of_a_short_block_is_not_handed_on_rejected.md b/mdtests/a_member_of_a_short_block_is_not_handed_on_rejected.md
+new file mode 100644
+index 0000000000..2326af7738
+--- /dev/null
++++ b/mdtests/a_member_of_a_short_block_is_not_handed_on_rejected.md
+@@ -0,0 +1,42 @@
++# A callee learns no more of a member than its block holds
++
++The program may select `n->z` from a block of 8 bytes, which ends inside `z`.
++A claim about the pointer is held to the block as well as to the member.
++
++```c filename=run.c
++#include <stdlib.h>
++
++struct b { int x; int z[6]; int w; };
++
++int h(int *q) {
++    int *end = q + 6;
++    return 0;
++}
++
++int f(void) {
++    struct b *n = malloc(8);
++    if (n == 0) {
++        return 0;
++    }
++    h(n->z);
++    free(n);
++    return 0;
++}
++```
++
++```click
++verifying "run.c";
++
++int32 h(int32* q) {
++    requires defined(q + 6);
++    ensures result == 0;
++}
++
++int32 f() {
++    ensures result == 0;
++}
++```
++
++```expect
++fail: precondition clause 1 of `h`
++```
+diff --git a/mdtests/a_member_of_a_short_block_is_shown_at_the_call_rejected.md b/mdtests/a_member_of_a_short_block_is_shown_at_the_call_rejected.md
+new file mode 100644
+index 0000000000..06a4215ffc
+--- /dev/null
++++ b/mdtests/a_member_of_a_short_block_is_shown_at_the_call_rejected.md
+@@ -0,0 +1,42 @@
++# A call shows the whole member, not where it starts
++
++`defined(n->z)` claims that all of `z` lies in the object, so `g` may form its
++end. The caller's block holds only `x`: `z` starts at its end.
++
++```c filename=run.c
++#include <stdlib.h>
++
++struct b { int x; int z[6]; int w; };
++
++int g(struct b *n) {
++    int *q = n->z + 6;
++    return 0;
++}
++
++int f(void) {
++    struct b *n = malloc(4);
++    if (n == 0) {
++        return 0;
++    }
++    g(n);
++    free(n);
++    return 0;
++}
++```
++
++```click
++verifying "run.c";
++
++int32 g(struct b* n) {
++    requires defined(n->z);
++    ensures result == 0;
++}
++
++int32 f() {
++    ensures result == 0;
++}
++```
++
++```expect
++fail: `defined(n->z)`
++```
+diff --git a/mdtests/a_member_of_a_sized_block_is_shown_at_the_call.md b/mdtests/a_member_of_a_sized_block_is_shown_at_the_call.md
+new file mode 100644
+index 0000000000..a009c1e734
+--- /dev/null
++++ b/mdtests/a_member_of_a_sized_block_is_shown_at_the_call.md
+@@ -0,0 +1,85 @@
++# A block that holds a member shows it at the call
++
++A block may end where the member does (`exact`), and an element of a counted
++block holds its members, the last one included (`counted`). A program may still
++use the part of a trailing array that its block holds (`tail`).
++
++```c filename=run.c
++#include <stdlib.h>
++
++struct b { int x; int z[6]; int w; };
++
++int g(struct b *n) {
++    int *q = n->z + 6;
++    return 0;
++}
++
++int last(struct b *n) {
++    int *q = &n->w + 1;
++    return 0;
++}
++
++int exact(void) {
++    struct b *n = malloc(28);
++    if (n == 0) {
++        return 0;
++    }
++    g(n);
++    free(n);
++    return 0;
++}
++
++int counted(int n, int i) {
++    struct b *p = malloc(n * sizeof(struct b));
++    if (p == 0) {
++        return 0;
++    }
++    g(p + i);
++    last(p + i);
++    p[i].z[2] = 5;
++    free(p);
++    return 0;
++}
++
++int tail(void) {
++    struct b *n = malloc(16);
++    if (n == 0) {
++        return 0;
++    }
++    n->z[2] = 5;
++    free(n);
++    return 0;
++}
++```
++
++```click
++verifying "run.c";
++
++int32 g(struct b* n) {
++    requires defined(n->z);
++    ensures result == 0;
++}
++
++int32 last(struct b* n) {
++    requires defined(&n->w);
++    ensures result == 0;
++}
++
++int32 exact() {
++    ensures result == 0;
++}
++
++int32 counted(int32 n, int32 i) {
++    requires 1 <= n and n <= 1000;
++    requires 0 <= i and i < n;
++    ensures result == 0;
++}
++
++int32 tail() {
++    ensures result == 0;
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/eval/expression.rs b/src/kernel/eval/expression.rs
+index 64f8498c19..97e9a56639 100644
+--- a/src/kernel/eval/expression.rs
++++ b/src/kernel/eval/expression.rs
+@@ -1745,7 +1745,7 @@ pub(super) fn evaluate_native_expression_paths(
+                             path.facts,
+                             path.obligations,
+                             assumptions,
+-                            state.resources(),
++                            state,
+                         )
+                     }
+                     ExpressionOutcome::Value(_) => vec![ExpressionPath {
+diff --git a/src/kernel/eval/operators.rs b/src/kernel/eval/operators.rs
+index 5a2e218c50..b7c4cd2b36 100644
+--- a/src/kernel/eval/operators.rs
++++ b/src/kernel/eval/operators.rs
+@@ -4972,7 +4972,7 @@ fn written_accumulated_wide_block_bounds(
+ /// The formation bound of an address in a block with a 64-bit size `n *
+ /// k` (a constant `k`), stated over its elements: a constant byte offset `c`
+ /// is `ceil(c / k) <= n` (`c <= bytes` for another size), and `i * k + c`
+-/// with `0 <= c < k` (a field of element `i` of a struct array,
++/// with `0 <= c <= k` (a field or the end of element `i` of a struct array,
+ /// [`scaled_element_offset`]) is `0 <= i` and `i <= n` when `c == 0`, else
+ /// `i < n` ([`wide_index_bound_conditions`]).
+ ///
+@@ -5014,7 +5014,7 @@ fn wide_element_block_bounds(
+         return None;
+     }
+     let element = crate::kernel::reasoning::scaled_element_offset(offset)?;
+-    if !(0..element.stride).contains(&element.field) {
++    if !(0..=element.stride).contains(&element.field) {
+         return None;
+     }
+     let count = size.stored_element_count(u32::try_from(element.stride).ok()?)?;
+@@ -5105,7 +5105,7 @@ fn wide_block_bounds_of_32_bit_offset(
+ /// `items + i * stride + field` stays inside a block of `count * stride`
+ /// bytes exactly when `0 <= i` and either `i <= count` (the field is at the
+ /// start of its element, so one past the last element is a valid address) or
+-/// `i < count` (any other field inside the element). This is the scalar
++/// `i < count` (any other field inside the element, or its end). This is the scalar
+ /// element bound with the struct size as the element width; the byte
+ /// spelling `0 <= i * stride + field <= bytes` says the same thing in terms
+ /// a linear order check cannot read.
+@@ -5124,7 +5124,7 @@ fn strided_block_bounds(
+         },
+         _ => return None,
+     };
+-    if stride < 2 || !(0..stride).contains(&field) {
++    if stride < 2 || !(0..=stride).contains(&field) {
+         return None;
+     }
+     let count = element_count_from_byte_operand(block_size, u32::try_from(stride).ok()?)?;
+@@ -8010,7 +8010,12 @@ pub(in crate::kernel) fn pointer_position_claims(
+         PointerDomain::Unknown => {
+             return Some(pointer.opaque_position_fact(result).into_iter().collect());
+         }
+-        PointerDomain::Selected(bounds) => subobject_position_guards(result, 0, &bounds)?,
++        PointerDomain::Selected(bounds) => {
++            // A block may end inside a member the C program selected from it.
++            let mut guards = subobject_position_guards(result, 0, &bounds)?;
++            guards.extend(address_base_bounds(state, result, byte_width, assumptions)?);
++            guards
++        }
+         PointerDomain::Root => address_base_bounds(state, result, byte_width, assumptions)?,
+     };
+     Some(
+@@ -8040,7 +8045,7 @@ pub(in crate::kernel) fn subobject_paths(
+     mut facts: ExecutionFacts,
+     mut obligations: Vec<ProofObligation>,
+     assumptions: &PureFactContext,
+-    resources: &ResourceContext,
++    state: &ExecutionState,
+ ) -> Vec<ExpressionPath> {
+     if pointer.is_wide() {
+         return vec![thin_pointer_required_path(
+@@ -8087,7 +8092,7 @@ pub(in crate::kernel) fn subobject_paths(
+             // pointer.
+             if !context.opaque_pointer_covers(&pointer, pointer.address(), width)
+                 && (assumptions.owes_clause_places()
+-                    || !resources.permits_designated_storage_read(
++                    || !state.resources().permits_designated_storage_read(
+                         pointer.address(),
+                         Some(pointer.access_provenance()),
+                         width,
+@@ -8147,13 +8152,58 @@ pub(in crate::kernel) fn subobject_paths(
+             obligations,
+         }];
+     }
++    // Whoever learns the claim, or the place of a clause, may reach all of the
++    // member, so the block has to hold it too. The C program itself may select
++    // a member its block cuts short: its own sums stay checked against both.
++    let mut guards = Vec::new();
++    let claims = assumptions.claims_member_coverage();
++    if (claims || assumptions.owes_clause_places() && !assumptions.assumes_clause_places())
++        && context.pointer_domain(&pointer) != crate::kernel::assumptions::PointerDomain::Unknown
++    {
++        let Some(bounds) = block_member_guards(state, pointer.address(), width, context) else {
++            return vec![ExpressionPath {
++                outcome: ExpressionOutcome::RuntimeError(RuntimeError::ElementAddressDefinedness),
++                facts,
++                obligations,
++            }];
++        };
++        guards = bounds;
++    }
++    if claims {
++        obligations.extend(guards.drain(..).map(|guard| {
++            ProofObligation::new(Proposition::condition_is(guard.condition, guard.value))
++        }));
++    }
+     let start = pointer.address().clone();
+     let narrowed = pointer.with_bounds(Some(SubobjectBounds::constant(start, width)));
+-    vec![ExpressionPath {
+-        outcome: ExpressionOutcome::Value(ProgramValue::Pointer(narrowed)),
+-        facts,
+-        obligations,
+-    }]
++    if guards.is_empty() {
++        return vec![ExpressionPath {
++            outcome: ExpressionOutcome::Value(ProgramValue::Pointer(narrowed)),
++            facts,
++            obligations,
++        }];
++    }
++    apply_pointer_formation_guards(narrowed, guards, facts, obligations, assumptions)
++}
++
++/// The conditions that the `width` bytes at `pointer` end inside its block,
++/// where the state knows the block's size.
++fn block_member_guards(
++    state: &ExecutionState,
++    pointer: &Address,
++    width: u32,
++    assumptions: &PureFactContext,
++) -> Option<Vec<PointerFormationGuard>> {
++    let block = Address::new(pointer.base.clone(), AddressOffset::constant(0));
++    let size = state.memory().block_allocation_size(&pointer.base);
++    if width == 0
++        || size.is_some_and(|size| {
++            symbolic_field_within_bounds(pointer, &block, size.byte_operand(), width.into())
++        })
++    {
++        return Some(Vec::new());
++    }
++    address_base_bounds(state, &pointer.offset_by_bytes(width), 1, assumptions)
+ }
+ 
+ #[cfg(test)]
+diff --git a/src/scaling_tests/kernel/eval/operators/pointer_domains.rs b/src/scaling_tests/kernel/eval/operators/pointer_domains.rs
+index ce3eb55a12..8d42ac3548 100644
+--- a/src/scaling_tests/kernel/eval/operators/pointer_domains.rs
++++ b/src/scaling_tests/kernel/eval/operators/pointer_domains.rs
+@@ -44,7 +44,7 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
+                     facts,
+                     Vec::new(),
+                     &context,
+-                    &ResourceContext::new(),
++                    &ExecutionState::new(),
+                 )
+             });
+             assert_eq!(
+@@ -85,3 +85,45 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
+         assert!(work <= 32, "opaque miss: count={count}, work={work}");
+     }
+ }
++
++/// A claimed member is held to its own block by one lookup of the block's
++/// size, however many other allocations and facts the state has.
++#[test]
++fn member_claims_read_only_their_own_block() {
++    for (bytes, holds) in [(28u32, true), (8, false)] {
++        let samples = [8u64, 32, 128, 512].map(|size| {
++            let _session = crate::kernel::VerificationSession::enter();
++            let block = |index: u64| AddressBase::Heap(996_000 + index);
++            let mut memory = crate::kernel::SymbolicMemory::new().with_block(block(0), bytes);
++            let mut context = PureFactContext::new();
++            for index in 1..=size {
++                memory = memory.with_block(block(index), 4u32);
++                context = context.assume_condition_field(
++                    StoredConditionTerm::variable(Variable(996_000 + index)),
++                    true,
++                );
++            }
++            let state = ExecutionState::new().with_memory(memory);
++            let context = context.claim_member_coverage();
++            let address = Address::new(block(0), AddressOffset::constant(4));
++            let member = Pointer::new(address, ProgramType::Int32.ptr()).with_root_bounds();
++            let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
++                subobject_paths(
++                    member,
++                    24,
++                    ExecutionFacts::new(),
++                    Vec::new(),
++                    &context,
++                    &state,
++                )
++            });
++            assert_eq!(paths.len(), 1);
++            assert_eq!(paths[0].obligations.is_empty(), holds, "size={size}");
++            work
++        });
++        assert!(
++            samples.iter().all(|work| *work <= samples[0] + 16),
++            "bytes={bytes}: {samples:?}"
++        );
++    }
++}
+-- 
+2.43.0
+
