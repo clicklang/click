@@ -5908,6 +5908,17 @@ impl SymbolicMemory {
         })
     }
 
+    /// Whether some byte of `block` may be unwritten: it is a local, or an
+    /// unwritten object or allocation is recorded under a name that may be
+    /// its own. Asks the entries of `block`'s candidates only.
+    pub(in crate::kernel) fn may_hold_unwritten_bytes(&self, block: &AddressBase) -> bool {
+        let candidates = AliasCandidates::of_block(block);
+        block.is_local_block()
+            || candidates.any_entry(&self.heap.uninitialized_objects, |_, _| true)
+            || candidates.any_element(&self.heap.uninitialized_allocations, |_| true)
+            || candidates.any_entry(&self.heap.zeroed_prefix_allocations, |_, _| true)
+    }
+
     /// Whether another pointer to `block` may name storage not yet written: a
     /// tracked object or allocation, or a local, which no parameter names.
     pub(in crate::kernel) fn may_hold_unwritten_storage_for(&self, block: &AddressBase) -> bool {
@@ -9392,6 +9403,17 @@ impl SymbolicMemory {
     /// each map per run or cell crossed: the work is the entries inside the
     /// interval, not the block or the memory.
     fn written_interval(&self, block: &AddressBase, start: i64, end: i64) -> bool {
+        self.first_unwritten_byte(block, start, end).is_none()
+    }
+
+    /// The first byte of `block` in `start..end` that
+    /// [`Self::written_interval`] does not find written, in the same walk.
+    pub(in crate::kernel) fn first_unwritten_byte(
+        &self,
+        block: &AddressBase,
+        start: i64,
+        end: i64,
+    ) -> Option<i64> {
         let at = |offset: i64| Address::new(block.clone(), AddressOffset::constant(offset));
         let concrete = self.cells.concrete();
         let mut cursor = start;
@@ -9410,10 +9432,10 @@ impl SymbolicMemory {
                 .filter(|cell_end| *cell_end > cursor);
             match cell_end {
                 Some(cell_end) => cursor = cell_end,
-                None => return false,
+                None => return Some(cursor),
             }
         }
-        true
+        None
     }
 
     /// Whether every byte and bit `earlier` records as initialized still is.

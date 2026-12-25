@@ -918,12 +918,30 @@ pub(super) fn aggregate_copy_reads_uninitialized(
             }
             continue;
         }
-        for index in 0..element_count {
+        // Ask the array's elements from the first one the records do not
+        // hold as written, and none where no byte can be unwritten.
+        let array = source.offset_by_layout(field.offset());
+        if !memory.may_hold_unwritten_bytes(&array.base) {
+            continue;
+        }
+        let width = element_type.byte_width();
+        let first = match array.offset.as_const() {
+            Some(start) => {
+                let end = start + i64::from(element_count) * i64::from(width);
+                match memory.first_unwritten_byte(&array.base, start, end) {
+                    Some(byte) => ((byte - start) / i64::from(width)) as u32,
+                    None => continue,
+                }
+            }
+            None => 0,
+        };
+        for index in first..element_count {
+            crate::instrumentation::record_deterministic_work(1);
             let element_offset = field
                 .offset_bytes()
                 .checked_add(
                     index
-                        .checked_mul(element_type.byte_width())
+                        .checked_mul(width)
                         .expect("validated aggregate field offset"),
                 )
                 .expect("validated aggregate field offset");
