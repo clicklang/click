@@ -2882,3 +2882,4 @@ generated in resource bodies. Speed not measured.
 - 21:17 (real, 12-25): number 10 text refreshed; lane 5 idle; lane 3 RESUMED: 335 onto 8fafa18727.
 - 21:18 (real, 12-25): #7992 projects PASS (work +0.02%, hello-world +3.9%); extra loss: close() with one range whose length is known by equality (way round have 0<n) -> lane 27, else ASK USER. defined()/zero divisor in fold start: no hole found, docs item (LATER).
 - 21:20 (real, 12-25): 370 draft 77a0f8ce35 (164 lines, 39/39 refused incl. gcc-wrong; idb(b) alias still accepted): told lane 29 to finish; needs USER yes, after #7994.
+- 21:21 (real, 12-25): #7988 (356+vf) nightly same 4 failures as 35fbfa4bb6: auto-merge ON. charon_vector_loan* pass on 35fbfa4bb6 (tell lane 7: skip bisect?). Lane 23 -> 3a3e48a452.
