@@ -118,7 +118,7 @@ impl Parser {
             self.position += 1;
             let slot = self.expect_ident("operation name")?;
             self.expect(Token::Equal)?;
-            let implementation = self.expect_ident("implementation name")?;
+            let implementation = self.expect_reference_name("implementation name")?;
             self.expect(Token::Semicolon)?;
             if functions.insert(slot.clone(), implementation).is_some() {
                 return Err(self.error(format!("duplicate binding for `{name}::{slot}`")));
@@ -157,7 +157,7 @@ pub(super) fn qualify(
     positions: Vec<SourcePosition>,
     imported: &BTreeSet<String>,
 ) -> (Vec<Token>, Vec<SourcePosition>) {
-    let mut local = BTreeSet::new();
+    let mut local = BTreeSet::from(["IntRange".to_owned()]);
     let mut depth = 0usize;
     for (i, token) in tokens.iter().enumerate() {
         match token {
@@ -171,7 +171,12 @@ pub(super) fn qualify(
             _ => {}
         }
     }
-    if local.is_empty() && imported.is_empty() {
+    if local.len() == 1
+        && imported.is_empty()
+        && !tokens
+            .iter()
+            .any(|token| matches!(token, Token::Ident(name) if name == "IntRange"))
+    {
         return (tokens, positions);
     }
     crate::instrumentation::record_deterministic_work(tokens.len());

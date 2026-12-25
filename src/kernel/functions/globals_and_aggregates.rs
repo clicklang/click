@@ -252,18 +252,8 @@ fn initialize_program_function_globals_with(
                 );
             }
         }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        let value = ExecutionValue::from(ProgramValue::typed_pointer(
+        let literal_resource = ResourceFact::view_memory(MemoryRange::object(
             slot.clone(),
-            literal.element_type().ptr(),
-        ))
-        .retain_pointer_result();
-        Arc::make_mut(&mut state.literal_values).insert(literal.identity().clone(), value.into());
-        let literal_resource = ResourceFact::own_memory(MemoryRange::object(
-            slot,
             crate::kernel::LayoutSize::Bytes(literal.bytes().len() as u32),
         ));
         if !function.is_program_entry()
@@ -276,6 +266,16 @@ fn initialize_program_function_globals_with(
                 .clone()
                 .unchecked_with_fact(literal_resource);
         }
+        // Storage installed for a callee binds nothing in this frame.
+        if !bind {
+            continue;
+        }
+        let value = ExecutionValue::from(ProgramValue::typed_pointer(
+            slot.clone(),
+            literal.element_type().ptr(),
+        ))
+        .retain_pointer_result();
+        Arc::make_mut(&mut state.literal_values).insert(literal.identity().clone(), value.into());
     }
     for global in function.global_variables() {
         let slot = SymbolicMemory::global_pointer(global.kernel_name());
