@@ -5444,6 +5444,24 @@ impl SymbolicMemory {
         self
     }
 
+    /// Drops the marker at `pointer`: every byte it stood for was written.
+    pub(in crate::kernel) fn without_uninitialized_object(mut self, pointer: &Address) -> Self {
+        if self.heap.uninitialized_objects.contains_key(pointer) {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .uninitialized_objects
+                .remove(pointer);
+        }
+        self
+    }
+
+    /// Where the unwritten objects of unknown length start.
+    fn unwritten_starts_of_unknown_length(&self) -> impl Iterator<Item = &Address> {
+        let objects = self.heap.uninitialized_objects.iter();
+        objects
+            .filter(|(_, size)| **size == Self::UNBOUNDED_UNWRITTEN_SPAN)
+            .map(|(start, _)| start)
+    }
+
     /// Drops the evidence that the `size` bytes at `pointer` were written: a
     /// call took them, so a read needs a store, a produced clause or `defined`
     /// evidence after it. Evidence at an offset of the same object that is not
@@ -5553,8 +5571,9 @@ impl SymbolicMemory {
     }
 
     /// The same query, in the same walk, where `elsewhere_meets` decides for
-    /// an object under another unknown pointer. It is told what the spellings
-    /// alone say: two pointer parameters are apart, any other two may meet.
+    /// an object under an unknown pointer. It is told what the spellings alone
+    /// say: two pointer parameters are apart, any other two may meet, and so
+    /// may two addresses built from one parameter.
     pub(in crate::kernel) fn any_unwritten_object_meets(
         &self,
         pointer: &Address,
@@ -5589,8 +5608,8 @@ impl SymbolicMemory {
                 if base.base == AddressBase::ExternalArgument
                     && pointer.base == AddressBase::ExternalArgument
                 {
-                    return external_argument_offset_derives_from(base, pointer)
-                        || elsewhere_meets(base, *size, false);
+                    let derived = external_argument_offset_derives_from(base, pointer);
+                    return elsewhere_meets(base, *size, derived);
                 }
                 if base.base != pointer.base
                     && base.has_symbolic_block()
@@ -13541,8 +13560,24 @@ impl ExecutionState {
     }
 
     pub fn with_resource_context(mut self, resources: ResourceContext) -> Self {
-        self.resources = resources;
+        self.resources = resources.keeping_unwritten_holdings_of(&self.resources);
         self
+    }
+
+    /// Records what a function holds as its body starts, where a clause of
+    /// unknown length left memory unwritten.
+    pub fn recording_unwritten_holdings(mut self) -> Self {
+        let starts = self.memory().unwritten_starts_of_unknown_length().cloned();
+        let starts = starts.collect::<Vec<_>>();
+        self.record_unwritten_holdings(starts);
+        self
+    }
+
+    /// The same for objects of unknown length that begin at `starts` now.
+    pub(in crate::kernel) fn record_unwritten_holdings(&mut self, starts: Vec<Address>) {
+        if !starts.is_empty() {
+            self.resources = self.resources.clone().recording_unwritten_holdings(starts);
+        }
     }
 
     /// Replace resource representation and install checked dependencies for
