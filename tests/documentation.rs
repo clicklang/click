@@ -900,6 +900,7 @@ const PRIMITIVE_MODULES: &[&str] = &["library/primitives.click"];
 const SIDECAR_LIBRARY_FILES: &[(&str, &str)] = &[
     ("library/cpp/", "cpp"),
     ("library/rust/core.interface.click", "rust"),
+    ("library/rust/index.interface.click", "rust"),
     ("library/rust/integers.interface.click", "rust"),
     ("library/rust/str.interface.click", "rust"),
 ];
@@ -1364,6 +1365,9 @@ fn every_sidecar_library_contract_has_a_cited_use() {
         let method = path.rsplit("::").next().expect("contract name");
         let call = match (path, method.split('<').next().expect("contract name")) {
             (path, _) if path.starts_with("str::index_") => "[".to_string(),
+            // Indexing opens the loan and the last use ends it.
+            ("Vec::index::on_expiry", _) => "&v[".to_string(),
+            ("Vec::index_mut" | "Vec::index_mut::on_expiry", _) => "&mut v[".to_string(),
             (_, "operator[]" | "index") => "[".to_string(),
             // The importer's own `ChunksExact` operations are called by the
             // Rust call it lowers to them: the iterator's construction and

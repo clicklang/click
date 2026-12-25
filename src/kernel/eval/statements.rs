@@ -1390,10 +1390,13 @@ fn write_program_lvalue_paths_for_initialization(
                     read,
                 ));
             }
+            // For an abstract store the owned span is sizeof(T). The
+            // carrier's fixed width cannot identify that owner, so using
+            // it here would forget locals owned separately from the store.
             refresh_scalar_local_after_memory_store(
                 &mut state,
                 &written_pointer,
-                written_value.byte_width(),
+                crate::kernel::AccessExtent::of_type(written_value.program_type()),
                 &effective_assumptions,
             );
             if is_volatile {

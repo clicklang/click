@@ -2701,9 +2701,11 @@ impl TermClasses {
         let kind = Self::machine_comparison_kind(format, relation, operands);
         self.may_know_kind(kind, value)
             || (value && matches!(kind, ConditionKind::MachineEq(_)) && self.has_equivalences())
-            || (!value
-                && matches!(kind, ConditionKind::MachineEq(W::Bits8 | W::Bits16))
-                && !self.narrow_constants.is_empty())
+            // Interning the operands can itself supply both constants. A
+            // match on a known constructor can yield 1 in a query for
+            // `match ... != 0`, even in a graph with no prior byte values.
+            // The answer must not depend on an earlier speculative query.
+            || matches!(kind, ConditionKind::MachineEq(W::Bits8 | W::Bits16))
     }
 
     pub(in crate::kernel::equality_graph) fn admit_machine_comparison(

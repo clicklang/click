@@ -34,7 +34,7 @@ use crate::languages::rust::EnumInstances;
 
 /// The sidecar's type parameters.
 struct TypeParameters {
-    /// Every name a function or `impl` head declares as a type parameter.
+    /// Every name a function, resource or `impl` head declares as a type parameter.
     declared: BTreeSet<String>,
     /// Those its functions bound by `Copy`, whose values own nothing.
     copy: BTreeSet<String>,
@@ -52,7 +52,8 @@ fn type_parameters(source: &[Spanned]) -> Result<TypeParameters, ClickError> {
     let mut declared = BTreeSet::<String>::new();
     for index in 0..source.len() {
         let external = index > 0 && is_ident(source.get(index - 1), "extern");
-        let open = if is_ident(source.get(index), "fn") {
+        let resource = is_ident(source.get(index), "resource");
+        let open = if resource || is_ident(source.get(index), "fn") {
             // `fn path::name<...>(`: the list after the path.
             let mut at = index + 1;
             while matches!(token(at), Some(Token::Ident(_) | Token::ColonColon)) {
@@ -117,8 +118,9 @@ fn type_parameters(source: &[Spanned]) -> Result<TypeParameters, ClickError> {
             }
             if !bounded_callable {
                 declared.insert(name.clone());
-                if external {
-                    // Read for its declared names only.
+                if external || resource {
+                    // Generated instances rebind their free parameters. Their
+                    // use of T does not change the original function's bounds.
                 } else if bounded_copy {
                     copy.insert(name.clone(), position.clone());
                 } else {
@@ -182,7 +184,7 @@ pub(super) fn split_type(name: &str) -> (String, Vec<String>) {
 /// path with each argument's name appended (`push_type_argument`). A `>>`
 /// closes two argument lists: `pending` counts those it closed beyond the
 /// innermost one.
-fn type_at(source: &[Spanned], at: &mut usize, pending: &mut usize) -> Option<String> {
+pub(super) fn type_at(source: &[Spanned], at: &mut usize, pending: &mut usize) -> Option<String> {
     let token = |at: usize| source.get(at).map(|(token, _)| token);
     let start = *at;
     if !matches!(token(*at), Some(Token::Ident(_))) {
@@ -201,17 +203,15 @@ fn type_at(source: &[Spanned], at: &mut usize, pending: &mut usize) -> Option<St
             _ => unreachable!("a type path segment is an identifier"),
         })
         .collect::<Vec<_>>();
-    let mut name = crate::languages::rust::names::library_type(&segments)
+    let name = crate::languages::rust::names::library_type(&segments)
         .map(str::to_owned)
         .unwrap_or_else(|| crate::languages::rust::names::path_name(&segments));
     if token(*at) == Some(&Token::LessThan) {
         *at += 1;
+        let mut arguments = Vec::new();
         loop {
             crate::instrumentation::record_deterministic_work(1);
-            let argument = type_at(source, at, pending)?;
-            let (base, arguments) = split_type(&argument);
-            let argument = instance_name(&argument, base, &arguments);
-            crate::languages::rust::names::push_type_argument(&mut name, &argument);
+            arguments.push(type_at(source, at, pending)?);
             // An inner `>>` closed this list too.
             if *pending > 0 {
                 *pending -= 1;
@@ -231,6 +231,13 @@ fn type_at(source: &[Spanned], at: &mut usize, pending: &mut usize) -> Option<St
                 _ => return None,
             }
         }
+        // Use the signature's instance name at every depth, including the
+        // outermost owner. Vec<u64> and Vec<usize> are one instance on
+        // this target whether written directly or nested inside a loan.
+        return Some(super::rust_syntax::rust_type_instance_name(
+            &[name],
+            &arguments,
+        ));
     }
     Some(name)
 }
@@ -253,8 +260,7 @@ pub(super) fn signature_type(source: &[Spanned]) -> Option<String> {
     if at != source.len() || pending != 0 {
         return None;
     }
-    let (base, arguments) = split_type(&name);
-    Some(instance_name(&name, base, &arguments))
+    Some(name)
 }
 
 /// What a value of a type owns (`design/abstract-types.md`, section 3).
@@ -535,7 +541,13 @@ impl Writer<'_> {
                 Token::Ident(word)
                     if matches!(
                         word.as_str(),
-                        "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out"
+                        "owns"
+                            | "views"
+                            | "consumes"
+                            | "produces"
+                            | "projects"
+                            | "moves_in"
+                            | "moves_out"
                     ) =>
                 {
                     Some(word.clone())
@@ -869,7 +881,7 @@ fn owned_field<'a>(
     };
     if !matches!(
         access.as_str(),
-        "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out"
+        "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out"
     ) {
         return None;
     }
@@ -1002,6 +1014,18 @@ mod tests {
     #[test]
     fn a_nested_library_owner_uses_its_declared_name() {
         assert!(written("fn f<T>(v: Vec<Vec<T>>) { consumes Vec<Vec<T>>(v); }").is_ok());
+        for (written_type, instance) in [("u64", "usize"), ("isize", "i64")] {
+            let source = |ty| format!("fn f(v: Vec<{ty}>) {{ consumes Vec<{ty}>(v); }}");
+            let owner = |ty| {
+                let tokens = written(&source(ty)).unwrap();
+                let at = tokens
+                    .iter()
+                    .position(|t| *t == Token::Ident("consumes".into()))
+                    .unwrap();
+                tokens[at + 1].clone()
+            };
+            assert_eq!(owner(written_type), owner(instance));
+        }
         for argument in ["Integer", "other::Vec<u32>"] {
             let source = format!("fn f(v: Vec<u32>) {{ consumes Vec<{argument}>(v); }}");
             let error = written(&source).unwrap_err();

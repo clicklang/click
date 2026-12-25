@@ -14,6 +14,7 @@ pub(super) struct RustLoopSpelling {
     /// `result`: a comparison of two values whose type owns a cell through
     /// itself prints its direct part by a cast.
     declared_values: std::sync::Arc<BTreeMap<String, crate::surface::parser::DeclaredRustType>>,
+    layout_names: RustLayoutNames,
 }
 
 impl RustLoopSpelling {
@@ -42,6 +43,7 @@ impl RustLoopSpelling {
             iterators,
             iterator_fields,
             declared_values: signature.rust_declared_values().clone(),
+            layout_names: signature.rust_spelling.layout_names.clone(),
         }
     }
 }
@@ -220,6 +222,23 @@ pub(crate) fn rust_spelling() -> bool {
                 .find_map(|scope| scope.rust_spelling)
         })
         .unwrap_or_else(|| RUST_SPELLING.get())
+}
+
+/// Keep the imported argument names in a layout expression. The kernel
+/// name can lose the Rust spelling of a scalar or the type behind a pointer.
+pub(in crate::surface) fn source_layout_term(name: &str, arguments: usize) -> Option<String> {
+    crate::kernel::layout_term_spelling_with(name, arguments, |ty| {
+        if rust_spelling()
+            && let Some(source) = with_rust_loop_spelling(|spelling| {
+                spelling.layout_names.get(ty).map(|name| {
+                    crate::languages::rust::names::contract_type_argument(name).into_owned()
+                })
+            })
+        {
+            return source.into();
+        }
+        crate::languages::display_source_names(ty)
+    })
 }
 
 /// The iterator metadata of the function whose proof is being printed.

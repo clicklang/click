@@ -248,7 +248,8 @@ pub use contracts::{InterfaceDifference, InterfacePart};
 pub(crate) use contracts::{MarkedEnsure, PopulationEnsureMarks};
 mod symbolic_layout;
 pub use symbolic_layout::{
-    AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName, layout_term_spelling,
+    AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName,
+    layout_term_spelling, layout_term_spelling_with,
 };
 pub(in crate::kernel) mod float_conversion;
 mod load;
@@ -1257,6 +1258,17 @@ impl LoadKind {
             // A cell holding a value of algebraic type keeps the model width;
             // the bytes the read reaches are its extent.
             Self::Algebraic(parameter) => parameter.cell_width(),
+        }
+    }
+
+    /// The bytes a read of this kind reaches, where `bytes` is the width its
+    /// producer recorded: the whole object for a type of unknown size.
+    pub(crate) fn access_extent(self, bytes: u32) -> AccessExtent {
+        match self {
+            Self::Algebraic(parameter) if parameter.has_abstract_size() => {
+                AccessExtent::Object(parameter)
+            }
+            _ => AccessExtent::Bytes(bytes),
         }
     }
 
@@ -9327,6 +9339,9 @@ pub struct ForgottenKnowledge {
     /// later state may still point into one, so the block counts as handed
     /// out ([`SymbolicMemory::heap_identity_allocated`]).
     pub(super) retired_heap_blocks: HashedOrdSet<AddressBase>,
+    /// Writable static objects a call took bytes of and may have left
+    /// unwritten, so a program read must find an owner or a view of them.
+    pub(super) taken_static_blocks: HashedOrdSet<AddressBase>,
     /// Set where cached values were dropped without the memory itself being
     /// known unchanged; see [`ForgottenFrom`]. Carried by later stores and by
     /// the projections used for load naming, so a state that has forgotten
@@ -9551,6 +9566,10 @@ impl SymbolicMemory {
                     && self.forgotten.retired_heap_blocks.eq_relative_to(
                         &other.forgotten.retired_heap_blocks,
                         &base.forgotten.retired_heap_blocks,
+                    )
+                    && self.forgotten.taken_static_blocks.eq_relative_to(
+                        &other.forgotten.taken_static_blocks,
+                        &base.forgotten.taken_static_blocks,
                     )))
             && (std::sync::Arc::ptr_eq(&self.heap, &other.heap)
                 || self.heap.eq_relative_to(&other.heap, &base.heap))
@@ -9646,6 +9665,9 @@ impl SymbolicMemory {
         if self.forgotten.retired_heap_blocks != other.forgotten.retired_heap_blocks {
             parts.push("heap blocks a call may have freed");
         }
+        if self.forgotten.taken_static_blocks != other.forgotten.taken_static_blocks {
+            parts.push("static objects a call took");
+        }
         if self.forgotten.forgotten_from != other.forgotten.forgotten_from {
             parts.push("which earlier memory each forgot values from");
         }
@@ -9694,6 +9716,10 @@ impl std::hash::Hash for SymbolicMemory {
         if !self.forgotten.retired_heap_blocks.is_empty() {
             "retired_heap_blocks".hash(state);
             self.forgotten.retired_heap_blocks.hash(state);
+        }
+        if !self.forgotten.taken_static_blocks.is_empty() {
+            "taken_static_blocks".hash(state);
+            self.forgotten.taken_static_blocks.hash(state);
         }
     }
 }
@@ -9769,6 +9795,11 @@ impl SymbolicMemory {
                 self.forgotten
                     .retired_heap_blocks
                     .cmp(&other.forgotten.retired_heap_blocks)
+            })
+            .then_with(|| {
+                self.forgotten
+                    .taken_static_blocks
+                    .cmp(&other.forgotten.taken_static_blocks)
             })
     }
 }
@@ -14917,6 +14948,15 @@ pub enum ResourceStateSource {
     Post,
 }
 
+/// An input clause selected by a returned borrow. An ordinary return must
+/// prove coverage. Only an assumed interface may describe a read-only part
+/// of the representation hidden by an abstract token.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum ResourceViewSource {
+    Covered(usize),
+    Projection(usize),
+}
+
 #[derive(Clone, Debug)]
 pub struct ResourceSpec {
     pub view_iteration: Option<Box<(String, ProgramExpression, ProgramExpression)>>,
@@ -14939,8 +14979,8 @@ pub struct ResourceSpec {
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
     guard: Option<SpecProposition>,
-    /// The normalized input requirement that backs this produced memory view.
-    view_source: Option<usize>,
+    /// The normalized input requirement backing a view or borrowing composite.
+    pub(in crate::kernel) view_source: Option<ResourceViewSource>,
     /// Source-level clause identity, when lowering expanded one source
     /// clause into more than one normalized specification.  Keeping this on
     /// the spec lets kernel diagnostics retain the surface clause numbering
@@ -15433,12 +15473,24 @@ impl ResourceSpec {
     }
 
     pub fn with_view_source(mut self, source: usize) -> Self {
-        self.view_source = Some(source);
+        self.view_source = Some(ResourceViewSource::Covered(source));
         self
     }
 
-    pub(crate) fn view_source(&self) -> Option<usize> {
-        self.view_source
+    pub fn with_projected_view_source(mut self, index: usize, input: &Self) -> Option<Self> {
+        if !input.is_view()
+            || input.role != ResourceTransferRole::Borrow
+            || input.guard.is_some()
+            || !matches!(input.term, ResourceTerm::Token { .. })
+            || self.access != ResourceAccessMode::Own
+            || self.role != ResourceTransferRole::Produce
+            || self.quantity != ResourceQuantity::One
+            || !matches!(self.term, ResourceTerm::Composite { .. })
+        {
+            return None;
+        }
+        self.view_source = Some(ResourceViewSource::Projection(index));
+        Some(self)
     }
 
     pub fn with_guard(mut self, guard: SpecProposition) -> Self {

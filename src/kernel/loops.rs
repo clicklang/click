@@ -3021,8 +3021,13 @@ fn join_loop_exit_storage_bookkeeping(
                 .iter()
                 .flat_map(|state| state.memory().forgotten.retired_heap_blocks.iter().cloned())
                 .collect::<crate::kernel::HashedOrdSet<_>>();
+            let taken_statics = exits
+                .iter()
+                .flat_map(|state| state.memory().forgotten.taken_static_blocks.iter().cloned())
+                .collect::<crate::kernel::HashedOrdSet<_>>();
             let forgotten = std::sync::Arc::make_mut(&mut memory.forgotten);
             forgotten.retired_heap_blocks = retired_heap;
+            forgotten.taken_static_blocks = taken_statics;
             forgotten.ended_local_blocks = ended;
             forgotten.ended_addressable_local_blocks = ended_addressable;
             let marker = variables.next_in(budget).map_err(exhausted_identities)?;
@@ -3249,13 +3254,14 @@ fn abstract_loop_exit_memory(
         if held[1..].iter().all(|value| *value == held[0]) {
             continue;
         }
-        let bytes = held.iter().map(|value| value.byte_width()).max();
         if no_binders
-            || !assumptions.ranges_proven_disjoint_from_access(
-                declared_memory,
-                &pointer,
-                crate::kernel::reasoning::nonzero_cell_access_width(bytes.unwrap_or(0)),
-            )
+            || !held.iter().all(|value| {
+                assumptions.ranges_proven_disjoint_from_access(
+                    declared_memory,
+                    &pointer,
+                    crate::kernel::assumptions::access_extent_of_value(value),
+                )
+            })
         {
             return Err(format!(
                 "the cell in `{}` that the exits write differently is owned by no loop binder",
@@ -5668,9 +5674,9 @@ pub(super) fn prepare_loop_top_state(
     // iterated fact counts every element it could ever hold), so a cell the
     // function owns can sit inside it without being writable; the partition
     // at entry is what keeps it apart.
-    let kept_by_function = |pointer: &Address, bytes: u32| {
+    let kept_by_function = |pointer: &Address, extent: crate::kernel::AccessExtent| {
         withheld.as_ref().is_some_and(|withheld| {
-            assumptions.access_held_by_owned_member(withheld, pointer, bytes)
+            assumptions.access_held_by_owned_member(withheld, pointer, extent)
         })
     };
     // A run is reinstalled whole where a summary's mutable ranges are proven
@@ -5760,11 +5766,10 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
-        let bytes =
-            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width());
+        let extent = value.cell_extent();
         let is_stable = summaries.iter().any(|mutable_ranges| {
-            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
-        }) || kept_by_function(pointer, bytes);
+            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)
+        }) || kept_by_function(pointer, extent);
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.cells)
                 .insert_retained(pointer.clone(), value.clone());
@@ -5774,9 +5779,12 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
-        let bytes = crate::kernel::reasoning::nonzero_cell_access_width(program_type.byte_width());
+        let extent = crate::kernel::assumptions::access_extent_of_type(
+            *program_type,
+            program_type.byte_width(),
+        );
         let is_stable = summaries.iter().any(|mutable_ranges| {
-            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
+            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)
         });
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.union_cells).insert(
@@ -7383,20 +7391,24 @@ pub(super) fn collect_loop_effect_check_obligations(
         .filter(|pointer| {
             // Only a cell every recorded write range misses can still hold
             // its value; the memory walk below decides whether it does.
-            let bytes = [after_state, before_state]
+            let mut extents = [after_state, before_state]
                 .iter()
                 .filter_map(|state| state.memory().known_value(pointer))
-                .map(|value| value.byte_width())
-                .max();
-            let bytes = crate::kernel::reasoning::nonzero_cell_access_width(bytes.unwrap_or(0));
+                .map(|value| crate::kernel::assumptions::access_extent_of_value(&value))
+                .collect::<BTreeSet<_>>();
+            if extents.is_empty() {
+                extents.insert(crate::kernel::reasoning::nonzero_cell_access_width(0).into());
+            }
             let has_disjoint_effect_summary = recorded.as_ref().is_some_and(|writes| {
                 !writes.ranges.is_empty()
                     && writes.ranges.iter().all(|(range, _)| {
-                        effective_assumptions.ranges_proven_disjoint_from_access(
-                            std::slice::from_ref(range),
-                            pointer,
-                            bytes,
-                        )
+                        extents.iter().all(|extent| {
+                            effective_assumptions.ranges_proven_disjoint_from_access(
+                                std::slice::from_ref(range),
+                                pointer,
+                                *extent,
+                            )
+                        })
                     })
             });
             // The cell is read at the kind it holds; a cell neither state
