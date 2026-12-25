@@ -3074,3 +3074,51 @@ fn placing_lent_resources_by_unchanged_fields_is_linear_in_the_contract() {
         "each lent resource should cost about the same: {lent:?}"
     );
 }
+
+#[test]
+fn placing_resources_at_passed_record_fields_is_linear_in_outputs_plus_fields() {
+    // `give` hands back the memory at the last `outputs` of the `fields`
+    // pointers its record argument holds. Each is looked up once by address
+    // class, so growing both together does not multiply.
+    let work = |outputs: usize, fields: usize| {
+        let list = |piece: &dyn Fn(usize) -> String, separator: &str| {
+            (0..fields).map(piece).collect::<Vec<_>>().join(separator)
+        };
+        let returned = |piece: &dyn Fn(usize) -> String| {
+            (fields - outputs..fields)
+                .map(piece)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let c = format!(
+            "struct s {{ {} }};\nstruct s give(struct s x);\n\
+             int f({}) {{\n    struct s u;\n    struct s r;\n{}    \
+             r = give(u);\n    return 0;\n}}\n",
+            list(&|i| format!("int *p{i};"), " "),
+            list(&|i| format!("int *q{i}"), ", "),
+            list(&|i| format!("    u.p{i} = q{i};\n"), ""),
+        );
+        let proof = format!(
+            "abstract resource stash();\nverifying \"give.c\";\n\
+             resource cell(p: int32*) {{ owns *p; }}\n\
+             extern struct s give(struct s x) {{ consumes stash(); {} {} }}\n\
+             int32 f({}) {{ consumes stash(); {} ensures result == 0; }} by {{\n    \
+             step_until(call(give, 0).entry); step(); step_until(function.exit); close(); }}\n",
+            returned(&|i| format!("produces cell(result.p{i});")),
+            returned(&|i| format!("ensures result.p{i} == x.p{i};")),
+            list(&|i| format!("int32* q{i}"), ", "),
+            returned(&|i| format!("produces cell(q{i});")),
+        );
+        last_step_work(&proof, &c)
+    };
+    let fields = [4, 16, 64].map(|fields| work(2, fields));
+    let both = [2, 4, 8].map(|size| work(size, size));
+    assert!(
+        fields[2] - fields[1] <= 5 * (fields[1] - fields[0]),
+        "each field should cost about the same: {fields:?}"
+    );
+    assert!(
+        both[2] - both[1] <= 3 * (both[1] - both[0]),
+        "outputs and fields should add, not multiply: {both:?}"
+    );
+}

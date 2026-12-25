@@ -9640,6 +9640,7 @@ fn produced_places_by_contract(
     let outputs = produced_memory_ranges(entry, &after, interface, &stated, budget)?;
     let earlier = produced_memory_ranges(entry, entry, interface, assumptions, budget)?;
     let mut places = BTreeSet::new();
+    let mut at_passed_pointers = Vec::new();
     for (clause, earlier) in outputs.iter().zip(&earlier) {
         for (index, range) in clause.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
@@ -9664,18 +9665,45 @@ fn produced_places_by_contract(
                 places.insert(earlier[index].clone());
                 continue;
             }
-            let at_argument = range
-                .constant_byte_count()
-                .and_then(|_| {
-                    passed_pointers
-                        .iter()
-                        .find(|pointer| stated.pointers_known_equal(pointer, range.base()))
-                })
-                .map(|pointer| range.with_base((*pointer).clone()));
-            let Some(place) = at_argument else {
+            if range.constant_byte_count().is_none() {
+                return Ok(None);
+            }
+            at_passed_pointers.push(range);
+        }
+    }
+    // Look the rest up by address class, so that each output and each passed
+    // pointer is read once. Registering an address can merge classes, so the
+    // roots are read after all of them are registered.
+    if !at_passed_pointers.is_empty() {
+        let graph = &stated.equality_graph;
+        let class = |address: &Address| {
+            crate::instrumentation::record_deterministic_work(1);
+            graph.address_class(address)
+        };
+        let wanted = at_passed_pointers
+            .iter()
+            .map(|range| class(range.base()))
+            .collect::<Vec<_>>();
+        let passed = passed_pointers
+            .iter()
+            .map(|pointer| class(pointer))
+            .collect::<Vec<_>>();
+        let mut by_class = BTreeMap::new();
+        for (id, pointer) in passed.into_iter().zip(passed_pointers) {
+            if let Some(id) = id {
+                by_class
+                    .entry(graph.address_class_root(id))
+                    .or_insert(*pointer);
+            }
+        }
+        for (id, range) in wanted.into_iter().zip(at_passed_pointers) {
+            let Some(pointer) = id
+                .and_then(|id| by_class.get(&graph.address_class_root(id)))
+                .filter(|pointer| stated.pointers_known_equal(pointer, range.base()))
+            else {
                 return Ok(None);
             };
-            places.insert(place);
+            places.insert(range.with_base((*pointer).clone()));
         }
     }
     Ok(Some(places.into_iter().collect()))
@@ -11187,7 +11215,8 @@ fn add_verified_function_ensure_facts(
 /// can be stated before the call's outputs exist: a coordinate ensure, or an
 /// equality of whole values such as `result == old(*slot)`, whose payload
 /// pointers place the memory a value owns. A record's equality is the
-/// conjunction of its fields' equalities.
+/// conjunction of its fields' equalities. An implication places memory only
+/// where its premise is known.
 fn memory_coordinate_ensure(ensure: &SpecProposition) -> bool {
     spec_tree_all(SpecNode::Proposition(ensure), |node| {
         crate::instrumentation::record_deterministic_work(1);
@@ -11198,6 +11227,7 @@ fn memory_coordinate_ensure(ensure: &SpecProposition) -> bool {
                     | SpecProposition::ResourceSeparate { .. }
                     | SpecProposition::AlgebraicComparison { equal: true, .. }
                     | SpecProposition::And(..)
+                    | SpecProposition::Implies(..)
             ),
             SpecNode::Expression(expression) => {
                 memory_coordinate(expression)
