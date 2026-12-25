@@ -2326,3 +2326,4 @@ generated in resource bodies. Speed not measured.
 - 02:39 (real, 12-25): row 334 (lane 6). 328 found, 292 closed. 281+311 aeb20f2746 cleared by lane 11 attack, Rust suite 02:50. #7902 fact-stability failure = allowed refusal, tidy later (lane 21). 327: ~1 in 350 mdtests.
 - 02:39 (real, 12-25): opened #7931 (expansion fix, lane 8 058dabf288), auto-merge ON. Slice repair 547a88ba02 audits running; pushed to the same branch after this merges.
 - 02:39 (real, 12-25): lane 6 CLEARS #7903 (401 programs: 26 false of master refused, no true lost; 6 newly accepted are row 334 type gap via returned literal, UB only). Waits only for USER.
+- 02:40 (real, 12-25): opened #7933 (nested returned arrays, lane 22 7d78703943), +43/-13 source vs 20-30 told: NO auto-merge, ASK USER. 334: ask doc sentence. OPEN QUESTION LIST: 281+311 969; #7903 287; #7869 slowdown; 334 sentence; #7933 43 lines.
