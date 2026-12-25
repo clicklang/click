@@ -2725,3 +2725,4 @@ generated in resource bodies. Speed not measured.
 - 15:29 (real, 12-25): 347 growth was only lane 4's, mended locally 9e9e0eef8 (2.6% over master, flat). MASTER slowness: six calls beside N views 11k/22k/62k/211k (superlinear), lane 4 investigates after 347; reads through equal pointer beside unwritten buffers ~1,200 units/buffer/read.
 - 15:32 (real, 12-25): #7956: C mended (9a9a38f7e5, +25/-17, gate running, to be pushed to claude/soundness-21-taken-globals-join; then move PR head and add E to loss list in body). 319 small rule being tried on lane 13's branch.
 - 15:34 (real, 12-25): A,B,D = lane 5's fix alone; ~10-line repair mends all; new head + gate pending; 388d980d42 superseded.
+- 15:36 (real, 12-25): 319 cad1e82419 NOT ready (lane 29: 16 false accepted via getw/lose/same, 10 correct lost incl. lock pattern); go for small rule on 46/95 branch. 337 examples: 893, only own tests differ.
