@@ -1857,12 +1857,26 @@ impl<'a> Proof<'a> {
         .map(|(root, _)| crate::kernel::ExecutionValue::Shared(root))
     }
 
-    fn evaluate_theorem_program_value(
+    /// Retain the theorem's Integer parameters and overlay only the proof
+    /// locals the written argument mentions, whatever its result type.
+    fn theorem_integer_values(
         &self,
         context: &PureProofContext<'_>,
-        expression: &SyntaxTerm,
-    ) -> Result<crate::kernel::ExecutionValue, String> {
-        let names = contract_expression_referenced_names(expression);
+        names: &BTreeSet<String>,
+    ) -> PersistentBinderMap<crate::kernel::SpecIntegerExpression> {
+        let mut integers = context.theorem_context.integer_values.clone();
+        for name in names {
+            if let Some(value) = self.state().locals().integer_values.get(name) {
+                integers.insert(name.clone(), value.clone());
+            }
+        }
+        integers
+    }
+
+    fn theorem_program_bindings(
+        context: &PureProofContext<'_>,
+        names: &BTreeSet<String>,
+    ) -> (ProgramValueBindings, ClickArrayRefs) {
         let values = names
             .iter()
             .filter_map(|name| {
@@ -1883,26 +1897,18 @@ impl<'a> Proof<'a> {
                     .map(|value| (name.clone(), value.clone()))
             })
             .collect();
-        let mut integers = context.theorem_context.integer_values.clone();
-        for name in &names {
-            if let Some(value) = self.state().locals().integer_values.get(name) {
-                integers.insert(name.clone(), value.clone());
-            }
-        }
-        let algebraic_values = names
-            .iter()
-            .filter_map(|name| {
-                self.known_algebraic_value(name)
-                    .cloned()
-                    .or_else(|| {
-                        self.structural_induction_setup()?
-                            .algebraic_values
-                            .get(name)
-                            .cloned()
-                    })
-                    .map(|value| (name.clone(), value))
-            })
-            .collect();
+        (values, arrays)
+    }
+
+    fn evaluate_theorem_program_value(
+        &self,
+        context: &PureProofContext<'_>,
+        expression: &SyntaxTerm,
+    ) -> Result<crate::kernel::ExecutionValue, String> {
+        let names = contract_expression_referenced_names(expression);
+        let (values, arrays) = Self::theorem_program_bindings(context, &names);
+        let integers = self.theorem_integer_values(context, &names);
+        let algebraic_values = self.theorem_algebraic_values(names);
         let state = ExecutionState::at_point(&context.theorem_context.point);
         capture_fixed_state_retained_expression_with_guards(
             expression,
@@ -2141,49 +2147,11 @@ impl<'a> Proof<'a> {
             unreachable!()
         };
         let expression = self.substitute_fixed_state_locals_in_expression(expression)?;
-        let mut names = BTreeSet::new();
-        collect_contract_expression_referenced_names(&expression, &mut names);
-        let values: ProgramValueBindings = names
-            .iter()
-            .filter_map(|name| {
-                context
-                    .theorem_context
-                    .values
-                    .get_retained(name)
-                    .map(|value| (name.clone(), value.clone()))
-            })
-            .collect();
-        let arrays: BTreeMap<_, _> = names
-            .iter()
-            .filter_map(|name| {
-                context
-                    .theorem_context
-                    .array_refs
-                    .get(name)
-                    .map(|value| (name.clone(), value.clone()))
-            })
-            .collect();
+        let names = contract_expression_referenced_names(&expression);
+        let (values, arrays) = Self::theorem_program_bindings(context, &names);
+        let integers = self.theorem_integer_values(context, &names);
+        let algebraic_values = self.theorem_algebraic_values(names);
         let state = ExecutionState::at_point(&context.theorem_context.point);
-        let algebraic_values = names
-            .iter()
-            .filter_map(|name| {
-                self.known_algebraic_value(name)
-                    .cloned()
-                    .or_else(|| {
-                        self.structural_induction_setup()?
-                            .algebraic_values
-                            .get(name)
-                            .cloned()
-                    })
-                    .map(|value| (name.clone(), value))
-            })
-            .collect();
-        let mut integers = context.theorem_context.integer_values.clone();
-        for name in &names {
-            if let Some(value) = self.state().locals().integer_values.get(name) {
-                integers = integers.with_inserted(name.clone(), value.clone());
-            }
-        }
         capture_fixed_state_algebraic_value(
             &expression,
             self.facts().assumptions(),
@@ -2205,14 +2173,8 @@ impl<'a> Proof<'a> {
         };
         let expression = self.substitute_fixed_state_locals_in_expression(expression)?;
         let expression = &expression;
-        let mut names = BTreeSet::new();
-        collect_contract_expression_referenced_names(expression, &mut names);
-        let mut integers = context.theorem_context.integer_values.clone();
-        for name in &names {
-            if let Some(value) = self.state().locals().integer_values.get(name) {
-                integers = integers.with_inserted(name.clone(), value.clone());
-            }
-        }
+        let names = contract_expression_referenced_names(expression);
+        let integers = self.theorem_integer_values(context, &names);
         let promoted = crate::surface::proof::surface_lowering::promote_integer_expression(
             expression,
             &integers,
@@ -2223,31 +2185,12 @@ impl<'a> Proof<'a> {
         {
             return Ok(crate::kernel::SharedIntegerTerm::clone(&value));
         }
-        let values: ProgramValueBindings = names
-            .iter()
-            .filter_map(|name| {
-                context
-                    .theorem_context
-                    .values
-                    .get_retained(name)
-                    .map(|value| (name.clone(), value.clone()))
-            })
-            .collect();
+        let (values, arrays) = Self::theorem_program_bindings(context, &names);
         let algebraic = names
             .iter()
             .filter_map(|name| {
                 self.structural_induction_setup()?
                     .algebraic_values
-                    .get(name)
-                    .map(|value| (name.clone(), value.clone()))
-            })
-            .collect();
-        let arrays: BTreeMap<_, _> = names
-            .iter()
-            .filter_map(|name| {
-                context
-                    .theorem_context
-                    .array_refs
                     .get(name)
                     .map(|value| (name.clone(), value.clone()))
             })
