@@ -453,6 +453,7 @@ local libc++ copy, which is not included.
 | 347 | 26 | A struct's padding byte nobody wrote is read as written when the struct is owned/viewed as `p` and read as `z`, the two linked by two stored pointers (`oo == o`, `o[0] == p`, `z == oo[0]`); closed (`g` returns a padding byte) | the padding check does not find the owner under the second name; refused once the proof states `z == p` | on 2af8df7833, 562cab361a, lane 5's 3a0006b256 and its 345 fix; #7959 to test | OPEN, lane 4 |
 | 348 | 17 | inside `with (cell(p)) { have separate(cell(p), memory(*p)) by close(); }` a resource without fields is proved separate from its own open body; the false fact is usable after the scope; no write needed; also Rust | the open resource and its body count as two owners | on master f9b0b5d7d7; older than #7927 | OPEN, lane 17, one fix with 346 |
 | 349 | user's session | in a generic C++ method `produces p[0u64..sizeof(T)]` on a `T*` is proved as bytes but read at `Box<int>` as 4 ints: a caller claims memory it never got back | the range's unit depends on the instance | on master 86c7faf888 | FIXED, PR #7966 merged |
+| 350 | A caller shows `defined(n->z)` by checking only where member `z` starts, but the callee may form pointers across all of `z`: malloc(4), then `n->z + 6` in the callee verifies (UB; no wrong value reached). Also across a nested struct. Low to medium. Lane 6, on master 9e636dcb2b and ed28584d6d |  |  |  | OPEN, lane 6 |
 
 ## Large findings
 
@@ -2558,3 +2559,4 @@ generated in resource bodies. Speed not measured.
 - 09:00 (real, 12-25): lane 4 patch dbce521272 (soundness-patches/row-347.patch) fails kernel stack test (8,208 KB); to move its index behind a pointer. Lane 25: main task = win real stack room, own small PR -> next USER list.
 - 09:01 (real, 12-25): lane 25 combined 4bcf0d81c4: Rust 81/81 in gate, Clippy clean, stack margin unchanged (10 KiB). Stack cause: finish_binary_paths frame 21 KB x 256; repair +64/-28, one file, unbuilt -> next USER list.
 - 09:02 (real, 12-25): lane 3 on 443d0b9f7a: 2,811 programs, 0 new false, 60 lost (one-line repair have u == p), 375 gained. Lane 5's timeout is machine only (same work units). Lane 3 starts row 335 locally.
+- 09:04 (real, 12-25): lane 6: #7938 ed28584d6d clean (16+6 lost back, 0 lost vs master, 2 GiB 336 right); gate/audits from lane 9 left -> USER final size. Row 350 filed.
