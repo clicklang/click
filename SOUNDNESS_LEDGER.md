@@ -2898,3 +2898,4 @@ generated in resource bodies. Speed not measured.
 - 22:00 (real, 12-25): #7987 MERGED (355). Check-in re-armed 23:11 (trig_01P79XroTQnJuhpPpC5qUThm).
 - 22:01 (real, 12-25): #7994 projects PASS, no cost; only lane 29's way-round answer + USER left. Lane 19 -> projects on 8fafa18727+master.
 - 22:03 (real, 12-25): 367/369/371 head now 94b15b92b2 (305 lines; 4 losses listed in notification bacb5533; leak not fully closed without #7710, row 228). Audits, 1,400 rerun, text pending -> USER.
+- 22:04 (real, 12-25): #7994 final random: 4 of 1011 wrong accepted (gap: param block, u = id(p); u+1; same on master), 0/1362 lost -> lane 29 with the n==3 question.
