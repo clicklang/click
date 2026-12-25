@@ -2489,3 +2489,4 @@ generated in resource bodies. Speed not measured.
 - 07:20 (real, 12-25): #7938 new head 301aad8178 (exact_int32_end; +348/-91), malloc(n) refusal (<10 lines) goes in too, then freeze; lane 6 table on the final head; 7 extra raise-lower failures to name. USER for final size.
 - 07:23 (real, 12-25): rows 46/95 plan (lane 13): after lane 5, #7959, #7710: (1) written claims on plain clauses ~500 lines; (2) the rule ~1,850 incl. 36 mdtests + 3 examples; (3) iterated ~65. Only ~25 lines redundant. Risk: fold check vs #7710's chosen pointer. -> USER next list.
 - 07:26 (real, 12-25): #7956 final head pushed, body updated; waits: CI, lane 29 rerun, USER answer.
+- 07:27 (real, 12-25): #7710 repair of losses 1-3 works: +84/-8 local, 21 false variants refused; attack+gate running; lane 3's 1,072 programs to be run on it.
