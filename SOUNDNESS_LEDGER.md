@@ -2346,3 +2346,4 @@ generated in resource bodies. Speed not measured.
 - 03:06 (real, 12-25): lane 28 on lane 5 B: false 72->14 (one shape left, stored-pointer alias of middle of unwritten range, on master too), true 58 gained 33 lost (21 one line, 10 fake, 1 REAL REGRESSION: read u[0] with u==t beside split buffer). Lane 5 fixes regression first.
 - 03:07: #7933 merged.
 - 03:08 (real, 12-25): lane 4 built a duplicate prototype of the #7917 follow-up (+464/-56, 18 mdtests, 2 new reads A3/B2, 1 refused true): told to stop at reference; tests and findings sent to #7917 session, which owns the follow-up. #7934 in queue.
+- 03:11 (real, 12-25): lane 3: combination 72+325+320+7921 HOLDS (340 new crossing programs, no new false; no extra true lost). #7903 CI green at 50855d610c v120, held for #7917 (~03:30).
