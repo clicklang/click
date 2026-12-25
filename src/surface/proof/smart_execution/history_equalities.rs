@@ -1019,6 +1019,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(spellings) = search_input.context_surface_propositions() else {
             return Ok(None);
         };
+        // A fact proved inside this subproof is recorded with it, not with
+        // the enclosing execution.
+        let local = search_input.local_surface_facts();
         let mut premises = Vec::new();
         for fact in search_input.facts().propositions() {
             check_verification_deadline()?;
@@ -1029,7 +1032,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if !matches!(left.as_ref(), crate::kernel::Resource::Footprint(_)) {
                 continue;
             }
-            let premise = spellings.surface(fact)?;
+            let premise = match local.recorded_surface(fact) {
+                Some(surface) => surface,
+                None => spellings.surface(fact)?,
+            };
             if preservation_separation_matches(source, target, premise)
                 && !premises.contains(premise)
             {
