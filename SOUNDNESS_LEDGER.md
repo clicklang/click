@@ -2872,3 +2872,4 @@ generated in resource bodies. Speed not measured.
 - 20:29 (real, 12-25): 363 = draft #7994 446d6100ed; EXTRA LOSS (r == p+i, i unplaced, refused after free) -> ASK USER. #7992 cJSON pass. Lane 12 +394 programs: 0/25 false (master 19), 54 lost in same shapes.
 - 20:42 (real, 12-25): lane 17 causes: loop+child 20 lines, contains search 90 (separate commit), raise-lower gap 10. #7994 CI done.
 - 20:46 (real, 12-25): 359 (#7983) attack clean on 6c3ed78290: auto-merge ON again.
+- 20:50 (real, 12-25): 368: lane 27's push refused twice; asked USER to tell session 27 directly to push 30ae3e931 to claude/soundness-27-range-item-type (final PR text in notification 78283081). Commit only in its container. Number 10: 0/2124 false, 212 gained, 0 lost; BUT accepts ONE false program master refuses (s1_lp_n2, row 335) -> tell user; land 335's fix with/right after it.
