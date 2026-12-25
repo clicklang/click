@@ -2567,3 +2567,4 @@ generated in resource bodies. Speed not measured.
 - 09:09 (real, 12-25): row 338 e0f3f116eb READY: + master 7cd2653e01 gate 11,122+5 and Clippy pass; waits only for USER. #7966 attacks finished clean.
 - 09:09 (real, 12-25): #7710 repair cad98c3c71 (local, lane 14): src +129/-9, 8 mdtests, all checks clean alone; false with-programs are all row 346 -> being tested with lane 17's fix.
 - 09:12 (real, 12-25): #7956 FINAL head bf2cb02553 (+90/-31, one visited set, gate pass); lane 29 quick rerun, CI running, USER Q. Row 307 repair regating. Row 319: ~19-line prototype (lane 21).
+- 09:16 (real, 12-25): row 337 also accepts index one past a >=2 GiB local array (lane 28 fixing). #7938 merged head 8a8394872f (= ed28584d6d + master 86c7faf888, +371/-96): all own checks and lane 6 clean; gate rerun (disk full) ~09:55 -> then USER final size.
