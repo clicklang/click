@@ -2869,3 +2869,4 @@ generated in resource bodies. Speed not measured.
 - 20:20 (real, 12-25): lane 15 PAUSED (8fafa18727 audits clean: raise-lower 5 new names only in own fixtures), lane 16 RESUMED on 322. Lane 19 took #7992. #7989: master still needs it (146,080->33,486), lane 4 pushes merge.
 - 20:21 (real, 12-25): work-count repair + lane 15 test edit already merged in #7968: off the list. Lane 15 paused; its 42 programs (attacks/lane-15/moved-memory) for 322's final head.
 - 20:24 (real, 12-25): 313 series 920fae01c7: 0/29 false (master 14), +535 won, 122 true lost (3 shapes: loop body 54, contains 61, nested child 4, +3) -> lane 17 repairs loop shape first.
+- 20:29 (real, 12-25): 363 = draft #7994 446d6100ed; EXTRA LOSS (r == p+i, i unplaced, refused after free) -> ASK USER. #7992 cJSON pass. Lane 12 +394 programs: 0/25 false (master 19), 54 lost in same shapes.
