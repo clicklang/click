@@ -2576,3 +2576,4 @@ generated in resource bodies. Speed not measured.
 - 09:30 (real, 12-25): lane 18: 313/346/348 patch 4c097b4d5d: 90 new false all refused (master accepts 69); 1 extra loss (separation naming an open resource inside its own with; claim before/after works). Gate of lane 17 running -> USER.
 - 09:32 (real, 12-25): row 350 v2 keeps the struct hack (check moved to claims), no user decision needed; gate running. Row 351 filed. #7710 repair sent to lane 18 as patch.
 - 09:33 (real, 12-25): lane 26 on dbce521272+443d0b9f7a: 345 closed (0 of 258), 0 correct lost; 347 one form open (owns *t; u == t; owns t->a[0..1], padding read via u->a), lane 4 has it. 443d0b9f7a random 6,000: 72 gained, 0 lost.
+- 09:34 (real, 12-25): lane 5 FINAL 443d0b9f7a READY for USER: src +629/-73, 46 mdtests; losses mostly one line (have z == p by close();), few none; gains more. Text pr-lane5.md.
