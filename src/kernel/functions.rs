@@ -9543,13 +9543,22 @@ fn forget_produced_memory(
             };
             Some((bytes, value.pointer()?.address()))
         });
-    let probe = passed.fold(probe, |probe, (bytes, object)| {
-        known_cells_of(&memory, object, bytes)
-            .filter(|(cell, _)| held(cell))
-            .fold(probe, |probe, (cell, value)| {
-                probe.store(cell.clone(), value.clone())
-            })
+    let fields = passed
+        .flat_map(|(bytes, object)| known_cells_of(&memory, object, bytes))
+        .filter(|(cell, _)| held(cell))
+        .collect::<Vec<_>>();
+    let probe = fields.iter().fold(probe, |probe, (cell, value)| {
+        probe.store((*cell).clone(), (*value).clone())
     });
+    // The pointers the caller passed, in a record or on their own.
+    let passed_pointers = argument_values
+        .native_values()
+        .unwrap_or_default()
+        .iter()
+        .chain(fields.iter().map(|(_, value)| *value))
+        .filter_map(|value| value.pointer())
+        .map(|pointer| pointer.address())
+        .collect::<Vec<_>>();
     let places = produced_places_by_contract(
         post_state,
         probe,
@@ -9557,6 +9566,7 @@ fn forget_produced_memory(
         interface,
         transfer,
         argument_values,
+        &passed_pointers,
         assumptions,
         budget,
     )?;
@@ -9592,7 +9602,7 @@ fn known_cells_of<'a>(
 /// the contract's ensures prove there holds in whatever memory the call
 /// leaves. An output range then lies inside an input, which is forgotten
 /// already, or is one the caller could name before the call: the same clause's
-/// earlier range, or a fixed-size range at an argument.
+/// earlier range, or a fixed-size range at a pointer it passed.
 #[allow(clippy::too_many_arguments)]
 fn produced_places_by_contract(
     post_state: &ExecutionState,
@@ -9601,6 +9611,7 @@ fn produced_places_by_contract(
     interface: &FunctionContractInterface,
     transfer: &FunctionResourceTransfer,
     argument_values: &VerifiedCallArguments,
+    passed_pointers: &[&Address],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<MemoryRange>>> {
@@ -9628,7 +9639,6 @@ fn produced_places_by_contract(
     let stated = assumptions_with_path_context(assumptions, &facts, &[]);
     let outputs = produced_memory_ranges(entry, &after, interface, &stated, budget)?;
     let earlier = produced_memory_ranges(entry, entry, interface, assumptions, budget)?;
-    let arguments = argument_values.native_values().unwrap_or_default();
     let mut places = BTreeSet::new();
     for (clause, earlier) in outputs.iter().zip(&earlier) {
         for (index, range) in clause.iter().enumerate() {
@@ -9657,14 +9667,11 @@ fn produced_places_by_contract(
             let at_argument = range
                 .constant_byte_count()
                 .and_then(|_| {
-                    arguments
+                    passed_pointers
                         .iter()
-                        .filter_map(|value| value.pointer())
-                        .find(|pointer| {
-                            stated.pointers_known_equal(pointer.address(), range.base())
-                        })
+                        .find(|pointer| stated.pointers_known_equal(pointer, range.base()))
                 })
-                .map(|pointer| range.with_base(pointer.address().clone()));
+                .map(|pointer| range.with_base((*pointer).clone()));
             let Some(place) = at_argument else {
                 return Ok(None);
             };
