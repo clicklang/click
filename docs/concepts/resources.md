@@ -1039,6 +1039,9 @@ and so does a call that builds the units it needs from their bodies. A body
 count is multiplied where both counts are known, by literal or by a fact
 ([example](https://github.com/clicklang/click/blob/master/mdtests/fold_multiplies_by_a_count_a_fact_gives.md)).
 A body that owns memory has no second copy, so only one unit can be built.
+Units that each hide a pointer are opened one at a time, with `unfold`.
+At an exit, a held unit is returned only if a returned unit takes it: a unit left
+over that owns an allocation is a leak.
 `unfold(r(k))` opens one of the units held and leaves the others
 ([example](https://github.com/clicklang/click/blob/master/mdtests/unfold_opens_one_of_the_units_held.md)),
 and `fold(r(k))` beside equal units adds one

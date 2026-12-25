@@ -2782,23 +2782,27 @@ pub(in crate::kernel) fn resource_contexts_equal_unit_for_unit(
     if left == right {
         return true;
     }
-    if !resource_contexts_definitionally_equal_ignoring_counts(
-        definitions,
-        left_point,
-        left,
-        right_point,
-        right,
-        assumptions,
-    ) {
-        return false;
-    }
-    // That comparison uses nothing up, so one unit answered for every equal
+    let same = |left: &ResourceContext, right: &ResourceContext| {
+        resource_contexts_definitionally_equal_ignoring_counts(
+            definitions,
+            left_point,
+            left,
+            right_point,
+            right,
+            assumptions,
+        )
+    };
+    let equal = same(left, right);
+    // That comparison uses nothing up, so one unit answers for every equal
     // one. The units left once equal ones are taken off both sides have to
     // supply each other.
     let (left, right) = left
         .clone()
         .without_shared_units(right.clone(), assumptions);
     let (right, left) = right.without_shared_units(left, assumptions);
+    if !equal && !same(&left, &right) {
+        return false;
+    }
     let may_drop = |unit: &ResourceFact| {
         let (Resource::Token { name, .. } | Resource::Composite { name, .. }) = unit.resource()
         else {

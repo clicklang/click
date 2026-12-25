@@ -19313,16 +19313,21 @@ fn construct_composite_resource_body_with_source(
         child_facts.push(child);
     }
     // The clauses are one unit's; `n` units hold `n` of each. Units whose
-    // pieces have no stated count stay folded.
-    if let Some(units) = composite.owned_quantity_stored() {
-        let Some(scaled) = child_facts
+    // pieces have no stated count, or each name their own witness, stay
+    // folded; a return still shows the memory it may not repeat.
+    if let Some(units) = composite.owned_quantity_stored()
+        && assumptions.signed_constant_known_equal_view(units.operand_view()) != Some(1)
+    {
+        let scaled = child_facts
             .iter()
             .map(|child| child.in_units(units, assumptions))
-            .collect()
-        else {
-            return Ok(CompositeBodyConstruction::opaque(context));
-        };
-        child_facts = scaled;
+            .collect::<Option<Vec<_>>>()
+            .filter(|_| definition.witnesses().is_empty());
+        match scaled {
+            Some(scaled) => child_facts = scaled,
+            None if matches!(source_kind, CompositeBodySource::Description) => {}
+            None => return Ok(CompositeBodyConstruction::opaque(context)),
+        }
     }
     let raw_children = if composite.is_own() {
         child_facts.clone()
