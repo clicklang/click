@@ -201,13 +201,12 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
     });
     assert_ne!(points[0].read_version_id(), points[1].read_version_id());
     for point in points {
-        let word = machine_read(
+        let read = ExecutionValue::Native(complete(machine_read(
             MachineIntegerType::UInt64,
             point.clone(),
             address.clone(),
             LoadKind::Bits64,
-        );
-        let read = ExecutionValue::Native(complete(word.clone()));
+        )));
         let Some(DiagnosticSourceValue::Read((actual, kind))) = DiagnosticSourceValue::of(&read)
         else {
             panic!("recorded complete-word read");
@@ -217,11 +216,29 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
         assert_eq!(kind, LoadKind::Bits64);
         assert_eq!(diagnostic_result_variable(&read), None);
 
-        // A comparison with `result` names the numeric read returned
-        // from this point, even without a live name for its pointer.
+        // Keep the original address of a read through an argument.
         let returned = crate::kernel::StoredExecutionValue::from(read);
-        assert_eq!(synthesis_result_root(&returned), Some(&word));
+        assert_eq!(synthesis_result_root(&returned), None);
     }
+}
+
+#[test]
+fn a_returned_complete_word_keeps_a_read_through_an_arm_binder() {
+    use crate::kernel::{Address, AddressBase, AddressOffset, ExecutionValue, LoadKind};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let binder = crate::surface::lowering::algebraic_binder_variable(7).unwrap();
+    let cell = Address::new(AddressBase::Symbolic(binder), AddressOffset::constant(8));
+    let read = machine_read(
+        MachineIntegerType::UInt64,
+        ExecutionState::new().program_point().for_exact_read(),
+        cell.clone(),
+        LoadKind::Bits64,
+    );
+    let word = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(read.clone()))
+        .complete_word(cell);
+    let returned = crate::kernel::StoredExecutionValue::from(ExecutionValue::Native(word));
+    assert_eq!(synthesis_result_root(&returned), Some(&read));
 }
 
 #[test]

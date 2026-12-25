@@ -2075,13 +2075,15 @@ fn diagnostic_arithmetic_word(
     })
 }
 
-/// The producer that an integer comparison of `result` observes. A
-/// pointer-sized integer can carry a complete word through a return.
-/// Its numeric read retains the point and cell even after the binding
-/// that supplied the address has gone out of scope.
+/// A complete word read through a match binder can outlive the arm
+/// that named its pointer. Its numeric read then has the name `result`.
+/// Keep other complete words on their ordinary address route, so a
+/// field read through a parameter still names the parameter and offset.
 fn synthesis_result_root(
     value: &crate::kernel::StoredExecutionValue,
 ) -> Option<&crate::kernel::KernelTerm> {
+    use crate::kernel::{AddressBase, KernelTermNode};
+
     if let Some(root) = value.shared() {
         return Some(root);
     }
@@ -2089,7 +2091,12 @@ fn synthesis_result_root(
         return None;
     };
     let (_, root) = word.numeric_value().written_integer_root()?;
-    Some(root)
+    let KernelTermNode::MemoryLoad { address, .. } = root.node() else {
+        return None;
+    };
+    matches!(address.atom(), AddressBase::Symbolic(variable)
+        if variable.algebraic_binder_index().is_some())
+    .then_some(root)
 }
 
 fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<Variable> {
