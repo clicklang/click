@@ -23,11 +23,11 @@
         "sources": {
           "shapes.rs": {
             "artifact": {
-              "bytes": 211996,
+              "bytes": 212061,
               "path": ".click/captures/trait_objects/shapes.rs.ullbc",
-              "sha256": "f17c3f745511bd412f8cf7102cdbb8eda3641604bb2782ffc4c44d8152f7f772"
+              "sha256": "322ec945689eafce59836bfec64308fdcd10e5d7750e091c94a6eab290513fa8"
             },
-            "identity": "282907ae5bcfa23835d4bc9dd683861a2792c5c89f985ad777abfe14da8b38bc",
+            "identity": "06e4884c43e025a5408b963ce7f272a611fa8d4315068b27eeb6095d1f139952",
             "inputs": {
               "shapes.rs": "c831cf8dd426d0578b9f65bad347914617b97505b89ffae3aebc408a388332bf"
             }

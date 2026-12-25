@@ -2111,7 +2111,7 @@ impl CellStore {
             }
         }
         let low_distance =
-            (crate::kernel::MAX_SCALAR_ACCESS_BYTES as u64).div_ceil(stride as u64) as usize;
+            (crate::kernel::widest_access_bytes() as u64).div_ceil(stride as u64) as usize;
         let high_distance = u64::from(bytes).div_ceil(stride as u64) as usize;
         let low = span.rank.saturating_sub(low_distance.saturating_sub(1));
         let high = span.rank.saturating_add(high_distance);

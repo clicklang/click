@@ -1818,6 +1818,12 @@ impl ProgramFunction {
         storage
     }
 
+    /// A storage-only function that holds `string_literals`.
+    pub fn string_literal_storage(name: &str, string_literals: Vec<StringLiteral>) -> Self {
+        ProgramFunction::new(ProgramType::Void, name, vec![], ProgramStatement::Skip)
+            .with_string_literals(string_literals)
+    }
+
     /// This storage-only function without the globals and literals `owner`
     /// declares, which `owner`'s entry installs itself; none when nothing is
     /// left.
@@ -2542,6 +2548,8 @@ impl CompositeResourceDefinition {
             reaches_population: false,
             may_own_allocation: false,
             owned_footprint_unnamed: false,
+            footprint_reads_memory: true,
+            footprint_reads_only_owned_cells: false,
             facts_claim_liveness: false,
             contains,
             children: Vec::new(),
@@ -2853,6 +2861,33 @@ impl CompositeResourceDefinition {
 
     pub fn is_thread_confined(&self) -> bool {
         self.thread_confined
+    }
+
+    /// Whether what an instance covers can change with memory.
+    pub fn footprint_reads_memory(&self) -> bool {
+        self.footprint_reads_memory
+    }
+
+    /// Whether a fact about the resource `name` names a memory state: its
+    /// footprint is read from memory, or `definitions`, sorted by name, do
+    /// not define it. `Some(true)` when the resource owns every cell its
+    /// footprint is read from.
+    pub fn footprint_moment(definitions: &[Self], name: &str) -> Option<bool> {
+        let first = definitions.partition_point(|definition| {
+            crate::instrumentation::record_deterministic_work(1);
+            definition.name() < name
+        });
+        let mut named = definitions[first..]
+            .iter()
+            .take_while(|definition| definition.name() == name)
+            .peekable();
+        if named.peek().is_none() {
+            return Some(false);
+        }
+        named
+            .filter(|definition| definition.footprint_reads_memory)
+            .map(|definition| definition.footprint_reads_only_owned_cells)
+            .reduce(|left, right| left && right)
     }
 
     /// Whether this definition's owned footprint reaches memory no clause

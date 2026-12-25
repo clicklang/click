@@ -57,7 +57,7 @@ pub(in crate::surface) fn check_proofs(
             continue;
         }
         for owner in bounds {
-            if builtin(owner) {
+            if owner == "Packable" {
                 continue;
             }
             // The prelude was proved separately. Only the named proofs

@@ -82,7 +82,10 @@ impl ConstructorTypes {
     // A theorem let wraps the result positions which use it. Inspect
     // those positions in their own scope before typing a neighboring
     // literal. A later use cannot choose the type of the initializer.
-    pub(super) fn word_operand_type(&self, expression: &T) -> Option<ClickType> {
+    pub(in crate::surface::validation) fn word_operand_type(
+        &self,
+        expression: &T,
+    ) -> Option<ClickType> {
         match expression {
             T::Let { .. } | T::AlgebraicMatch { .. } => self.independent_type(expression),
             _ => self.known_type(expression),
@@ -182,7 +185,7 @@ impl ConstructorTypes {
             T::Add(a, b) | T::Subtract(a, b) | T::Multiply(a, b) => {
                 let a = self.calculation(a, steps);
                 let b = self.calculation(b, steps);
-                let result = a.operation(term, b, |name| self.is_unsigned_parameter(name));
+                let result = a.operation(term, b, |name| self.is_word_parameter(name));
                 if matches!(result, Known(ClickType::Program(_)) | Native(_)) {
                     // Native offsets stay inside the observed distance.
                     steps.truncate(start + 1);
@@ -192,7 +195,7 @@ impl ConstructorTypes {
             }
             T::Negate(value) => {
                 let operand = self.calculation(value, steps);
-                operand.operation(term, Literals, |name| self.is_unsigned_parameter(name))
+                operand.operation(term, Literals, |name| self.is_word_parameter(name))
             }
             T::Old(value)
             | T::At {
@@ -294,6 +297,9 @@ impl ConstructorTypes {
                 observe(argument, &mut steps.into_iter());
                 let exact = std::mem::replace(argument, T::ResourceWildcard);
                 *argument = T::IntegerContext(Box::new(exact));
+            }
+            ClickType::Parameter(name) if self.is_signed_parameter(name) => {
+                machine_context::signed_parameter(name, argument)?;
             }
             ClickType::Parameter(name) if self.is_unsigned_parameter(name) => {
                 let written = std::mem::replace(argument, T::ResourceWildcard);

@@ -408,7 +408,7 @@ struct LibraryModule {
 pub(in crate::surface) struct LibrarySelection {
     pub(in crate::surface) file: ClickFile,
     /// No local proof ordinals escape the checked library.
-    exported_bounds: Arc<bounds::Catalog>,
+    pub(in crate::surface) exported_bounds: Arc<bounds::Catalog>,
     theorem_index: BTreeMap<String, usize>,
     theorem_conclusions: planning::theorems::TheoremConclusionIndex,
     next_resource_field_variable: u64,
@@ -3279,7 +3279,7 @@ fn expand_declared_resource_proposition_one(
                     .observe_generic_comparison(&mut left, &mut right);
                 resource_definitions
                     .constructors
-                    .unsigned_comparison(&mut left, operator, &mut right)?;
+                    .word_comparison(&mut left, operator, &mut right)?;
             }
             Ok(SyntaxProposition::Comparison {
                 left,
@@ -3911,15 +3911,33 @@ fn expand_declared_resource_expression_children(
                 .standalone(recurse(*value)?, Site::TypeOf)?,
         )),
         SyntaxTerm::MachineContext(ty, value) => {
-            if let InterfaceType::Parameter(p) = ty
-                && !resource_definitions
-                    .constructors
-                    .is_unsigned_parameter(p.name())
-            {
-                return Err(ClickError::new(format!(
-                    "an unsigned arithmetic context requires the bound `{}: uintn`",
-                    p.name()
-                )));
+            if let InterfaceType::Parameter(p) = ty {
+                let constructors = &resource_definitions.constructors;
+                if constructors.is_signed_parameter(p.name()) {
+                    let mut inner = recurse(*value)?;
+                    machine_context::signed_parameter(p.name(), &mut inner)?;
+                    if constructors.word_operand_type(&inner)
+                        != Some(machine_context::lexical_type(ty))
+                    {
+                        return Err(ClickError::new(format!(
+                            "expected a value of `{}` in signed context",
+                            p.name()
+                        )));
+                    }
+                    return Ok(inner);
+                }
+                if !constructors.is_unsigned_parameter(p.name()) {
+                    return Err(ClickError::new(format!(
+                        "an unsigned arithmetic context requires the bound `{}: uintn` or a signed value requires `{}: intn`",
+                        p.name(),
+                        p.name()
+                    )));
+                }
+                let mut inner = recurse(*value)?;
+                if !matches!(&inner, SyntaxTerm::MachineContext(t, _) if *t == ty) {
+                    inner = machine_context::annotate_parameter(p.name(), inner)?;
+                }
+                return Ok(inner);
             }
             let inner = recurse(*value)?;
             if matches!(&inner, SyntaxTerm::MachineContext(t, _) if *t == ty) {

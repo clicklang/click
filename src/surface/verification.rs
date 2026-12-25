@@ -121,6 +121,9 @@ pub(in crate::surface) struct ProgramSourceContext<'a> {
     /// Keeps a prepared program's model accessors bound for printing while
     /// this context lives.
     _model_accessors: Option<super::diagnostics::ModelAccessorScope>,
+    /// Keeps a prepared program's datatype sizes bound while this context
+    /// lives.
+    _value_layouts: Option<crate::kernel::ValueLayoutScope>,
     #[cfg(test)]
     prepared_parse_count: Cell<usize>,
 }
@@ -183,6 +186,7 @@ impl<'a> ProgramSourceContext<'a> {
             imported_captures: Default::default(),
             comparable_units: Default::default(),
             _model_accessors: None,
+            _value_layouts: None,
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
         }
@@ -249,6 +253,7 @@ impl<'a> ProgramSourceContext<'a> {
             imported_captures: Default::default(),
             comparable_units: Default::default(),
             _model_accessors: None,
+            _value_layouts: None,
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
         }
@@ -278,6 +283,7 @@ impl<'a> ProgramSourceContext<'a> {
         let program_execution = program.prepare_execution().map_err(ClickError::new)?;
         let model_accessors =
             super::diagnostics::ModelAccessorScope::enter(&program_execution.layouts);
+        let value_layouts = program_execution.value_layouts.clone().enter();
         let input_digest = digest_framed_parts([
             b"click-typed-prepared-project-v1".as_slice(),
             program.language().name().as_bytes(),
@@ -299,6 +305,7 @@ impl<'a> ProgramSourceContext<'a> {
             imported_captures: Default::default(),
             comparable_units: Default::default(),
             _model_accessors: model_accessors,
+            _value_layouts: Some(value_layouts),
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
         })
@@ -674,6 +681,17 @@ fn verify_click_file_theorems_with_environment(
 /// function's contract. This is the entry point that proves them, against the
 /// standard library alone, and the gate runs it.
 pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError> {
+    let theorems = standard_library_theorem_definitions()?;
+    verify_standard_library_range(0..theorems.len())
+}
+
+/// Proves the standard-library theorems at these declaration positions, given
+/// the ones declared before them. Ranges that cover the library prove what
+/// [`verify_standard_library`] does: no proof can cite a later theorem.
+pub(in crate::surface) fn verify_standard_library_range(
+    range: std::ops::Range<usize>,
+) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
+    let theorems = standard_library_theorem_definitions()?;
     let mut empty = parse("")?;
     empty.library_imports = CLICK_LIBRARY_MODULES
         .iter()
@@ -714,8 +732,8 @@ pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError>
         &combined_external_function_blocks(&empty)?,
     )?);
     verify_theorem_definitions(
-        TheoremEnvironment::new(&[]),
-        standard_library_theorem_definitions()?,
+        TheoremEnvironment::new(&theorems[..range.start]),
+        &theorems[range],
         SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
         None,
         &ResourceEnvironment::new(&combined_resource_definitions(&empty)?),
@@ -5693,20 +5711,53 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
         }
     }
     if entry_storage == ProgramEntryStorage::Build {
-        attach_callee_static_storage(&mut functions);
+        attach_callee_static_storage(file, &mut functions);
     }
     Ok(functions)
 }
 
 /// Gives each imported function the static storage of the functions its body
 /// calls directly, beyond its own: its entry installs that storage with its
-/// own in one region, so none of its calls has storage to install.
+/// own in one region, so none of its calls has storage to install. A callee's
+/// contract can name another function's string literal, which the caller then
+/// reads, so that literal is installed too.
 fn attach_callee_static_storage(
+    file: &ClickFile,
     functions: &mut BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
 ) {
     let storage = functions
         .iter()
         .map(|(name, (_, function))| (name.clone(), function.kernel_static_storage()))
+        .collect::<BTreeMap<_, _>>();
+    let blocks = file
+        .function_blocks()
+        .iter()
+        .filter(|block| !block.named_string_literals().is_empty())
+        .map(|block| (block.signature().name(), block.named_string_literals()))
+        .collect::<BTreeMap<_, _>>();
+    let literals = if blocks.is_empty() {
+        BTreeMap::new()
+    } else {
+        storage
+            .values()
+            .flat_map(|function| function.string_literals())
+            .map(|literal| (literal.identity(), literal))
+            .collect::<BTreeMap<_, _>>()
+    };
+    // The literals a function's contract names beyond its own, by the
+    // function's name.
+    let named = functions
+        .iter()
+        .filter_map(|(name, (_, function))| {
+            let named = blocks
+                .get(function.source_name())?
+                .iter()
+                .filter_map(|identity| literals.get(identity).copied())
+                .cloned()
+                .collect::<Vec<_>>();
+            let named = crate::kernel::ProgramFunction::string_literal_storage(name, named);
+            Some((name.clone(), named.static_storage_beyond(&storage[name])?))
+        })
         .collect::<BTreeMap<_, _>>();
     for (name, (_, function)) in functions.iter_mut() {
         let callees = match function.prelowered_kernel_function() {
@@ -5717,7 +5768,8 @@ fn attach_callee_static_storage(
         let additional = callees
             .iter()
             .filter(|callee| *callee != name)
-            .filter_map(|callee| storage.get(callee)?.static_storage_beyond(own))
+            .flat_map(|callee| [storage.get(callee), named.get(callee)])
+            .filter_map(|callee| callee?.static_storage_beyond(own))
             .collect();
         function.set_callee_static_storage(additional);
     }

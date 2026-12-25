@@ -356,3 +356,45 @@ fn exact_displacement_rewrite_visits_shared_subexpressions_once() {
         assert!(work <= 20 * depth, "depth={depth}, work={work}");
     }
 }
+
+#[test]
+fn unrelated_pointer_rewrite_keeps_nested_integer_address_producers() {
+    let costs = [4u64, 8, 16, 32].map(|depth| {
+        let _session = VerificationSession::enter();
+        let from = Pointer::new(
+            Address::symbolic(Variable(920_000)),
+            ProgramType::UInt64.ptr(),
+        );
+        let to = Pointer::new(
+            Address::symbolic(Variable(920_001)),
+            ProgramType::UInt64.ptr(),
+        );
+        let mut memory = SymbolicMemory::new();
+        for i in 0..depth {
+            memory = memory.store(
+                Address::symbolic(Variable(920_100 + i)),
+                crate::kernel::uint8(7),
+            );
+        }
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let seed = uint64_var(Variable(920_002));
+        let mut input = Address::from_integer_address(MachineOperandView::Shared(&seed)).unwrap();
+        for _ in 0..depth {
+            let read = KernelMemoryRead::at(point.clone(), &input).written_read(LoadKind::Bits64);
+            input = Address::from_registered_word_address(RetainedUInt64::from_read(read).unwrap());
+        }
+        let (output, cost) = crate::instrumentation::measure_deterministic_work(|| {
+            let mut rewrite = TermRewrite::for_pointer_value_exact(&from, &to);
+            let result = rewrite.pointer(&input);
+            assert_eq!(rewrite.refusal(), None);
+            assert!(!rewrite.changed);
+            result
+        });
+        assert!(input.shared().same_written_producer(output.shared()));
+        cost
+    });
+    assert!(costs[0] > 0);
+    for pair in costs.windows(2) {
+        assert!(pair[1] <= 3 * pair[0] + 32, "{costs:?}");
+    }
+}
