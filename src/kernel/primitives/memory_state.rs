@@ -5152,7 +5152,8 @@ impl SymbolicMemory {
     }
 
     /// Whether a program read at `pointer` must find an owner or a view: a
-    /// declared automatic scalar, or static storage another thread may write.
+    /// declared automatic scalar, or static storage that another thread may write
+    /// or a call took.
     pub(in crate::kernel) fn requires_explicit_read_authority(&self, pointer: &Address) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         self.blocks
@@ -5434,6 +5435,25 @@ impl SymbolicMemory {
         let mut record = self.heap.initialized.clone();
         if record.forget_in_object(pointer, size) {
             std::sync::Arc::make_mut(&mut self.heap).initialized = record;
+        }
+        self
+    }
+
+    /// Makes a program read of the writable static object `pointer` lies in
+    /// find an owner or a view from now on: a call took bytes of it, and may
+    /// have left them unwritten.
+    pub(in crate::kernel) fn requiring_read_authority_for_static(
+        mut self,
+        pointer: &Address,
+    ) -> Self {
+        crate::instrumentation::record_deterministic_work(1);
+        if !pointer.base.is_static_storage_block() {
+            return self;
+        }
+        let taken = |block: &&MemoryBlock| !block.read_only && !block.shared;
+        if let Some(mut block) = self.blocks.get(&pointer.base).filter(taken).cloned() {
+            block.shared = true;
+            std::sync::Arc::make_mut(&mut self.blocks).insert(pointer.base.clone(), block);
         }
         self
     }

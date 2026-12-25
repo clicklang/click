@@ -10243,8 +10243,8 @@ impl HeapMemory {
 pub struct MemoryBlock {
     pub(super) size: AllocationSize,
     pub(super) read_only: bool,
-    /// Another thread may write this static object, so a program read must
-    /// find an owner or a view of the bytes it reads.
+    /// Another thread may write this static object, or a call took bytes of
+    /// it, so a program read must find an owner or a view of what it reads.
     pub(super) shared: bool,
     /// A complete automatic scalar's declared type, independent of whether
     /// its representation has been initialized. Untyped blocks and arrays

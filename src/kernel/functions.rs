@@ -351,8 +351,7 @@ struct FunctionResourceTransfer {
     /// dependent addresses have been checked.  It is the sole memory-effect
     /// projection used by modular call havoc and its effect fact.
     memory_effects: Vec<MemoryRange>,
-    /// The part of `memory_effects` the call consumes, where its contract
-    /// returns bytes `uninitialized`: writes there say nothing afterwards.
+    /// The part of `memory_effects` the call consumes.
     consumed_footprint: Vec<MemoryRange>,
     /// Entry resources that bound a written call's effects before the entry
     /// facts decide which members of their footprints can be written.
@@ -4105,18 +4104,25 @@ fn execute_verified_function_applications_with_suspension(
                 && interface.construction_parameter().is_none())
             .then(|| transfer.resource_effect_bound.clone().map(Arc::new))
             .flatten();
-            entry_state
-                .memory()
-                .clone()
-                .with_bounded_call_memory_havoc(
-                    memory_identity,
-                    &transfer.memory_effects,
-                    &effective_assumptions,
-                    Some(&kept),
-                    initialization.as_ref(),
-                    resource_bound,
-                )
-                .forgetting_writes_in_unnamed(&transfer.consumed_footprint)
+            let memory = entry_state.memory().clone().with_bounded_call_memory_havoc(
+                memory_identity,
+                &transfer.memory_effects,
+                &effective_assumptions,
+                Some(&kept),
+                initialization.as_ref(),
+                resource_bound,
+            );
+            // Writes there say nothing once the call returns bytes unwritten.
+            let memory = if returns_unwritten_bytes(interface) {
+                memory.forgetting_writes_in_unnamed(&transfer.consumed_footprint)
+            } else {
+                memory
+            };
+            requiring_owners_of_taken_statics(
+                memory,
+                &transfer.consumed_footprint,
+                &effective_assumptions,
+            )
         };
         let mut exceptional_path = if let Some(payload_identity) = exceptional_payload_identity {
             Some(exceptional_direct_function_path(
@@ -8200,9 +8206,7 @@ fn prepare_verified_function_call<'a>(
         }
     }
     transfer.memory_effects = mutable_ranges.clone();
-    if returns_unwritten_bytes(contract_interface) {
-        transfer.consumed_footprint = projection.consumed_ranges;
-    }
+    transfer.consumed_footprint = projection.consumed_ranges;
     // A consumed owner can carry the very view protected by the ledger.
     // Asking for separation of the whole owner from that view would
     // include the read-only child itself. Check each projected write
@@ -14847,6 +14851,23 @@ fn prepare_contract_resource_transfer_unexplained(
         stable_view_plan,
         checked_view_frontier,
     }))
+}
+
+/// A program may read a global it holds nothing of. Once a call has taken bytes
+/// of one, under any name stated equal to it, the caller needs an owner or a
+/// view: nothing says that the call left them written.
+fn requiring_owners_of_taken_statics(
+    memory: SymbolicMemory,
+    taken: &[MemoryRange],
+    assumptions: &PureFactContext,
+) -> SymbolicMemory {
+    taken.iter().fold(memory, |memory, range| {
+        unwritten_overlap::spellings_on_its_line(&range.start_pointer(), assumptions)
+            .iter()
+            .fold(memory, |memory, name| {
+                memory.requiring_read_authority_for_static(name)
+            })
+    })
 }
 
 /// Whether the contract hands the caller bytes it says nothing about.

@@ -456,3 +456,53 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
         assert_eq!(second, small[2], "{records}");
     }
 }
+
+/// Marking the static objects a call took follows the ranges it took, not the
+/// other objects or equalities of the program.
+#[test]
+fn marking_taken_statics_ignores_other_objects_and_equalities() {
+    let block = |name: String| Address::new(name.as_str().into(), AddressOffset::constant(0));
+    let work = |others: u32, taken: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        let mut assumptions = PureFactContext::new();
+        for index in 0..others + taken {
+            memory = memory.with_block(format!("global:object-{index}"), 4);
+            assumptions = assumptions.assume_condition_field(
+                StoredConditionTerm::address_equal(
+                    &parameter_address(1_000_000 + u64::from(index)),
+                    &parameter_address(1_100_000 + u64::from(index)),
+                ),
+                true,
+            );
+        }
+        let ranges: Vec<_> = (0..taken)
+            .map(|index| {
+                MemoryRange::new_with_element_width(
+                    block(format!("global:object-{index}")),
+                    &KernelTerm::int32_literal(0),
+                    &KernelTerm::int32_literal(1),
+                    4,
+                )
+            })
+            .collect();
+        let (memory, work) = crate::instrumentation::measure_deterministic_work(|| {
+            requiring_owners_of_taken_statics(memory, &ranges, &assumptions)
+        });
+        for index in 0..others + taken {
+            let object = block(format!("global:object-{index}"));
+            assert_eq!(
+                memory.requires_explicit_read_authority(&object),
+                index < taken
+            );
+        }
+        work
+    };
+    let one = work(0, 1);
+    for others in [16, 128, 1024] {
+        assert_eq!(work(others, 1), one, "{others}");
+    }
+    for taken in [16, 128] {
+        assert!(work(0, taken) <= one * taken as usize, "{taken}");
+    }
+}
