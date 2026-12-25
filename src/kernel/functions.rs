@@ -24013,20 +24013,24 @@ fn unreturned_allocation_from_projection(
                 resource: Box::new(holder.clone()),
             })?;
     }
+    // A returned resource answers for one block, so a block named twice is one
+    // too many.
+    let mut answered = std::collections::HashSet::new();
     let allocation = actual
         .owned_allocation_tokens()
         .find(|allocation| {
-            returned_resources
-                .cached_support_exposing_fact(allocation, assumptions)
-                .is_none()
-                && expose_composite_resource_fact(
-                    &returned_resources,
-                    allocation,
-                    function.composite_resource_definitions(),
-                    &actual_state.program_point(),
-                    assumptions,
-                )
-                .is_none()
+            !answered.insert(*allocation)
+                || returned_resources
+                    .cached_support_exposing_fact(allocation, assumptions)
+                    .is_none()
+                    && expose_composite_resource_fact(
+                        &returned_resources,
+                        allocation,
+                        function.composite_resource_definitions(),
+                        &actual_state.program_point(),
+                        assumptions,
+                    )
+                    .is_none()
         })
         .cloned();
     Ok(allocation.map(|allocation| {
