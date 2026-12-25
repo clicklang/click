@@ -434,6 +434,7 @@ local libc++ copy, which is not included.
 | 328 | 29, 7 | Rust: a borrowed local or parameter whose size is unknown gets a storage block of 8 bytes: `viewable((p as (uint8 *))[2..3])` is proved for an `Option<T>` with `sizeof(Option<T>) == 2`; not turned into a false contract or a bad read so far | also on master 54e171eb | OPEN, lane 7 after 281+311 |
 | 329 | 21, 5 | NEW with user's #7917: `copied_padding` looks for unwritten memory only under the source's own name, so memcpy into a padded struct from `s` with `s == r; owns uninitialized(r[0..8])` is accepted and unwritten bytes are returned; before #7917 refused | regression in #7917 bfcdfb6dd5 | OPEN, told its author 00:53; lane 21 fixes in #7902's merge |
 | 330 | 3 | a C body may form a byte pointer any distance outside an object of unknown size with no requirement: `(unsigned char *)(void *)y + i`, also `- 1000`; undefined pointer arithmetic only, no wrong value or bad access found; `int *q = y + i` is refused | old, also 1c5aa7f82e | OPEN, lane 9 with 326 |
+| 331 | 3, 11 | unwritten memory of VARIABLE length reached through two stored names or a 64-bit signed index still counts as written when returned or read: `oo == o; o[0] == p; q == oo[0]; consumes uninitialized(p[0..n]); produces q[0..n]` with an empty body (also q[0..1]) | old, on master 56e7021f; left over from 305/323 | OPEN, lane 5's change "117" refuses it, but also four correct twins; with 308 |
 
 ## Large findings
 
@@ -2274,3 +2275,4 @@ generated in resource bodies. Speed not measured.
 - 01:14 (real, 12-25): #294 PR #7919 OPEN head 4335ce49 (191 src, 307 total, approved 21:14). Auto-merge after lane 4 reruns rbtree on it + master.
 - 01:16 (real, 12-25): 305+323 PR #7920 OPEN head 6c7b0700f5 v115, no auto-merge yet (needs lane 5 gate, 11, 19). Row 308 + variable-length leftovers closed only by lane 5 "117" change.
 - 01:23 (real, 12-25): lane 26: all 22 of the #7880 false programs (+6 variants, 176 hand set) REFUSED on 56e7021f, no crash. Random generators running.
+- 01:24 (real, 12-25): 331 NEW (325 found). 305+323 lane 11 CLEAN (Rust 564/576, 722 attacks). #7920 left: lane 19, lane 5 gate, CI.
