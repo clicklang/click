@@ -1,0 +1,31 @@
+diff --git a/src/kernel/functions/call_initialization.rs b/src/kernel/functions/call_initialization.rs
+index 931715c3b1..fb4f4b87a8 100644
+--- a/src/kernel/functions/call_initialization.rs
++++ b/src/kernel/functions/call_initialization.rs
+@@ -693,7 +693,25 @@ fn dropped_object_is_written_again(
+         &KernelTerm::int32_literal(size),
+         1,
+     );
+-    range_is_written(memory, point, &bytes, None, assumptions, asked)
++    if range_is_written(memory, point, &bytes, None, assumptions, asked) {
++        return true;
++    }
++    // Trial: a store records a whole value, so step by the values written.
++    if size > 4 * DEFINED_EVIDENCE_ELEMENT_LIMIT {
++        return false;
++    }
++    let mut at = 0;
++    while at < size {
++        let start = object.offset_by_bytes(at);
++        let Some(width) = [8, 4, 2, 1].into_iter().find(|width| {
++            at + width <= size
++                && bytes_are_initialized(memory, point, &start, *width, *width, assumptions)
++        }) else {
++            return false;
++        };
++        at += width;
++    }
++    true
+ }
+ 
+ /// Whether everything dropped between two states was written again by the
