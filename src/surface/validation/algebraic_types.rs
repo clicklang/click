@@ -1726,17 +1726,14 @@ impl AlgebraicValidator<'_> {
             } => {
                 self.expression(start, variables)?;
                 self.expression(end, variables)?;
-                // The variable has the bounds' type: `(0u64..n)` ranges over
-                // `uint64`, `(0..n)` over `int32`.
-                let mut item_type = InterfaceType::Int32;
-                for bound in [start, end] {
-                    if let Some(ClickType::Program(bound_type)) =
-                        variables.argument_type(bound, self.click_functions, context)?
-                        && bound_type != InterfaceType::Int32
-                    {
-                        item_type = bound_type;
-                    }
-                }
+                let bound = |bound| {
+                    Ok::<_, ClickError>(
+                        variables
+                            .argument_type(bound, self.click_functions, context)?
+                            .and_then(|ty| ty.interface_type()),
+                    )
+                };
+                let item_type = integer_inference::range_item_type(bound(start)?, bound(end)?);
                 let scope = variables.scope();
                 variables.insert(item, item_type);
                 let result = self.proposition(body, variables);
