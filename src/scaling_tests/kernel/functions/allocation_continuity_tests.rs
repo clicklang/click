@@ -62,6 +62,7 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
                     &ResourceContext::new(),
                     &[],
                     &kept,
+                    false,
                     &output,
                     interface,
                     &PureFactContext::new(),
@@ -147,6 +148,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
     };
     let mut samples = Vec::new();
     let mut moves = Vec::new();
+    let mut openings = Vec::new();
     for size in [16, 64, 256] {
         let mut memory = SymbolicMemory::new();
         let mut kept = ResourceContext::new();
@@ -169,6 +171,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
                 &input,
                 &[],
                 kept,
+                false,
                 &output,
                 interface,
                 &assumptions,
@@ -205,6 +208,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
                 &input,
                 &[checked],
                 &kept,
+                false,
                 &output,
                 moving.contract_interface(),
                 &assumptions,
@@ -218,6 +222,34 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
         assert!(moved.memory.live_heap_block_size(&consumed).is_some());
         assert_eq!(check(1).retired_allocations.len(), 1);
         moves.push((size, work));
+
+        // A call that may open the abstract owner ends the moved allocation
+        // and finds, without expanding them, that the caller's own live on.
+        let sealed =
+            ExecutionState::new().with_memory(memory.clone().with_sealed_allocations(vec![(
+                consumed.clone(),
+                size_terms::int32_allocation_size(bytes.clone()),
+            )]));
+        let none = ResourceContext::new();
+        let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
+            apply_verified_heap_allocation_delta(
+                &sealed,
+                &none,
+                &[],
+                &kept,
+                true,
+                &none,
+                interface,
+                &assumptions,
+                &sealed,
+                &sealed,
+            )
+            .unwrap()
+        });
+        assert!(opened.memory.live_heap_block_size(&consumed).is_none());
+        assert!(opened.memory.live_heap_block_size(&heap(933_001)).is_some());
+        assert!(!opened.memory.has_sealed_allocations());
+        openings.push((size, work));
 
         if size == 16 {
             let kept_with_continuation = kept.unchecked_with_fact(allocation(consumed.clone()));
@@ -234,6 +266,10 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
     assert!(
         moves.windows(2).all(|pair| pair[1].1 <= 2 * pair[0].1),
         "a move inspected the retained frame: {moves:?}"
+    );
+    assert!(
+        openings.windows(2).all(|pair| pair[1].1 <= 2 * pair[0].1),
+        "opening an owner expanded the retained frame: {openings:?}"
     );
 }
 

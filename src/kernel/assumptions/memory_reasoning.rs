@@ -2560,26 +2560,54 @@ impl PureFactContext {
     /// Bounded raw keys for kept frame queries, including the storage and
     /// class representatives when the address does not name an opaque read.
     pub(in crate::kernel) fn kept_frame_address_keys(&self, pointer: &Address) -> Vec<Address> {
-        let mut keys = Vec::new();
-        for base in additive_base_spellings(pointer) {
-            crate::instrumentation::record_deterministic_work(1);
-            keys.push(base.clone());
-            let opaque = matches!(&base.base, AddressBase::Load(_) | AddressBase::SliceData(_))
-                || matches!(&base.base, AddressBase::Symbolic(variable)
-                    if crate::kernel::is_load_variable(variable));
-            if !opaque {
-                keys.push(self.equality_graph.storage_address(&base));
-                if let Some(coordinate) = self.equality_graph.canonical_pointer(&base)
-                    && let Some(offset) = coordinate.offset.to_offset_term()
-                {
-                    keys.push(Address::new(coordinate.representative, offset));
-                }
-            }
-            if let Some(alias) = self.equality_graph.unique_exact_pointer_alias(&base) {
-                keys.push(alias.clone());
+        additive_base_spellings(pointer)
+            .iter()
+            .flat_map(|base| self.equal_address_keys(base))
+            .collect()
+    }
+
+    /// Bounded raw keys that all name the address `pointer` itself.
+    fn equal_address_keys(&self, pointer: &Address) -> Vec<Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        let mut keys = vec![pointer.clone()];
+        let opaque = matches!(
+            &pointer.base,
+            AddressBase::Load(_) | AddressBase::SliceData(_)
+        ) || matches!(&pointer.base, AddressBase::Symbolic(variable)
+                if crate::kernel::is_load_variable(variable));
+        if !opaque {
+            keys.push(self.equality_graph.storage_address(pointer));
+            if let Some(coordinate) = self.equality_graph.canonical_pointer(pointer)
+                && let Some(offset) = coordinate.offset.to_offset_term()
+            {
+                keys.push(Address::new(coordinate.representative, offset));
             }
         }
+        if let Some(alias) = self.equality_graph.unique_exact_pointer_alias(pointer) {
+            keys.push(alias.clone());
+        }
         keys
+    }
+
+    /// Whether `ranges` -- memory a caller kept across a call -- holds the
+    /// whole object at `pointer`, of a type of abstract size. Such a size is
+    /// no number, so the member must be that object's own range,
+    /// `[pointer, pointer + sizeof(T))`; a range that starts below it does
+    /// not place it.
+    pub(in crate::kernel) fn kept_ranges_hold_whole_object(
+        &self,
+        ranges: &ResourceContext,
+        pointer: &Address,
+        parameter: crate::kernel::TypeParameterName,
+        include_views: bool,
+    ) -> bool {
+        self.equal_address_keys(pointer).iter().any(|key| {
+            ranges
+                .unique_memory_member_with_base(key, include_views)
+                .is_some_and(|range| {
+                    !range.has_holes() && range.parameter_object() == Some(parameter)
+                })
+        })
     }
 
     /// Whether every byte of an access of `bytes` at `pointer` lies in the

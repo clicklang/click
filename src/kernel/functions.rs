@@ -5218,8 +5218,18 @@ fn execute_verified_function_applications_with_suspension(
         // Only an owned allocation token can continue, retire, or publish
         // an allocation. A folded composite can expose one when opened.
         // Otherwise lower the ensures just once, against the final state.
+        // A call that may open an abstract owner may also free what earlier
+        // calls moved into it.
+        let opens_sealed = !interface.keeps_abstractly_held_memory()
+            && post_state.memory().has_sealed_allocations()
+            && transfer
+                .memory_effects
+                .iter()
+                .any(MemoryRange::is_unnamed_footprint);
         let token_free = |resources: &ResourceContext| {
-            !resources.has_owned_allocation_tokens() && !resources.has_folded_composites()
+            !opens_sealed
+                && !resources.has_owned_allocation_tokens()
+                && !resources.has_folded_composites()
         };
         let allocation_delta =
             if token_free(&transfer.callee_resources) && token_free(&output_resources) {
@@ -5280,11 +5290,20 @@ fn execute_verified_function_applications_with_suspension(
                     &provisional_facts,
                     &obligations,
                 );
+                // The caller still owns what it only lent for the call.
+                let kept_resources = if opens_sealed {
+                    caller_resources_after_requirements
+                        .clone()
+                        .unchecked_with_facts(escrowed_owners(&transfer).iter().cloned())
+                } else {
+                    caller_resources_after_requirements.clone()
+                };
                 apply_verified_heap_allocation_delta(
                     &entry_state,
                     &transfer.callee_resources,
                     &transfer.consumed_inputs,
-                    &caller_resources_after_requirements,
+                    &kept_resources,
+                    opens_sealed,
                     &output_resources,
                     interface,
                     &allocation_assumptions,
@@ -10055,6 +10074,9 @@ const OWNED_FOOTPRINT_WORK_LIMIT: usize = 4096;
 /// cell it wrote (`mdtests/call_through_deep_instance_chain_footprint_includes_its_memory.md`
 /// and the other `*_footprint_includes_*` fixtures).
 struct OwnedFootprintDerivation<'a> {
+    /// The call's contract moves a resource in or out, which promises to
+    /// leave what the abstract owners it receives already hold unchanged.
+    keeps_held_memory: bool,
     mutex_storage_bytes: Option<u32>,
     /// Project only held guards, not live/use authority, for abstract calls.
     mutex_guard_only: bool,
@@ -10094,6 +10116,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
             definitions,
             state,
             assumptions,
+            keeps_held_memory: false,
             mutex_storage_bytes: None,
             mutex_guard_only: false,
             evaluation_assumptions: assumptions
@@ -10219,11 +10242,23 @@ impl<'a> OwnedFootprintDerivation<'a> {
         if self.mutex_storage_bytes.is_some() && !definition.contains_mutex_authority {
             return false;
         }
+        if definition.is_sealed() {
+            self.abstract_owner(definition.name());
+            return false;
+        }
         if definition.owned_footprint_reaches_unnamed_memory() || definition.is_recursive() {
             self.reaches_unnamed = true;
             return false;
         }
         true
+    }
+
+    /// An abstract owner may hold memory a caller moved in, which no clause
+    /// names. An allocation token holds the right to free, not the bytes.
+    fn abstract_owner(&mut self, name: &str) {
+        self.reaches_unnamed |= self.mutex_storage_bytes.is_none()
+            && !self.keeps_held_memory
+            && name != ResourceFact::ALLOCATION_RESOURCE_NAME;
     }
 
     fn owned_fact(&mut self, fact: &ResourceFact) {
@@ -10245,10 +10280,12 @@ impl<'a> OwnedFootprintDerivation<'a> {
                         .push(canonical_memory_range(iterated.spanning_range()));
                 }
             }
-            // A token and a mutex guard own no bytes; a guard's guarded
-            // resources are separate facts that reach here on their own.
+            // A mutex guard owns no bytes; its guarded resources are
+            // separate facts that reach here on their own.
             Resource::PopulationAuthority(_) => {}
-            Resource::Token { .. } => {}
+            Resource::Token { name, .. } => {
+                self.abstract_owner(name);
+            }
             Resource::MutexUse(identity) if !self.mutex_guard_only => {
                 if let Some(bytes) = self.mutex_storage_bytes {
                     self.ranges.push(MemoryRange::object(
@@ -10517,15 +10554,18 @@ impl<'a> OwnedFootprintDerivation<'a> {
             return;
         }
         for spec in contains {
-            // Abstract tokens own no memory, regardless of their quantity.
-            // Footprint discovery need not prove that quantity nonnegative;
-            // the actual resource exchange still checks it. A population
-            // authority is likewise exclusive custody without bytes.
-            if matches!(
-                spec.term(),
-                ResourceTerm::Token { .. } | ResourceTerm::PopulationAuthority { .. }
-            ) {
-                continue;
+            // Footprint discovery need not prove a token's quantity
+            // nonnegative; the actual resource exchange still checks it. A
+            // population authority is exclusive custody without bytes.
+            match spec.term() {
+                ResourceTerm::Token { name, .. } => {
+                    if spec.access() == ResourceAccessMode::Own {
+                        self.abstract_owner(name);
+                    }
+                    continue;
+                }
+                ResourceTerm::PopulationAuthority { .. } => continue,
+                _ => {}
             }
             let Ok(Ok(fact)) = evaluate_function_resource_spec(
                 &evaluation,
@@ -10678,6 +10718,7 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
     let mut evidence_facts = Vec::new();
     let mut range_sources = Vec::new();
     let mut consumed_ranges = Vec::new();
+    let keeps_held_memory = interface.keeps_abstractly_held_memory();
     if let Some(resources) = transition_resources {
         for checked in resources {
             // Borrowing is a boundary role, not an access-mode rewrite:
@@ -10686,12 +10727,13 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
             if !checked.fact.is_own() || checked.moves_intact(interface) {
                 continue;
             }
-            let Some(footprint_ranges) = OwnedFootprintDerivation::new(
+            let mut derivation = OwnedFootprintDerivation::new(
                 interface.composite_resource_definitions(),
                 entry,
                 assumptions,
-            )
-            .derive(&checked.fact) else {
+            );
+            derivation.keeps_held_memory = keeps_held_memory;
+            let Some(footprint_ranges) = derivation.derive(&checked.fact) else {
                 if !interface.resource_derived_mutable_frame() {
                     continue;
                 }
@@ -11498,6 +11540,7 @@ fn apply_verified_heap_allocation_delta(
     input_resources: &ResourceContext,
     consumed_inputs: &[CheckedResourceFact],
     preserved_caller_resources: &ResourceContext,
+    opens_sealed: bool,
     output_resources: &ResourceContext,
     interface: &FunctionContractInterface,
     assumptions: &PureFactContext,
@@ -11545,7 +11588,10 @@ fn apply_verified_heap_allocation_delta(
     // Expansion can fail even when neither side contains an allocation.
     // Only after both inspections succeed can we skip deriving the facts
     // used to compare allocation identities.
-    if !input.has_owned_allocation_tokens() && !output.has_owned_allocation_tokens() {
+    if !opens_sealed
+        && !input.has_owned_allocation_tokens()
+        && !output.has_owned_allocation_tokens()
+    {
         return Ok(VerifiedAllocationDelta::unchanged(output_state));
     }
     let mut memory = output_state.memory().clone();
@@ -11575,6 +11621,62 @@ fn apply_verified_heap_allocation_delta(
     } else {
         None
     };
+    if let Some(moved) = &moved {
+        // The owner that now holds them may be opened by a later call.
+        memory = memory.with_sealed_allocations(
+            input
+                .owned_allocation_tokens()
+                .filter(|fact| moved.contains_exact_representation(fact))
+                .filter_map(ResourceFact::allocation_size)
+                .map(|(pointer, bytes)| (pointer.address().clone(), bytes))
+                .collect(),
+        );
+    }
+    let sealed_allocations = if opens_sealed {
+        let (opened, sealed) = memory.without_sealed_allocations();
+        memory = opened;
+        let caller = if sealed.is_empty() {
+            ResourceContext::new()
+        } else {
+            // Only what can hold one of these blocks' tokens.
+            let frontier = preserved_heap_retirement_frontier(
+                preserved_caller_resources,
+                interface,
+                sealed.iter().map(|(pointer, _)| &pointer.base),
+            );
+            expand_allocations(
+                frontier.as_ref().unwrap_or(preserved_caller_resources),
+                mutex_state,
+                output_state,
+            )
+            .ok_or_else(|| {
+                VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
+                    "could not inspect preserved caller allocation effects at call".to_string(),
+                ))
+            })?
+        };
+        // One the caller took back is its own again, and one it passes to
+        // this call is settled below with the call's other inputs.
+        sealed
+            .into_iter()
+            .filter(|(base, bytes)| {
+                let token = ResourceFact::own_heap_allocation(base.clone(), bytes);
+                !caller.satisfies_fact(&token, &allocation_assumptions)
+                    && !input.satisfies_fact(&token, &allocation_assumptions)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for (base, bytes) in sealed_allocations {
+        // Already freed through another name.
+        if matches!(base.base, AddressBase::Heap(_)) && memory.live_heap_block_size(&base).is_none()
+        {
+            continue;
+        }
+        memory =
+            memory.retire_contract_heap_allocation_claim(&base, &bytes, &allocation_assumptions);
+    }
     let input_allocations = input
         .owned_allocation_tokens()
         .filter(|fact| {

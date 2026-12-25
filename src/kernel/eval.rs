@@ -252,7 +252,7 @@ pub(super) use statements::{sync_retained_stack_local, sync_stack_local};
 
 pub use memory_loads::pointer_read_over_immediate_store;
 pub(crate) use memory_loads::{
-    call_kept_pointer_read_source, call_kept_scalar_read_source,
+    call_kept_parameter_read_source, call_kept_pointer_read_source, call_kept_scalar_read_source,
     pointer_read_over_write_program_value, stored_slice_of_load,
 };
 

@@ -5758,6 +5758,61 @@ pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<
     Some(Address::loaded_value_at(&before, &read.defining_address))
 }
 
+/// The version of the same read of a type parameter's or library type's
+/// value at `cell` made just before the call that versions a read at `point`, when the caller kept
+/// the whole object across that call. Only a call that may open an abstract
+/// owner needs this link: every other call names the memory it may write. One
+/// indexed member lookup, on the call edge's own record.
+pub(crate) fn call_kept_parameter_read_source(
+    point: &ProgramPoint,
+    cell: &Address,
+    ty: &AlgebraicType,
+) -> Option<ProgramPoint> {
+    if crate::kernel::primitives::placing_kept_range() {
+        return None;
+    }
+    let extent = crate::kernel::AccessExtent::of_algebraic(ty);
+    let call = point
+        .path_link()
+        .recorded_call_havoc_past_claims(&point.seen_memory())?;
+    let MemoryDerivation::CallHavoc {
+        mutable_ranges,
+        kept_by_caller: Some(kept),
+        ..
+    } = call.step.as_ref()
+    else {
+        return None;
+    };
+    let context = PureFactContext::new();
+    let kept_whole = || match extent {
+        crate::kernel::AccessExtent::Bytes(bytes) => {
+            kept.range_holding(&context, None, cell, bytes).is_some()
+        }
+        crate::kernel::AccessExtent::Object(parameter) => {
+            kept.holds_whole_object(&context, cell, parameter)
+        }
+    };
+    let before = &call.before;
+    let same_start = before
+        .memory()
+        .is_some_and(|memory| memory.arena_id() == call.start.arena_id())
+        || before.matches_indexed_view(&call.start);
+    if !same_start
+        || !mutable_ranges
+            .iter()
+            .any(crate::kernel::MemoryRange::is_unnamed_footprint)
+        || !kept_whole()
+    {
+        return None;
+    }
+    let before = ProgramPoint::of_fact(call.start.memory(), before);
+    Some(
+        before
+            .unchanged_since_extent(cell, extent)
+            .unwrap_or_else(|| before.for_exact_read()),
+    )
+}
+
 /// The same scalar read of `bytes` at `cell` as `kind` made just before the
 /// call that versions a read at `point`, when the caller kept owning the
 /// whole cell across that call ([`call_kept_read_source_point`]).

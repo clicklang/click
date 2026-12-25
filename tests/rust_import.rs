@@ -4758,6 +4758,28 @@ fn charon_vec_values_read_as_the_library_vec() {
     }
 }
 
+// `bump` takes the box out of the vector, writes 7 and pushes it back. Its
+// contract keeps the vector's length and pointer and says nothing about what
+// the box holds, so `go` returns 7, not the 5 it pushed. `plain` calls only the
+// library, and reads its 5.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a Charon import"]
+fn charon_a_call_given_a_vector_may_change_what_its_boxes_hold() {
+    let source = include_str!("fixtures/rust-verification/vec-owner-contents/vecs.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/vec-owner-contents");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    for function in ["fn vb::bump", "fn vb::plain"] {
+        verify_rust_proof_after(source, &prepared, function)
+            .unwrap_or_else(|error| panic!("{function}: {error:?}"));
+    }
+    let error = verify_rust_proof_after(source, &prepared, "fn vb::go")
+        .expect_err("the boxed value may have changed");
+    assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
+    assert!(format!("{error:?}").contains("5"), "{error:?}");
+}
+
 const STR_VIEWS_SIDECAR: &str = include_str!("fixtures/rust-verification/str-views/strs.click");
 
 // A `&str` is a shared slice of its UTF-8 bytes: `s.len()` and

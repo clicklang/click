@@ -2387,6 +2387,16 @@ It grants no access before return. These are separate promises. A call
 can move a resource into a sealed container and a later call can move it
 out. Neither clause protects memory against intervening writes.
 
+A contract with either clause also promises that the call leaves the
+memory and allocations held by any other abstract owner it is given
+unchanged. Any other call given an abstract owner may take out what the
+owner holds, so it may
+[change that memory](https://github.com/clicklang/click/blob/master/mdtests/a_call_given_an_abstract_owner_may_change_the_memory_it_holds.md)
+or [free it](https://github.com/clicklang/click/blob/master/mdtests/a_call_given_an_abstract_owner_may_free_the_block_it_holds.md).
+After such a call the caller keeps only the values of memory it still owns.
+A call given no owner
+[changes nothing an owner holds](https://github.com/clicklang/click/blob/master/mdtests/an_unrelated_call_keeps_the_memory_an_abstract_owner_holds.md).
+
 The clauses apply to unconditional, unit, owned resources. They cannot
 be used in a body proof, even when selecting a previously assumed
 interface for verification. The [Rust vector contracts](../library/index.md#vect-methods)

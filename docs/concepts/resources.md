@@ -412,6 +412,10 @@ An abstract resource is transferred by function calls. If a callee `owns
 open_fd(fd)`, the caller gets the token back. If the callee `consumes
 open_fd(fd)`, the caller loses the token.
 
+An abstract resource may hold memory that an assumed interface
+[moved in](../reference/language/index.md#read-and-write-resources). A call
+given the token may therefore change any memory the caller does not keep.
+
 Abstract resources currently have exact-match behavior only. They do not split,
 rejoin, imply other resources, authorize C statements, or define custom algebra
 rules. Resource arguments currently support current-state C expressions such as

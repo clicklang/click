@@ -117,6 +117,16 @@ pub(crate) struct StepLog {
     preserves_external_arrays: bool,
 }
 
+/// A call found by [`PathLink::recorded_call_havoc_past_claims`].
+pub(in crate::kernel) struct CallPastClaims {
+    /// The call's `CallHavoc` edge.
+    pub(in crate::kernel) step: Arc<MemoryDerivation>,
+    /// The memory it started from, before the claims recorded for it.
+    pub(in crate::kernel) start: SharedMemory,
+    /// The point it was made from.
+    pub(in crate::kernel) before: PathLink,
+}
+
 /// The exact source of a suffix that only names existing cells. The log
 /// retains the earlier steps, so their identity is available without walking.
 #[derive(Clone)]
@@ -1297,6 +1307,61 @@ impl PathLink {
         let log = self.steps()?;
         (log.produced == *after && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
             .then(|| log.step.clone())
+    }
+
+    /// The call that produced `after`, apart from the changes to allocation
+    /// claims recorded around it and the retirements recorded after it. A
+    /// claim changes no byte, and a retired allocation is one the callee
+    /// held, never memory the caller kept. The retirements may be a point of
+    /// their own after the call's effect, so at most one predecessor is asked.
+    pub(in crate::kernel) fn recorded_call_havoc_past_claims(
+        &self,
+        after: &SharedMemory,
+    ) -> Option<CallPastClaims> {
+        fn past_claims(mut log: Option<&StepLog>, after_call: bool) -> Option<&StepLog> {
+            while let Some(entry) = log
+                && match &*entry.step {
+                    MemoryDerivation::ContractAllocationClaimsChanged { .. } => true,
+                    MemoryDerivation::ContractAllocationRetired { .. } => after_call,
+                    _ => false,
+                }
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                log = entry.previous.as_deref();
+            }
+            log
+        }
+        let mut point = self.clone();
+        let mut steps = point.steps()?;
+        if steps.produced != *after || !steps.contiguous {
+            return None;
+        }
+        if past_claims(Some(&steps), true).is_none() {
+            let [effect] = &*point.predecessors() else {
+                return None;
+            };
+            if !effect.is_call_effect() || !effect.matches_indexed_view(&steps.first_base) {
+                return None;
+            }
+            point = effect.clone();
+            steps = point.steps().filter(|steps| steps.contiguous)?;
+        }
+        let call = past_claims(Some(&steps), true)?;
+        if !matches!(&*call.step, MemoryDerivation::CallHavoc { .. }) {
+            return None;
+        }
+        let start = match past_claims(call.previous.as_deref(), false) {
+            Some(earlier) => earlier.produced.clone(),
+            None => call.first_base.clone(),
+        };
+        let [before] = &*point.predecessors() else {
+            return None;
+        };
+        Some(CallPastClaims {
+            step: call.step.clone(),
+            start,
+            before: before.clone(),
+        })
     }
 
     /// Whether this is a contract call's effect point.

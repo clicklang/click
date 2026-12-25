@@ -462,7 +462,16 @@ fn cell_effect(
             ..
         } => {
             let Some(bytes) = bytes else {
-                return unknown();
+                // A whole object of abstract size: the caller keeps it when
+                // the edge records that object's own range.
+                return match (extent, kept_by_caller) {
+                    (AccessExtent::Object(parameter), Some(kept))
+                        if kept.holds_whole_object(assumptions, pointer, parameter) =>
+                    {
+                        hop(MemoryDagHopJustification::CallHavocKeptObject)
+                    }
+                    _ => unknown(),
+                };
             };
             // Keep this producer's selected range, including a miss. The
             // fallback below asks the same question when explicit endpoint

@@ -194,7 +194,7 @@ type Box<T> {
 // owns nothing and whose address may be another zero-sized box's.
 fn Box::new<T>(x: T) -> Box<T> {
     allocates(result, sizeof(T));
-    consumes T(x);
+    moves_in T(x);
     produces *result;
     produces T(*result);
     ensures result != 0;

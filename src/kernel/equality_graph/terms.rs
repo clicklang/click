@@ -399,6 +399,21 @@ pub(super) fn byte_product_stride(
         .then_some((index, i64::from(stride)))
 }
 
+/// A read [`TermClasses::pending_parameter_reads`] holds.
+#[derive(Clone, Debug)]
+enum PendingParameterRead {
+    /// An exact read, and the read at the last change to its object.
+    Unchanged((u64, u64)),
+    /// A read whose source may lie before a call
+    /// ([`crate::kernel::eval::call_kept_parameter_read_source`]).
+    AcrossCall(
+        u64,
+        ProgramPoint,
+        crate::kernel::Address,
+        crate::kernel::AlgebraicType,
+    ),
+}
+
 #[derive(Clone, Default)]
 pub(super) struct TermClasses {
     #[cfg(test)]
@@ -615,9 +630,9 @@ pub(super) struct TermClasses {
         crate::kernel::LoadKind,
         u32,
     )>,
-    // An exact read of a program T and the read at the last change to
-    // its object. Join them once their enclosing terms are registered.
-    pending_parameter_reads: Vec<(u64, u64)>,
+    // Reads of a type parameter's or library type's value, to join with
+    // their sources once their enclosing terms are registered.
+    pending_parameter_reads: Vec<PendingParameterRead>,
     // The endpoints of recorded true 64-bit equality facts, by class. A
     // consumer that needs a recorded fact about a word (a pointer recovered
     // from `word == address(p)`) finds the facts of every word equal to it.
@@ -1872,9 +1887,22 @@ impl TermClasses {
                 self.join(MergeRule::ReadTransport, (id, source));
                 continue;
             }
-            if let Some(pair) = self.pending_parameter_reads.pop() {
-                self.join(MergeRule::ReadTransport, pair);
-                continue;
+            match self.pending_parameter_reads.pop() {
+                Some(PendingParameterRead::Unchanged(pair)) => {
+                    self.join(MergeRule::ReadTransport, pair);
+                    continue;
+                }
+                Some(PendingParameterRead::AcrossCall(id, point, pointer, ty)) => {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if let Some(source) =
+                        crate::kernel::eval::call_kept_parameter_read_source(&point, &pointer, &ty)
+                    {
+                        let source = self.intern_algebraic_read(&source, &pointer, ty);
+                        self.join(MergeRule::ReadTransport, (id, source));
+                    }
+                    continue;
+                }
+                None => {}
             }
             let Some((id, point, pointer, kind)) = self.pending_scalar_reads.pop() else {
                 break;

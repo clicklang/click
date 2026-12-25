@@ -101,6 +101,9 @@ pub(in crate::kernel) enum MemoryDagHopJustification {
     CallHavocRanges {
         ranges: Vec<RangeDisjointFromPointerEvidence>,
     },
+    /// The caller kept the read's whole object, a value of a type of
+    /// abstract size, under that object's own range.
+    CallHavocKeptObject,
     CallHavocKeptRange {
         range: MemoryRange,
         first: PointerInRangeEvidence,

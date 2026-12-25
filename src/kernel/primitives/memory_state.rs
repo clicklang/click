@@ -4449,6 +4449,20 @@ impl CallKeptRanges {
             && self.identity.memory_inputs.is_empty()
     }
 
+    /// Whether the caller kept the whole object at `pointer`, of a type of
+    /// abstract size ([`PureFactContext::kept_ranges_hold_whole_object`]).
+    pub(in crate::kernel) fn holds_whole_object(
+        &self,
+        assumptions: &PureFactContext,
+        pointer: &Address,
+        parameter: crate::kernel::TypeParameterName,
+    ) -> bool {
+        assumptions.kept_ranges_hold_whole_object(&self.ranges, pointer, parameter, false)
+            || self.residual.as_ref().is_some_and(|residual| {
+                assumptions.kept_ranges_hold_whole_object(residual, pointer, parameter, true)
+            })
+    }
+
     /// `assumptions` with the premises assumed, charged one unit each.
     fn placement(&self, assumptions: &PureFactContext) -> Option<PureFactContext> {
         if self.premises.is_empty() {
@@ -4693,6 +4707,32 @@ enum CallHavocCellRule {
     /// Kept because a surviving caller owner or view holds it.
     KeptByCaller,
     Dropped,
+}
+
+/// Whether a cell of a type Click names but does not define, a type parameter
+/// or a library type such as `Vec<T>`, stays cached because the caller keeps
+/// owning it. A read of such a type is not named across a call's edge, so a
+/// dropped cell would lose the value the caller still holds. A type of
+/// abstract size has no byte count for [`call_havoc_keeps_cell`] to place, so
+/// its whole object is looked up as an exact range.
+fn caller_keeps_opaque_value(
+    rule: &CallHavocCellRule,
+    kept: Option<&CallKeptOwnership>,
+    pointer: &Address,
+    program_type: ProgramType,
+) -> bool {
+    let ProgramType::Parameter(parameter) = program_type else {
+        return false;
+    };
+    matches!(rule, CallHavocCellRule::KeptByCaller)
+        || parameter.has_abstract_size()
+            && kept.is_some_and(|kept| {
+                kept.residual
+                    .contains_exact_representation(&ResourceFact::own_automatic_scalar(
+                        pointer.clone(),
+                        program_type,
+                    ))
+            })
 }
 
 /// Whether a call havoc keeps the cell at this address: the one rule, asked
@@ -6281,6 +6321,54 @@ impl SymbolicMemory {
         self
     }
 
+    /// Records that a call moved these live allocations into an abstract
+    /// owner, keeping them and their contents.
+    pub(in crate::kernel) fn with_sealed_allocations(
+        mut self,
+        sealed: Vec<(Address, AllocationSize)>,
+    ) -> Self {
+        if sealed.is_empty() {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        for (base, bytes) in sealed {
+            heap.sealed_allocations.insert(base, bytes);
+        }
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
+    }
+
+    /// Takes the record of allocations held by abstract owners, for a call
+    /// that may open those owners.
+    pub(in crate::kernel) fn without_sealed_allocations(
+        mut self,
+    ) -> (Self, Vec<(Address, AllocationSize)>) {
+        if self.heap.sealed_allocations.is_empty() {
+            return (self, Vec::new());
+        }
+        let prior = intern_derivation_base(&mut self);
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        let sealed = heap
+            .sealed_allocations
+            .iter()
+            .map(|(base, bytes)| (base.clone(), bytes.clone()))
+            .collect();
+        heap.sealed_allocations = HashedOrdMap::new();
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        (self, sealed)
+    }
+
+    pub(in crate::kernel) fn has_sealed_allocations(&self) -> bool {
+        !self.heap.sealed_allocations.is_empty()
+    }
+
     /// Retires an input allocation at an opaque contract boundary.
     ///
     /// The contract leaves continuity undecided, so the callee may have freed
@@ -7051,6 +7139,11 @@ impl SymbolicMemory {
             &first.heap.padded_objects,
             others.iter().map(|memory| &memory.heap.padded_objects),
         );
+        let sealed_allocations = union_of_arm_maps(
+            &first.heap.sealed_allocations,
+            others.iter().map(|memory| &memory.heap.sealed_allocations),
+        )
+        .map_err(|base| format!("interface arms disagree on allocation size at {base:?}"))?;
 
         let uninitialized_allocations = union_of_arm_sets(
             &first.heap.uninitialized_allocations,
@@ -7274,6 +7367,7 @@ impl SymbolicMemory {
             pending_reallocations,
             reallocating_blocks,
             effective_types,
+            sealed_allocations,
         });
         self.forget_zero_readings_under(forgotten_blocks.iter());
         record_memory_derivation(
@@ -7437,6 +7531,11 @@ impl SymbolicMemory {
                 preserve_local_slots,
             ) {
                 CallHavocCellRule::Separate => CachedValueFate::Kept,
+                rule if matches!(value, CachedValue::Cell(value)
+                    if caller_keeps_opaque_value(&rule, kept, pointer, value.program_type())) =>
+                {
+                    CachedValueFate::Kept
+                }
                 // The cached value is dropped as before; the edge records
                 // the member that holds it, and a load after the call is
                 // named across the edge at its pre-call value.
@@ -7853,6 +7952,12 @@ impl SymbolicMemory {
             visited += 1;
             match call_havoc_keeps_cell(&pointer, width, mutable_ranges, assumptions, kept, true) {
                 CallHavocCellRule::Separate => {}
+                rule if before
+                    .cells
+                    .exact_stored_value(&pointer)
+                    .is_some_and(|value| {
+                        caller_keeps_opaque_value(&rule, kept, &pointer, value.program_type())
+                    }) => {}
                 CallHavocCellRule::KeptByCaller | CallHavocCellRule::Dropped => {
                     dropped_initialized.push((pointer.clone(), width));
                     dropped_cells.push(pointer);

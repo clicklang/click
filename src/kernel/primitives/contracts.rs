@@ -1472,6 +1472,21 @@ impl FunctionContractInterface {
             .map(|index| &self.composite_resource_definitions[index])
     }
 
+    /// Whether a call leaves what abstract owners hold as it was: a clause is
+    /// `moves_in` or `moves_out`, or the contract is a reference
+    /// conversion's, which runs no code.
+    pub(crate) fn keeps_abstractly_held_memory(&self) -> bool {
+        self.resource_requires
+            .iter()
+            .chain(&self.resource_ensures)
+            .any(|clause| {
+                clause.intact_transfer
+                    || matches!(clause.term(),
+                        ResourceTerm::Token { name, .. } | ResourceTerm::Composite { name, .. }
+                            if super::is_reference_loan_family(name))
+            })
+    }
+
     /// Whether `name` is an abstract family declared without `authorized`.
     pub fn is_ordinary_abstract_family(&self, name: &str) -> bool {
         self.ordinary_abstract_families
