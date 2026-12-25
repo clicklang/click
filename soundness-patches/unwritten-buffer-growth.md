@@ -1,4 +1,4 @@
-# Reads beside unwritten buffers grow too fast on master
+# Reads cost more for each unwritten buffer beside them, on master
 
 Noted only, not worked on. It has nothing to do with rows 347-353; master 86c7faf888 already does it.
 
@@ -31,6 +31,9 @@ int32 f(int32* p0, int32* p1, int32* p2, int32* z, uint64 n) {
     owns uninitialized(p2[0..4]);
 }
 ```
+
+The growth is linear, but steep: with length 4, each unrelated buffer adds about 7,200 units to the
+six reads through `z`, against about 30 through `p0`. With variable length it is about 2,150 either way.
 
 The variable-length rows use `[0..n]` in place of `[0..4]`. The step responsible has not been found.
 Measure with `click profile --threshold 1ms --top 90 p.click`, adding up the lines named
