@@ -214,6 +214,51 @@ fn borrow::lend<T>(a: Option<T>, y: Option<T>) { ensures 0 == 0; }
     assert!(error.contains(past), "{error}");
 }
 
+/// A callee can take the tail of a whole value of unknown size, up to its
+/// size or to an equal length. One unwritten byte of the tail refuses it.
+#[test]
+fn a_whole_rust_value_of_unknown_size_lends_its_tail() {
+    let p = project(
+        "pub fn touch<T: Copy>(p: &mut Option<T>) {}
+pub fn look<T: Copy>(p: &mut Option<T>, m: u64) {}
+pub fn lend<T: Copy>(mut a: Option<T>, m: u64) { touch(&mut a); look(&mut a, m); }",
+        &["touch", "look", "lend"].map(|name| format!("borrow::{name}")),
+    );
+    let prepared = p.prepared().unwrap();
+    let verify = |size: &str, touch: &str, end: &str| {
+        let sidecar = format!(
+            "verifying \"borrow.rs\";
+fn borrow::touch<T>(p: &mut Option<T>) {{ requires sizeof(Option<T>) {size}; {touch} }}
+fn borrow::look<T>(p: &mut Option<T>, m: u64) {{
+    requires sizeof(Option<T>) {size};
+    requires m == sizeof(Option<T>);
+    views (p as (uint8 *))[8..{end}];
+}}
+fn borrow::lend<T>(a: Option<T>, m: u64) {{
+    requires sizeof(Option<T>) {size};
+    requires m == sizeof(Option<T>);
+    ensures 0 == 0;
+}}
+"
+        );
+        ProgramVerificationSession::new_program_prepared(&sidecar, &prepared)
+            .map(|_| ())
+            .map_err(|error| format!("{error:?} {error}"))
+    };
+    let byte = "(p as (uint8 *))[15..16]";
+    let unwritten = format!("consumes {byte}; produces uninitialized({byte});");
+    for end in ["sizeof(Option<T>)", "m"] {
+        for size in ["== 16", ">= 16"] {
+            verify(size, "owns *p;", end).unwrap();
+            let error = verify(size, &unwritten, end).unwrap_err();
+            assert!(
+                error.contains("has not initialized every byte"),
+                "{size} {end}: {error}"
+            );
+        }
+    }
+}
+
 /// A vector is three words with the standard allocator alone: this one also
 /// holds its allocator's address, and takes 32 bytes.
 #[test]

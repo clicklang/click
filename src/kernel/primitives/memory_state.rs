@@ -10685,11 +10685,27 @@ impl SymbolicMemory {
                 .is_some_and(|block| block.declared_scalar_type == Some(ty))
     }
 
-    /// Whether the block at `start` was declared for one value of a type whose
-    /// size is not known, and holds one. A store writes such a value whole, and
-    /// the record of it covers its first bytes. A call can leave any part of it
-    /// unwritten since, which the block's unwritten objects say.
-    pub(in crate::kernel) fn holds_whole_value(&self, start: &Address) -> bool {
+    /// Whether `at` is in a block declared for one value of a type of unknown
+    /// size.
+    pub(in crate::kernel) fn is_in_whole_value_block(&self, at: &Address) -> bool {
+        self.blocks
+            .get(&at.base)
+            .and_then(|block| block.declared_scalar_type)
+            .is_some_and(|ty| {
+                self.declares_whole_value(&at.with_offset(AddressOffset::constant(0)), ty)
+            })
+    }
+
+    /// Whether `at` is in a block declared for one value of a type whose size
+    /// is not known, and the block holds one, so all its bytes are written. A
+    /// store writes such a value whole, and the record of it covers its first
+    /// bytes. A call can leave any part of it unwritten since, which the
+    /// block's unwritten objects say.
+    pub(in crate::kernel) fn holds_whole_value(&self, at: &Address) -> bool {
+        if at.offset.as_const().is_none_or(|offset| offset < 0) {
+            return false;
+        }
+        let start = &at.with_offset(AddressOffset::constant(0));
         let Some(ty @ ProgramType::Parameter(parameter)) = self
             .blocks
             .get(&start.base)
@@ -14654,7 +14670,8 @@ mod initialization_record_tests {
         assert!(!memory.holds_whole_value(&start));
         let stored = memory.clone().store(start.clone(), value.clone());
         assert!(stored.holds_whole_value(&start));
-        assert!(!stored.holds_whole_value(&start.offset_by_bytes(1)));
+        assert!(stored.holds_whole_value(&start.offset_by_bytes(9)));
+        assert!(!stored.holds_whole_value(&start.with_offset(AddressOffset::constant(-1))));
         let recorded = memory.with_initialized_object(&start, 8);
         assert!(recorded.holds_whole_value(&start));
         for written in [stored, recorded] {
