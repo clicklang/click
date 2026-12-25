@@ -2256,3 +2256,4 @@ generated in resource bodies. Speed not measured.
 - 00:57 (real, 12-25): #7917 REMOVED FROM QUEUE 00:51:58 (author session, for 329). #7902 0d77e639 again FIRST, all checks done, only USER YES (by ~01:45). Lane 21 told not to push; lane 26 revert back to plain master.
 - 00:57 (real, 12-25): USER YES to #7902 (combination). Ready + auto-merge ON, v114.
 - 00:59 (real, 12-25): #7902 IN QUEUE (~01:07). 330 NEW (324 found). 325 v2 strictly better than master (lane 3, 1,700 programs); 139 #7918 attack CLEAN (384). USER still to answer 325 size + items 2-9.
+- 00:58 (real, 12-25): row 72 Rust 564/576 (12 known). Lane 17 starts final run on 0d77e639a1. NEXT after #7902: #7918 (needs lane 1 cJSON + lane 19), 325 (USER), 72.
