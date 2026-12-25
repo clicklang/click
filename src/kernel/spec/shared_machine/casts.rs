@@ -270,6 +270,10 @@ pub(in crate::kernel) fn cast_root(
                 operand,
                 ..
             } => operand.checking_legacy_machine_conversion(MachineIntegerType::Int32, destination),
+            // 0 and 1 are the same in both; the cast names its own format.
+            KernelTermNode::BoolCast { operand, .. } => {
+                KernelTerm::boolean_cast(destination, operand.clone())
+            }
             _ => root.clone(),
         }
     } else {
