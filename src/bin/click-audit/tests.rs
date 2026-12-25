@@ -1452,6 +1452,21 @@ fn cpp_theorem_expansion_uses_imported_record_layouts() {
     run_audit(arguments).unwrap();
 }
 
+/// A loop clause written into an expansion names a generic object as `*this`.
+/// `this[0..sizeof(Box<T>)]` would count objects at an instance.
+#[test]
+fn expansion_names_a_generic_object_by_its_place() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("mdtests/cpp_a_loop_lends_a_field_of_a_generic_object_on_each_pass.md");
+    let arguments = parse_arguments([
+        "--claim".to_string(),
+        claim_location(&path, "produces this->other"),
+        path.display().to_string(),
+    ])
+    .unwrap();
+    run_audit(arguments).unwrap();
+}
+
 #[test]
 fn branched_expansion_reaches_the_audit_fixed_point() {
     let directory =

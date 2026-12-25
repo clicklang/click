@@ -45,7 +45,7 @@ nothing.
 
 - `sizeof(T)` is a term, `sizeof<T>`, that is each instance's own number
   (`TypeParameterName::size_term`). A raw pointer to a `T` designates
-  `p[0u64..sizeof(T)]`.
+  the `sizeof(T)` bytes from `p`, written `*p`.
 - A generic struct's instance at an abstract `T` has a symbolic layout:
   fields at `offsetof` terms and a size `sizeof(Wrap<T>)` term; two fields of
   one object are apart whatever their offsets.
