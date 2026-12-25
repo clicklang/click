@@ -28,7 +28,7 @@ for q in 't<T>|a: Option<T>, y: Option<T>|1|Option<T>' 'l<T>|w: Option<T>, y: Op
  pr true "$f" "$a" "requires sizeof($ty) == 2;" $s "$(b 1..2)"
  pr true "$f" "$a" "requires sizeof($ty) >= 16;" $s "$(b 0..16)"
  pr true "$f" "$a" "requires sizeof($ty) >= 16;" $s "$(b 15..16)"
- pr false "$f" "$a" "requires sizeof($ty) >= 4294967296;" $s "$(b 0..0) && 0 == 1"
+ pr false "$f" "$a" "requires sizeof($ty) >= 4294967296;" $s "$(b 0..0) and 0 == 1"
  pr true "$f" "$a" "" $s "viewable(*p)"
 done
 C='w: Option<u8>, y: Option<u8>'
