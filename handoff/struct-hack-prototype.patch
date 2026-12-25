@@ -1,0 +1,150 @@
+diff --git a/src/kernel/eval/operators.rs b/src/kernel/eval/operators.rs
+index 91c5b50aea..1afe63fb66 100644
+--- a/src/kernel/eval/operators.rs
++++ b/src/kernel/eval/operators.rs
+@@ -7845,24 +7845,41 @@ fn selected_bounds_are_shown(
+     context: &PureFactContext,
+     state: &ExecutionState,
+ ) -> bool {
+-    if value.bounds().is_some() || context.opaque_pointer_covers(value, position, bytes) {
++    let start = bounds.start();
++    let blocks = state.memory();
++    // A claim is not answered by memory: the argument views a contract's
++    // evaluation adds reach past every pointer.
++    let held = !context.claims_member_coverage();
++    if value.bounds().is_some() && blocks.block_allocation_size(&start.base).is_some() {
++        return true;
++    }
++    if context.opaque_pointer_covers(value, position, bytes) {
+         return true;
+     }
+-    let start = bounds.start();
+     let block = Address::new(start.base.clone(), AddressOffset::constant(0));
++    let owner = match value.bounds() {
++        Some(_) => Some(value.provenance().clone()),
++        None => value
++            .bounds_owner()
++            .and_then(|owner| context.opaque_bounds_provenance(owner)),
++    };
++    if value.bounds().is_some()
++        && owner.as_ref().is_some_and(|owner| {
++            context.opaque_domain_covers(owner, value.address(), position, bytes)
++        })
++    {
++        return true;
++    }
+     bounds
+         .width_operand()
+         .word32_constant()
+         .is_some_and(|width| {
+-            value
+-                .bounds_owner()
+-                .and_then(|owner| context.opaque_bounds_provenance(owner))
+-                .is_some_and(|owner| context.opaque_domain_covers(&owner, &owner, start, width))
+-                || state
+-                    .resources()
+-                    .permits_designated_storage_read(start, None, width, context)
+-                || state
+-                    .memory()
++            owner.is_some_and(|owner| context.opaque_domain_covers(&owner, &owner, start, width))
++                || held
++                    && state
++                        .resources()
++                        .permits_designated_storage_read(start, None, width, context)
++                || blocks
+                     .block_allocation_size(&start.base)
+                     .is_some_and(|size| {
+                         symbolic_field_within_bounds(
+@@ -7873,12 +7890,23 @@ fn selected_bounds_are_shown(
+                         )
+                     })
+         })
+-        || state.resources().permits_designated_pointer_position(
+-            position,
+-            value.address(),
+-            value.access_provenance(),
+-            context,
+-        )
++        || held
++            && state.resources().permits_designated_pointer_position(
++                position,
++                value.address(),
++                value.access_provenance(),
++                context,
++            )
++}
++
++/// The value as a pointer of the object it was selected from.
++fn as_object_pointer(value: &Pointer) -> Pointer {
++    if value.bounds().is_none() {
++        return value.clone();
++    }
++    value
++        .clone()
++        .with_array_object(ArrayObject::opaque(Some(value.provenance().clone())))
+ }
+ 
+ /// The conditions that hold exactly when the `bytes` bytes at `pointer` lie in
+@@ -8060,7 +8088,7 @@ pub(in crate::kernel) fn pointer_position_claims(
+             let mut guards = subobject_position_guards(result, 0, &bounds)?;
+             guards.extend(address_base_bounds(state, result, byte_width, assumptions)?);
+             if !selected_bounds_are_shown(pointer, &bounds, result, 0, assumptions, state) {
+-                shown.extend(pointer.opaque_position_fact(result));
++                shown.extend(as_object_pointer(pointer).opaque_position_fact(result));
+             }
+             guards
+         }
+@@ -8144,12 +8172,13 @@ pub(in crate::kernel) fn subobject_paths(
+             // designated object. Memory answers only for the program: the
+             // argument views a contract's evaluation adds reach past every
+             // pointer.
+-            if !context.opaque_pointer_covers(&pointer, pointer.address(), width)
++            let some = width.min(1);
++            if !context.opaque_pointer_covers(&pointer, pointer.address(), some)
+                 && (assumptions.owes_clause_places()
+                     || !state.resources().permits_designated_storage_read(
+                         pointer.address(),
+                         Some(pointer.access_provenance()),
+-                        width,
++                        some,
+                         context,
+                     ))
+             {
+@@ -8170,7 +8199,7 @@ pub(in crate::kernel) fn subobject_paths(
+     }
+     if let crate::kernel::assumptions::PointerDomain::Selected(bounds) = &domain
+         && !selected_bounds_are_shown(&pointer, bounds, pointer.address(), width, context, state)
+-        && let Some(required) = member_coverage(&pointer, width)
++        && let Some(required) = member_coverage(&as_object_pointer(&pointer), width)
+     {
+         if assumptions.claims_member_coverage() {
+             obligations.push(ProofObligation::new(required));
+@@ -8231,9 +8260,7 @@ pub(in crate::kernel) fn subobject_paths(
+     // a member its block cuts short: its own sums stay checked against both.
+     let mut guards = Vec::new();
+     let claims = assumptions.claims_member_coverage();
+-    if (claims || assumptions.owes_clause_places() && !assumptions.assumes_clause_places())
+-        && domain != crate::kernel::assumptions::PointerDomain::Unknown
+-    {
++    if claims && domain != crate::kernel::assumptions::PointerDomain::Unknown {
+         let Some(bounds) = block_member_guards(state, pointer.address(), width, context) else {
+             return vec![ExpressionPath {
+                 outcome: ExpressionOutcome::RuntimeError(RuntimeError::ElementAddressDefinedness),
+diff --git a/src/kernel/loops.rs b/src/kernel/loops.rs
+index 596ab71ccc..672ca69e5f 100644
+--- a/src/kernel/loops.rs
++++ b/src/kernel/loops.rs
+@@ -7573,7 +7573,12 @@ pub(super) fn evaluate_loop_effect_segment(
+                             if name
+                                 .starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) =>
+                         {
+-                            Some(fact.proposition().clone())
++                            let Proposition::Predicate { arguments, .. } = fact.proposition()
++                            else {
++                                return None;
++                            };
++                            let origin = arguments.first()?.pointer_value()?.address().clone();
++                            Some(SubobjectBounds::constant(origin, 0).coverage_fact(&segment))
+                         }
+                         _ => None,
+                     })

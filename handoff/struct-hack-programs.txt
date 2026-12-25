@@ -1,0 +1,349 @@
+=== H_own2 true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int g(struct s *p) { p->d[0] = 1; p->d[1] = 2; return 0; }
+int f(void) { struct s *p = malloc(12); if (p == 0) return 0; g(p); free(p); return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 g(struct s* p) { owns uninitialized(p->d[0..2]); ensures result == 0; }
+int32 f() { ensures result == 0; }
+
+=== H_own2skip true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int g(struct s *p) { return 0; }
+int f(void) { struct s *p = malloc(12); if (p == 0) return 0; g(p); free(p); return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 g(struct s* p) { owns uninitialized(p->d[0..2]); ensures result == 0; }
+int32 f() { ensures result == 0; }
+
+=== H_nown2 true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int g(struct s *p) { p->n = 2; p->d[1] = 2; return 0; }
+int f(void) { struct s *p = malloc(12); if (p == 0) return 0; g(p); free(p); return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 g(struct s* p) { owns uninitialized(p->n); owns uninitialized(p->d[0..2]); ensures result == 0; }
+int32 f() { ensures result == 0; }
+
+=== H_inx true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int g(struct o *p) { p->in.x = 1; return 0; }
+int f(void) { struct o *p = malloc(8); if (p == 0) return 0; g(p); free(p); return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 g(struct o* p) { owns uninitialized(p->in.x); ensures result == 0; }
+int32 f() { ensures result == 0; }
+
+=== H_defz true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int g(struct o *p) { return 0; }
+int f(void) { struct o *p = malloc(20); if (p == 0) return 0; g(p); free(p); return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 g(struct o* p) { requires defined(p->in.z); ensures result == 0; }
+int32 f() { ensures result == 0; }
+
+=== H_defzuse true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int g(struct o *p) { int *y = p->in.z + 3; return 0; }
+int f(void) { struct o *p = malloc(20); if (p == 0) return 0; g(p); free(p); return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 g(struct o* p) { requires defined(p->in.z); ensures result == 0; }
+int32 f() { ensures result == 0; }
+
+=== H_view1 true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int g(struct b *n) { return n->z[0]; }
+int f(void) { struct b *n = malloc(8); if (n == 0) return 0; n->z[0] = 7; int r = g(n); free(n); return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 g(struct b* n) { views n->z[0]; ensures result == n->z[0]; }
+int32 f() { ensures result == 0; }
+
+=== C_hd false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { hd(n); return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_hq false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { hq(n->z); return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_plus6 false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int *y = n->z + 6; return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_local false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int *q = n->z; int *y = q + 6; return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_hqlocal false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int *q = n->z; hq(q); return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_plus2 false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int *y = n->z + 2; return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_idx false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int *y = &n->z[5]; return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_ens false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures defined(n->z); ensures result == 0; }
+
+=== C_ensq false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures defined(n->z + 6); ensures result == 0; }
+
+=== C_wcover false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int *y = &n->w; return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_plus1 true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int *y = n->z + 1; return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_read true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int r = n->z[0]; return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_sel true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int *q = n->z; return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_free false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int *q = n->z; free(n); int *y = q + 6; return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { owns allocation(n, 8); owns uninitialized(n->z[0..1]); ensures result == 0; }
+
+=== C_eq false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n, int *q) { int *y = q + 6; return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n, int32* q) { requires q == n->z; views n->z[0..1]; ensures result == 0; }
+
+=== C_loop false
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { int *q = n->z; int i = 0; while (i < 6) { q = q + 1; i = i + 1; } return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
+
+=== C_ret true
+#include <stdlib.h>
+struct s { int n; int d[8]; };
+struct b { int x; int z[6]; int w; };
+struct in { int x; int z[3]; int y; };
+struct o { int t; struct in in; };
+int hd(struct b *n) { int *q = n->z + 6; return 0; }
+int hq(int *q) { int *y = q + 6; return 0; }
+int f(struct b *n) { return 0; }
+---
+int32 hd(struct b* n) { requires defined(n->z); ensures result == 0; }
+int32 hq(int32* q) { requires defined(q + 6); ensures result == 0; }
+int32 f(struct b* n) { views n->z[0..1]; ensures result == 0; }
