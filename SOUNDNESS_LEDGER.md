@@ -2824,3 +2824,4 @@ generated in resource bodies. Speed not measured.
 - 18:31 (real, 12-25): #7956 auto-merge ON (lane 19: rbtree 13/13, json-c 8/8, bitcoin 15/18=master, cost <0.4%).
 - 18:31 (real, 12-25): lane 5's open-resource unwritten-lend program (LANE5_OPEN_RESOURCE_UNWRITTEN.md, e43d1b85e8) recorded under row 360; lane 17's 360 patch refuses it. eff9a44276 units 11,121 ok; mdtests+audits next.
 - 18:34 (real, 12-25): #7907 repair pushed fe0938d349 (+43 src lines; gate 11,123, audit same line; no conflict w/ #7956). Before merging: lane 23 reruns attacks/rbtree/26 tests/cost + malloc cell; lane 15 fresh attack; lane 1 cJSON. Then update text (775a2861), ready, auto-merge. 359: lane 23: 115 false refused, 753 same.
+- 18:39 (real, 12-25): lane 12 own build: struct fix alone wins back 212 of 327, 115 still refused (10 rightly), 0 newly lost of 1,724.
