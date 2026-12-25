@@ -168,7 +168,18 @@ fn representation_copy_initialization(
     }
     // Asked first: a clause opened since may have left padding unwritten that
     // the initialization record still holds.
-    if let Some(copied) = copied_padding(memory, destination, source, bytes, assumptions) {
+    let raw_source = RawCopySource {
+        // A plain view already has an input initialization obligation.
+        raw: effect.raw_source_input.is_some(),
+        view: effect.raw_source_input.and_then(|index| {
+            inputs
+                .get(index)
+                .filter(|input| input.section_index == Some(index) && input.fact.is_view())
+                .and_then(|input| input.fact.memory_range())
+        }),
+    };
+    if let Some(copied) = copied_padding(state, destination, source, raw_source, bytes, assumptions)
+    {
         // Storage held as unwritten claims nothing of the copied bytes.
         if copied.is_none()
             && let Some(range) = inputs
@@ -199,15 +210,10 @@ fn representation_copy_initialization(
             bytes,
         }));
     }
-    // A plain view already has an input initialization obligation.
-    let Some(source_index) = effect.raw_source_input else {
+    if !raw_source.raw {
         return Ok(None);
-    };
-    let source_view = inputs
-        .get(source_index)
-        .filter(|input| input.section_index == Some(source_index) && input.fact.is_view())
-        .and_then(|input| input.fact.memory_range())
-        .ok_or_else(refusal)?;
+    }
+    let source_view = raw_source.view.ok_or_else(refusal)?;
     if representation_copy_source_is_initialized(
         memory,
         &state.memory_point(),
@@ -247,18 +253,63 @@ fn representation_copy_initialization(
     })))
 }
 
+/// The source clause of a copy: whether it lets bytes be unwritten, and the
+/// range it views then.
+#[derive(Clone, Copy)]
+struct RawCopySource<'a> {
+    raw: bool,
+    view: Option<&'a MemoryRange>,
+}
+
+impl RawCopySource<'_> {
+    /// Whether every byte counts as written, under each name the facts give
+    /// the source: the rule an ordinary copy uses.
+    fn is_written(&self, state: &ExecutionState, assumptions: &PureFactContext) -> bool {
+        !self.raw
+            || self.view.is_some_and(|view| {
+                representation_copy_source_is_initialized(
+                    state.memory(),
+                    &state.memory_point(),
+                    view,
+                    assumptions,
+                )
+            })
+    }
+
+    /// Whether a byte beside the padding may be unwritten, under any name the
+    /// facts give the source.
+    fn may_meet_unwritten_storage(
+        &self,
+        memory: &SymbolicMemory,
+        spellings: &[Address],
+        width: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.raw
+            && self.view.is_none_or(|view| {
+                super::unwritten_overlap::range_may_meet_unwritten_object(memory, view, assumptions)
+                    || spellings
+                        .iter()
+                        .skip(1)
+                        .any(|alias| memory.written_storage_may_be_uninitialized(alias, width))
+            })
+    }
+}
+
 /// The effect of a copy whose source holds a clause's padded objects: their
 /// padding reaches the destination as unwritten as it is. `None` when the
 /// copy meets no such padding on either side. `Some(None)` when the unwritten
 /// bytes cannot be placed in the destination, or its own clause holds them
 /// written.
 fn copied_padding(
-    memory: &SymbolicMemory,
+    state: &ExecutionState,
     destination: &Address,
     source: &Address,
+    raw_source: RawCopySource<'_>,
     bytes: Option<i64>,
     assumptions: &PureFactContext,
 ) -> Option<Option<CallInitialization>> {
+    let memory = state.memory();
     if !memory.has_padded_objects() {
         return None;
     }
@@ -271,11 +322,9 @@ fn copied_padding(
     let Some(source) = named.next() else {
         // Written bytes over the destination's padding write it.
         let bytes = bytes.filter(|_| memory.names_padded_objects(destination))?;
-        let written = |source: &Address| {
-            source.base == AddressBase::ExternalArgument
-                && !memory.may_read_uninitialized_object(source, bytes)
-        };
-        return written(source).then(|| {
+        let written = source.base == AddressBase::ExternalArgument
+            && raw_source.is_written(state, assumptions);
+        return written.then(|| {
             Some(CallInitialization::WrittenBut {
                 destination: destination.clone(),
                 bytes,
@@ -283,7 +332,9 @@ fn copied_padding(
             })
         });
     };
-    if memory.may_read_uninitialized_object(source, width) {
+    if memory.may_read_uninitialized_object(source, width)
+        || raw_source.may_meet_unwritten_storage(memory, &spellings, width, assumptions)
+    {
         return Some(None);
     }
     if let Some(bytes) = bytes
