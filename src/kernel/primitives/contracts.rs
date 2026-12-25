@@ -3491,8 +3491,11 @@ impl MemoryRange {
         self
     }
 
-    /// The part of this range a checked claim says is written.
-    pub(in crate::kernel) fn written_part(&self) -> Option<Self> {
+    /// The window a checked claim says is written, which may reach past this
+    /// range. It speaks only for bytes the range holds: a part taken out of
+    /// the range may since have lost its values. Use it where the bytes asked
+    /// about are known to be in the range, and [`Self::written_part`] elsewhere.
+    pub(in crate::kernel) fn claimed_window(&self) -> Option<Self> {
         let (start, end) = match &self.written {
             WrittenPart::Unknown => return None,
             WrittenPart::All => return Some(self.clone()),
@@ -3505,6 +3508,49 @@ impl MemoryRange {
         Some(part)
     }
 
+    /// The part of this range a checked claim says is written: the claimed
+    /// window, cut to the range. `None` where the facts do not order the two.
+    pub(in crate::kernel) fn written_part(&self, assumptions: &PureFactContext) -> Option<Self> {
+        let mut part = self.claimed_window()?;
+        if matches!(self.written, WrittenPart::All) {
+            return Some(part);
+        }
+        let ordered = |low: &StoredMachineTerm, high: &StoredMachineTerm| {
+            low == high || self.bounds_are_ordered(low, high, assumptions)
+        };
+        if !ordered(&self.start_bound, &part.start_bound) {
+            if !ordered(&part.start_bound, &self.start_bound) {
+                return None;
+            }
+            part.start_bound = self.start_bound.clone();
+        }
+        if !ordered(&part.end_bound, &self.end_bound) {
+            if !ordered(&self.end_bound, &part.end_bound) {
+                return None;
+            }
+            part.end_bound = self.end_bound.clone();
+        }
+        (!part.is_empty_under(assumptions)).then_some(part)
+    }
+
+    /// Whether the facts decide `low <= high` for two endpoints read as this
+    /// range's own are.
+    fn bounds_are_ordered(
+        &self,
+        low: &StoredMachineTerm,
+        high: &StoredMachineTerm,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
+        let (low, high) = (low.operand_view(), high.operand_view());
+        let order = if self.has_wide_bounds() {
+            wide_index_comparison(CompareRelation::LessEqual, low, high)
+        } else {
+            index_comparison(CompareRelation::LessEqual, low, high)
+        };
+        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+    }
+
     /// `joined`, made of `self` and the abutting `other` over one base, holds
     /// the written bytes of both. One window describes the result: the two
     /// join where they meet, and otherwise the first one found stands.
@@ -3513,11 +3559,15 @@ impl MemoryRange {
         first: &Self,
         second: &Self,
         meets: impl Fn(&Self, &Self) -> bool,
+        assumptions: &PureFactContext,
     ) -> Self {
         self.promises_no_value = first.promises_no_value || second.promises_no_value;
         self.written = match (&first.written, &second.written) {
             (WrittenPart::All, WrittenPart::All) => WrittenPart::All,
-            _ => match (first.written_part(), second.written_part()) {
+            _ => match (
+                first.written_part(assumptions),
+                second.written_part(assumptions),
+            ) {
                 (Some(low), Some(high)) if meets(&low, &high) => {
                     WrittenPart::Window(low.start_bound, high.end_bound)
                 }
@@ -3532,16 +3582,7 @@ impl MemoryRange {
 
     /// Whether the facts decide that this range holds no element.
     pub(in crate::kernel) fn is_empty_under(&self, assumptions: &PureFactContext) -> bool {
-        use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
-        let ends_by_its_start = match self.wide_bound_operands() {
-            Some((start, end)) => wide_index_comparison(CompareRelation::LessEqual, end, start),
-            None => index_comparison(
-                CompareRelation::LessEqual,
-                self.end_operand(),
-                self.start_operand(),
-            ),
-        };
-        assumptions.decide_boolean_operand(ends_by_its_start.producer_view()) == Some(true)
+        self.bounds_are_ordered(&self.end_bound, &self.start_bound, assumptions)
     }
 
     /// The first byte, counted from the base, and the length of this range

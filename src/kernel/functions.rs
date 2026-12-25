@@ -24625,10 +24625,11 @@ fn function_outcome_from_body_with_resource_transfer(
     return_state.mutex_input_reservations = state.mutex_input_reservations.clone();
     return_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
     return_state.named_mutex_authorities = state.named_mutex_authorities.clone();
-    let claimed = return_state
-        .resources()
-        .clone()
-        .with_claims_of(state.resources(), &output_resources);
+    let claimed = return_state.resources().clone().with_claims_of(
+        state.resources(),
+        &output_resources,
+        assumptions,
+    );
     return_state = return_state.with_resource_context(claimed);
     return_state.population_access = state.population_access.clone();
     return_state.observed_population_families = state.observed_population_families;

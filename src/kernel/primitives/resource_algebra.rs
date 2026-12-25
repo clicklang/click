@@ -1879,7 +1879,7 @@ impl ReadAuthority<'_> {
                     .is_some_and(|range| match &range.written {
                         WrittenPart::Unknown => false,
                         WrittenPart::All => true,
-                        WrittenPart::Window(..) => range.written_part().is_some_and(|part| {
+                        WrittenPart::Window(..) => range.claimed_window().is_some_and(|part| {
                             if part.has_wide_bounds() {
                                 assumptions.pointer_access_in_wide_range(pointer, width, &part)
                             } else {
@@ -5943,8 +5943,8 @@ impl ResourceContext {
             {
                 continue;
             }
-            // A window may lie outside the range: it says which bytes are
-            // written, not which are held.
+            // A window may lie outside the range: its users keep to the
+            // bytes held, see `MemoryRange::written_part`.
             range.written = if range == written {
                 WrittenPart::All
             } else {
@@ -5961,11 +5961,16 @@ impl ResourceContext {
     /// This context with the claims `holder` makes about the bytes `returned`
     /// names. Both describe one memory, so a claim true of it in one is true
     /// in the other.
-    pub(in crate::kernel) fn with_claims_of(mut self, holder: &Self, returned: &Self) -> Self {
+    pub(in crate::kernel) fn with_claims_of(
+        mut self,
+        holder: &Self,
+        returned: &Self,
+        assumptions: &PureFactContext,
+    ) -> Self {
         for range in returned.iter().filter_map(ResourceFact::memory_range) {
             let claims = holder
                 .memory_ranges_beside(range)
-                .filter_map(MemoryRange::written_part)
+                .filter_map(|held| held.written_part(assumptions))
                 .collect::<Vec<_>>();
             for claim in claims {
                 self = self.with_claimed_written(&claim);
@@ -15358,7 +15363,7 @@ impl ResourceFact {
         assumptions: &PureFactContext,
     ) -> bool {
         self.memory_range()
-            .and_then(MemoryRange::written_part)
+            .and_then(MemoryRange::claimed_window)
             .is_some_and(|part| {
                 resource_fact_entails(&Self::view_memory(part), required, assumptions)
             })
@@ -15710,10 +15715,20 @@ fn merge_abutting_memory_ranges(
                 ) == Some(true)
         };
         if equal(&middle, &next) {
-            return Some(output(&first, &last).with_written_parts_of(&left, &right, meets));
+            return Some(output(&first, &last).with_written_parts_of(
+                &left,
+                &right,
+                meets,
+                assumptions,
+            ));
         }
         if equal(&last, &first) {
-            return Some(output(&next, &middle).with_written_parts_of(&right, &left, meets));
+            return Some(output(&next, &middle).with_written_parts_of(
+                &right,
+                &left,
+                meets,
+                assumptions,
+            ));
         }
         return None;
     }
@@ -15755,11 +15770,11 @@ fn merge_abutting_memory_ranges(
     };
     if meets(left, right) {
         return joined(left_start, right_end)
-            .map(|range| range.with_written_parts_of(left, right, meets));
+            .map(|range| range.with_written_parts_of(left, right, meets, assumptions));
     }
     if meets(right, left) {
         return joined(right_start, left_end)
-            .map(|range| range.with_written_parts_of(right, left, meets));
+            .map(|range| range.with_written_parts_of(right, left, meets, assumptions));
     }
     None
 }

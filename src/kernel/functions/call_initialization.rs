@@ -847,7 +847,7 @@ pub fn held_range_is_written(
         state
             .resources()
             .memory_ranges_beside(range)
-            .filter_map(MemoryRange::written_part)
+            .filter_map(|held| held.written_part(assumptions))
             .any(|part| written_part_reaches(state, &part, range, assumptions))
     };
     // The clause may name the bytes through a cell holding their base. Only

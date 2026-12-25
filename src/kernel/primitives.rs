@@ -5984,8 +5984,10 @@ impl Ord for SegmentValueRuns {
 /// A contract's plain clause claims it at function entry and at a call's
 /// return, a resource body's at its unfold, and a loop's where the state before the
 /// loop shows it; each was checked where the claim was made. Written bytes
-/// stay written while the range is held, except under a copy of unwritten
-/// bytes, which [`HeapMemory::holds_copied_unwritten`] records.
+/// stay written while the range holds them, except under a copy of unwritten
+/// bytes, which [`HeapMemory::holds_copied_unwritten`] records. Bytes taken
+/// out of the range may come back unwritten, so a claim ends with the range:
+/// see [`MemoryRange::written_part`].
 #[derive(Clone, Debug, Default)]
 pub(super) enum WrittenPart {
     #[default]
@@ -5993,7 +5995,8 @@ pub(super) enum WrittenPart {
     /// Every byte, so also every byte of any part of the range.
     All,
     /// The elements between two endpoints read as the range's own bounds are.
-    /// They may lie outside the range, which then holds only some of them.
+    /// They may lie outside the range, and then the claim covers only those
+    /// inside it.
     Window(StoredMachineTerm, StoredMachineTerm),
 }
 
