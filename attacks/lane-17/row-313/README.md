@@ -27,3 +27,11 @@ pointer; here the marks of open members join lane 5's `PastHoldings`.
 
 `../with-lane-5/` has seven false programs that combine an open `with` scope
 with bytes a call left unwritten. All are refused. `c_l_mem` is true and verifies.
+
+## Newest version, not finished
+
+`instance-moments-shape-b.patch` is five commits for master `86e7443cde`, tree
+`f94e63705e`. It adds the struct-extents fix and reads a claim about an earlier
+point from the state it names. It still refuses true claims about a resource
+that was open while something else was written, so it is not ready to merge. Only
+the related scaling tests have been run on it, not the full checks.
