@@ -3,24 +3,56 @@
 use super::*;
 use crate::kernel::AlgebraicValueType;
 
+mod laws;
+pub(super) use laws::{check_proofs, validate_laws};
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Bound {
     pub parameter: String,
     pub parents: TypeBound,
     pub functions: BTreeSet<String>,
+    pub laws: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Instance {
     pub ty: ClickType,
     pub functions: BTreeMap<String, String>,
-    pub at: Option<SourcePosition>,
+    pub laws: BTreeMap<String, String>,
+    /// The last local proof obligation in declaration order.
+    pub sealed_after: Option<usize>,
+    pub at: InstanceSite,
+}
+
+// A conflict names both declaration sites. Expanding a proof above an
+// instance can move it without changing any binding or proof dependency.
+// Retained replay also compares debug forms when renumbering fresh binders.
+#[derive(Clone, Default)]
+pub(super) struct InstanceSite(pub Option<SourcePosition>);
+
+impl PartialEq for InstanceSite {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for InstanceSite {}
+
+impl std::fmt::Debug for InstanceSite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InstanceSite")
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct Catalog {
+    proof_order: BTreeMap<String, usize>,
     pub declarations: BTreeMap<String, Bound>,
     pub instances: BTreeMap<String, BTreeMap<AlgebraicValueType, Instance>>,
+}
+
+/// A malformed bound or instance declaration is a type error in the source.
+fn declaration_error(message: impl Into<String>) -> ClickError {
+    ClickError::new(message).with_kind(ClickErrorKind::Type)
 }
 
 fn builtin(name: &str) -> bool {
@@ -34,12 +66,12 @@ impl Catalog {
 
     pub fn declare(&mut self, name: String, bound: Bound) -> Result<(), ClickError> {
         if builtin(&name) {
-            return Err(ClickError::new(format!(
+            return Err(declaration_error(format!(
                 "cannot redefine built-in bound `{name}`"
             )));
         }
         if self.declarations.insert(name.clone(), bound).is_some() {
-            return Err(ClickError::new(format!(
+            return Err(declaration_error(format!(
                 "duplicate bound declaration `{name}`"
             )));
         }
@@ -48,13 +80,13 @@ impl Catalog {
 
     pub fn insert(&mut self, name: String, mut instance: Instance) -> Result<(), ClickError> {
         if builtin(&name) {
-            return Err(ClickError::new(format!(
+            return Err(declaration_error(format!(
                 "cannot declare an instance of built-in bound `{name}`"
             )));
         }
         generics::normalize_argument(&mut instance.ty);
-        let key =
-            lowering::click_type_to_algebraic_value_type(&instance.ty).map_err(ClickError::new)?;
+        let key = lowering::click_type_to_algebraic_value_type(&instance.ty)
+            .map_err(declaration_error)?;
         instrumentation::record_deterministic_work(1);
         let table = self.instances.entry(name.clone()).or_default();
         match table.entry(key) {
@@ -63,11 +95,11 @@ impl Catalog {
                 Ok(())
             }
             std::collections::btree_map::Entry::Occupied(previous) => {
-                let locations = match (&previous.get().at, &instance.at) {
+                let locations = match (&previous.get().at.0, &instance.at.0) {
                     (Some(first), Some(second)) => format!(" at {first} and {second}"),
                     _ => String::new(),
                 };
-                Err(ClickError::new(format!(
+                Err(declaration_error(format!(
                     "conflicting instances of `{name}<{}>`{locations}",
                     validation::describe_click_type(&instance.ty)
                 )))
@@ -79,9 +111,18 @@ impl Catalog {
         for (name, bound) in &source.declarations {
             self.declare(name.clone(), bound.clone())?;
         }
+        let offset = self.proof_order.len();
+        self.proof_order.extend(
+            source
+                .proof_order
+                .iter()
+                .map(|(name, rank)| (name.clone(), rank + offset)),
+        );
         for (name, table) in &source.instances {
             for instance in table.values() {
-                self.insert(name.clone(), instance.clone())?;
+                let mut instance = instance.clone();
+                instance.sealed_after = instance.sealed_after.map(|rank| rank + offset);
+                self.insert(name.clone(), instance)?;
             }
         }
         Ok(())
@@ -105,17 +146,18 @@ impl Catalog {
 /// Resolve parents once at the declaration. A call forwards the selected
 /// slot directly, regardless of the number of other bounds on its caller.
 pub(super) fn resolve(file: &mut ClickFile, imports: Option<&ClickFile>) -> Result<(), ClickError> {
+    laws::prepare(file);
     let visible = |name: &str| {
         file.bounds
             .declarations
             .get(name)
             .or_else(|| imports?.bounds.declarations.get(name))
-            .ok_or_else(|| ClickError::new(format!("unknown bound `{name}`")))
+            .ok_or_else(|| declaration_error(format!("unknown bound `{name}`")))
     };
     for (name, declaration) in &file.bounds.declarations {
         for parent in &declaration.parents {
             if !builtin(parent) && !visible(parent)?.parents.is_empty() {
-                return Err(ClickError::new(format!(
+                return Err(declaration_error(format!(
                     "bound `{name}` cannot extend `{parent}`: cyclic or nested parents"
                 )));
             }
@@ -166,13 +208,13 @@ pub(super) fn check_parents(
             .bounds
             .declarations
             .get(name)
-            .ok_or_else(|| ClickError::new(format!("unknown bound `{name}`")))?;
+            .ok_or_else(|| declaration_error(format!("unknown bound `{name}`")))?;
         for instance in table.values() {
             let ty = &instance.ty;
             if !local.bounds.declarations.contains_key(name)
                 && !matches!(ty, ClickType::Algebraic(app) if owned_types.contains(app.name.as_str()))
             {
-                return Err(ClickError::new(format!(
+                return Err(declaration_error(format!(
                     "an instance of `{name}` must be declared by the owner of the bound or the type"
                 )));
             }
@@ -183,7 +225,7 @@ pub(super) fn check_parents(
                 &file.bounds,
                 &NO_TYPE_BOUNDS,
             )
-            .map_err(ClickError::new)?;
+            .map_err(declaration_error)?;
         }
     }
     Ok(())
@@ -377,6 +419,23 @@ mod tests {
     }
 
     #[test]
+    fn replay_ignores_a_moved_instance_but_keeps_its_type() {
+        let source = "bound Marker<T> {}\n\
+            theorem identity(x: Integer) { ensures x == x; }\n\
+            instance Marker<uint8> {}";
+        let (session, _) = ProgramVerificationSession::new(source, &[]).unwrap();
+        let expanded = source.replace("x == x;", "x == x by {\n close();\n }");
+        let column = expanded.lines().nth(1).unwrap().find("ensures").unwrap() + 1;
+        session.verify_at(&expanded, 2, column).unwrap();
+        let changed = expanded.replace("Marker<uint8>", "Marker<uint16>");
+        let error = session.verify_at(&changed, 2, column).unwrap_err();
+        assert!(
+            error.message().contains("outside the selected proof unit"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn imported_binder_accepts_an_instance_owned_by_the_client_type() {
         project(
             "bound Tag<T> {} function marked<T: Tag>(x: T) -> T { x }",
@@ -450,6 +509,69 @@ mod tests {
             let error = parser::parse(src).unwrap_err();
             assert!(error.message().contains(message), "{src}: {error}");
         }
+    }
+
+    #[test]
+    fn law_declarations_add_no_global_theorems() {
+        let source = "bound Void<T> { law impossible() { ensures 0 == 1; } }";
+        let file = parser::parse(source).unwrap();
+        let law = &file.theorem_definitions()[0];
+        assert!(law.is_bound_law());
+        assert!(!law.is_axiom() && !law.is_interface_export());
+        assert!(!file.theorem_is_selected(law));
+        assert!(
+            verification::verify_click_theorems(source)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn incomplete_or_malformed_law_tables_are_rejected() {
+        for (source, expected) in [
+            (
+                "bound B<T> { law f() { ensures 0 == 0; } } instance B<int32> {}",
+                "missing proof of law",
+            ),
+            (
+                "bound B<T> { law f() { ensures 0 == 0; } } instance B<int32> { law f = absent; }",
+                "unknown theorem",
+            ),
+            (
+                "bound B<T> {} instance B<int32> { law bad = absent; }",
+                "unknown law",
+            ),
+            (
+                "bound B<T> { law f() { ensures 0 == 0; } law f() { ensures 0 == 0; } }",
+                "duplicate member",
+            ),
+            (
+                "bound B<T> { function f() -> Integer; law f() { ensures 0 == 0; } }",
+                "duplicate member",
+            ),
+            (
+                "bound B<T> { law f() { ensures 0 == 0 by { close(); } } }",
+                "without a proof",
+            ),
+            (
+                "bound B<T> { law f(x: T) { ensures x == x; } } instance B<int32> { law f = one; law f = two; }",
+                "duplicate binding",
+            ),
+        ] {
+            let error = parser::parse(source).unwrap_err();
+            assert!(error.message().contains(expected), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn imported_laws_are_proved_in_the_type_owners_module() {
+        project(
+            "bound Tag<T> { function id(x:T) -> T; law same(x:T) { ensures id(x) == x; } }",
+            "spec enum Local { A, B } function same(x:Local) -> Local { x }
+             theorem proof(x:Local) { ensures same(x) == x by { reveal(same(x)); close(); } }
+             instance Tag<Local> { function id = same; law same = proof; }",
+        )
+        .unwrap();
     }
 
     #[test]
