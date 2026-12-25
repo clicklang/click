@@ -2324,3 +2324,4 @@ generated in resource bodies. Speed not measured.
 - 02:32 (real, 12-25): opened #7930 (row 320, de1dd5c683, v118), auto-merge ON. Row 72 -> v119 or next.
 - 02:34 (real, 12-25): #7917 lands at v117; its own session builds the padding follow-up (lane 4 only supplies mdtests, then attacks).
 - 02:39 (real, 12-25): row 334 (lane 6). 328 found, 292 closed. 281+311 aeb20f2746 cleared by lane 11 attack, Rust suite 02:50. #7902 fact-stability failure = allowed refusal, tidy later (lane 21). 327: ~1 in 350 mdtests.
+- 02:39 (real, 12-25): opened #7931 (expansion fix, lane 8 058dabf288), auto-merge ON. Slice repair 547a88ba02 audits running; pushed to the same branch after this merges.
