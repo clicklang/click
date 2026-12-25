@@ -1109,6 +1109,15 @@ impl StoredMemoryValue {
         self.program_type().byte_width()
     }
 
+    /// The bytes the cell keeps: [`Self::physical_cell_width`], or, for a
+    /// value of abstract type, its whole object, whose size no width states.
+    pub(in crate::kernel) fn cell_extent(&self) -> crate::kernel::AccessExtent {
+        crate::kernel::assumptions::access_extent_of_type(
+            self.program_type(),
+            self.physical_cell_width(),
+        )
+    }
+
     /// Width of the cell's complete written representation, read from storage.
     pub(in crate::kernel) fn physical_cell_width(&self) -> u32 {
         match &self.0.value {

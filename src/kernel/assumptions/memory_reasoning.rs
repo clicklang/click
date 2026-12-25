@@ -2219,7 +2219,7 @@ impl PureFactContext {
     pub(in crate::kernel) fn parameter_store_partition(
         &self,
         write: &Address,
-        bytes: u32,
+        extent: impl Into<AccessExtent>,
     ) -> Option<(&ResourceContext, Address)> {
         if self
             .equality_graph
@@ -2227,7 +2227,7 @@ impl PureFactContext {
         {
             return None;
         }
-        let members = match self.owned_store_footprint(write, bytes) {
+        let members = match self.owned_store_footprint(write, extent) {
             OwnedStoreFootprint::Members(members) => members,
             OwnedStoreFootprint::Indexed {
                 spellings, bytes, ..
@@ -2312,13 +2312,14 @@ impl PureFactContext {
         &self,
         resources: &ResourceContext,
         pointer: &Address,
-        bytes: u32,
+        extent: impl Into<AccessExtent>,
     ) -> Option<Address> {
+        let extent = extent.into();
         additive_base_spellings(pointer)
             .iter()
             .find_map(|written_base| {
                 let (_, range) = resources.unique_owned_memory_member_with_base(written_base)?;
-                if !self.access_within_memory_range(pointer, bytes, range) {
+                if !self.access_held_by_range(pointer, extent, range) {
                     return None;
                 }
                 let base = parameter_partition_root(range.base())?;
@@ -2446,9 +2447,9 @@ impl PureFactContext {
         &self,
         resources: &ResourceContext,
         pointer: &Address,
-        bytes: u32,
+        extent: impl Into<AccessExtent>,
     ) -> bool {
-        self.owned_member_holding_access(resources, pointer, bytes)
+        self.owned_member_holding_access(resources, pointer, extent)
             .is_some()
     }
 
@@ -2459,12 +2460,13 @@ impl PureFactContext {
         &self,
         resources: &'a ResourceContext,
         pointer: &Address,
-        bytes: u32,
+        extent: impl Into<AccessExtent>,
     ) -> Option<&'a MemoryRange> {
+        let extent = extent.into();
         additive_base_spellings(pointer).iter().find_map(|base| {
             resources
                 .owned_memory_members_with_base(base)
-                .find(|(_, range)| self.access_within_memory_range(pointer, bytes, range))
+                .find(|(_, range)| self.access_held_by_range(pointer, extent, range))
                 .map(|(_, range)| range)
         })
     }
@@ -2475,12 +2477,13 @@ impl PureFactContext {
         &self,
         resources: &'a ResourceContext,
         pointer: &Address,
-        bytes: u32,
+        extent: impl Into<AccessExtent>,
     ) -> Option<&'a MemoryRange> {
+        let extent = extent.into();
         additive_base_spellings(pointer).iter().find_map(|base| {
             resources
                 .memory_members_with_base(base, true)
-                .find(|(_, range)| self.access_within_memory_range(pointer, bytes, range))
+                .find(|(_, range)| self.access_held_by_range(pointer, extent, range))
                 .map(|(_, range)| range)
         })
     }
@@ -5583,20 +5586,21 @@ impl PureFactContext {
         false
     }
 
-    /// Whether the `bytes` bytes at `pointer` miss every range.
+    /// Whether an access of `extent` at `pointer` misses every range.
     pub(in crate::kernel) fn ranges_proven_disjoint_from_access(
         &self,
         ranges: &[MemoryRange],
         pointer: &Address,
-        bytes: u32,
+        extent: impl Into<AccessExtent>,
     ) -> bool {
+        let extent = extent.into();
         // A range the pointer is decided to lie in is never separate from
         // it; find one before any range's separation search runs, since
         // `all` would otherwise search the ranges ahead of it first.
         !self.pointer_overlaps_one_of_ranges(ranges, pointer)
             && ranges
                 .iter()
-                .all(|range| self.range_proven_disjoint_from_access(range, pointer, bytes))
+                .all(|range| self.range_proven_disjoint_from_access(range, pointer, extent))
     }
 
     /// Whether `range` holds the whole access of `bytes` bytes at `pointer`,
@@ -5922,13 +5926,23 @@ impl PureFactContext {
     /// on field values, and a body that needs a live state simply does
     /// not expand here.
     /// A range is separate from an access only when it misses every byte of
-    /// it, so each rule places the access's `bytes` bytes, not its address.
+    /// it, so each rule places all the access's bytes, not its address.
     fn range_proven_disjoint_from_access(
         &self,
         range: &MemoryRange,
         pointer: &Address,
-        bytes: u32,
+        extent: impl Into<AccessExtent>,
     ) -> bool {
+        let extent = extent.into();
+        // No count of bytes stands for a whole object of abstract type: the
+        // evidence has to cover `[pointer, pointer + sizeof(T))`.
+        let AccessExtent::Bytes(bytes) = extent else {
+            return self
+                .memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
+                    range,
+                    &MemoryRange::of_access(pointer, extent),
+                );
+        };
         let directly_holds = |available: &MemoryRange| {
             Self::range_holds_access(pointer, bytes, available, |pointer, available| {
                 self.pointer_directly_in_memory_range(pointer, available)

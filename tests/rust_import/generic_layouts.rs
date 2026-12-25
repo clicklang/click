@@ -62,7 +62,7 @@ fn rust_generic_structs_have_the_layout_rustc_gives_them() {
     let count = "ensures o.count == 1u32;";
     let verify = |sidecar: String| {
         fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(&sidecar, &p.prepared().unwrap())
+        ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap())
             .map(|_| ())
             .map_err(|error| format!("{error:?} {error}"))
     };
@@ -97,7 +97,7 @@ fn borrow::peek<T>(x: &Option<T>) { views *x; views held<T>(*x); }
 ";
     let verify = |sidecar: &str| {
         fs::write(p.root.join("borrow.click"), sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+        ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
             .map(|_| ())
             .map_err(|error| format!("{error:?} {error}"))
     };
@@ -139,7 +139,7 @@ fn borrow::put<T>(x: Option<T>, y: Option<T>, n: &mut u32) {{
 "
         );
         fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(&sidecar, &p.prepared().unwrap())
+        ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap())
             .map(|_| ())
             .map_err(|error| format!("{error:?} {error}"))
     };
@@ -167,7 +167,7 @@ fn borrow::put<T>(v: &mut Vec<T>, w: Vec<T>) {
     let verify = |allocator: &str| {
         let p = project(&source(allocator), &["borrow::put".to_string()]);
         fs::write(p.root.join("borrow.click"), sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+        ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
             .map(|_| ())
             .map_err(|error| format!("{error:?} {error}"))
     };
