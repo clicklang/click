@@ -901,10 +901,12 @@ pub struct PathLink(Option<ProgramPointId>, IndexedView, EntrySetup);
 enum EntrySetup {
     #[default]
     Closed,
-    Open,
-    /// The entry view after setup, indexed in the materialized view's
-    /// arena. Loadability uses this view, including the input objects.
-    /// Reads still resolve at the node, before its own reads were seeded.
+    /// Holds the storage of the latest setup view, once there is one.
+    Open(Option<u32>),
+    /// The storage setup finished with, indexed in the materialized view's
+    /// arena: its blocks and objects, with only the cells the entry point
+    /// recorded. Loadability quotes it, so a fact holds the input objects
+    /// but no cell per owner.
     Seeded(u32),
 }
 
@@ -1104,9 +1106,14 @@ impl PathLink {
                 .is_some_and(|point| { point.predecessors.is_empty() && point.steps.is_none() })
         );
         self.1 = IndexedView::Materialized(view.arena_id());
-        if !self.is_entry_setup() {
-            self.2 = EntrySetup::Seeded(view.arena_id().1);
-        }
+        let recorded = self.node().expect("an entry root has a node");
+        let storage = view.memory().with_cells_of(recorded.memory.memory());
+        let storage = super::intern_memory(storage).arena_id().1;
+        self.2 = if self.is_entry_setup() {
+            EntrySetup::Open(Some(storage))
+        } else {
+            EntrySetup::Seeded(storage)
+        };
         self
     }
 
@@ -1141,7 +1148,7 @@ impl PathLink {
     /// the entry point ([`EntrySetup`]).
     pub(super) fn function_entry_setup(memory: SharedMemory) -> Self {
         let mut link = Self::function_entry(memory);
-        link.2 = EntrySetup::Open;
+        link.2 = EntrySetup::Open(None);
         link
     }
 
@@ -1149,8 +1156,8 @@ impl PathLink {
     /// the completed entry's storage until the first execution step.
     pub(super) fn closing_entry_setup(mut self) -> Self {
         assert!(self.is_entry_setup(), "only an open entry setup closes");
-        self.2 = match self.1 {
-            IndexedView::Materialized((_, id)) => EntrySetup::Seeded(id),
+        self.2 = match self.2 {
+            EntrySetup::Open(Some(storage)) => EntrySetup::Seeded(storage),
             _ => EntrySetup::Closed,
         };
         self
@@ -1177,18 +1184,19 @@ impl PathLink {
             PointTransition::FunctionEntry,
             None,
         );
-        link.2 = EntrySetup::Open;
+        link.2 = EntrySetup::Open(None);
         link
     }
 
     pub(crate) fn is_entry_setup(&self) -> bool {
-        self.2 == EntrySetup::Open
+        matches!(self.2, EntrySetup::Open(_))
     }
 
     /// The entry point viewing `memory`, when this link is at an entry whose
     /// setup is open: setup names the entry's contents and reaches no point.
     fn entry_setup_view(&self, memory: &SharedMemory) -> Option<Self> {
-        (self.2 == EntrySetup::Open).then(|| self.clone().with_entry_view(memory))
+        self.is_entry_setup()
+            .then(|| self.clone().with_entry_view(memory))
     }
 
     pub(super) fn function_entry(memory: SharedMemory) -> Self {
@@ -1581,19 +1589,16 @@ impl PathLink {
         }
         // Setup can add blocks and loadable cells after the globals were
         // recorded. A verified unfold may name more cells, but cannot
-        // change that storage. Carry the setup view through such unfolds
+        // change that storage. Quote the setup's storage through such unfolds
         // without consulting the chain of earlier materializations.
-        if let EntrySetup::Seeded(entry) = self.2
+        if let EntrySetup::Seeded(storage) | EntrySetup::Open(Some(storage)) = self.2
             && let IndexedView::Materialized((arena, view)) = self.1
             && (arena, view) == shared.arena_id()
         {
-            if view == entry {
-                return memory.clone();
-            }
             return super::C_MEMORY_ARENA.with(|current| {
                 let current = current.borrow();
                 debug_assert_eq!(arena, current.0);
-                current.1.memories[entry as usize].as_ref().clone()
+                current.1.memories[storage as usize].as_ref().clone()
             });
         }
         match shared.occurrence() {
