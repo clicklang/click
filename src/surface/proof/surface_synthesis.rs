@@ -8733,8 +8733,18 @@ fn raise_kernel_term_dispatch(
                     let names_version = |selected: &ExecutionState| {
                         array_reference_names_version(point, pointer, selected)
                     };
-                    if names_version(state) {
-                        raise(state)?
+                    let here = if names_version(state) {
+                        Some(raise(state)?)
+                    } else {
+                        None
+                    };
+                    // A pointer this state no longer names is written with
+                    // its own `old` or `at`, which would select the array's
+                    // version too.
+                    if let Some(here) = here
+                        && !matches!(here, SyntaxTerm::Old(_) | SyntaxTerm::At { .. })
+                    {
+                        here
                     } else if let Some(entry) =
                         SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
                         && names_version(&entry)
