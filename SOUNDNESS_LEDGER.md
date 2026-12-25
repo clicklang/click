@@ -2409,3 +2409,4 @@ generated in resource bodies. Speed not measured.
 - 04:53 (real, 12-25): #7917 follow-up now c4f998b31d: lane 4 no new holes, both losses fixed; its owner session decides/merges with user. Loss on master since #7917: requires defined((e as (uint8*))[1]) stops counting after a pointer assignment (owner session has it).
 - 04:54 (real, 12-25): #7942 lane 7 clean on a3896bd437, auto-merge ON. Row 328: ~30 src lines, loss: 4 true single-byte claims where size comes only from requires -> USER.
 - 04:55 (real, 12-25): #7943 merged. #7942 in queue; its Mac Rust front-end job was cancelled without a runner (no steps, no log; Linux ok) -> rerun once, check result.
+- 04:59 (real, 12-25): 295 c2a763d6bd projects clean, no slowdown (lane 19). Lane 19 now combined run: master+7942+7918+1a14634caf+b5367f3009+7950, ~45 min. #7945 in queue.
