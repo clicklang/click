@@ -815,3 +815,90 @@ fn reading_storage_named_by_a_neighbour_visits_only_its_own_line() {
         assert!(nearby <= (step << doublings) + 16, "{nearby} {step}");
     }
 }
+
+/// Returning a borrowed range asks only about what calls dropped since entry,
+/// not about the unwritten objects beside it.
+#[test]
+fn returning_a_borrowed_range_visits_only_what_was_dropped() {
+    let work = |unwritten: u32, dropped: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let at = |start: u64, index: u32| parameter_address(start + u64::from(index));
+        let owned = |at: Address| {
+            let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+            MemoryRange::new_with_element_width(at, &first, &end, 4)
+        };
+        let range = owned(parameter_address(990_000));
+        let mut memory = SymbolicMemory::new().with_uninitialized_object(range.start_pointer(), 4);
+        let mut owners =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone()));
+        for index in 0..unwritten {
+            memory = memory.with_uninitialized_object(at(1_000_000, index), 4);
+        }
+        let entry = ExecutionState::new().with_memory(memory.clone());
+        for index in 0..dropped {
+            let object = at(1_100_000, index);
+            memory = memory.with_dropped_object(object.clone(), 4);
+            owners = owners.unchecked_with_fact(ResourceFact::own_memory(owned(object)));
+        }
+        let state = ExecutionState::new()
+            .with_memory(memory)
+            .with_resource_context(owners);
+        let assumptions = PureFactContext::new();
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            borrowed_range_keeps_initialization(&entry, &state, &range, None, &assumptions)
+        });
+        assert!(kept);
+        work
+    };
+    let beside = [8, 32, 128, 512].map(|unwritten| work(unwritten, 4));
+    assert!(
+        beside.iter().all(|&work| work <= beside[0] * 2),
+        "{beside:?}"
+    );
+    let dropped = [32, 64, 128].map(|dropped| work(8, dropped));
+    assert!(dropped[1] > dropped[0], "{dropped:?}");
+    assert!(
+        dropped[2] - dropped[1] <= (dropped[1] - dropped[0]) * 3,
+        "{dropped:?}"
+    );
+}
+
+/// Asking whether a lost object was written again steps once over each value
+/// stored in it, whatever else is unwritten beside it.
+#[test]
+fn a_rewritten_loss_is_asked_about_once_per_value() {
+    let work = |unwritten: u32, values: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let object = parameter_address(990_000);
+        let mut memory = SymbolicMemory::new();
+        for index in 0..unwritten {
+            memory = memory
+                .with_uninitialized_object(parameter_address(1_000_000 + u64::from(index)), 4);
+        }
+        let head = ExecutionState::new().with_memory(memory.clone());
+        memory = memory.with_dropped_object(object.clone(), values * 4);
+        for index in 0..values {
+            let value = ProgramValue::int32_literal(index);
+            memory = memory.store(object.offset_by_bytes(index * 4), value);
+        }
+        let end = ExecutionState::new().with_memory(memory);
+        let assumptions = PureFactContext::new();
+        let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
+            dropped_memory_is_written_again(&head, &end, &assumptions)
+                && without_drops_written_again(&head, &end, &assumptions).is_some()
+        });
+        assert!(written);
+        work
+    };
+    let beside = [8, 32, 128, 512].map(|unwritten| work(unwritten, 4));
+    assert!(
+        beside.iter().all(|&work| work <= beside[0] * 2),
+        "{beside:?}"
+    );
+    let values = [32, 64, 128, 256].map(|values| work(8, values));
+    assert!(values[1] > values[0], "{values:?}");
+    assert!(
+        values[3] - values[2] <= (values[1] - values[0]) * 6,
+        "{values:?}"
+    );
+}

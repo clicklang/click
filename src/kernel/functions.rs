@@ -15424,7 +15424,7 @@ fn initialize_produced_memory(
             {
                 unwritten_starts.push(start.clone());
             }
-            memory = memory.with_uninitialized_object(start, span);
+            memory = memory.with_dropped_object(start, span);
             // The call's effect wrote these bytes; leaving them unwritten
             // changes the value of no others.
             if let Some(base) = effect
@@ -26319,7 +26319,12 @@ mod unwritten_overlap;
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
 pub(in crate::kernel) use call_initialization::opened_padding;
-pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
+pub use call_initialization::{
+    borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
+};
+pub(super) use call_initialization::{
+    dropped_memory_is_written_again, without_drops_written_again,
+};
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
     cell_is_unwritten_through_an_alias, loop_body_loses_written_padding, padded_object_spellings,

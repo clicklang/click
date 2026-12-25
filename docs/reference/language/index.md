@@ -2550,8 +2550,18 @@ way the bytes are lost, they are lost under every pointer equal to theirs
 about one address places the bytes beside it too: under `q + 2 == a + 2`, `q[3]`
 is `a[3]`
 (`mdtests/an_unwritten_byte_is_not_read_beside_an_address_a_call_related.md`).
-A function that lends out memory it holds as `owns` and gets it back unwritten must store
-to it before returning.
+A function
+that lends out memory it holds as `owns` and gets it back unwritten must store
+to it before returning. So must one that holds it as `owns uninitialized`, since
+its own caller may have written there
+(`mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md`); bytes
+no call took away may stay unwritten
+(`mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md`). A loop
+pass that loses such bytes stores to them before it ends
+(`mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md`), unless the
+function `produces` them written
+(`mdtests/a_loop_may_lose_bytes_a_later_write_produces.md`). A function that
+also borrows a raw view may leave them lost.
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
 ```click
