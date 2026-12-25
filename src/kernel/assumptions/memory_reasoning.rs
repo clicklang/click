@@ -3199,18 +3199,14 @@ impl PureFactContext {
                     && memory_range_contained_for_memory_resolution(right, fact_left, self))
                 && !self.memory_ranges_overlap_after_base_equality(fact_left, fact_right)
         };
-        // Each certificate shape has one shallow side, which a narrow query
-        // range meets only in its own block.
-        if if !left.has_wide_bounds() && !right.has_wide_bounds() {
-            self.memory_separations_near(
-                [&left.base().base, &right.base().base],
-                [left.base(), right.base()],
-            )
+        // Facts between the ranges' own blocks first: they need no walk of
+        // either base's related roots.
+        if self
+            .memory_separations_between(left.base(), right.base())
             .into_iter()
             .any(directed)
-        } else {
-            self.separation_facts_related_to(left, right, directed)
-        } {
+            || self.separation_facts_related_to(left, right, directed)
+        {
             return true;
         }
         // Both sides by memory resolution, which can cross blocks through
@@ -3230,9 +3226,8 @@ impl PureFactContext {
     /// Whether `certifies` holds of a stated memory separation that can
     /// contain `left` and `right`. A side contains a queried range only up
     /// to memory resolution, which reaches a block through a proven base
-    /// equality, so the candidates are the separations filed under the
-    /// blocks related to either queried base, including wide sides
-    /// (`memory_separations_near`). Debug builds compare every answer with
+    /// equality, so the candidates are the separations between a block
+    /// related to one queried base and a block related to the other. Debug builds compare every answer with
     /// the scan of every separation.
     fn separation_facts_related_to(
         &self,
@@ -3240,12 +3235,11 @@ impl PureFactContext {
         right: &MemoryRange,
         certifies: impl Fn(&Proposition) -> bool,
     ) -> bool {
-        let blocks = [left.base(), right.base()]
-            .into_iter()
-            .flat_map(|base| crate::kernel::primitives::related_pointer_root_blocks(base, self))
-            .collect::<BTreeSet<_>>();
         let indexed = self
-            .memory_separations_near(blocks.iter(), [left.base(), right.base()])
+            .memory_separations_between_blocks(
+                &self.separation_side_blocks(left.base()),
+                &self.separation_side_blocks(right.base()),
+            )
             .into_iter()
             .any(&certifies);
         #[cfg(debug_assertions)]
@@ -5779,13 +5773,16 @@ impl PureFactContext {
             {
                 return outside;
             }
-            // `range` is narrow here. Each certificate shape has a shallow
-            // side in its block or `pointer`'s, or a direct side in a block of
-            // `pointer`'s class (`pointer_in_block`).
-            let mut blocks = self.equality_graph.pointer_class_blocks(&pointer.base);
-            blocks.push(range.base().base.clone());
-            blocks.push(pointer.base.clone());
-            let candidates = self.memory_separations_near(blocks.iter(), [range.base(), pointer]);
+            // Each certificate shape has a side that holds the access,
+            // shallowly in `pointer`'s block or directly in a block of its
+            // class (`pointer_in_block`), and a side that contains `range`
+            // up to memory resolution.
+            let mut access_blocks = self.separation_side_blocks(pointer);
+            access_blocks.extend(self.equality_graph.pointer_class_blocks(&pointer.base));
+            let candidates = self.memory_separations_between_blocks(
+                &self.separation_side_blocks(range.base()),
+                &access_blocks,
+            );
             if let Some(proposition) = candidates.into_iter().find(|proposition| match proposition
                 .memory_separation()
             {
@@ -6044,10 +6041,9 @@ impl PureFactContext {
         {
             return true;
         }
-        // `range` is narrow here, and both certificate shapes contain it
-        // shallowly in one side, so that side is in its block.
-        let candidates =
-            self.memory_separations_near([&range.base().base], [range.base(), pointer]);
+        // `range` is narrow here. Both certificate shapes contain it
+        // shallowly in one side and the access shallowly in the other.
+        let candidates = self.memory_separations_between(range.base(), pointer);
         if let Some(proposition) =
             candidates
                 .into_iter()
