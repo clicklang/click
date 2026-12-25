@@ -7126,6 +7126,57 @@ pass
         );
     }
 
+    #[test]
+    fn a_representation_of_an_allocation_round_trips_as_its_byte_view() {
+        let records = round_trip_records(
+            "allocation_representation.md",
+            r#"# A byte copy between two allocated records
+
+```c filename=allocation_representation.c
+void *malloc(unsigned long size);
+void free(void *ptr);
+void *memcpy(void *dest, const void *src, unsigned long n);
+struct box { unsigned int x; };
+int copy(void) {
+    struct box *src = malloc(sizeof(struct box));
+    if (src == 0) { return -1; }
+    struct box *dst = malloc(sizeof(struct box));
+    if (dst == 0) { free(src); return -1; }
+    src->x = 7u;
+    memcpy((unsigned char *)(void *)dst, (unsigned char *)(void *)src, sizeof(struct box));
+    int out = (int)dst->x;
+    free(src);
+    free(dst);
+    return out;
+}
+```
+
+```click
+verifying "allocation_representation.c";
+
+int copy() {
+    ensures result == 7 or result == -1;
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|fields| fields[7].contains("representation(")
+                    && fields[7].contains(".allocation")),
+            "{records:#?}"
+        );
+        assert!(
+            records.iter().all(|fields| fields[0] == "same"),
+            "{records:#?}"
+        );
+    }
+
     /// A resource fact over a declared composite raises as the composite's
     /// name applied to its arguments, a local's storage as `&pool`:
     /// `contains(slot(&pool, old(p)), memory(p[0]))`.
