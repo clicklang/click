@@ -287,3 +287,81 @@ fn recording_defined_members_of_a_copy_scales_with_the_promises() {
         assert!(work[1] <= 2 * work[0] + 8, "{promised:?}");
     }
 }
+
+/// Whether a struct copy reads unwritten bytes is asked of the recorded
+/// ranges of an array member, not of its elements, up to the first element
+/// that is unwritten.
+#[test]
+fn uninitialized_aggregate_copy_check_does_not_grow_with_the_array() {
+    let element = ProgramType::UInt8;
+    let mut samples = Vec::new();
+    for count in [64u32, 4096, 1 << 20, 2_200_000_000] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let layout = AggregateLayout::new(
+            count,
+            1,
+            vec![AggregateField::new("bytes", 0, element.array(count))],
+        );
+        let ask = |memory: &SymbolicMemory, source: &Address| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                aggregate_copy_reads_uninitialized(memory, source, &layout)
+            })
+        };
+        // A global nothing records as unwritten, beside an unwritten local.
+        let global = Address::new("global:copied".into(), AddressOffset::constant(0));
+        let local = Address::new("local:copied".into(), AddressOffset::constant(0));
+        let unwritten = SymbolicMemory::new().with_uninitialized_block(local.base.clone(), count);
+        let (reads_global, global_work) = ask(&unwritten, &global);
+        assert!(!reads_global, "{count}");
+        // A local with no byte written, every byte, and all but the last.
+        let (reads_none, none_work) = ask(&unwritten, &local);
+        assert!(reads_none, "{count}");
+        let written = unwritten.clone().with_initialized_object(&local, count);
+        let (reads_written, written_work) = ask(&written, &local);
+        assert!(!reads_written, "{count}");
+        let partly = unwritten.with_initialized_object(&local, count - 1);
+        let (reads_last, last_work) = ask(&partly, &local);
+        assert!(reads_last, "{count}");
+        samples.push([global_work, none_work, written_work, last_work]);
+    }
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
+    assert!(samples[0].iter().all(|work| *work <= 256), "{samples:?}");
+}
+
+/// A struct copy moves an array member of any type a range write supports as
+/// one range, whether or not its source caches values.
+#[test]
+fn aggregate_array_copies_of_every_range_type_do_not_grow_with_the_array() {
+    for element in [ProgramType::UInt8, ProgramType::Int32, ProgramType::UInt32] {
+        let mut samples = Vec::new();
+        for count in [16u32, 4096, 1 << 18] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let bytes = count * element.byte_width();
+            let layout = AggregateLayout::new(
+                bytes,
+                element.byte_width(),
+                vec![AggregateField::new("items", 0, element.array(count))],
+            );
+            let source = Address::new("global:copied".into(), AddressOffset::constant(0));
+            let target = Address::new("local:range-target".into(), AddressOffset::constant(0));
+            let memory = SymbolicMemory::new()
+                .with_block(source.base.clone(), bytes)
+                .with_block(target.base.clone(), bytes);
+            let point = crate::kernel::ProgramPoint::starting_at(&memory);
+            let (copied, work) = crate::instrumentation::measure_deterministic_work(|| {
+                copy_aggregate_fields_checked(&point, &source, &target, &layout).unwrap()
+            });
+            let last = target.offset_by_bytes(bytes - element.byte_width());
+            assert!(copied.known_value(&last).is_some(), "{element:?} {count}");
+            assert!(copied.has_initialized_bytes_at(&target, bytes));
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|work| *work == samples[0]),
+            "{element:?}: {samples:?}"
+        );
+    }
+}

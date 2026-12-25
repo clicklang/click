@@ -918,12 +918,30 @@ pub(super) fn aggregate_copy_reads_uninitialized(
             }
             continue;
         }
-        for index in 0..element_count {
+        // Ask the array's elements from the first one the records do not
+        // hold as written, and none where no byte can be unwritten.
+        let array = source.offset_by_layout(field.offset());
+        if !memory.may_hold_unwritten_bytes(&array.base) {
+            continue;
+        }
+        let width = element_type.byte_width();
+        let first = match array.offset.as_const() {
+            Some(start) => {
+                let end = start + i64::from(element_count) * i64::from(width);
+                match memory.first_unwritten_byte(&array.base, start, end) {
+                    Some(byte) => ((byte - start) / i64::from(width)) as u32,
+                    None => continue,
+                }
+            }
+            None => 0,
+        };
+        for index in first..element_count {
+            crate::instrumentation::record_deterministic_work(1);
             let element_offset = field
                 .offset_bytes()
                 .checked_add(
                     index
-                        .checked_mul(element_type.byte_width())
+                        .checked_mul(width)
                         .expect("validated aggregate field offset"),
                 )
                 .expect("validated aggregate field offset");
@@ -1319,15 +1337,17 @@ pub(super) fn copy_aggregate_fields_from(
         memory = memory.forget_object_values(destination, size, &padding, &written, assumptions);
     }
     for field in layout.fields() {
-        if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
+        if let Some((element, count)) = field.program_type().flat_array_parts()
+            && element.supports_scalar_array_write(true)
+        {
             let source_field = source.offset_by_layout(field.offset());
             let target_field = destination.offset_by_layout(field.offset());
             let point = Some(naming.unwrap_or(site));
             if let Ok(copied) = memory.clone().write_scalar_array_region_at(
                 &target_field,
-                ProgramType::UInt32,
+                element,
                 count,
-                ProgramValue::typed_pointer(source_field, ProgramType::UInt32.ptr()),
+                ProgramValue::typed_pointer(source_field, element.ptr()),
                 true,
                 false,
                 assumptions,
@@ -1340,12 +1360,9 @@ pub(super) fn copy_aggregate_fields_from(
             // without generating one load for each element of the field.
             if let Ok(copied) = memory.clone().write_scalar_array_state_at(
                 &target_field,
-                ProgramType::UInt32,
+                element,
                 count,
-                ProgramValue::typed_pointer(
-                    source.offset_by_layout(field.offset()),
-                    ProgramType::UInt32.ptr(),
-                ),
+                ProgramValue::typed_pointer(source.offset_by_layout(field.offset()), element.ptr()),
                 true,
                 false,
                 assumptions,
