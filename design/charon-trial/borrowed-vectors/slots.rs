@@ -239,3 +239,7 @@ pub fn replace_copy<C: Copy>(v: &mut Vec<C>, i: usize, b: C) -> C {
     *output = b;
     prior
 }
+
+pub fn update_boxed(v: &mut Vec<Option<Box<Box<u32>>>>, i: usize, x: Box<u32>) {
+    update(v, i, x)
+}

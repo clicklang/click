@@ -286,6 +286,37 @@ impl Drop for Project {
     }
 }
 
+/// `sizeof` of a struct of 2 GiB or more is its size. An `int32` literal read
+/// it as negative.
+#[test]
+fn a_struct_of_two_gibibytes_has_its_own_size() {
+    let project = Project::new(
+        "#[repr(C)] pub struct B { pub x: i32, pub y: [u8; 1100000000], pub z: [u8; 1100000000], pub w: i32 }
+pub fn f(b: &B) -> i32 { 1 }",
+    );
+    let unit = serde_json::json!({"units": {"borrow": {
+        "language": "rust",
+        "sources": {"borrow.rs": {}},
+        "crate": {"name": "borrow", "edition": "2024", "features": [],
+            "roots": ["borrow::f"], "files": ["borrow.rs"]},
+    }}});
+    fs::write(project.project_file(), unit.to_string()).unwrap();
+    project.refresh().unwrap();
+    let import = project.prepared().unwrap();
+    let path = project.root.join("borrow.click");
+    let verify = |claim: &str| {
+        let sidecar = format!("verifying \"borrow.rs\";\ntheorem size() {{ ensures {claim}; }}\n");
+        fs::write(&path, &sidecar).unwrap();
+        let sidecar = click::cli::read_click_project(&path, &sidecar).unwrap();
+        click::surface::verify_program_prepared_project(&sidecar, &import)
+            .map(|_| ())
+            .map_err(|error| error.message().to_string())
+    };
+    verify("sizeof(borrow::B) == 2200000008u64").unwrap();
+    let error = verify("sizeof(borrow::B) < 0").unwrap_err();
+    assert!(error.contains("`2200000008u64 < 0`"), "{error}");
+}
+
 /// Two crates of one project can each have a `Packet`, or a `count`. What is
 /// proved for one is used in the other only when the captures agree.
 #[test]
@@ -4813,6 +4844,14 @@ fn charon_vector_loans_require_authority_and_restore_one_slot() {
             "if result == other",
         ),
         ("update", "=> (*b == x)", "=> (*b != x)", "if *b != x"),
+        // The nested box moved to the callee. Preserving the vector
+        // header cannot give the caller back a second owner of x.
+        (
+            "update_boxed",
+            "consumes Box<u32>(x);",
+            "owns Box<u32>(x);",
+            "owns Box<u32>(x)",
+        ),
         // The input has either moved into the box or been dropped.
         (
             "update",
@@ -4887,6 +4926,7 @@ fn charon_vector_loan_proofs_expand_and_replay() {
             "store_any",
             "inline_read",
             "update",
+            "update_boxed",
             "assign",
             "read_cell",
             "edit_cell",
@@ -10495,6 +10535,8 @@ mod refusals;
 mod scalar_slices;
 #[path = "rust_import/signed_arithmetic.rs"]
 mod signed_arithmetic;
+#[path = "rust_import/struct_vectors.rs"]
+mod struct_vectors;
 #[path = "rust_import/trait_methods.rs"]
 mod trait_methods;
 #[path = "rust_import/trait_objects.rs"]
@@ -10506,6 +10548,8 @@ mod user_iterators;
 #[cfg(not(feature = "fast-gate"))]
 #[path = "rust_import/value_sizes.rs"]
 mod value_sizes;
+#[path = "rust_import/vector_fields.rs"]
+mod vector_fields;
 
 #[path = "rust_import/loop_headers.rs"]
 mod loop_headers;

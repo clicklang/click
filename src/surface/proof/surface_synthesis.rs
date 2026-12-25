@@ -6529,12 +6529,11 @@ fn raise_kernel_term_unaudited(
             }
             // A shift count keeps its own type; every other operand of a signed
             // operation is read signed, whatever format produced its word.
-            if *format == MachineIntegerType::Int64
-                && !matches!(
-                    operator,
-                    MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
-                )
-            {
+            let shift_count = matches!(
+                operator,
+                MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
+            ) && std::ptr::eq(child, &arguments[1]);
+            if *format == MachineIntegerType::Int64 && !shift_count {
                 synthesize_signed_wide_operand(child, expression, parameter_binding, state)
             } else {
                 Some(expression)
@@ -6973,6 +6972,13 @@ fn raise_pointer_comparison(
                     inputs.parameter_binding,
                     inputs.state,
                     inputs.bound_variables,
+                )?;
+                let expression = spelled_with_kept_bounds(
+                    expression,
+                    value.node().program_type,
+                    &value.node().array,
+                    inputs.parameter_binding,
+                    inputs.state,
                 )?;
                 spelled_with_checked_root_bounds(
                     expression,
@@ -7491,7 +7497,14 @@ fn raise_predicate_pointer_argument(
     {
         return synthesize_allocation_byte_view(expression, pointer.program_type());
     }
-    spelled_at_character_view(expression, pointer, state, pointer.program_type())
+    let expression = spelled_at_character_view(expression, pointer, state, pointer.program_type())?;
+    spelled_with_kept_bounds(
+        expression,
+        pointer.program_type(),
+        &pointer.shared().node().array,
+        parameter_binding,
+        state,
+    )
 }
 
 /// Converting between character pointer types preserves their existing
@@ -8688,6 +8701,13 @@ fn raise_kernel_term_dispatch(
         }
         Node::ArrayReference { point, pointer } => {
             let raise = |selected: &ExecutionState| {
+                if let Some(element) = term.ty().array_reference_element()
+                    && let Some(ProgramValue::Pointer(value)) = pointer.old_pointer_value()
+                    && let Some(member) =
+                        raise_member_byte_view(value, element.ptr(), parameter_binding, selected)
+                {
+                    return Some(member);
+                }
                 let expression = match raise_call_argument(
                     pointer,
                     SynthesisInputs {
@@ -8707,14 +8727,22 @@ fn raise_kernel_term_dispatch(
                 let element = term.ty().array_reference_element()?;
                 // An opaque local has no conflicting declared element type.
                 // Raw loads still need the explicit view handled below.
-                if spelled_declared_type(&expression, parameter_binding, selected).is_some_and(
-                    |ty| {
-                        ty.is_thin_pointer()
-                            && ty != ProgramType::Opaque.ptr()
-                            && ty != element.ptr()
-                    },
-                ) {
-                    return synthesize_observation_operand(expression, element.ptr());
+                // `byte_offset(s, 4)` keeps the type of `s`.
+                let typed = byte_offset_base(&expression);
+                if spelled_declared_type(&typed, parameter_binding, selected).is_some_and(|ty| {
+                    ty.is_thin_pointer() && ty != ProgramType::Opaque.ptr() && ty != element.ptr()
+                }) {
+                    let expression = synthesize_observation_operand(expression, element.ptr())?;
+                    return match pointer.pointer_payload() {
+                        Some(value) => spelled_with_kept_bounds(
+                            expression,
+                            element.ptr(),
+                            &value.node().array,
+                            parameter_binding,
+                            selected,
+                        ),
+                        None => Some(expression),
+                    };
                 }
                 // An allocation's name has the type its call returned, which
                 // is not the byte type of an argument over its bytes.
@@ -16082,6 +16110,13 @@ fn synthesize_pointer_equality_operand(
         state,
         bound_variables,
     )?;
+    expression = spelled_with_kept_bounds(
+        expression,
+        value.program_type(),
+        &value.shared().node().array,
+        parameter_binding,
+        state,
+    )?;
     expression = with_root_bounds(expression)?;
     // A literal can carry the complete admitted pointer. Rebuilding it from
     // the address alone discards its declaration's qualifiers and domain.
@@ -16599,6 +16634,118 @@ fn spelled_with_checked_root_bounds(
         let byte_view = synthesize_observation_operand(expression, ProgramType::UInt8.ptr())?;
         synthesize_observation_operand(byte_view, program_type)
     }
+}
+
+/// The opposite case: a character pointer that kept the bounds of the object
+/// pointer it was converted from, as `memcpy(d, ...)` keeps those of `int *d`.
+/// `d as (uint8 *)` would form the whole allocation's byte view, so the
+/// conversion goes through Click's untyped pointer, which keeps the value:
+/// `(d as Pointer) as (uint8 *)`.
+fn spelled_with_kept_bounds(
+    expression: SyntaxTerm,
+    program_type: ProgramType,
+    array: &crate::kernel::KernelArrayObject,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if !program_type.is_character_pointer()
+        || matches!(array, crate::kernel::KernelArrayObject::Allocation)
+    {
+        return Some(expression);
+    }
+    let mut inner = &expression;
+    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
+        inner = expression;
+    }
+    let source = match inner {
+        SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::Cast(shape),
+        } if shape.target_type == program_type => operand,
+        _ => inner,
+    };
+    let typed = byte_offset_base(source);
+    if !spelled_declared_type(&typed, parameter_binding, state).is_some_and(|ty| {
+        ty.is_thin_pointer() && !ty.is_character_pointer() && ty != ProgramType::Opaque.ptr()
+    }) {
+        return Some(expression);
+    }
+    let mut kept = synthesize_observation_operand(
+        synthesize_observation_operand(source.clone(), ProgramType::Opaque.ptr())?,
+        program_type,
+    )?;
+    // Put the conversion back inside the selectors the source was read at.
+    let mut selectors = Vec::new();
+    let mut outer = &expression;
+    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = outer {
+        selectors.push(outer);
+        outer = expression;
+    }
+    for selector in selectors.into_iter().rev() {
+        kept = match selector {
+            SyntaxTerm::At { selector, .. } => SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(kept),
+            },
+            _ => SyntaxTerm::Old(Box::new(kept)),
+        };
+    }
+    Some(kept)
+}
+
+/// The pointer whose type `byte_offset(p, k)` keeps, or the term itself.
+fn byte_offset_base(expression: &SyntaxTerm) -> std::borrow::Cow<'_, SyntaxTerm> {
+    use std::borrow::Cow;
+    match expression {
+        SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::PointerOffsetBytes(_),
+        } => Cow::Borrowed(operand),
+        SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
+            pointer, ..
+        }) => Cow::Owned(SyntaxTerm::ProgramExpression((**pointer).clone())),
+        _ => Cow::Borrowed(expression),
+    }
+}
+
+/// The bytes of one struct member, as `decode_signed(&s->y)` reads them. The
+/// pointer's bounds are the member's extent, so they select the member, and
+/// `s` or an offset from it would name wider bounds. `None` when the bounds
+/// are not a scalar member's, or the member already has the view's type.
+fn raise_member_byte_view(
+    pointer: &crate::kernel::Pointer,
+    view: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if !view.is_character_pointer() {
+        return None;
+    }
+    let address = pointer.address();
+    let bounds = pointer.bounds()?;
+    if bounds.start() != address {
+        return None;
+    }
+    let width = bounds.constant_width()?;
+    let member = |program_type| {
+        synthesize_member_subobject_address(address, width, program_type, parameter_binding, state)
+    };
+    if member(view).is_some() {
+        return None;
+    }
+    // The lookup at `void *` finds the member whatever its type, and writes
+    // that conversion around it.
+    let SyntaxTerm::CUnary {
+        operand,
+        op: CUnaryOp::Cast(_),
+    } = member(ProgramType::Void.ptr())?
+    else {
+        return None;
+    };
+    synthesize_observation_operand(
+        synthesize_observation_operand(*operand, ProgramType::Opaque.ptr())?,
+        view,
+    )
 }
 
 fn synthesize_pointer_equality_address(

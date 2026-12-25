@@ -476,3 +476,21 @@ fn borrowed_vectors::replace_copy<C: Copy>(v: &mut Vec<C>, i: usize, b: C) -> C 
     ensures v.len() == old(v.len());
     ensures forall (k: usize) { k < v.len() and k != i implies v[k] == old(v[k]) };
 }
+
+// Instantiate the write at a type that owns a separate allocation.
+fn borrowed_vectors::update_boxed(v: &mut Vec<Option<Box<Box<u32>>>>, i: usize, x: Box<u32>) {
+    consumes Box<u32>(x);
+    requires i < v.len();
+    ensures v.len() == old(v.len());
+    ensures forall (k: usize) { k < v.len() and k != i implies v[k] == old(v[k]) };
+    ensures match v[i] { Option::Some(b) => (*b == x), Option::None => true };
+    ensures v[i] == old(v[i]);
+} by {
+    unfold(Box<u32>(x));
+    have separate(memory(*v), memory(*x));
+    fold(Box<u32>(x));
+    step_until(function.exit);
+    // The returned buffer owner names the header at the call's effect.
+    // Releasing the caller's claim to x cannot change that header.
+    have *v == at(call(0).effect, *v);
+}

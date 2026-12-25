@@ -2631,7 +2631,9 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 A box can hold a record with a `Drop` implementation, as in `latched`
 above. Import refuses a struct that has both its own `Drop` implementation
 and compiler-generated drop glue for its fields
-("destructor of a struct holding a box").
+("destructor of a struct holding a box"). A struct with its own `Drop`
+that holds a vector is refused too ("destructor of a struct holding a
+vector").
 
 ## Option values
 
@@ -2816,6 +2818,16 @@ entry and exit values. An explicit resource clause for a parameter
 replaces its defaults. In particular, `owns *v;` alone covers the vector
 header. Indexing, pushing and popping also require access to the buffer.
 
+A struct owns the vectors in its fields, `Vec<T>`, `Option<Vec<T>>` or a
+`Result` of one: `m::Log(log)` is `Vec<u32>(log.entries)`. A by-value struct
+parameter consumes it, a struct result produces it, and dropping the struct,
+at the end of its scope or by `drop`, is a call of `mem::drop<m::Log>` that consumes it. A struct whose field is
+built as `Some(v)` holds the option's resource, so a proof folds
+`Option<Vec<u32>>(Option<Vec<u32>>::Some(v))` before the drop, and a
+`Result` field's likewise. In
+[`design/charon-trial/struct-vectors`](https://github.com/clicklang/click/blob/master/design/charon-trial/struct-vectors/logs.click),
+`left` moves one vector out of a struct of two and drops the other.
+
 - `Vec::new()` and `Vec::with_capacity(n)` produce an empty vector.
 - `v.push(x)` moves `T(x)` into the vector. The old vector owner is
   consumed and the extended vector owner returned. The length must be
@@ -2854,6 +2866,12 @@ In the `Some` arm of `update`, `call(2)` returns the loan. The proof
 uses `have at(call(2).effect, exact(*p)) == x;` to name the payload
 read in the final `match`. A plain `*p` can already reduce to `x`,
 leaving only `x == x` for the match to use.
+
+`update_boxed` calls `update` with `T = Box<u32>`. The caller consumes
+`Box<u32>(x)` in either arm. Before the call, it unfolds this resource
+to show that the allocation is separate from the vector header. That
+[separation](tactics/index.md#preservation) lets the proof identify the
+header at exit with the header returned at the call's effect.
 
 The importer saves the evaluated arguments and result of the index
 call. It invokes the library's `on_expiry` contract

@@ -5550,14 +5550,7 @@ impl Parser {
             kind,
             generic_pointer_parameters: parameters
                 .iter()
-                .filter(|parameter| {
-                    matches!(
-                        parameter.click_type(),
-                        ClickType::Program(InterfaceType::Pointer(interned!(
-                            InterfaceType::Parameter(_)
-                        )))
-                    )
-                })
+                .filter(|parameter| parameter.type_parameter_pointed_to().is_some())
                 .map(|parameter| parameter.name().to_owned())
                 .collect(),
             body: DeclarationBody {
@@ -7897,13 +7890,13 @@ impl Parser {
             self.position += 1;
             if self.peek() == Some(&Token::Star) {
                 self.position += 1;
-                return Ok((
-                    ClickType::Program(
-                        InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name))
-                            .ptr(),
-                    ),
-                    None,
-                ));
+                let mut ty =
+                    InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name)).ptr();
+                while self.peek() == Some(&Token::Star) {
+                    self.position += 1;
+                    ty = ty.ptr();
+                }
+                return Ok((ClickType::Program(ty), None));
             }
             return Ok((ClickType::Parameter(name), None));
         }
@@ -17536,7 +17529,7 @@ impl Parser {
                                             SyntaxTerm::Multiply(
                                                 Box::new(expression),
                                                 Box::new(SyntaxTerm::ProgramExpression(
-                                                    crate::kernel::program_expression::int32_literal(stride),
+                                                    crate::kernel::program_expression::stride_literal(stride),
                                                 )),
                                             )
                                         }
@@ -18687,7 +18680,7 @@ impl Parser {
                 }
             };
             return Ok(SyntaxTerm::ProgramExpression(
-                crate::kernel::program_expression::int32_literal(bytes),
+                crate::kernel::program_expression::layout_bytes_literal(bytes),
             ));
         }
         if self.peek_ident() == Some("let") {
@@ -20553,7 +20546,7 @@ pub(in crate::surface) fn flatten_array_indices(
         } else {
             ProgramExpression::Multiply(
                 Box::new(expression),
-                Box::new(crate::kernel::program_expression::int32_literal(stride)),
+                Box::new(crate::kernel::program_expression::stride_literal(stride)),
             )
         });
     }

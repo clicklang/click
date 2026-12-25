@@ -1307,6 +1307,22 @@ impl PathLink {
             .then(|| log.step.clone())
     }
 
+    /// The steps before the last one, newest first, as far as they run
+    /// without a gap back from `after`, the memory the last one starts from.
+    pub(in crate::kernel) fn recorded_steps_before(
+        &self,
+        after: &SharedMemory,
+    ) -> impl Iterator<Item = Arc<MemoryDerivation>> + use<> {
+        let mut log = self.steps().and_then(|last| last.previous.clone());
+        let mut after = after.clone();
+        std::iter::from_fn(move || {
+            let current = log.take().filter(|log| log.produced == after)?;
+            after = current.step.base().clone();
+            log = current.previous.clone();
+            Some(current.step.clone())
+        })
+    }
+
     /// Whether this is a contract call's effect point.
     pub(crate) fn is_call_effect(&self) -> bool {
         self.node().is_some_and(|node| node.call_effect)
@@ -2303,33 +2319,59 @@ impl Ord for ProgramPoint {
 }
 
 impl ProgramPoint {
-    /// The input to this one call effect, when its complete recorded
-    /// writes miss the selected cell. A call may reserve input bytes and
-    /// publish writable output bytes in separate updates of the same log.
-    pub(in crate::kernel) fn before_separate_call(
+    /// Cross one transition of a call. The effect writes the callee's
+    /// mutable ranges. The exit may then retire allocations whose full
+    /// extents must also miss the observed object. Check only the log
+    /// between the selected point and its immediate predecessor.
+    pub(in crate::kernel) fn before_separate_call_transition(
         &self,
         object: &MemoryRange,
         facts: &crate::kernel::PureFactContext,
     ) -> Option<Self> {
         let node = self.path.node()?;
-        if !node.call_effect || self.seen_memory() != node.memory {
+        if self.seen_memory() != node.memory {
             return None;
         }
         let [previous] = node.predecessors.as_ref() else {
             return None;
         };
         let input = previous.node()?;
+        if !node.call_effect && !input.call_effect {
+            return None;
+        }
         let last = node.steps.as_deref()?;
         if !last.contiguous || last.first_base != input.memory || last.produced != node.memory {
             return None;
         }
+        let misses = |ranges: &[MemoryRange]| {
+            crate::kernel::memory_history::writes_miss_object(ranges, object, facts)
+        };
         let mut cursor = Some(last);
         while let Some(change) = cursor {
             crate::instrumentation::record_deterministic_work(1);
-            let MemoryDerivation::CallHavoc { mutable_ranges, .. } = change.step.as_ref() else {
-                return None;
+            let separate = match change.step.as_ref() {
+                MemoryDerivation::CallHavoc { mutable_ranges, .. } if node.call_effect => {
+                    misses(mutable_ranges)
+                }
+                // Claim bookkeeping changes no bytes. The release itself
+                // records the size of the entire allocation, including
+                // bytes beyond its first element.
+                MemoryDerivation::ContractAllocationClaimsChanged { .. } if !node.call_effect => {
+                    true
+                }
+                MemoryDerivation::HeapFreed {
+                    allocation_base,
+                    bytes,
+                    ..
+                }
+                | MemoryDerivation::ContractAllocationRetired {
+                    allocation_base,
+                    bytes,
+                    ..
+                } if !node.call_effect => misses(&[bytes.byte_range(allocation_base.clone())]),
+                _ => false,
             };
-            if !crate::kernel::memory_history::writes_miss_object(mutable_ranges, object, facts) {
+            if !separate {
                 return None;
             }
             cursor = change.previous.as_deref();

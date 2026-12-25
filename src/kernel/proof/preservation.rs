@@ -155,19 +155,17 @@ pub fn compares_observations(result: &Proposition) -> bool {
     read_type(result).is_some()
 }
 
-/// Moving a payload intact can change which resource contains it. An
-/// abstract read survives one call if every recorded write misses the whole
-/// object. The input may already name the value stored in that cell.
+/// A call can return a resource named by an algebraic read at its effect
+/// and release storage before the caller reads it at exit. Compare the
+/// same whole cell across one separate transition. For a type parameter,
+/// the input may already name the value stored in that cell.
 pub(super) fn separate_call_read(goal: &Proposition, facts: &PureFactContext) -> bool {
     let Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) = goal else {
         return false;
     };
-    if a.algebraic_type() != b.algebraic_type() || !a.algebraic_type().is_parameter() {
+    if a.algebraic_type() != b.algebraic_type() {
         return false;
     }
-    let AccessExtent::Object(ty) = AccessExtent::of_algebraic(a.algebraic_type()) else {
-        return false;
-    };
     let preserved = |after: &crate::kernel::StoredAlgebraicTerm,
                      before: &crate::kernel::StoredAlgebraicTerm| {
         if !after.is_memory_read() {
@@ -178,29 +176,43 @@ pub(super) fn separate_call_read(goal: &Proposition, facts: &PureFactContext) ->
             return false;
         };
         let cell = pointer.as_ref();
-        let object = MemoryRange::access(cell.clone(), ProgramType::Parameter(ty));
-        let Some(input) = point.before_separate_call(&object, facts) else {
-            return false;
-        };
-        if before.is_memory_read()
+        let anchor = if before.is_memory_read()
             && let AlgebraicTermNode::MemoryLoad { point, pointer } = &before.old_form().node
             && pointer.as_ref() == cell
-            && names_value_at(
+        {
+            Some(point)
+        } else {
+            None
+        };
+        // Only the input to the call can stand in for an explicit read.
+        let ty = crate::kernel::TypeParameterName::of(&term.algebraic_type);
+        let retained =
+            ty.is_type_parameter() && ty.has_abstract_size() && point.path_link().is_call_effect();
+        if anchor.is_none() && !retained {
+            return false;
+        }
+        let object = MemoryRange::access(cell.clone(), ProgramType::Parameter(ty));
+        let Some(input) = point.before_separate_call_transition(&object, facts) else {
+            return false;
+        };
+        if anchor.is_some_and(|point| {
+            names_value_at(
                 point,
                 cell,
                 ReadType::Abstract(ty.cell_width()),
                 Some(term),
                 &input,
             )
-        {
+        }) {
             return true;
         }
-        input
-            .seen_memory()
-            .memory()
-            .known_retained_value(cell)
-            .and_then(|value| value.algebraic())
-            .is_some_and(|stored| stored == before.kernel_operand())
+        retained
+            && input
+                .seen_memory()
+                .memory()
+                .known_retained_value(cell)
+                .and_then(|value| value.algebraic())
+                .is_some_and(|stored| stored == before.kernel_operand())
     };
     preserved(a, b) || preserved(b, a)
 }
