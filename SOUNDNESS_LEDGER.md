@@ -2283,3 +2283,4 @@ generated in resource bodies. Speed not measured.
 - 01:28 (real, 12-25): lane 15 representation raise fix 48aa0247e9 (8 lines) READY for USER (gate ok; raise-lower 146->117). NEW non-soundness: nightly test expanded_roundtrip_marginal_and_per_source_byte_work... fails at random (4 of 8 on 492694f3; work count differs every run; passed once at 985b124f before #7808) -> lane 15 investigates.
 - 01:29 (real, 12-25): #7920 CI GREEN, auto-merge ON v115 (standing approval, 149 lines).
 - 01:29 (real, 12-25): #7920 IN QUEUE 01:29:22. 325 final confirmed = 633a4dd789 (not the exact-ranges branch); lane 9 audits + merge + v116 + body.
+- 01:30 (real, 12-25): #7919 (294) rbtree ok on master merge; auto-merge ON.
