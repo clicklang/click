@@ -101,3 +101,60 @@ fn type_resources_are_written_in_one_pass_over_the_sidecar() {
         }
     }
 }
+
+/// The work of writing out what `uses` functions dropping a struct with a
+/// vector consume, beside `unrelated` other structs with a vector.
+fn struct_vector_work(uses: usize, unrelated: usize) -> usize {
+    let vector = names::vec_type_name("u32");
+    let value_type = crate::kernel::TypeParameterName::intern("vec");
+    let layout = || {
+        RecordLayout::from_explicit_fields(
+            vec![("entries".into(), InterfaceType::Parameter(value_type), 0, 8)],
+            8,
+            8,
+        )
+        .unwrap()
+        .with_test_rust_field_type("entries", vector.clone())
+    };
+    let mut layouts = BTreeMap::from([(names::path_name(&["logs", "Log"]), layout())]);
+    for other in 0..unrelated {
+        layouts.insert(
+            names::path_name(&["logs", &format!("Other{other}")]),
+            layout(),
+        );
+    }
+    let source = (0..uses)
+        .map(|index| format!("fn logs::f{index}(log: logs::Log) {{ consumes logs::Log(log); }}\n"))
+        .collect::<String>();
+    let (tokens, positions) = tokenizer::tokenize(&source, None).unwrap();
+    let ((tokens, _, _), work) = crate::instrumentation::measure_deterministic_work(|| {
+        write_type_resources(
+            tokens,
+            positions,
+            BTreeSet::new(),
+            &layouts,
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    });
+    // Each clause names the field's vector in place of the struct.
+    let entries = tokens
+        .iter()
+        .filter(|token| matches!(token, Token::Ident(name) if name == "entries"))
+        .count();
+    assert_eq!(entries, uses);
+    work
+}
+
+#[test]
+fn a_struct_that_owns_a_vector_costs_its_own_fields_at_each_use() {
+    let uses = [16, 32, 64, 128].map(|uses| struct_vector_work(uses, 0));
+    for pair in uses.windows(2) {
+        assert!(0 < pair[0] && pair[1] <= 2 * pair[0] + 16, "{uses:?}");
+    }
+    let unrelated = [0, 64, 256, 1024].map(|unrelated| struct_vector_work(16, unrelated));
+    assert!(
+        unrelated.iter().all(|&work| work == uses[0]),
+        "{unrelated:?}"
+    );
+}

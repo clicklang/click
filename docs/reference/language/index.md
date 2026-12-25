@@ -1705,6 +1705,8 @@ a `T*` has no step, in its contract or in C++ code
 ([`cpp_a_template_contract_cannot_step_over_its_type_argument.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_template_contract_cannot_step_over_its_type_argument.md)).
 A pointer to a library type, such as Rust's `Option<u8>` or `Vec<u8>`, never has
 a step, because Click does not know the type's size.
+A theorem with a proof cannot take a `T**`
+([`a_theorem_over_a_pointer_to_a_generic_pointer_is_refused.md`](https://github.com/clicklang/click/blob/master/mdtests/a_theorem_over_a_pointer_to_a_generic_pointer_is_refused.md)).
 
 `Resource` is a theorem-parameter type for resource descriptors. For example,
 `theorem transport(A: Resource, B: Resource) { requires separate(A, B);
@@ -2277,7 +2279,10 @@ the element's read
 in the object the operand designates: all of member `c`, or the position
 `p + i`, which may be one past the end. Converting the address, as in
 `defined((p + i) as (int32 *))`, does not change the claim
-(`mdtests/defined_of_a_converted_address_claims_the_address.md`). The claim is
+(`mdtests/defined_of_a_converted_address_claims_the_address.md`). For a sum on
+a member, such as `&q->c + i`, the claim is the range of `i` that stays in the
+member or one past its end
+(`mdtests/defined_of_a_member_position_bounds_the_index.md`). The claim is
 the same in every position. A requirement tells the body the bounds, so the C may form the
 pointer, and each call shows them; a postcondition is proved before the caller
 learns it. A pointer parameter alone does not show the claim. A held range of
@@ -2374,7 +2379,11 @@ verifier's resource context rather than copied as pure facts.
 
 Memory a call `produces` holds what the callee left there. The caller keeps no
 earlier value of it, so a contract states each value a caller needs
-(`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). A function may
+(`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). That holds for a
+named resource too, and when the call decides where the memory is, as
+`produces box(*p)` does if the call may change `*p`, the caller keeps earlier
+values only of memory it still holds
+(`mdtests/a_resource_that_moves_with_a_pointer_keeps_no_earlier_value.md`). A function may
 write memory a call handed it, provided its own contract hands that memory back
 (`mdtests/a_function_may_write_memory_it_produces.md`).
 
@@ -2393,6 +2402,17 @@ interface for verification. The [Rust vector contracts](../library/index.md#vect
 apply the promises to the element. The vector slot remains writable.
 In the [C++ example](https://github.com/clicklang/click/blob/master/mdtests/cpp_move_a_generic_owner_through_an_opaque_handle.md),
 two external functions transfer a generic cell through an opaque handle.
+
+An assumed interface can also describe read access to the hidden
+representation of an abstract resource. Give the input view a name with
+`views R(x) as input;` and return one composite with
+`projects S(result) from input;`. Its body must expose only views.
+The interface promises that this specific input covers the read-only
+pieces. The caller holds them through the returned composite, and
+consuming the composite releases the loan. An ordinary
+`produces S(result) from input;` still requires evidence of coverage.
+The [Rust indexing contracts](../library/index.md#vect-methods) use this
+rule to borrow an element without disclosing a vector's storage layout.
 
 <!-- verified-example: mdtests/resource_context_write.md -->
 ```click
@@ -2526,8 +2546,11 @@ memory of a recursive resource such as a list. Consuming one takes away every
 earlier write that may lie in it, except where the caller still knows the value
 (`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Whichever
 way the bytes are lost, they are lost under every pointer equal to theirs
-(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). A function
-that lends out memory it holds as `owns` and gets it back unwritten must store
+(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). An equality
+about one address places the bytes beside it too: under `q + 2 == a + 2`, `q[3]`
+is `a[3]`
+(`mdtests/an_unwritten_byte_is_not_read_beside_an_address_a_call_related.md`).
+A function that lends out memory it holds as `owns` and gets it back unwritten must store
 to it before returning.
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
@@ -4228,6 +4251,9 @@ An equality between snapshots is an ordinary proposition. Use it in a
 postcondition, an invariant or a `have` step. A whole-range copy can
 preserve a complete pointer. Equal numbers alone cannot establish equal
 representations. Neither equality gives permission to access storage.
+To read a typed value from equal snapshots, apply
+[`bytes::decode_signed`](../library/index.md#bytesdecode_signed) or its
+unsigned or pointer counterpart at both pointers.
 See [byte representations](../../internals/byte-representation.md).
 
 **Verified use:** [Facts after a call](https://github.com/clicklang/click/blob/master/mdtests/representation_facts.md)

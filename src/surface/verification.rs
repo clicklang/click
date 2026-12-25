@@ -2598,11 +2598,14 @@ fn verify_program_in_context(
             )
             .with_modeled_mutex_definitions(modeled_mutex_definitions)
             .with_byte_order(selected_target.byte_order());
-        // Contracts are declaration interfaces. A selected function receives
-        // every well-formed callee contract as a scoped assumption, while its
-        // own contract hypothesis supports the existing checked-recursion
-        // rule. Only rules for proofs completed below escape the transaction.
-        for function_block in file.function_blocks() {
+        // Only a body can supply a scoped hypothesis of the frame rule.
+        // An extern already has its description-only rule, even when the
+        // selection contains only a caller (including trace and expansion).
+        for function_block in file
+            .function_blocks()
+            .iter()
+            .filter(|block| !block.is_external())
+        {
             // A header `static inline` helper's body, and so its contract
             // interface, is keyed by its executing name. Looking it up by the
             // sidecar spelling would leave its callers without its contract
@@ -2714,7 +2717,9 @@ fn verify_program_in_context(
     let unselected_function_names = selected_functions.as_ref().map(|selected| {
         file.function_blocks()
             .iter()
-            .filter(|function| !selected.contains(function.signature().name()))
+            .filter(|function| {
+                !function.is_external() && !selected.contains(function.signature().name())
+            })
             .map(|function| function.signature().name().to_string())
             .collect::<Vec<_>>()
     });
@@ -6937,7 +6942,10 @@ fn check_trait_method_implementations(
         // no interface may stand for it.
         // A C++ override another source defines, which no source here
         // verifies, is assumed by its `extern` contract as any function is.
-        let declared_only = !rust && function.prelowered_kernel_function().is_none();
+        // A generic implementation's method at an instance's types has the
+        // generic method's contract, verified once for every type.
+        let declared_only = function.generic_instance().is_some()
+            || (!rust && function.prelowered_kernel_function().is_none());
         if !function_blocks.iter().any(|block| {
             (declared_only || !block.is_external())
                 && block.signature().name() == function.source_name()
@@ -7021,11 +7029,18 @@ fn check_trait_method_implementations(
                 }
                 crate::kernel::OverrideRefusal::Incompatible => String::new(),
             };
+            // A generic implementation is proved once, against the generic
+            // interface, so what an instance's block adds must follow.
+            let guarantees = if function.generic_instance().is_some() {
+                "its contract, the generic implementation's at these types, must imply each of \
+                 the interface's guarantees"
+            } else {
+                "it inherits the interface's guarantees"
+            };
             return Err(ClickError::new(format!(
                 "`{name}` does not refine {interface}: its contract must accept every call the \
-                 interface allows; it inherits the interface's guarantees, and its `requires` \
-                 must follow from the interface's, each clause read exactly or decided as a \
-                 bare comparison{detail}"
+                 interface allows; {guarantees}, and its `requires` must follow from the \
+                 interface's, each clause read exactly or decided as a bare comparison{detail}"
             ))
             .with_proof_refusal(ProofRefusal::Contract)
             .at_declaration(function.name()));
@@ -7336,7 +7351,10 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                 spec = spec.with_state_source(ResourceStateSource::Post);
             }
             if let Some(source) = ensure.view_source {
-                let input = view_inputs.get(&source).ok_or_else(|| {
+                use crate::kernel::ResourceViewSource;
+                let (ResourceViewSource::Covered(index) | ResourceViewSource::Projection(index)) =
+                    source;
+                let input = view_inputs.get(&index).ok_or_else(|| {
                     ClickError::new(
                         "the selected borrow source must lower to one memory range or composite",
                     )
@@ -7348,7 +7366,21 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                         "`from` requires a produced view or an unnamed composite resource",
                     ));
                 }
-                spec = spec.with_view_source(*input);
+                spec = match source {
+                    ResourceViewSource::Covered(_) => spec.with_view_source(*input),
+                    ResourceViewSource::Projection(_) => {
+                        if !function_block.is_external() {
+                            return Err(ClickError::new(
+                                "projects requires an assumed function interface",
+                            )
+                            .with_kind(ClickErrorKind::Type));
+                        }
+                        spec.with_projected_view_source(*input, &requires[*input]).ok_or_else(|| {
+                            ClickError::new("projects requires a composite from a view of an abstract resource")
+                                .with_kind(ClickErrorKind::Type)
+                        })?
+                    }
+                };
             } else if !ensure.borrowed() && matches!(resource, ResourceClause::ViewMemory(_)) {
                 let input = direct_view_inputs
                     .as_ref()

@@ -4,6 +4,7 @@
 //! of the lowering's own recording which values are live.
 use super::*;
 mod flow;
+mod loans;
 use crate::languages::rust::names::RustDestructor;
 use crate::languages::rust::schema::{
     Destructor, MirBody, MirStatement as S, MirTerminator as T, ValueDrop,
@@ -173,6 +174,7 @@ pub(super) fn lower(
         cx.scalar_operands
             .insert(name, (cx.result_step(), last_use, ty));
     }
+    let loans = loans::Loans::analyze(cx, mir, &flow, &local_types)?;
     // Index storage starts once. Locals without a compiler storage event
     // retain their function-entry backing (including return-place arrays).
     let storage_starts: BTreeSet<&MirLocalId> = mir
@@ -456,6 +458,7 @@ pub(super) fn lower(
         });
         cx.mir_nodes.clear();
         let mut binding_call = None;
+        let mut expiry = loans.end(block, mir.blocks[block].statements.len() + 1);
         let terminal = match terminator {
             T::Goto { .. } | T::If { .. } | T::Switch { .. } => program_skip(),
             T::Return => {
@@ -478,10 +481,17 @@ pub(super) fn lower(
             T::ReturnValue { value } => {
                 let (checks, value) = cx.prepared_expr(value)?;
                 let return_type = scalar_type(&f.return_type)?.to_kernel_type();
-                program_seq(
-                    checks,
-                    program_return(crate::kernel::program_expression::cast(value, return_type)),
-                )
+                let value = crate::kernel::program_expression::cast(value, return_type);
+                if let Some(end) = expiry.take() {
+                    // Evaluate the return expression while the loan is still live.
+                    let (capture, saved) = cx.capture_operand(value, &f.return_type)?;
+                    program_seq(
+                        program_seq(checks, capture),
+                        program_seq(end, program_return(saved)),
+                    )
+                } else {
+                    program_seq(checks, program_return(value))
+                }
             }
             T::Unreachable => program_assert(crate::kernel::program_expression::int32_literal(0)),
             T::Panic { message } => program_labeled_assert(
@@ -591,6 +601,12 @@ pub(super) fn lower(
                 };
                 program_seq(prefix, call)
             }
+            T::Call {
+                function: MirCallee::Direct(function),
+                arguments,
+                destination: Some(destination),
+                ..
+            } if loans.opens(block) => loans.begin(cx, block, function, arguments, destination)?,
             T::Call {
                 function: MirCallee::Direct(function),
                 arguments,
@@ -781,7 +797,7 @@ pub(super) fn lower(
         // The source statement the block's statements come from, as its
         // `Site` statements name it.
         let mut site = None;
-        let mut statements = Sited::unsited(program_skip());
+        let mut statements = Sited::unsited(loans.end(block, 0).unwrap_or_else(program_skip));
         for (statement_index, s) in mir.blocks[block].statements.iter().enumerate() {
             cx.mir_point = Some(super::super::borrow_frontiers::MirPoint {
                 block,
@@ -871,10 +887,15 @@ pub(super) fn lower(
                     target: E::Local { name },
                     value,
                 } if cx.scalar_operands.contains_key(name) => {
-                    let (prefix, value) = cx.prepared_expr(value)?;
+                    let (prefix, operand) = cx.prepared_expr(value)?;
                     let (step, last_use, ty) = cx.scalar_operands[name];
-                    let steps = last_use.map(|_| step).into_iter().collect();
-                    program_seq(prefix, typed_value_step(steps, value, ty, false))
+                    let capture = if let E::Borrow { value_type, .. } = value {
+                        cx.capture_operand_at(step, operand, value_type)?.0
+                    } else {
+                        let steps = last_use.map(|_| step).into_iter().collect();
+                        typed_value_step(steps, operand, ty, false)
+                    };
+                    program_seq(prefix, capture)
                 }
                 S::Assign {
                     target: E::Local { name },
@@ -1063,6 +1084,9 @@ pub(super) fn lower(
                 {
                     program_skip()
                 }
+                S::BeginStorage { local } if cx.scalar_operands.contains_key(local) => {
+                    program_skip()
+                }
                 S::BeginStorage { local } if cx.is_local_array(local) => {
                     let (length, element, _) = cx.array_parts(local).expect("local array");
                     // Mint checked fresh automatic storage at the compiler's
@@ -1094,7 +1118,15 @@ pub(super) fn lower(
                 S::EndStorage { .. } => program_skip(),
             };
             statements = statements.then(Sited::at(site, statement));
+            if let Some(end) = loans.end(block, statement_index + 1) {
+                statements = statements.then(Sited::at(site, end));
+            }
         }
+        let terminal = if let Some(end) = expiry {
+            program_seq(terminal, end)
+        } else {
+            terminal
+        };
         let mut terminal = Sited::at(mir.blocks[block].terminator_site, terminal);
         terminal.binding_calls.extend(binding_call);
         // Each block keeps its leading unsited step, so proofs' region
@@ -1108,6 +1140,7 @@ pub(super) fn lower(
         &nodes,
         &flow,
         &escape_flags,
+        &loans,
         &mut emitted,
         0..mir.blocks.len(),
         None,
@@ -1165,8 +1198,6 @@ fn write_fields(
 fn successors(t: &T, exit: usize) -> Vec<usize> {
     t.successors(Some(exit))
 }
-// A reverse topological pass builds the postdominator tree. Binary lifting
-// keeps each merge logarithmic; no path enumeration or graph-wide set clones.
 fn iterator_reference(ty: &Type) -> bool {
     match ty {
         Type::Reference { pointee, .. } => {
@@ -1361,6 +1392,7 @@ fn region(
     nodes: &[Option<Sited>],
     flow: &flow::Flow,
     escape_flags: &BTreeMap<usize, BindingName>,
+    loans: &loans::Loans,
     emitted: &mut [bool],
     bounds: std::ops::Range<usize>,
     exits: Option<&LoopExits<'_>>,
@@ -1408,6 +1440,7 @@ fn region(
                 nodes,
                 flow,
                 escape_flags,
+                loans,
                 emitted,
                 loop_.body..block,
                 loop_.breaks.then_some(&inner),
@@ -1438,6 +1471,7 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     loop_.after..mir.blocks.len(),
                     Some(&inner),
@@ -1520,6 +1554,7 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     *then_target..join,
                     exits,
@@ -1530,6 +1565,7 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     *else_target..join,
                     exits,
@@ -1540,6 +1576,8 @@ fn region(
                 });
                 let condition = cx.condition(condition)?;
                 cx.mir_point = None;
+                let yes = loans.enter(block, *then_target, site, yes);
+                let no = loans.enter(block, *else_target, site, no);
                 result = result.then(Sited::branch(site, condition, yes, no));
                 block = join;
             }
@@ -1559,13 +1597,14 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     scrutinee,
                     cases,
                     *otherwise,
                     join,
                     exits,
-                    site,
+                    block,
                 )?);
                 block = join;
             }
@@ -1590,15 +1629,17 @@ fn switch(
     nodes: &[Option<Sited>],
     flow: &flow::Flow,
     escape_flags: &BTreeMap<usize, BindingName>,
+    loans: &loans::Loans,
     emitted: &mut [bool],
     scrutinee: &E,
     cases: &[crate::languages::rust::schema::SwitchCase],
     otherwise: Option<usize>,
     join: usize,
     exits: Option<&LoopExits<'_>>,
-    site: Option<u32>,
+    from: usize,
 ) -> Result<Sited, String> {
     use crate::languages::rust::schema::SwitchLabel;
+    let site = mir.blocks[from].terminator_site;
     let mut groups: Vec<(usize, Vec<&SwitchLabel>)> = Vec::new();
     for case in cases {
         match groups.iter_mut().find(|(target, _)| *target == case.target) {
@@ -1613,16 +1654,18 @@ fn switch(
     }
     let mut bodies = Vec::with_capacity(groups.len());
     for (target, _) in &groups {
-        bodies.push(region(
+        let body = region(
             cx,
             mir,
             nodes,
             flow,
             escape_flags,
+            loans,
             emitted,
             *target..join,
             exits,
-        )?);
+        )?;
+        bodies.push(loans.enter(from, *target, site, body));
     }
     let capture_type = match scrutinee {
         E::EnumField {
@@ -2111,6 +2154,7 @@ mod tests {
                     loops: BTreeMap::new(),
                 },
                 &BTreeMap::new(),
+                &loans::Loans::default(),
                 &mut emitted,
                 0..mir.blocks.len(),
                 None,

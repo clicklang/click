@@ -3396,11 +3396,16 @@ pub(in crate::surface) fn contract_segment_value_runs(
         }
         _ => (object_segment_layout(segment)?, 1),
     };
+    if layout.symbolic_layout().is_some() {
+        return None;
+    }
     if count > OBJECT_LIMIT {
         return None;
     }
     let fields = layout.value_byte_runs();
     let size = layout.size_bytes();
+    // A range past 4 GiB is refused where its bytes are counted.
+    count.checked_mul(size)?;
     Some(
         (0..count)
             .flat_map(|index| {
@@ -3436,6 +3441,11 @@ pub(in crate::surface) fn contract_segment_padding(
         ContractSegmentSurface::RecordRange { layout, .. } => &layout.layout,
         _ => object_segment_layout(segment)?,
     };
+    // An object of a symbolic layout has no numbered bytes to call a gap: a
+    // byte is known to hold a value only through the field that covers it.
+    if layout.symbolic_layout().is_some() {
+        return None;
+    }
     crate::kernel::ObjectPadding::outside_runs(layout.size_bytes(), layout.value_byte_runs())
 }
 
