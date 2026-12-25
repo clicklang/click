@@ -32871,8 +32871,7 @@ theorem t(m: Integer) {
         ("witness(g(m))", "witness(g(m + 1))", "could not establish"),
     ] {
         let refusal = verify_click_theorems(&source.replace(call, replacement))
-            .err()
-            .expect("wrong argument type or witness value");
+            .expect_err("wrong argument type or witness value");
         let report = refusal.concise_report();
         assert!(report.contains(expected), "{report}");
     }

@@ -1260,6 +1260,17 @@ impl LoadKind {
         }
     }
 
+    /// The bytes a read of this kind reaches, where `bytes` is the width its
+    /// producer recorded: the whole object for a type of unknown size.
+    pub(crate) fn access_extent(self, bytes: u32) -> AccessExtent {
+        match self {
+            Self::Algebraic(parameter) if parameter.has_abstract_size() => {
+                AccessExtent::Object(parameter)
+            }
+            _ => AccessExtent::Bytes(bytes),
+        }
+    }
+
     /// The kind of the stand-in load an algebraic read of `algebraic_type`
     /// takes: the decoding at that type, [`Self::Algebraic`].
     pub(crate) fn of_algebraic(algebraic_type: &AlgebraicType) -> Self {

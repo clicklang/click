@@ -1810,6 +1810,10 @@ fn memory_load_cell_footprint(
         return None;
     };
     *source_memory_state = Some(retained_state);
+    let extent = kind.access_extent(width);
+    if extent.bytes().is_none() {
+        return Some(MemoryRange::of_access(address, extent));
+    }
     Some(MemoryRange::from_bound_operands(
         address.clone(),
         0u32.into(),

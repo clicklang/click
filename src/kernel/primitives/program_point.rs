@@ -2584,7 +2584,7 @@ impl ProgramPoint {
         };
         kind.scalar_read_type()
             .and_then(|value_type| at.read_version(pointer, value_type))
-            .or_else(|| self.unchanged_since(pointer, kind.byte_width()))
+            .or_else(|| self.unchanged_since_extent(pointer, kind.access_extent(kind.byte_width())))
     }
 
     /// The version of the complete pointer cell, including its upper bytes.
@@ -2593,11 +2593,15 @@ impl ProgramPoint {
             .unwrap_or_else(|| self.clone().for_exact_read())
     }
 
-    /// A read of `bytes` at `pointer` made at the site this read was made at:
+    /// A read of `extent` at `pointer` made at the site this read was made at:
     /// the version the touch index names there, or this read's own version
     /// when the site or the width is unknown. Rewriting a read's address
     /// moves it this way rather than walking memory.
-    pub(crate) fn reread_at_site(&self, pointer: &Address, bytes: Option<u32>) -> Self {
+    pub(crate) fn reread_at_site(
+        &self,
+        pointer: &Address,
+        extent: Option<crate::kernel::AccessExtent>,
+    ) -> Self {
         let Some((site, node)) = self
             .read_site()
             .and_then(|site| site.node().map(|node| (site, node)))
@@ -2609,8 +2613,8 @@ impl ProgramPoint {
             path: site,
             read: ReadSelection::Unselected,
         };
-        bytes
-            .and_then(|bytes| at.unchanged_since(pointer, bytes))
+        extent
+            .and_then(|extent| at.unchanged_since_extent(pointer, extent))
             .unwrap_or_else(|| self.clone())
     }
 
