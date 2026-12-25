@@ -2448,3 +2448,4 @@ generated in resource bodies. Speed not measured.
 - 06:08 (real, 12-25): URGENT lane 4: #7959 b8289851 NEW hole (r == &g + 1, caller passes &h). Told owner; not touched. TELL USER.
 - 06:09 (real, 12-25): #7938 HELD: lane 9 found it introduces a false accept (member array >= 2 GiB: n->z + 1 from defined(&n->x)). New head coming; lane 6 reruns with 2/4 GiB weight.
 - 06:12 (real, 12-25): #7959 owner turned auto-merge off, fixed at 2023f144a9; lanes 4, 28 recheck.
+- 06:17 (real, 12-25): lane 23 row 295: index+implies committed, checks >1 h; costs 1.7x master on calls returning many resources, 32-resource call hits step limit (master ok). Asked to reuse first pass (<40 lines) or quantify -> USER with final.
