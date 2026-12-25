@@ -2352,3 +2352,4 @@ generated in resource bodies. Speed not measured.
 - 03:18 (real, 12-25): 281+311 aeb20f2746 lane 11 fully CLEAN (Rust suite 11 known failures only). Left: lane 7 full checks. ASKED USER: lint fix + drop version changes. Lane 11 has a crash fix to describe.
 - 03:25 (real, 12-25): row 139 #7918 final rule pushed f4a36288b0 (v122 placeholder, 339 src), CI running; needs projects from lanes 1, 19 and Rust from 11.
 - 03:24: lint fix pushed claude/soundness-28-stale-facts 104c46deb2 (+1/-1; full clippy clean); no PR until USER yes.
+- 03:25: row 100 #7929 GO (55c0e8f2d5: gate, CI, 528/530 nightly C++ (2 known Bitcoin capture), attacks clean). Queue order after #7917: 7903, 72, 100, then 139/295/325/281+311/7710.
