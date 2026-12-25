@@ -27846,6 +27846,53 @@ fn an_array_argument_of_a_reassigned_pointer_expands_at_its_own_point() {
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
+/// Assigning a pointer makes no program point, so the bytes an array argument
+/// read before it have names at which the pointer is already another. The
+/// argument is written at the first name, where the pointer still holds.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_87")]
+fn an_array_argument_expands_at_the_point_before_its_pointer_was_reassigned() {
+    for (c, written) in [
+        // The assignment is the last step before the read is used.
+        (
+            "int f(unsigned char *p, unsigned char *r) { int i = 3; p[1] = 7; p[2] = 9; p = p + 1; p[2] = 1; return i; }",
+            "statement(4).entry",
+        ),
+        // Another block is written between the assignment and the use.
+        (
+            "int f(unsigned char *p, unsigned char *r) { int i = 3; p[1] = 7; p[2] = 9; p = r; r[0] = 1; p[2] = 1; return i; }",
+            "statement(5).entry",
+        ),
+    ] {
+        let sources = [("f.c", c)];
+        let source = format!(
+            r#"verifying "f.c";
+        function first(p: uint8[]) -> Integer {{ to_integer(p[0]) }}
+        int32 f(uint8* p, uint8* r) {{
+            owns p[0..4];
+            owns r[0..4];
+            requires p[0] == 5u8;
+            ensures result == 3;
+        }} by {{
+            step_until(statement(3).entry);
+            let before = statement(3).entry;
+            have first(p) == 5 by {{ reveal(first(p)); close(); }}
+            step_until({written});
+            have at(before, first(p)) + 1 == 6;
+            step_until(function.exit);
+            close();
+        }}"#
+        );
+        let expanded = expand_function_proof_source(&source, &sources, "f").unwrap();
+        assert!(!expanded.contains("first(old(p))"), "{expanded}");
+        without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by {"),
+            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        )
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    }
+}
+
 /// An invariant that is itself an implication is a member stated whole. On a
 /// path whose facts refute its antecedent, its consequent alone is false.
 #[test]
@@ -28855,6 +28902,7 @@ test_batches! {
     expansion_batch_87: [
         saved_word_equality_expansion_cold_replay,
         an_array_argument_of_a_reassigned_pointer_expands_at_its_own_point,
+        an_array_argument_expands_at_the_point_before_its_pointer_was_reassigned,
         an_implication_invariant_expands_with_the_antecedent_its_path_refutes,
         structural_invariant_bundles_expand_as_ordered_member_haves,
         explicit_and_implicit_existential_requirements_expand_without_search,
