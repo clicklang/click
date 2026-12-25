@@ -2403,3 +2403,4 @@ generated in resource bodies. Speed not measured.
 - 04:47 (real, 12-25): lane 5 A+B+C head bc3dcccee9 (+520/-53 src, 35 mdtests, NOT gated; snapshot per unknown-length unwritten range; correct lost vs master 30). Asked: snapshot cost + scaling at call/join, fact-stability audit, both-arms if. Reruns 26, 28 (after 337/336), 3 (after #7949). Then USER as design change; open: store after call refused (40-80 lines, on master too).
 - 04:49 (real, 12-25): #7950 lane 25 attack clean, CI green (546c4a6125): only the user's yes (audit entry) missing. #7949 CI green, waits lane 3. Old expansion gap (reassigned pointer, old(p)) -> lane 8, separate, USER. Check-in 05:39.
 - 04:50 (real, 12-25): #7929 merged (row 100).
+- 04:51 (real, 12-25): 295 1a14634caf: lane 24 clean (808 false refused, 10 lost programs back). Open: scaling test outputs x fields; possible extra loss (place only under implies with known condition) -> lane 23 classifying; USER if real.
