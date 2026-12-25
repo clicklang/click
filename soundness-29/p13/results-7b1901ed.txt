@@ -1,0 +1,399 @@
+F_direct ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:22 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_direct ok ok ok  
+F_local ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | x = s | C statement at t.c:6:22 | `int x = s;` | refused by: implicit step (implicit tail) | tactic: step | required
+T_local ok ok ok  
+F_cond ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `branch` could not evaluate the C condition | the read requires `views s[0..1]`, which is not available. The condition's Boolean value does not need to be known in advance | `branch` can split on either value o
+T_cond ok ok ok  
+F_tern ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s ? 1 | 0 | C statement at t.c:6:22 | `return s ? 1 : 0;` | refused by: implicit step (implicit tail) | tacti
+T_tern ok ok ok  
+F_arg ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | id(s) | call bindings | x = s | C statement at t.c:7:22 | `return id(s);` | refused by: implicit step (implicit tail
+T_arg ok ok ok  
+F_and ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return (c && s) | C statement at t.c:6:23 | `return c && s;` | refused by: implicit step (implicit tail) | tactic: s
+T_and ok ok ok  
+F_or ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return (c || s) | C statement at t.c:6:23 | `return c || s;` | refused by: implicit step (implicit tail) | tactic: s
+T_or ok ok ok  
+F_not ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return !s | C statement at t.c:6:22 | `return !s;` | refused by: implicit step (implicit tail) | tactic: step | requ
+T_not ok ok ok  
+F_cast ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return ((s as int64) as int32) | C statement at t.c:6:22 | `return (int)(long)s;` | refused by: implicit step (impli
+T_cast ok ok ok  
+F_and1 ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return (s & 1) | C statement at t.c:6:22 | `return s & 1;` | refused by: implicit step (implicit tail) | tactic: ste
+T_and1 ok ok ok  
+F_mul0 ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return (s & 0) | C statement at t.c:6:22 | `return s & 0;` | refused by: implicit step (implicit tail) | tactic: ste
+T_mul0 ok ok ok  
+F_switch ok REF REF  tactic error: | missing resource fact `views s[0..1]` | C statement at t.c:6:22 | `switch (s) { case 0: return 1; default: return 2; }` | refused by: implicit step (implicit tail) | tactic: step | --> t.click:5:1 | 5 | int32 top() { consumes s;  } | | ^^^^^ | 
+T_switch ok ok ok  
+F_void ok REF REF  tactic error: | `t.click:5:6 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | value s | C statement at t.c:6:23 | `(void)s;` | refused by: implicit step (implicit tail) | tactic: step | required
+T_void ok ok ok  
+F_stmt REF REF REF  syntax error: | failed to parse C source `t.c` | t.c:6 | expected statement, got identifier `s`
+T_stmt REF REF REF <<< lost syntax error: | failed to parse C source `t.c` | t.c:6 | expected statement, got identifier `s`
+F_eqself ok REF REF  tactic error: | `t.click:5:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return (s == s) | C statement at t.c:6:22 | `return s == s;` | refused by: implicit step (implicit tail) | tactic: 
+T_eqself ok ok ok  
+F_ptr ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return *p | C statement at t.c:6:35 | `return *p;` | refused by: implicit step (implicit tail) | tactic: step | requ
+T_ptr ok ok ok  
+F_ptr2 ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return *load<int32*>(q) | C statement at t.c:6:49 | `return **q;` | refused by: implicit step (implicit tail) | tact
+T_ptr2 ok ok ok  
+F_ptrafter ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return *p | C statement at t.c:6:35 | `return *p;` | refused by: implicit step (implicit tail) | tactic: step | requ
+T_ptrafter ok ok ok  
+F_deref ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return *&s | C statement at t.c:6:22 | `return *&s;` | refused by: implicit step (implicit tail) | tactic: step | re
+T_deref ok ok ok  
+F_idx0 ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:22 | `return (&s)[0];` | refused by: implicit step (implicit tail) | tactic: step | 
+T_idx0 ok ok ok  
+F_byte REF REF REF  syntax error: | failed to parse C source `t.c` | t.c:6 | incompatible C pointer types | retyping object-pointer casts are unsupported; expected `uint8 *`, got `int32 *`
+T_byte REF REF REF <<< lost syntax error: | failed to parse C source `t.c` | t.c:6 | incompatible C pointer types | retyping object-pointer casts are unsupported; expected `uint8 *`, got `int32 *`
+F_storeother ok REF REF  tactic error: | `t.click:5:26 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | t = s | C statement at t.c:6:23 | `t = s;` | refused by: implicit step (implicit tail) | tactic: step | required ev
+T_storeother ok ok ok  
+F_arm ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:30 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_arm ok ok ok  
+F_arms ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:48 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_arms ok ok ok  
+F_armread ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:32 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_armread ok ok ok  
+F_armelse ok REF REF  tactic error: | `t.click:5:34 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:50 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_armelse ok ok ok  
+F_block ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:28 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_block ok ok ok  
+F_othercall ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:29 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_othercall ok ok ok  
+F_othertouch ok REF REF  tactic error: | `t.click:6:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:28 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_othertouch ok ok ok  
+F_otherstore ok REF REF  tactic error: | `t.click:5:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:29 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_otherstore ok ok ok  
+F_newlocal ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return (s ^ a[0]) | C statement at t.c:6:42 | `return s ^ a[0];` | refused by: implicit step (implicit tail) | tacti
+T_newlocal ok ok ok  
+F_comma REF REF REF  syntax error: | failed to parse C source `t.c` | t.c:6 | expected `)`, got `,`
+T_comma REF REF REF <<< lost syntax error: | failed to parse C source `t.c` | t.c:6 | expected `)`, got `,`
+F_goto ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:37 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_goto ok ok ok  
+F_dowhile ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:40 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_dowhile ok ok ok  
+T_nrens ok ok ok  
+T_ens ok ok ok  
+F_after ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:33 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_after ok ok ok  
+F_twice ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return ((a ^ s) ^ s) | C statement at t.c:6:33 | `return (a ^ s) ^ s;` | refused by: implicit step (implicit tail) |
+T_twice ok ok ok  
+F_subself ok REF REF  tactic error: | `t.click:5:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return (s - s) | C statement at t.c:6:22 | `return s - s;` | refused by: implicit step (implicit tail) | tactic: st
+T_subself ok ok ok  
+T_nrshadow ok ok ok  
+T_shadow ok ok ok  
+T_nrsizeof ok ok ok  
+T_sizeof ok ok ok  
+T_nraddr ok ok ok  
+T_addr ok ok ok  
+F_loopafter ok REF REF  tactic error: | `t.click:5:30 (in top)` tactic 2 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:62 | `return s;` | tactic@5:118: | step_until(function.exit); | required evidence: 
+T_loopafter ok ok ok  
+F_loopin ok REF REF  tactic error: | `t.click:5:30 (in top)` tactic 1 (`loop`), preserving the invariants through the loop body | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | r = s | C statement at t.c:6:60 | `r = s;` | refused by: 
+T_loopin ok ok ok  
+F_eq ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:25 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_eq ok ok ok  
+F_eqrev ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:25 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_eqrev ok ok ok  
+F_eqs ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:25 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_eqs ok ok ok  
+F_eq2 ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:33 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_eq2 ok ok ok  
+F_eq3 ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:41 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_eq3 ok ok ok  
+F_eqoff ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:29 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_eqoff ok ok ok  
+Q_eqif ok ok ok  
+T_eqif ok ok ok  
+F_eqreadp REF REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views p[0]` | C operation | return *p | C statement at t.c:7:24 | `return *p;` | refused by: implicit step (implicit tail) | tactic: step | require
+T_eqreadp REF REF REF <<< lost tactic error: | `t.click:6:41 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views p[0]` | C operation | return *p | C statement at t.c:7:24 | `return *p;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqreadq REF REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views q[0]` | C operation | return *q | C statement at t.c:7:32 | `return *q;` | refused by: implicit step (implicit tail) | tactic: step | require
+T_eqreadq REF REF REF <<< lost tactic error: | `t.click:6:68 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views q[0]` | C operation | return *q | C statement at t.c:7:32 | `return *q;` | refused by: implicit step (implicit tail) | tactic: step | requir
+K_late ok ok ok  
+T_late ok ok ok  
+F_localptr ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:40 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_localptr ok ok ok  
+F_field ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.b` | C operation | return load<int32>(byte_offset(v, 4)) | C statement at t.c:5:22 | `return v.b;` | refused by: implicit step (implicit ta
+T_field ok ok ok  
+F_elem ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:5:22 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+T_elem ok ok ok  
+F_elem0 ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views a[0..1]` | C operation | return a[0] | C statement at t.c:5:22 | `return a[0];` | refused by: implicit step (implicit tail) | tactic: step | 
+T_elem0 ok ok ok  
+F_nested ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.i.y` | C operation | return load<int32>(byte_offset(byte_offset(v, 4), 4)) | C statement at t.c:5:22 | `return v.i.y;` | refused by: implic
+T_nested ok ok ok  
+F_arrfield ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&v + 12` | C operation | return load<int32[3]>(byte_offset(v, 4))[2] | C statement at t.c:5:22 | `return v.b[2];` | refused by: impli
+T_arrfield ok ok ok  
+F_recarr ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&v + 12` | C operation | return load<int32>(byte_offset((((v as (uint8 *)) + ((1 as int64) * 8i64)) as (struct S *)), 4)) | C stateme
+T_recarr ok ok ok  
+F_long ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g[0..1]` | C operation | return g | C statement at t.c:5:23 | `return g;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_long ok ok ok  
+F_ulong ok REF REF  tactic error: | `t.click:5:8 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g[0..1]` | C operation | return g | C statement at t.c:5:32 | `return g;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_ulong ok ok ok  
+F_char ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g[0..1]` | C operation | return g | C statement at t.c:5:22 | `return g;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_char ok ok ok  
+F_short ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g[0..1]` | C operation | return g | C statement at t.c:5:22 | `return g;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_short ok ok ok  
+F_static ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g[0..1]` | C operation | return "t.c"::static(0) | C statement at t.c:5:22 | `return g;` | refused by: implicit step (implicit tail) | tactic
+T_static ok ok ok  
+F_init ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g[0..1]` | C operation | return g | C statement at t.c:5:22 | `return g;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_init ok ok ok  
+F_ptrg ok REF REF  tactic error: | `t.click:5:8 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g[0..1]` | C operation | return g | C statement at t.c:5:24 | `return g;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_ptrg ok ok ok  
+F_scopy ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.a` | C operation | copy aggregate x <- v | C statement at t.c:5:34 | `x = v;` | refused by: implicit step (implicit tail) | tactic: step | 
+T_scopy ok ok ok  
+F_scopyinit ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.a` | C operation | copy aggregate x <- v | C statement at t.c:5:22 | `struct S x = v;` | refused by: implicit step (implicit tail) | tactic
+T_scopyinit ok ok ok  
+F_scopyg ok REF REF  tactic error: | `t.click:5:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.a` | C operation | copy aggregate w <- v | C statement at t.c:5:22 | `w = v;` | refused by: implicit step (implicit tail) | tactic: step |
+T_scopyg ok ok ok  
+F_sfieldptr ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.b` | C operation | return p->b | C statement at t.c:5:40 | `return p->b;` | refused by: implicit step (implicit tail) | tactic: step | requ
+T_sfieldptr ok ok ok  
+F_sunusedcopy ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.a` | C operation | copy aggregate x <- v | C statement at t.c:5:22 | `struct S x = v;` | refused by: implicit step (implicit tail) | tactic
+T_sunusedcopy ok ok ok  
+L_otherfield ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.a` | C operation | return load<int32>(v) | C statement at t.c:4:22 | `return v.a;` | refused by: implicit step (implicit tail) | tactic: st
+T_otherfieldv ok ok ok  
+L_otherelem ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 8` | C operation | return a[2] | C statement at t.c:4:22 | `return a[2];` | refused by: implicit step (implicit tail) | tactic: 
+T_otherelemv ok ok ok  
+F_elemv ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:4:22 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_elemi ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + i * 4` | C operation | return a[i] | C statement at t.c:4:23 | `return a[i];` | refused by: implicit step (implicit tail) | tact
+F_sym ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + j * 4` | C operation | return a[j] | C statement at t.c:4:31 | `return a[j];` | refused by: implicit step (implicit tail) | tact
+F_bool ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g[0..1]` | C operation | return g | C statement at t.c:5:22 | `return g;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_boolg ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g[0..1]` | C operation | return g | C statement at t.c:5:22 | `return g;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_bool ok ok ok  
+F_nest ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:23 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_nestown REF REF REF  incomplete proof: | `t.click:4:25 (in n1)` path 0 left `t.click:4:25 (in n1)` unproved; establish the facts and resources it needs before the end of the proof (claim index 0) | last closing attempt: | `t.click:4:25 (in n1)` failed on path 0 | missing resource 
+F_unin REF REF REF  tactic error: | `t.click:5:27 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(at(<state A>, s[0])) | where | <state A> is a memory derived from another state for one read | C statement at t.c:
+F_recur ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:5:61 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_result ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return (r ^ s) | C statement at t.c:6:30 | `return r ^ s;` | refused by: implicit step (implicit tail) | tactic: ste
+F_xsumr REF REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | assert((s == statement(0).region(0).result)) | C statement at t.c:7:17 | `return k() ^ s;` | refused by: implicit st
+T_xsumr ok ok ok  
+F_xsuml REF REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | assert((s == statement(0).region(0).result)) | C statement at t.c:7:17 | `return s ^ k();` | refused by: implicit st
+T_xsuml ok ok ok  
+F_xargs REF REF REF  syntax error: | failed to parse C source `t.c` | t.c:7 | an expression call and a potentially aliased read in separate function arguments are not supported
+T_xargs REF REF REF <<< lost syntax error: | failed to parse C source `t.c` | t.c:7 | an expression call and a potentially aliased read in separate function arguments are not supported
+F_xargsr REF REF REF  syntax error: | failed to parse C source `t.c` | t.c:7 | an expression call and a potentially aliased read in separate function arguments are not supported
+T_xargsr REF REF REF <<< lost syntax error: | failed to parse C source `t.c` | t.c:7 | an expression call and a potentially aliased read in separate function arguments are not supported
+F_xincond ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return ((statement(0).call(k, 0).result == 3) && s) | C statement at t.c:7:17 | `return k() == 3 && s;` | refused by
+T_xincond ok ok ok  
+K_callee ok ok ok  
+F_calleev REF REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | cannot supply `views s[0..1]` at this call. The caller needs an owner or a live view that covers it. | C operation | get() | C statement at t.c:6:22 | `return get();` | r
+F_res ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:5:27 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_resbetween ok REF REF  tactic error: | `t.click:5:15 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | x = s | C statement at t.c:5:27 | `int x = s;` | refused by: implicit step (implicit tail) | tactic: step | require
+F_resagain ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:5:45 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_resback ok ok ok  
+T_resother ok ok ok  
+F_reswrap ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:5:27 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_rescond ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:5:27 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_respar ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:29 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_resfold ok REF REF  tactic error: | `t.click:4:29 (in top)` tactic 2 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:29 | `return s;` | tactic@4:58: | step(); | required evidence: views s[0..1] | refu
+F_token ok REF REF  tactic error: | `t.click:4:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:27 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+F_cc REF REF REF  internal error: | could not establish resource-derived loop frames for `f2` | could not evaluate resource transition | could not select a conditional resource effect | its pre-state condition is not proven
+F_cck REF REF REF  internal error: | could not establish resource-derived loop frames for `f2` | could not evaluate resource transition | could not select a conditional resource effect | its pre-state condition is not proven
+T_cc0 REF REF REF <<< lost internal error: | could not establish resource-derived loop frames for `f2` | could not evaluate resource transition | could not select a conditional resource effect | its pre-state condition is not proven
+F_statloc REF REF REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(at(<state A>, g[0])) | where | <state A> is a memory derived from another state for one read | C statement at t.c:2
+F_statlocown REF REF REF  tactic error: | `t.click:3:15 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(at(<state A>, g[0])) | where | <state A> is a memory derived from another state for one read | C statement at t.c:
+F_gp ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:4:24 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_gpread REF REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views gp[0]` | C operation | return *gp | C statement at t.c:4:22 | `return *gp;` | refused by: implicit step (implicit tail) | tactic: step | requ
+F_two ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:22 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_tworev ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:22 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_two ok ok ok  
+T_twostat ok ok ok  
+T_const ok ok ok  
+T_rewritten ok ok ok  
+F_rewrite REF REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `owns s[0..1]` | C operation | s = 1 | C statement at t.c:5:22 | `s = 1;` | refused by: implicit step (implicit tail) | tactic: step | required evid
+F_loopgive ok REF REF  tactic error: | `t.click:5:29 (in top)` tactic 2 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:75 | `return s;` | tactic@5:117: | step_until(function.exit); | required evidence: 
+F_loopbodyread ok REF REF  tactic error: | `t.click:5:29 (in top)` tactic 1 (`loop`), preserving the invariants through the loop body | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | r = s | C statement at t.c:6:73 | `r = s;` | refused by: 
+F_loophead ok REF REF  tactic error: | `t.click:5:29 (in top)` tactic 2 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:106 | `return s;` | tactic@5:124: | step_until(function.exit); | required evidence:
+T_loopown ok ok ok  
+F_loopguard ok REF REF  tactic error: | `t.click:5:29 (in top)` tactic 1 (`loop`), `maintain` phase | the loop condition could not be evaluated on this path | a required resource is not available | C statement at t.c:6:33 | `while (i < 3 && s != 9) { i = i + 1; }` | tactic@5:61: | lo
+F_loopbreak ok REF REF  tactic error: | `t.click:5:29 (in top)` tactic 1 (`loop`), preserving the invariants through the loop body | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:63 | `return s;` | refuse
+F_loopbreak2 ok REF REF  tactic error: | `t.click:5:29 (in top)` tactic 2 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:81 | `return s;` | tactic@5:117: | step_until(function.exit); | required evidence: 
+F_loopother ok REF REF  tactic error: | `t.click:5:37 (in top)` tactic 2 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:69 | `return s;` | tactic@5:132: | step_until(function.exit); | required evidence: 
+F_giveback ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:35 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_give1 ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:46 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_give2 ok ok ok  
+F_armgive ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:47 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_armlate ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:43 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_armlate2 ok REF REF  tactic error: | `t.click:5:34 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:41 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_armnot ok ok ok  
+F_goback ok REF REF  tactic error: | `t.click:5:34 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:48 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+F_switchtake ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:87 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_switchone ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:69 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_afterph ok REF REF  tactic error: | `t.click:8:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:30 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requ
+T_afterph ok ok ok  
+F_afterphl ok REF REF  tactic error: | `t.click:8:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:41 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_afterphl ok ok ok  
+F_afterpr ok REF REF  tactic error: | `t.click:8:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:38 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_afterpr ok ok ok  
+F_afterprs ok REF REF  tactic error: | `t.click:8:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:49 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_afterprs ok ok ok  
+F_aftermk ok REF REF  tactic error: | `t.click:8:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:41 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_aftermk ok ok ok  
+F_afterpar ok REF REF  tactic error: | `t.click:8:35 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:31 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requ
+T_afterpar ok ok ok  
+F_afterparsep ok REF REF  tactic error: | `t.click:8:35 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:31 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requ
+T_afterparsep ok ok ok  
+F_aftertwo ok REF REF  tactic error: | `t.click:8:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:46 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requ
+T_aftertwo ok ok ok  
+F_aftermalloc ok REF REF  tactic error: | `t.click:8:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:62 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_aftermalloc ok ok ok  
+F_aftermemset ok REF REF  tactic error: | `t.click:8:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:59 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_aftermemset ok ok ok  
+F_afterblk ok REF REF  tactic error: | `t.click:8:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:13:68 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_afterblk ok ok ok  
+F_pq ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:25 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_pqret ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:34 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_pqunin REF REF REF  tactic error: | `t.click:5:27 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(at(<state A>, s[0])) | where | <state A> is a memory derived from another state for one read | C statement at t.c:
+F_field2 ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.b` | C operation | return load<int32>(byte_offset(v, 4)) | C statement at t.c:4:26 | `return v.b;` | refused by: implicit step (implicit ta
+F_fieldeq ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.b` | C operation | return load<int32>(byte_offset(v, 4)) | C statement at t.c:4:25 | `return v.b;` | refused by: implicit step (implicit ta
+F_elemeq ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:4:25 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_elemeqd ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:4:29 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+K_eqor ok ok ok  
+F_eqpred ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:25 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+K_eqword ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:25 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqwhen ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:41 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_fnptr REF REF REF  syntax error: | failed to parse C source `t.c` | t.c:5 | void local declarations are not supported
+F_extclobber ok REF REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:26 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_spec ok ok ok  
+F_booln ok REF REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g[0..1]` | C operation | return g | C statement at t.c:3:24 | `return g;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_ensval ok REF REF  tactic error: | `t.click:3:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:24 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_ensval ok ok ok  
+F_eqif2 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:40 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqif3 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:48 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_eqif4 ok ok ok  
+F_eqcall ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:40 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqcallin ok REF REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:28 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqfld ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:33 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqfldl ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:45 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqarr ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:31 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqpp ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:27 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqglob ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:24 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqidx ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:7:36 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_eqidx2 ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:7:32 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_eqidx3 ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:7:32 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_eqneg ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:7:29 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_eqoff2 ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:7:33 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_eqrng REF REF REF  internal error: | `t.click:5:7 (in top)` setup failed | could not evaluate the contract entry resources | function contract could not be applied | could not evaluate an owned memory resource segment | the clause's range of 4-byte elements reaches outside the 4
+F_eqstruct ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.b` | C operation | return load<int32>(byte_offset(v, 4)) | C statement at t.c:7:31 | `return v.b;` | refused by: implicit step (implicit ta
+F_eqstructf ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.b` | C operation | return load<int32>(byte_offset(v, 4)) | C statement at t.c:7:34 | `return v.b;` | refused by: implicit step (implicit ta
+F_eqstructc ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.b` | C operation | return load<int32>(byte_offset(v, 4)) | C statement at t.c:7:34 | `return v.b;` | refused by: implicit step (implicit ta
+F_directmess REF REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(at(<state A>, s[0])) | where | <state A> is a memory derived from another state for one read | C statement at t.c:6
+F_eqlet ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:25 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_eqexist REF REF REF  syntax error: | t.click:5 | expected exists variable name, got `|`
+K_eqlearn ok ok ok  
+T_backres ok ok ok  
+T_backres2 REF REF REF <<< lost type error: | while checking module `t.click` | `swp` consumes and produces `p[0..1]`; write the one clause `owns p[0..1];` | --> t.click:4:1 | 4 | int32* swp(int32* p) { consumes *p; ensures result == p; produces *p; } | | ^^^^^
+T_backeq ok ok ok  
+T_consprod ok ok ok  
+T_uninback REF REF REF <<< lost internal error: | could not lower `uninitialized((&s)[0..1])` | the kernel evaluation produced no path | every evaluation path ended in a runtime error | unbound variable `s`
+T_partback ok ok ok  
+F_partback ok REF REF  tactic error: | `t.click:6:15 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 12` | C operation | return a[3] | C statement at t.c:8:23 | `return a[3];` | refused by: implicit step (implicit tail) | tactic
+T_armback ok ok ok  
+T_armbackl ok ok ok  
+T_taket ok ok ok  
+T_taket2 ok ok ok  
+T_writeback ok ok ok  
+T_resbackno ok ok ok  
+T_resnocall ok ok ok  
+T_resold ok ok ok  
+X_cb REF REF REF  syntax error: | t.click:3 | function-pointer parameters cannot have type `void`
+F_hv0 REF REF REF  syntax error: | t.click:5 | expected `{`, got `(`
+F_hv1 REF REF REF  tactic error: | `t.click:5:38 (in top)` tactic 1 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:40 | `return s;` | tactic@5:56: | step_until(function.exit); | required evidence: v
+F_hv2 REF REF REF  unsuccessful search: | `close()` failed for `t.click:5:38 (in top)` | could not establish `p == &s` | tactic@5:74: | have p == &s; | goal: p == &s[0] | premises in scope (showing up to 8 relevant facts from 5 recorded premises): | p as uint64 == &s[0] as uint6
+F_hv3 REF REF REF  tactic error: | `step_until(function.exit)` stopped at a C branch the facts do not decide; it never splits. Split there with `branch` at the C `if` (`click docs branch`), or with a proof `if <condition> { ... } else { ... }` (`click docs if`), and step each ar
+F_hv4 REF REF REF  tactic error: | `step_until(function.exit)` stopped at a C branch the facts do not decide; it never splits. Split there with `branch` at the C `if` (`click docs branch`), or with a proof `if <condition> { ... } else { ... }` (`click docs if`), and step each ar
+F_hv5 REF REF REF  tactic error: | `step_until(function.exit)` stopped at a C branch the facts do not decide; it never splits. Split there with `branch` at the C `if` (`click docs branch`), or with a proof `if <condition> { ... } else { ... }` (`click docs if`), and step each ar
+F_hv6 REF REF REF  tactic error: | `step_until(function.exit)` stopped at a C branch the facts do not decide; it never splits. Split there with `branch` at the C `if` (`click docs branch`), or with a proof `if <condition> { ... } else { ... }` (`click docs if`), and step each ar
+F_hv7 REF REF REF  tactic error: | `t.click:5:38 (in top)` tactic 0 | `step()` requires exactly one statement successor for `the loop's test (p == &s)`, got 2 | C statement at t.c:6:19 | `while (p == &s) { g(p); return s; }` | undecided condition: | successor 1 | `(address(p) as
+F_hv8 ok ok REF  tactic error: | `t.click:5:74 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:40 | `return s;` | tactic@5:79: | step_until(function.exit); | required evidence: v
+F_hv9 ok ok REF  tactic error: | `t.click:5:74 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:25 | `return s;` | tactic@5:79: | step_until(function.exit); | required evidence: v
+F_hv10 REF REF REF  unsuccessful search: | `close()` failed for `t.click:5:74 (in top)` | could not establish `p == &s` | tactic@5:79: | have p == &s; | goal: p == &s[0] | premises in scope (showing up to 8 relevant facts from 5 recorded premises): | forall (k: int32) { 0 <= k an
+F_v1 REF REF REF  unsuccessful search: | path 1, tactic 1 | checked outcome `implicit tail` search did not retain a complete proof for `t.click:2:32 (in top)` | `t.click:2:53 (in top)` proof step implicit step (implicit tail) | `ensures result == 1` failed for `t.click:2:32 (in
+F_v2 REF REF REF  unsuccessful search: | path 1, tactic 1 | checked outcome `implicit tail` search did not retain a complete proof for `t.click:2:32 (in top)` | `t.click:2:53 (in top)` proof step implicit step (implicit tail) | `ensures result == 1` failed for `t.click:2:32 (in
+F_v3 REF REF REF  unsuccessful search: | path 1, tactic 1 | checked outcome `implicit tail` search did not retain a complete proof for `t.click:2:68 (in top)` | `t.click:2:89 (in top)` proof step implicit step (implicit tail) | `ensures result == 1` failed for `t.click:2:68 (in
+T_v4 ok ok ok  
+T_v5 REF REF REF <<< lost unsuccessful search: | path 1, tactic 1 | checked outcome `implicit tail` search did not retain a complete proof for `t.click:2:79 (in top)` | `t.click:2:100 (in top)` proof step implicit step (implicit tail) | `ensures result == 1` failed for `t.click:2:79 (i
+F_v6 REF REF REF  tactic error: | `t.click:4:20 (in u)` tactic 0 | `step()` could not verify C operation | function contract could not be applied | resource clause 1 of 1 holds its range as initialized, but the caller has not initialized every byte of it; a callee that writes t
+F_v7 REF REF REF  tactic error: | `t.click:2:59 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(old(s[0])) | C statement at t.c:2:19 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | --
+F_v8 REF REF REF  tactic error: | `t.click:2:41 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(old(s[0])) | C statement at t.c:2:19 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | --
+F_v9 REF REF REF  internal error: | could not lower `uninitialized((&s)[0..1])` | the kernel evaluation produced no path | every evaluation path ended in a runtime error | unbound variable `s`
+F_cb1 ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:2:35 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_cb1 ok ok ok  
+F_cb2 ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:2:42 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_cbfold ok REF REF  tactic error: | `t.click:4:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:2:35 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+N_head ok ok ok  
+N_headtake REF REF REF  type error: | `head[0..1]` has no element type | its base does not point to an integer, float or pointer, so the range names no cells (a function pointer points to code); name the pointer's own cell, as in `memory(s->f)`, or cast the base to a typed pointer
+N_slots REF REF REF  syntax error: | failed to parse C source `t.c` | t.c:5 | array of struct values are only supported through field access
+N_slotsother REF REF REF  syntax error: | failed to parse C source `t.c` | t.c:4 | array of struct values are only supported through field access
+N_state ok REF REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g.busy` | C operation | return load<int32>(g) | C statement at t.c:4:32 | `return g.busy;` | refused by: implicit step (implicit tail) | tact
+N_stateown ok ok ok  
+N_buf ok ok ok  
+N_bufhalf ok REF REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&buf + 7` | C operation | return buf[7] | C statement at t.c:3:28 | `return buf[7];` | refused by: implicit step (implicit tail) | ta
+N_ensval ok REF REF  tactic error: | `t.click:3:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:24 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+N_wrote ok REF REF  tactic error: | `t.click:3:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:24 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+N_wroteown ok ok ok  
+N_onlyread ok REF REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:24 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+N_ptrval ok ok ok  
+N_ptrvalx ok ok ok  
+N_ptreqother ok REF REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 12` | C operation | return a[3] | C statement at t.c:3:28 | `return a[3];` | refused by: implicit step (implicit tail) | tactic:
+N_loopcount REF REF REF  tactic error: | `top.implicit_effect` failed on path 0 | write to `&s` is outside the mutable footprint | refused by: implicit step (contract closing) | --> t.click:4:1 | 4 | int32 top() { ensures 0 == 0; } by { step_until(loop(0).entry); loop { decreases 3 - 
+N_loopread REF REF REF  tactic error: | `top.implicit_effect` failed on path 0 | write range `s[0..1]` is outside the mutable footprint | refused by: implicit step (contract closing) | --> t.click:4:1 | 4 | int32 top() { ensures 0 == 0; } by { step_until(loop(0).entry); loop { decrea
+N_static ok ok ok  
+F_wchain ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:62 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wchainr ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:62 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wand REF REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:58 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wmix ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:47 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wmix2 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:48 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wchain3 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:84 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wlocal ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:52 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wlocal2 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:52 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wfield ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.b` | C operation | return load<int32>(byte_offset(v, 4)) | C statement at t.c:7:42 | `return v.b;` | refused by: implicit step (implicit ta
+F_wfield0 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.a` | C operation | return load<int32>(v) | C statement at t.c:7:42 | `return v.a;` | refused by: implicit step (implicit tail) | tactic: st
+F_wsptr ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.b` | C operation | return load<int32>(byte_offset(v, 4)) | C statement at t.c:7:49 | `return v.b;` | refused by: implicit step (implicit ta
+F_wsptr0 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.a` | C operation | return load<int32>(v) | C statement at t.c:7:49 | `return v.a;` | refused by: implicit step (implicit tail) | tactic: st
+F_wsptrw ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.b` | C operation | return load<int32>(byte_offset(v, 4)) | C statement at t.c:7:46 | `return v.b;` | refused by: implicit step (implicit ta
+F_wheld ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:51 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wheld2 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:73 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_welem ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:7:43 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_welema ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 8` | C operation | return a[2] | C statement at t.c:7:43 | `return a[2];` | refused by: implicit step (implicit tail) | tactic: 
+F_wbase ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:7:43 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_wbaseidx ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:7:50 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_wbasei ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + i * 4` | C operation | return a[i] | C statement at t.c:7:50 | `return a[i];` | refused by: implicit step (implicit tail) | tact
+F_wbaseidx3 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 12` | C operation | return a[3] | C statement at t.c:7:50 | `return a[3];` | refused by: implicit step (implicit tail) | tactic:
+F_welemi ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + i * 4` | C operation | return a[i] | C statement at t.c:7:50 | `return a[i];` | refused by: implicit step (implicit tail) | tact
+F_welemi1 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views a[0..1]` | C operation | return a[0] | C statement at t.c:7:50 | `return a[0];` | refused by: implicit step (implicit tail) | tactic: step | 
+F_woff ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:48 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_woffq ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:70 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wneg ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:7:47 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+F_wword ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:70 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wcall ok ok REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:38 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wtern REF REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:60 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wnop ok ok REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:55 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wbool ok ok REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views uc[0..1]` | C operation | return uc | C statement at t.c:8:52 | `return uc;` | refused by: implicit step (implicit tail) | tactic: step | req
+F_wres ok ok REF  tactic error: | `t.click:6:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:41 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_wstatic ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views st[0..1]` | C operation | return "t.c"::static(0) | C statement at t.c:7:41 | `return st;` | refused by: implicit step (implicit tail) | tact
+K_wlate ok ok ok  
+K_wlatearm ok ok ok  
+T_wne ok ok ok  
+T_wnee ok ok ok  
+T_wother ok ok ok  
+T_wotherq ok ok ok  
+T_wotherq2 ok ok ok  
+T_wgive ok ok ok  
+T_wnotaken ok ok ok  
+T_wend ok ok REF <<< lost tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:44 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_wend2 ok ok REF <<< lost tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views a[0..1]` | C operation | return a[0] | C statement at t.c:7:43 | `return a[0];` | refused by: implicit step (implicit tail) | tactic: step | 
+T_wend3 ok ok ok  
+T_wendglob REF REF REF <<< lost unsupported: | `t.click:5:7 (in top)` tactic 0 | `branch` could not evaluate the C condition | unsupported C operation | comparison of a one-past-the-end pointer with the start of another object | whether the two objects are adjacent is unspecified | operation
+T_wnullq ok ok ok  
+T_wnull ok ok ok  
+T_wcmpown ok ok ok  
+T_wfieldown ok ok REF <<< lost tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.a` | C operation | return load<int32>(v) | C statement at t.c:7:49 | `return v.a;` | refused by: implicit step (implicit tail) | tactic: st
+T_wfieldown2 ok ok ok  
+L_wfieldno ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views v.a` | C operation | return load<int32>(v) | C statement at t.c:7:49 | `return v.a;` | refused by: implicit step (implicit tail) | tactic: st
+T_wview ok ok ok  
+T_wviewa ok ok REF <<< lost tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 8` | C operation | return a[2] | C statement at t.c:7:43 | `return a[2];` | refused by: implicit step (implicit tail) | tactic: 
+T_rend ok ok ok  
+T_rend2 ok ok ok  
+T_rfield ok ok ok  
+T_rview ok ok ok  
+T_rwhole ok ok ok  
+T_rwholea ok ok ok  
+T_rowns ok ok ok  
+T_and2 REF REF ok  
+T_and0 REF REF ok  
+T_andi ok ok ok  
+T_tern2 REF REF ok  
+T_ands ok ok ok  
