@@ -54,7 +54,7 @@ pub(in crate::surface) fn verify_theorem_definitions<'a>(
     let mut verified = Vec::new();
     let mut theorem_environment = dependencies;
     for theorem in theorem_definitions {
-        if theorem.is_interface_export() {
+        if theorem.is_interface_export() || theorem.is_bound_law() {
             theorem_environment.insert(theorem.clone());
             continue;
         }
@@ -203,6 +203,10 @@ pub(in crate::surface) fn verify_concrete_theorem_definition(
     #[cfg(test)]
     crate::kernel::search::record_discovery("verify_concrete_theorem_definition");
     debug_assert!(theorem.type_parameters().is_empty());
+    let spec_definitions = SpecDefinitions {
+        proving: Some(theorem.name()),
+        ..spec_definitions
+    };
     let mut functions;
     let bound;
     let (theorem, spec_definitions) = if theorem
@@ -835,6 +839,50 @@ fn prepare_pure_induction_setup(
         theorem_name: theorem.name().to_string(),
         generic_pointer_parameters: theorem.generic_pointer_parameters.clone(),
     }))
+}
+
+/// Compare the two independently written statements at the same binder
+/// indices. Concrete operations lower to their chosen definitions here.
+/// Preserve the stated premises, evaluation obligations and all conclusions.
+pub(in crate::surface) fn same_law_statement(
+    expected: &TheoremDefinition,
+    actual: &TheoremDefinition,
+    definitions: SpecDefinitions<'_>,
+) -> Result<bool, ClickError> {
+    let required = pure_theorem_context(expected, definitions)?;
+    let offered = pure_theorem_context(actual, definitions)?;
+    if required.requires != offered.requires {
+        return Ok(false);
+    }
+    let premises = TheoremPremises::new(&required.requires);
+    let lower = |clause: &EnsureClause, context: &PureTheoremContext| {
+        let Ensure::Proposition(proposition) = clause.ensure() else {
+            return Err(ClickError::new("a law must state pure propositions"));
+        };
+        let state = ExecutionState::at_point(&context.point);
+        let (conclusion, _, guards, obligations) = lower_stated_proposition_retaining_requirements(
+            proposition,
+            &PureFactContext::new(),
+            context.contract_environment(),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            definitions,
+            FixedStateLoweringOptions {
+                integer_values: Some(&context.integer_values),
+                obligation_assumptions: Some(premises.indexed().assumptions()),
+                ..Default::default()
+            },
+        )
+        .map_err(|reason| {
+            ClickError::new(format!("cannot lower law `{}`: {reason}", expected.name()))
+        })?;
+        Ok((conclusion, guards, obligations))
+    };
+    for (goal, proof) in expected.ensures().iter().zip(actual.ensures()) {
+        if lower(goal, &required)? != lower(proof, &offered)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 pub(super) fn pure_theorem_context(

@@ -1327,28 +1327,60 @@ impl Elaborator<'_> {
         Ok(substitution)
     }
 
+    /// Why a call to `definition` does not meet its type bounds, where this
+    /// context can type the arguments.
+    pub(super) fn unmet_function_bound(
+        &self,
+        definition: &ClickFunctionDefinition,
+        arguments: &CallArguments,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<String> {
+        if definition.type_bounds.is_empty() {
+            return None;
+        }
+        let substitution = self
+            .infer_call_substitution(
+                "function",
+                definition.name(),
+                definition.type_parameters(),
+                definition.parameters(),
+                arguments,
+                typing,
+            )
+            .ok()?;
+        self.definitions
+            .check_type_arguments(&definition.type_bounds, &substitution)
+            .err()
+    }
+
     /// `definition` instantiated for its arguments, as a generic function
-    /// is ([`Self::instantiate_click_function_for_call`]).
+    /// is ([`Self::instantiate_click_function_for_call`]). `None` where this
+    /// context cannot type the arguments, and an error where it types them
+    /// and a type argument does not meet its bound.
     pub(super) fn instantiate_predicate_for_call(
         &self,
         definition: &PredicateDefinition,
         arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
-    ) -> Result<PredicateDefinition, String> {
+    ) -> Option<Result<PredicateDefinition, String>> {
         if definition.type_parameters().is_empty() {
-            return Ok(definition.clone());
+            return Some(Ok(definition.clone()));
         }
-        let substitution = self.infer_call_substitution(
-            "predicate",
-            definition.name(),
-            definition.type_parameters(),
-            definition.parameters(),
-            arguments,
-            typing,
-        )?;
-        self.definitions
-            .check_type_arguments(&definition.type_bounds, &substitution)?;
-        generics::instantiate_predicate(definition, &substitution)
+        let substitution = self
+            .infer_call_substitution(
+                "predicate",
+                definition.name(),
+                definition.type_parameters(),
+                definition.parameters(),
+                arguments,
+                typing,
+            )
+            .ok()?;
+        Some(
+            self.definitions
+                .check_type_arguments(&definition.type_bounds, &substitution)
+                .and_then(|()| generics::instantiate_predicate(definition, &substitution)),
+        )
     }
 
     fn infer_call_substitution(

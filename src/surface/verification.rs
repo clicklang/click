@@ -693,6 +693,7 @@ pub(in crate::surface) fn verify_click_project_theorem_context(
         .iter()
         .find(|theorem| theorem.name() == theorem_name)
         && !theorem.is_interface_export()
+        && !theorem.is_bound_law()
         && !file.theorem_is_selected(theorem)
     {
         return Err(ClickError::new(format!(
@@ -720,6 +721,11 @@ fn verify_click_file_theorem_context(
         .iter()
         .find(|definition| definition.name() == theorem_name)
         .ok_or_else(|| ClickError::new(format!("unknown theorem `{theorem_name}`")))?;
+    if theorem.is_bound_law() {
+        return Err(ClickError::new(format!(
+            "law `{theorem_name}` is proved by each instance"
+        )));
+    }
     if theorem.is_interface_export() {
         return Err(ClickError::new(format!(
             "theorem `{theorem_name}` is a library interface assumption and has no proof to verify"
@@ -2660,9 +2666,12 @@ fn verify_program_in_context(
         .filter(|theorem| file.theorem_is_selected(theorem))
         .map(|theorem| theorem.name().to_string())
         .collect::<Vec<_>>();
+    // A bound law is conditional on the selected witnesses. Their
+    // ordinary theorem names carry any assumptions in a partial check.
     let all_theorem_names = file
         .theorem_definitions()
         .iter()
+        .filter(|theorem| !theorem.is_bound_law())
         .map(|theorem| theorem.name().to_string())
         .collect::<Vec<_>>();
     let all_function_names = file

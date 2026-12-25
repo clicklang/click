@@ -396,7 +396,7 @@ fn charon_a_copy_bound_the_source_lacks_is_refused() {
         let p = Project::from_fixture(fixture);
         fs::write(p.root.join("borrow.click"), sidecar).unwrap();
         let error =
-            ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+            ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
                 .err()
                 .unwrap_or_else(|| panic!("accepted:\n{sidecar}"));
         let rendered = format!("{error:?} {error}");

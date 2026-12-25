@@ -29,6 +29,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     loop_template: &StructuralClause,
     resolved_exit_interface: Option<&[ProofAssertion]>,
     proof_locals: &BinderMap<SyntaxTerm>,
+    algebraic_scope: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
     entry_facts: &PureFactStore,
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
@@ -127,6 +128,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     // that loop's scope here.
     let typed_clause = |clause: &StructuralClause, index: usize| {
         let mut clause = clause.bound_to_loop(index);
+        clause.algebraic_scope = algebraic_scope.clone();
         crate::surface::lowering::elaborate_structural_clause_range_types(
             &mut clause,
             Some(&proof_context.constants.source_layout),
@@ -437,6 +439,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
                 written,
                 &mut successor,
                 proof_context,
+                &Default::default(),
                 exit.pure_facts.store(),
                 None,
             )

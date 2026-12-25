@@ -17,7 +17,7 @@ use crate::kernel::primitives::{ReadAuthority, exact_shifted_range, indexed_byte
 pub(super) fn range_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     range: &MemoryRange,
-    returned_by: Option<&ResourceContext>,
+    returned_by: Option<[&ResourceContext; 2]>,
     assumptions: &PureFactContext,
 ) -> bool {
     let mut objects = memory
@@ -27,7 +27,7 @@ pub(super) fn range_may_meet_unwritten_object(
         return false;
     }
     let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
-    let mut owners = None;
+    let mut apart = returned_by.map(|held| apart_by_owners(held, range, assumptions));
     objects.any(|(object, size)| {
         // An equality that places the object settles it, as for a read.
         inner
@@ -47,15 +47,10 @@ pub(super) fn range_may_meet_unwritten_object(
                 } else {
                     // An object of unknown length has no range to show separate.
                     i32::try_from(size).is_ok()
-                        && returned_by.is_some_and(|resources| {
-                            let owners = owners.get_or_insert_with(|| {
-                                resources.owners_of_range(range, assumptions)
-                            });
+                        && apart.as_mut().is_some_and(|apart| {
                             // The owners of a length that varies are often not found.
-                            match owners {
-                                Some(owners) => !owners.are_apart_from(object, size, assumptions),
-                                None => range.constant_byte_count().is_some(),
-                            }
+                            let unknown = || range.constant_byte_count().is_none();
+                            !apart(object, size).unwrap_or_else(unknown)
                         })
                 };
                 meets
@@ -67,21 +62,36 @@ pub(super) fn range_may_meet_unwritten_object(
 
 /// The same for a range a function returns and unwritten objects of other
 /// blocks, such as a parameter's beside a global. Only what the function owns
-/// tells the two apart: another name for the range proves nothing.
+/// tells the two apart: another name for the range proves nothing. Holding
+/// both at once, at its return or at its entry, shows them apart for good.
 pub(super) fn returned_range_may_meet_unwritten_object_elsewhere(
     memory: &SymbolicMemory,
-    resources: &ResourceContext,
+    held: [&ResourceContext; 2],
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    let mut owners = None;
+    let mut apart = apart_by_owners(held, range, assumptions);
     memory.any_unwritten_object_elsewhere(&range.base().base, |object, size| {
-        let owners = owners.get_or_insert_with(|| resources.owners_of_range(range, assumptions));
-        !owners
-            .as_ref()
-            .is_some_and(|owners| owners.are_apart_from(object, size, assumptions))
+        apart(object, size) != Some(true)
             && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
     })
+}
+
+/// Whether owners of `range` in one of `held` hold none of an object's bytes,
+/// or `None` when no owner is found. Each is looked up once.
+fn apart_by_owners<'a>(
+    held: [&'a ResourceContext; 2],
+    range: &'a MemoryRange,
+    assumptions: &'a PureFactContext,
+) -> impl FnMut(&Address, u32) -> Option<bool> + 'a {
+    let mut owners = held.map(|held| (held, None));
+    move |object, size| {
+        let found = owners.iter_mut().filter_map(|(held, owners)| {
+            let owners = owners.get_or_insert_with(|| held.owners_of_range(range, assumptions));
+            Some(owners.as_ref()?.are_apart_from(object, size, assumptions))
+        });
+        found.reduce(|one, other| one || other)
+    }
 }
 
 /// Where the equalities about addresses of one pointer put other pointers:
