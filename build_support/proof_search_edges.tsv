@@ -687,7 +687,7 @@ src/surface/proof/driver/claims.rs	driver	::apply_post_execution_arithmetic_usin
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_predecessor_upper_bound	try_deduce	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_signed_definedness_bounds	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_signed_definedness_bounds	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definedness_by_bounds	driver	2
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_definedness_by_bounds	prepare_integer_read_domain	1
 src/surface/proof/smart_closures/specialized.rs	search	ProofSearch::apply_specialized_composition	driver	8
 src/surface/proof/smart_closures/specialized.rs	search	ProofSearch::apply_specialized_composition	try_signed_definedness_bounds	1
 src/surface/proof/driver/claims.rs	driver	::apply_post_execution_arithmetic_using	apply_specialized_composition	1
