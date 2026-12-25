@@ -718,6 +718,9 @@ impl<'a> Proof<'a> {
         if !observation {
             return None;
         }
+        if let Some(closed) = self.state.apply_preserve_call_read() {
+            return Some(closed);
+        }
         let facts = self.facts().implicit_transport_assumptions();
         if !facts.has_nonmemory_separations() {
             return None;

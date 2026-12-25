@@ -1037,6 +1037,12 @@ fn recover_candidate_stable_view_resources(
                 selected_inputs.get(&index).copied(),
                 held_inputs.get(&index).copied(),
             ),
+            ReturnedBorrowSource::Projection(index) => (
+                selected_inputs.get(&index).copied().filter(|view| {
+                    matches!(view.requirement.fact.resource(), Resource::Token { .. })
+                }),
+                None,
+            ),
             ReturnedBorrowSource::Forwarded(occurrence) => {
                 (None, forwarded_inputs.get(&occurrence).copied())
             }
@@ -1045,7 +1051,12 @@ fn recover_candidate_stable_view_resources(
             "check selected returned borrow source",
             1,
         );
-        if let (Some(source), Some(piece)) = (planned_view, viewed)
+        // A projection promises coverage for the selected opaque input's
+        // hidden representation. It must still escape on that exact borrow,
+        // and its hold must be recovered just like any other borrowed view.
+        let projected = matches!(produced.source, ReturnedBorrowSource::Projection(_));
+        if !projected
+            && let (Some(source), Some(piece)) = (planned_view, viewed)
             && !selected_input_view_covers(
                 &plan.ledger,
                 source.borrow,
@@ -1062,7 +1073,11 @@ fn recover_candidate_stable_view_resources(
         }
         let escrowed = planned_view.and_then(|source| plan.escrowed_hold(source));
         if let Some(binding) = transferred_hold.or(escrowed) {
-            if let Some(piece) = viewed
+            // A held composite can itself publish the selected token.
+            // Its hold remains on the parent. The projected child gets a
+            // distinct hold on that same borrow during recovery.
+            if !projected
+                && let Some(piece) = viewed
                 && !explicit_view_coverage(&binding.viewed, piece, output_assumptions)
                 && plan
                     .ledger
@@ -1243,7 +1258,7 @@ fn recover_candidate_stable_view_resources(
     let mut recovered_bindings = recovery.view_bindings;
     for (occurrence, binding) in recovery.recovered_hold_occurrences {
         recovered_resources =
-            recovered_resources.with_borrow_dependency(occurrence, binding.clone());
+            recovered_resources.with_recovered_held_views(caller_state.resources(), occurrence);
         recovered_bindings = recovered_bindings.with_inserted(occurrence, binding);
     }
     // The producer retained the exact destination occurrence. Equal head
@@ -1307,10 +1322,10 @@ pub fn check_produced_view_source(
     let FunctionContractClaimTarget::EnsureResource(output_index) = claim.target() else {
         return Ok(());
     };
-    let Some(input) = function
+    let Some(ResourceViewSource::Covered(input) | ResourceViewSource::Projection(input)) = function
         .resource_ensures()
         .get(*output_index)
-        .and_then(ResourceSpec::view_source)
+        .and_then(|resource| resource.view_source)
     else {
         return Ok(());
     };
@@ -2033,7 +2048,7 @@ fn refresh_returned_local_bindings_from_stores(
         crate::kernel::eval::refresh_scalar_local_after_memory_store(
             state,
             &store.pointer,
-            store.value.byte_width(),
+            crate::kernel::AccessExtent::of_type(store.value.program_type()),
             assumptions,
         );
     }
@@ -14214,22 +14229,21 @@ fn prepare_contract_resource_transfer_unexplained(
         // A viewed composite the caller would assemble from its owned
         // pieces, mapped to the first body fact it has not established.
         let mut assembly_gaps = BTreeMap::new();
-        let composite_backings = if stable_requirements.iter().any(|requirement| {
-            requirement.fact.is_view()
-                && matches!(requirement.fact.resource(), Resource::Composite { .. })
-        }) {
+        let bindings = caller_state.borrow_bindings();
+        let composite_backings = {
             let mut backings = BTreeMap::new();
-            for requirement in stable_requirements.iter().filter(|requirement| {
-                requirement.fact.is_view()
-                    && matches!(requirement.fact.resource(), Resource::Composite { .. })
-            }) {
+            for requirement in stable_requirements.iter().filter(|r| r.fact.is_view()) {
+                let composite = matches!(requirement.fact.resource(), Resource::Composite { .. });
+                if !composite && !bindings.has_holds() {
+                    continue;
+                }
                 // Prefer the caller's own owner for this very composite.
                 // Only when there is none does the adapter look for another
                 // owned description of the same authority (docs/internals/stable-views.md).
                 let mut adapted = Vec::new();
                 let mut restored = Vec::new();
                 let mut selected = requirement.fact.clone();
-                if planning_resources
+                if composite && planning_resources
                     .directly_supporting_owned_entry(&requirement.fact, assumptions)
                     .is_none()
                     // A view the caller already holds is reborrowed from its
@@ -14268,6 +14282,14 @@ fn prepare_contract_resource_transfer_unexplained(
                 else {
                     continue;
                 };
+                // A primitive view can be a projection of a borrowing
+                // composite. Lend the exact held head that published it.
+                let Resource::Composite { name, .. } = owned.resource() else {
+                    continue;
+                };
+                if !composite && !bindings.holds(support) {
+                    continue;
+                }
                 // Two views of one composite share its backing. The first one
                 // records how to take a head assembled for this call apart.
                 if backings.contains_key(&support) {
@@ -14324,17 +14346,7 @@ fn prepare_contract_resource_transfer_unexplained(
                     .iter()
                     .filter_map(|piece| Some((piece.memory_range().cloned()?, Some(support))))
                     .collect::<Vec<_>>();
-                let Some(definition) =
-                    interface
-                        .composite_resource_definitions()
-                        .iter()
-                        .find(|definition| {
-                            matches!(
-                                owned.resource(),
-                                Resource::Composite { name, .. } if definition.name() == name
-                            )
-                        })
-                else {
+                let Some(definition) = interface.composite_resource_definition(name) else {
                     return Ok(Err(RuntimeError::FunctionContract(
                         "composite borrow definition is missing".to_string(),
                     )));
@@ -14362,8 +14374,6 @@ fn prepare_contract_resource_transfer_unexplained(
                 backings.insert(support, backing);
             }
             backings
-        } else {
-            BTreeMap::new()
         };
         match plan_stable_view_transfer_with_protocol_effect(
             &planning_resources,
@@ -14372,7 +14382,7 @@ fn prepare_contract_resource_transfer_unexplained(
             &ledger,
             caller,
             callee,
-            &caller_state.borrow_bindings(),
+            &bindings,
             &composite_backings,
             purpose == ResourceTransitionPurpose::SuspendedWorker,
             helper_call.is_some(),
@@ -15838,8 +15848,13 @@ fn evaluate_contract_return_resources(
     for occurrence in &evaluated.occurrences {
         let borrow_source = occurrence.clause.and_then(|index| {
             interface.resource_ensures()[index]
-                .view_source()
-                .map(ReturnedBorrowSource::Input)
+                .view_source
+                .map(|source| match source {
+                    ResourceViewSource::Covered(index) => ReturnedBorrowSource::Input(index),
+                    ResourceViewSource::Projection(index) => {
+                        ReturnedBorrowSource::Projection(index)
+                    }
+                })
                 .or_else(|| {
                     (occurrence.origin == ReturnOwnershipOrigin::EntryBorrow)
                         .then(|| {
@@ -15967,6 +15982,13 @@ fn evaluate_contract_return_resources(
             }
             _ => false,
         };
+        if matches!(borrow_source, Some(ReturnedBorrowSource::Projection(_)))
+            && (is_population || !has_viewed_body || expansion.iter().any(ResourceFact::is_own))
+        {
+            return Ok(Err(RuntimeError::FunctionContract(
+                "`projects` requires a single composite containing only views".into(),
+            )));
+        }
         if matches!(borrow_source, Some(ReturnedBorrowSource::Input(_)))
             && !is_population
             && !has_viewed_body

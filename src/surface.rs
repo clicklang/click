@@ -329,6 +329,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "predicate",
     "prop",
     "produces",
+    "projects",
     "read",
     "read_event",
     "requires",
@@ -2111,6 +2112,10 @@ pub struct FunctionSignature {
     rust_spelling: RustSignatureSpelling,
 }
 
+/// Source names of imported applications, indexed once for the sidecar.
+/// For example, the size term for `Option<uint32>` names `Option<u32>` in Rust.
+type RustLayoutNames = std::sync::Arc<BTreeMap<&'static str, String>>;
+
 /// Presentation details for a Rust sidecar. The declared types themselves
 /// distinguish slices from thin pointers, independently of the spelling.
 #[derive(Clone, Debug, Default)]
@@ -2119,15 +2124,18 @@ pub(crate) struct RustSignatureSpelling {
     loop_iterators: std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]>,
     /// Rust ownership information used when printing an equality.
     declared_values: std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>>,
+    layout_names: RustLayoutNames,
 }
 
 impl RustSignatureSpelling {
     pub(in crate::surface) fn rust(
         declared_values: BTreeMap<String, parser::DeclaredRustType>,
+        layout_names: RustLayoutNames,
     ) -> Self {
         Self {
             rust: true,
             declared_values: declared_values.into(),
+            layout_names,
             ..Self::default()
         }
     }
@@ -2329,7 +2337,7 @@ pub struct EnsureClause {
     /// was lent, so the clause is evaluated at entry, not at exit.
     borrowed: bool,
     /// Source requirement index (before aggregate expansion) selected by `from`.
-    view_source: Option<usize>,
+    view_source: Option<crate::kernel::ResourceViewSource>,
     /// A resource ensure nested in a contract `if`. The condition is a
     /// pre-state proposition; the clause is present in the post-state only
     /// when that proposition is established at the call boundary.

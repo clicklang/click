@@ -10,7 +10,6 @@ pub(in crate::surface::proof) enum BinderCarrier {
 
 #[derive(Default)]
 struct FoldNames {
-    active: bool,
     // Integer and program variables are separate namespaces even at the same ID.
     names: BTreeMap<(BinderCarrier, Variable), SurfaceBinder>,
     // Recover the stride of a displaced match payload and distinguish
@@ -104,28 +103,8 @@ pub(in crate::surface::proof) fn written_or_fresh(
     }
 }
 
-pub(in crate::surface::proof) fn scope(
-    f: impl FnOnce() -> Option<SyntaxTerm>,
-) -> Option<SyntaxTerm> {
-    let query = Query(FOLD_NAMES.with(|slot| {
-        let mut names = slot.borrow_mut();
-        let outermost = !names.active;
-        names.active = true;
-        outermost
-    }));
-    let _query = query;
-    f()
-}
-
-struct Query(bool);
-impl Drop for Query {
-    fn drop(&mut self) {
-        if self.0 {
-            FOLD_NAMES.with(|slot| *slot.borrow_mut() = FoldNames::default());
-        }
-    }
-}
-
+/// Match arms and folds can be nested inside a quantifier or a proof
+/// binder. Each guard restores just its own entry, even on early return.
 pub(in crate::surface::proof) struct Binding {
     key: (BinderCarrier, Variable),
     previous: Option<SurfaceBinder>,
@@ -180,93 +159,91 @@ fn raise_parts<T>(
     recurse: impl Fn(&T) -> Option<SyntaxTerm>,
     name_is_free: impl Fn(&str) -> bool,
 ) -> Option<SyntaxTerm> {
-    scope(|| {
-        let [start, end, initial, body] = arguments;
-        let bound = |term| {
-            let expression = recurse(term)?;
-            // Keep a computed machine endpoint at the index's type. The
-            // range needs its endpoints typed before elaborating the body.
-            if let KernelType::Program(ty) = index.ty()
-                && crate::surface::parser::has_arithmetic_spine(&expression)
-            {
-                return synthesize_observation_operand(expression, ty);
-            }
-            Some(expression)
-        };
-        let start = bound(start)?;
-        let end = bound(end)?;
-        let initial = recurse(initial)?;
-        let initial = if integer_result {
-            integer_typed_expression(initial)
-        } else {
-            initial
-        };
-        let accumulator = written_or_fresh(written[0], &name_is_free);
-        let item = written_or_fresh(written[1], |name| {
-            name_is_free(name) && accumulator.written() != Some(name)
-        });
-        let body = {
-            let _acc = Binding::enter(
-                (
-                    if integer_result {
-                        BinderCarrier::Integer
-                    } else {
-                        BinderCarrier::Program
-                    },
-                    accumulator_id,
-                ),
-                accumulator.clone(),
-            );
-            let _item = Binding::enter(
-                (
-                    if index == KernelFoldIndex::Integer {
-                        BinderCarrier::Integer
-                    } else {
-                        BinderCarrier::Program
-                    },
-                    item_id,
-                ),
-                item.clone(),
-            );
-            recurse(body)?
-        };
-        // An Integer range is typed by its endpoints. A literal endpoint
-        // would elaborate at `int32`, so it is bound at `Integer` first; any
-        // other endpoint already has the type the kernel index gives it.
-        let literal = |term: &SyntaxTerm| match term {
-            SyntaxTerm::IntegerLiteral(_) => true,
-            SyntaxTerm::Negate(inner) => matches!(**inner, SyntaxTerm::IntegerLiteral(_)),
-            _ => false,
-        };
-        let mut bounds = Vec::new();
-        let mut bind = |endpoint: SyntaxTerm| {
-            if index == KernelFoldIndex::Integer && literal(&endpoint) {
-                let name = marker();
-                let reference = name.reference();
-                bounds.push((name, endpoint));
-                reference
-            } else {
-                endpoint
-            }
-        };
-        let start = bind(start);
-        let end = bind(end);
-        let mut expression = SyntaxTerm::RangeFold {
-            start: Box::new(start),
-            end: Box::new(end),
-            initial: Box::new(initial),
-            accumulator,
-            item,
-            body: Box::new(body),
-        };
-        for (name, value) in bounds.into_iter().rev() {
-            expression = SyntaxTerm::Let {
-                name,
-                click_type: Some(ClickType::Integer),
-                value: Box::new(value),
-                body: Box::new(expression),
-            };
+    let [start, end, initial, body] = arguments;
+    let bound = |term| {
+        let expression = recurse(term)?;
+        // Keep a computed machine endpoint at the index's type. The
+        // range needs its endpoints typed before elaborating the body.
+        if let KernelType::Program(ty) = index.ty()
+            && crate::surface::parser::has_arithmetic_spine(&expression)
+        {
+            return synthesize_observation_operand(expression, ty);
         }
         Some(expression)
-    })
+    };
+    let start = bound(start)?;
+    let end = bound(end)?;
+    let initial = recurse(initial)?;
+    let initial = if integer_result {
+        integer_typed_expression(initial)
+    } else {
+        initial
+    };
+    let accumulator = written_or_fresh(written[0], &name_is_free);
+    let item = written_or_fresh(written[1], |name| {
+        name_is_free(name) && accumulator.written() != Some(name)
+    });
+    let body = {
+        let _acc = Binding::enter(
+            (
+                if integer_result {
+                    BinderCarrier::Integer
+                } else {
+                    BinderCarrier::Program
+                },
+                accumulator_id,
+            ),
+            accumulator.clone(),
+        );
+        let _item = Binding::enter(
+            (
+                if index == KernelFoldIndex::Integer {
+                    BinderCarrier::Integer
+                } else {
+                    BinderCarrier::Program
+                },
+                item_id,
+            ),
+            item.clone(),
+        );
+        recurse(body)?
+    };
+    // An Integer range is typed by its endpoints. A literal endpoint
+    // would elaborate at `int32`, so it is bound at `Integer` first; any
+    // other endpoint already has the type the kernel index gives it.
+    let literal = |term: &SyntaxTerm| match term {
+        SyntaxTerm::IntegerLiteral(_) => true,
+        SyntaxTerm::Negate(inner) => matches!(**inner, SyntaxTerm::IntegerLiteral(_)),
+        _ => false,
+    };
+    let mut bounds = Vec::new();
+    let mut bind = |endpoint: SyntaxTerm| {
+        if index == KernelFoldIndex::Integer && literal(&endpoint) {
+            let name = marker();
+            let reference = name.reference();
+            bounds.push((name, endpoint));
+            reference
+        } else {
+            endpoint
+        }
+    };
+    let start = bind(start);
+    let end = bind(end);
+    let mut expression = SyntaxTerm::RangeFold {
+        start: Box::new(start),
+        end: Box::new(end),
+        initial: Box::new(initial),
+        accumulator,
+        item,
+        body: Box::new(body),
+    };
+    for (name, value) in bounds.into_iter().rev() {
+        expression = SyntaxTerm::Let {
+            name,
+            click_type: Some(ClickType::Integer),
+            value: Box::new(value),
+            body: Box::new(expression),
+        };
+    }
+    Some(expression)
 }

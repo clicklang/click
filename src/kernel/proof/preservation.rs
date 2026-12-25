@@ -155,6 +155,56 @@ pub fn compares_observations(result: &Proposition) -> bool {
     read_type(result).is_some()
 }
 
+/// Moving a payload intact can change which resource contains it. An
+/// abstract read survives one call if every recorded write misses the whole
+/// object. The input may already name the value stored in that cell.
+pub(super) fn separate_call_read(goal: &Proposition, facts: &PureFactContext) -> bool {
+    let Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) = goal else {
+        return false;
+    };
+    if a.algebraic_type() != b.algebraic_type() || !a.algebraic_type().is_parameter() {
+        return false;
+    }
+    let AccessExtent::Object(ty) = AccessExtent::of_algebraic(a.algebraic_type()) else {
+        return false;
+    };
+    let preserved = |after: &crate::kernel::StoredAlgebraicTerm,
+                     before: &crate::kernel::StoredAlgebraicTerm| {
+        if !after.is_memory_read() {
+            return false;
+        }
+        let term = after.old_form();
+        let AlgebraicTermNode::MemoryLoad { point, pointer } = &term.node else {
+            return false;
+        };
+        let cell = pointer.as_ref();
+        let object = MemoryRange::access(cell.clone(), ProgramType::Parameter(ty));
+        let Some(input) = point.before_separate_call(&object, facts) else {
+            return false;
+        };
+        if before.is_memory_read()
+            && let AlgebraicTermNode::MemoryLoad { point, pointer } = &before.old_form().node
+            && pointer.as_ref() == cell
+            && names_value_at(
+                point,
+                cell,
+                ReadType::Abstract(ty.cell_width()),
+                Some(term),
+                &input,
+            )
+        {
+            return true;
+        }
+        input
+            .seen_memory()
+            .memory()
+            .known_retained_value(cell)
+            .and_then(|value| value.algebraic())
+            .is_some_and(|stored| stored == before.kernel_operand())
+    };
+    preserved(a, b) || preserved(b, a)
+}
+
 // The comparison determines the observation's type. The checked footprint
 // supplies its endpoints.
 fn read_type(result: &Proposition) -> Option<ReadType> {

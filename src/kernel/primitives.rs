@@ -248,7 +248,8 @@ pub use contracts::{InterfaceDifference, InterfacePart};
 pub(crate) use contracts::{MarkedEnsure, PopulationEnsureMarks};
 mod symbolic_layout;
 pub use symbolic_layout::{
-    AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName, layout_term_spelling,
+    AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName,
+    layout_term_spelling, layout_term_spelling_with,
 };
 pub(in crate::kernel) mod float_conversion;
 mod load;
@@ -14917,6 +14918,15 @@ pub enum ResourceStateSource {
     Post,
 }
 
+/// An input clause selected by a returned borrow. An ordinary return must
+/// prove coverage. Only an assumed interface may describe a read-only part
+/// of the representation hidden by an abstract token.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum ResourceViewSource {
+    Covered(usize),
+    Projection(usize),
+}
+
 #[derive(Clone, Debug)]
 pub struct ResourceSpec {
     pub view_iteration: Option<Box<(String, ProgramExpression, ProgramExpression)>>,
@@ -14939,8 +14949,8 @@ pub struct ResourceSpec {
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
     guard: Option<SpecProposition>,
-    /// The normalized input requirement that backs this produced memory view.
-    view_source: Option<usize>,
+    /// The normalized input requirement backing a view or borrowing composite.
+    pub(in crate::kernel) view_source: Option<ResourceViewSource>,
     /// Source-level clause identity, when lowering expanded one source
     /// clause into more than one normalized specification.  Keeping this on
     /// the spec lets kernel diagnostics retain the surface clause numbering
@@ -15433,12 +15443,24 @@ impl ResourceSpec {
     }
 
     pub fn with_view_source(mut self, source: usize) -> Self {
-        self.view_source = Some(source);
+        self.view_source = Some(ResourceViewSource::Covered(source));
         self
     }
 
-    pub(crate) fn view_source(&self) -> Option<usize> {
-        self.view_source
+    pub fn with_projected_view_source(mut self, index: usize, input: &Self) -> Option<Self> {
+        if !input.is_view()
+            || input.role != ResourceTransferRole::Borrow
+            || input.guard.is_some()
+            || !matches!(input.term, ResourceTerm::Token { .. })
+            || self.access != ResourceAccessMode::Own
+            || self.role != ResourceTransferRole::Produce
+            || self.quantity != ResourceQuantity::One
+            || !matches!(self.term, ResourceTerm::Composite { .. })
+        {
+            return None;
+        }
+        self.view_source = Some(ResourceViewSource::Projection(index));
+        Some(self)
     }
 
     pub fn with_guard(mut self, guard: SpecProposition) -> Self {

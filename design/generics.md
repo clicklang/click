@@ -138,11 +138,16 @@ different results. Dropping the remaining vector preserves a box already
 popped from it. These operations keep the buffer private and count live
 elements even when their byte ranges are empty.
 
-The current by-value `Vec::index` result cannot convey ownership of a
-non-copyable element. For references into the buffer, expose a folded
-range with split and join at a selected index so a single access needs
-no traversal. Reallocation must then transfer the prefix and retire
-the old storage.
+The [element borrowing fixture](charon-trial/borrowed-vectors/slots.click)
+uses the [index interfaces](../library/rust/index.interface.click).
+A shared loan projects a read-only view of the indexed cell and its
+payload from the vector's opaque owner. An exclusive loan splits off
+one initialized cell and its type resource. A token retains the rest of
+the vector and the original index. Ending the loan joins the slot's
+final contents to that token. Both operations are independent of the
+length of the initialized prefix. A subsequent push can reallocate
+only after the vector owner is available again.
+
 The [owned range tests](abstract-types.md#borrowing-an-owned-range) cover
 borrowing and storage identity independently of element ownership.
 
@@ -193,8 +198,8 @@ Dynamic dispatch and associated types need their own selection rules.
    The [generic stack](charon-trial/generic-stack/stack.click) stores the
    enum beside a length. Continue the [stored enum case](abstract-types.md#plan)
    for layouts where the compiler's alignment differs from the model width.
-4. Shared and mutable vector slots, push, pop, drop and nested owners
-   now use type resources. Borrowing a backing slice or an individual
-   element remains open. Exercise a bound with a comparator and a clone that
+4. Shared and mutable element loans, push, pop, drop and nested owners
+   now use type resources. Borrowing a backing slice remains open.
+   Exercise a bound with a comparator and a clone that
    allocates. Refuse a stronger precondition and a clone that gives away
    the same allocation twice.

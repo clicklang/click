@@ -2804,8 +2804,8 @@ its owner to the caller. By default, a shared reference grants both
 `views *v;` and `views Vec<T>(*v);`. A mutable reference grants
 `owns *v;`, `consumes Vec<T>(*v);` and `produces Vec<T>(*v);` for the
 entry and exit values. An explicit resource clause for a parameter
-replaces its defaults. In particular, `owns *v;` alone covers just the
-slot and cannot supply a push or pop.
+replaces its defaults. In particular, `owns *v;` alone covers the vector
+header. Indexing, pushing and popping also require access to the buffer.
 
 - `Vec::new()` and `Vec::with_capacity(n)` produce an empty vector.
 - `v.push(x)` moves `T(x)` into the vector. The old vector owner is
@@ -2816,10 +2816,66 @@ slot and cannot supply a push or pop.
   it shortens the vector by one, preserves the prefix and returns
   `Some(x)` with the resource of the removed element. When the element
   type is itself an option, `Some(None)` is a successful pop.
-- `v.len()` borrows the vector. A Rust index expression `v[i]` also needs
-  `i < v.len()` and currently supports scalar reads.
+- `v.len()` borrows the vector. Indexing requires `i < v.len()`.
+  A shared loan `let slot = &v[i];` grants read access to `*slot` and
+  the resources of its value. Reading a `Copy` element uses this loan.
+  Overlapping shared loans are allowed, even at the same index and
+  even when the vector was passed by mutable reference.
+- `let slot = &mut v[i];` gives the caller the element cell and its type
+  resource while the buffer owner is suspended. The caller keeps the
+  header and the loan for this index. A reborrow can pass the slot's
+  access to a helper. At the end of the loan the vector contains the
+  slot's final value at the original index, with its other elements and
+  length preserved. Every value still in the slot returns with its
+  resources. In particular, `slot.take()` on an option moves out the
+  option and leaves `None` in the vector.
 - Implicit and explicit drop consume the remaining vector through
   `mem::drop`. Reallocation, capacity and the backing address stay private.
+
+The [element loan fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.click)
+shows how to prove a read, a write, and a transfer out of a
+`Vec<Option<Box<T>>>`. In `inline_read`, `if let Some(b) = &v[i]` lets
+the function copy `**b` through the shared view. In `update`,
+`if let Some(b) = &mut v[i]` allows `**b = x` for any `T`. The `Some`
+arm drops the old payload and puts `x` in the same box. The `None`
+arm drops the unused `x`. Both arms preserve the option in the slot.
+When the Rust expression leaves the reference unnamed, the proof can
+bind the index call's result with `let { result: slot } = step();`.
+
+The importer saves the evaluated arguments and result of the index
+call. It invokes the library's `on_expiry` contract
+after the last use of the reference or a reborrow on each path. A mutable
+receiver also supplies its original value as `before`. The companion's
+`old(*slot)` reads the element just before expiry. Reassigning the local
+used for the index does not redirect the write.
+
+In `replace_copy<C: Copy>`, a shared loan supplies a copy of the
+element. Once the read finishes, a mutable loan of the same index can
+replace the element. The function returns the saved copy, `old(v[i])`,
+even when the verifier has no concrete byte count for `C`.
+
+For `Vec<Vec<T>>`, a loan of `row[j]` keeps a borrowed `row` live.
+The cell returns to the row before the row returns to the outer vector,
+including on a branch that skips the final access. In `replace_word`,
+the last read through `&v[i][j]` ends both shared loans. The function
+can then write through `&mut v[i][j]` and return the value it read.
+
+These loans are local to a function. Returning a thin reference from a
+user function, carrying a loan across a loop header, or selecting a
+reference from multiple loan origins is outside this importer fragment.
+The existing element type restriction still applies. The importer accepts
+type parameters, scalars, boxes and supported algebraic values as direct
+elements. It cannot import a vector of a concrete record type.
+
+At a loop back edge Click requires the same [stable view
+identities](../internals/stable-views.md#loops-and-branches) as at the
+head. Opening and ending a shared element loan directly in a loop can
+fail this check even after its last use. A scan can call the fixture's
+`occupied(v, i)` instead. Both the borrow and its expiry then happen
+inside one verified call. For a loop that writes through `&mut v[i]`,
+a loop resource can package `owns *v;` and `owns Vec<C>(*v);` together.
+Unfold it before indexing and fold it again with the updated sequence
+after the loan ends.
 
 See the [scalar vector fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.click)
 and [generic vector fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.click).

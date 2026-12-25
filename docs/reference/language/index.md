@@ -2394,6 +2394,17 @@ apply the promises to the element. The vector slot remains writable.
 In the [C++ example](https://github.com/clicklang/click/blob/master/mdtests/cpp_move_a_generic_owner_through_an_opaque_handle.md),
 two external functions transfer a generic cell through an opaque handle.
 
+An assumed interface can also describe read access to the hidden
+representation of an abstract resource. Give the input view a name with
+`views R(x) as input;` and return one composite with
+`projects S(result) from input;`. Its body must expose only views.
+The interface promises that this specific input covers the read-only
+pieces. The caller holds them through the returned composite, and
+consuming the composite releases the loan. An ordinary
+`produces S(result) from input;` still requires evidence of coverage.
+The [Rust indexing contracts](../library/index.md#vect-methods) use this
+rule to borrow an element without disclosing a vector's storage layout.
+
 <!-- verified-example: mdtests/resource_context_write.md -->
 ```click
 int32 write_next(int32 p[], int32 x) {

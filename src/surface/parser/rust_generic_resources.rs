@@ -14,7 +14,6 @@
 //!
 //! Every other token is kept, with its position.
 
-use super::rust_generic_traits::INSTANCE_SCALARS;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching};
 use super::*;
 
@@ -58,7 +57,9 @@ fn instance_name(resource: &str, arguments: &[String], is_object: bool) -> Strin
 /// Whether a Rust type argument is concrete, not an abstract type: a scalar,
 /// or a crate type named by its path, `boxed::Cell`.
 pub(super) fn rust_concrete(argument: &str) -> bool {
-    INSTANCE_SCALARS.contains(&argument) || argument.contains("::")
+    // Resource parameters use the same types as the function signature.
+    // The importer instantiates crate traits at only a subset of these.
+    super::rust_syntax::rust_scalar_type(argument).is_some() || argument.contains("::")
 }
 
 /// Whether a C++ type argument is a builtin scalar, `int` or `unsigned
@@ -125,13 +126,13 @@ pub(super) fn expand_generic_resources(
             (name.clone(), arguments)
         })
         .collect::<BTreeMap<_, _>>();
-    let inside_block = |index: usize| {
-        blocks
-            .values()
-            .any(|block| block.start <= index && index < block.end)
-    };
+    let starts = blocks
+        .iter()
+        .map(|(name, block)| (block.start, (name, block)))
+        .collect::<BTreeMap<_, _>>();
     let mut uses = BTreeMap::<usize, (String, Vec<String>, usize)>::new();
     for index in 0..source.len() {
+        crate::instrumentation::record_deterministic_work(1);
         let Some((name, arguments, after)) = use_at(
             &source,
             index,
@@ -155,9 +156,21 @@ pub(super) fn expand_generic_resources(
                 ),
             ));
         }
-        if !inside_block(index)
-            && let Some(local) = instances.get_mut(&name)
-        {
+        let containing = starts
+            .range(..=index)
+            .next_back()
+            .filter(|(_, (_, block))| index < block.end);
+        if containing.is_some() {
+            // Substitutions between resource bodies are variable-to-argument.
+            // A nested constructor here could grow a recursive instance list
+            // without bound, e.g. R<T> referring to R<Vec<T>>.
+            if arguments.iter().any(|argument| argument.contains('<')) {
+                return Err(error_at(
+                    &source[index].1,
+                    "a resource body must pass plain type arguments to another generic resource",
+                ));
+            }
+        } else if let Some(local) = instances.get_mut(&name) {
             local.insert(arguments.clone());
         }
         uses.insert(index, (name, arguments, after));
@@ -197,7 +210,8 @@ pub(super) fn expand_generic_resources(
         if written.contains(&index) {
             moved.insert(output.len());
         }
-        if let Some((name, block)) = blocks.iter().find(|(_, block)| block.start == index) {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(&(name, block)) = starts.get(&index) {
             for arguments in &instances[name] {
                 output.extend(instance(
                     &source,
@@ -207,7 +221,7 @@ pub(super) fn expand_generic_resources(
                     &uses,
                     concrete,
                     &name_instance,
-                ));
+                )?);
             }
             index = block.end;
             continue;
@@ -258,10 +272,13 @@ fn block_at(
     }
     let unterminated = || error_at(position, "unterminated `resource` block");
     let parameters_end = matching(source, close + 1).ok_or_else(unterminated)?;
-    if source.get(parameters_end + 1).map(|(token, _)| token) != Some(&Token::LBrace) {
-        return Err(error_at(position, "expected a generic resource's body"));
-    }
-    let end = matching(source, parameters_end + 1).ok_or_else(unterminated)? + 1;
+    let end = match source.get(parameters_end + 1).map(|(token, _)| token) {
+        Some(Token::LBrace) => matching(source, parameters_end + 1).ok_or_else(unterminated)? + 1,
+        Some(Token::Semicolon) if start > 0 && is_ident(source.get(start - 1), "abstract") => {
+            parameters_end + 2
+        }
+        _ => return Err(error_at(position, "expected a generic resource's body")),
+    };
     Ok(Some((
         name.clone(),
         Block {
@@ -336,6 +353,27 @@ fn use_at(
     if source.get(index + 1)?.0 != Token::LessThan {
         return None;
     }
+    if paths && !object_instances.contains_key(name) {
+        // Parse the same nested types (and paired closing brackets) as
+        // type-resource uses. Retain their source spelling for substitution.
+        let mut at = index + 2;
+        let mut pending = 0;
+        let mut arguments = Vec::new();
+        loop {
+            let ty = super::rust_type_resources::type_at(source, &mut at, &mut pending)?;
+            arguments.push(crate::languages::rust::names::contract_type_argument(&ty).into_owned());
+            if pending > 0 {
+                break;
+            }
+            at += 1;
+            match source.get(at - 1)?.0 {
+                Token::Comma => {}
+                Token::GreaterThan => break,
+                _ => return None,
+            }
+        }
+        return (source.get(at)?.0 == Token::LParen).then(|| (name.clone(), arguments, at));
+    }
     let close = matching(source, index + 1)?;
     if source.get(close + 1)?.0 != Token::LParen {
         return None;
@@ -382,7 +420,7 @@ fn instance(
     uses: &BTreeMap<usize, (String, Vec<String>, usize)>,
     concrete: fn(&str) -> bool,
     name_instance: &impl Fn(&str, &[String]) -> String,
-) -> Vec<Spanned> {
+) -> Result<Vec<Spanned>, ClickError> {
     let position = source[block.start].1.clone();
     let substitution = block
         .names
@@ -400,17 +438,38 @@ fn instance(
         Token::Ident(name_instance(name, arguments)),
         position.clone(),
     ));
-    let abstract_arguments = arguments
-        .iter()
-        .filter(|argument| !concrete(argument))
-        .collect::<BTreeSet<_>>();
+    let mut abstract_arguments = BTreeSet::new();
+    let mut replacements = BTreeMap::new();
+    for (parameter, argument) in &substitution {
+        let (spelling, _) = tokenizer::tokenize(argument, None)
+            .map_err(|_| error_at(&position, format!("invalid type argument `{argument}`")))?;
+        // In Option<Box<T>> the only free parameter is T. Neither a
+        // constructor nor any segment of a crate path is a parameter.
+        if argument.contains('<') {
+            for (at, token) in spelling.iter().enumerate() {
+                if let Token::Ident(word) = token
+                    && !concrete(word)
+                    && !matches!(
+                        spelling.get(at + 1),
+                        Some(Token::ColonColon | Token::LessThan)
+                    )
+                    && (at == 0 || spelling[at - 1] != Token::ColonColon)
+                {
+                    abstract_arguments.insert(word.clone());
+                }
+            }
+        } else if !concrete(argument) {
+            abstract_arguments.insert((*argument).clone());
+        }
+        replacements.insert(*parameter, spelling);
+    }
     if !abstract_arguments.is_empty() {
         tokens.push((Token::LessThan, position.clone()));
         for (at, argument) in abstract_arguments.into_iter().enumerate() {
             if at > 0 {
                 tokens.push((Token::Comma, position.clone()));
             }
-            tokens.push((Token::Ident(argument.clone()), position.clone()));
+            tokens.push((Token::Ident(argument), position.clone()));
         }
         tokens.push((Token::GreaterThan, position));
     }
@@ -428,26 +487,48 @@ fn instance(
             continue;
         }
         match &source[index] {
-            (Token::Ident(word), position) => {
-                for part in substituted(word).split_whitespace() {
-                    for (segment, name) in part.split("::").enumerate() {
-                        if segment > 0 {
-                            tokens.push((Token::ColonColon, position.clone()));
-                        }
-                        tokens.push((Token::Ident(name.to_string()), position.clone()));
-                    }
-                }
+            (Token::Ident(word), position) if replacements.contains_key(word) => {
+                tokens.extend(
+                    replacements[word]
+                        .iter()
+                        .cloned()
+                        .map(|token| (token, position.clone())),
+                );
             }
             spanned => tokens.push(spanned.clone()),
         }
         index += 1;
     }
-    tokens
+    Ok(tokens)
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/parser/rust_generic_resources/tests.rs");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scalar_arguments_of_a_nested_loan_are_not_type_parameters() {
+        let source = "abstract resource loan<V, T>(p: *mut T, v: V); \
+                      owns loan<Vec<u64>, u64>(p, v);";
+        let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
+        let (tokens, _, _) = expand_generic_resources(
+            tokens,
+            positions,
+            BTreeSet::new(),
+            rust_concrete,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(tokens.windows(3).any(|window| matches!(window,
+            [Token::Ident(keyword), Token::Ident(instance), Token::LParen]
+                if keyword == "resource" && instance == "loan<Vec<usize>, u64>"
+        )));
+    }
 
     #[test]
     fn generic_resource_names_use_the_written_type_arguments() {

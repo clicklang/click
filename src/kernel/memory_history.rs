@@ -2829,6 +2829,31 @@ fn separation_index_blocks(pointer: &Address, assumptions: &PureFactContext) -> 
     blocks
 }
 
+/// Discharge one call's writes against a whole abstract cell. An
+/// explicit separation must cover the exact access on each side. The
+/// prepared span index keys on both addresses and widths, independent
+/// of pointer carriers. One byte cannot stand for sizeof(T).
+pub(in crate::kernel) fn writes_miss_object(
+    writes: &[MemoryRange],
+    object: &MemoryRange,
+    facts: &PureFactContext,
+) -> bool {
+    writes.iter().all(|write| {
+        crate::instrumentation::record_deterministic_work(1);
+        if write.base().blocks_proven_distinct(object.base()) {
+            return true;
+        }
+        let (start, end) = write.retained_bounds();
+        if start == end {
+            return true;
+        }
+        facts.states_prepared_memory_separation(&Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(object.clone())),
+            right: Box::new(Resource::Memory(write.clone())),
+        })
+    })
+}
+
 /// Whether the `bytes` bytes at `pointer` can be shown to miss every byte of
 /// `range`.
 ///

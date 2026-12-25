@@ -10111,12 +10111,15 @@ fn recorded_result_range_base(
     {
         return None;
     }
+    // Keep the result's declared pointee. A complete datatype cell may
+    // be wider than any scalar (e.g. 24 bytes for a Rust vector).
+    let width = pointer.program_type().pointee_width()?;
     Some((
         SyntaxTerm::At {
             selector,
             expression: Box::new(SyntaxTerm::RegionResult(region.clone())),
         },
-        pointer.program_type().pointee_width()?,
+        width,
     ))
 }
 
