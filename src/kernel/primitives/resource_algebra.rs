@@ -8435,10 +8435,19 @@ impl ResourceContext {
         self
     }
 
+    /// The records of unwritten objects, which clones share.
+    pub(in crate::kernel) fn held_when_unwritten(&self) -> UnwrittenHoldings {
+        let past = self.past_holdings.as_ref();
+        past.map(|past| past.held_when_unwritten.clone())
+            .unwrap_or_default()
+    }
+
     /// What is held now, as the record of an unwritten object keeps it.
     fn unwritten_holdings(&self) -> std::sync::Arc<Self> {
         let mut held = self.clone();
-        held.held_when_unwritten = PersistentMap::default();
+        if held.past_holdings.is_some() {
+            held.past_holdings_mut().held_when_unwritten = PersistentMap::default();
+        }
         std::sync::Arc::new(held)
     }
 
@@ -8446,7 +8455,7 @@ impl ResourceContext {
     /// unwritten, before any of it is split or given up.
     pub(in crate::kernel) fn recording_unwritten_holdings(mut self, starts: Vec<Address>) -> Self {
         let held = self.unwritten_holdings();
-        let recorded = &mut self.held_when_unwritten;
+        let recorded = &mut self.past_holdings_mut().held_when_unwritten;
         for start in starts {
             let again = recorded.contains_key(&start);
             recorded.insert(start, (!again).then(|| held.clone()));
@@ -8456,7 +8465,8 @@ impl ResourceContext {
 
     /// The clauses recorded for an unwritten object, with what was held then.
     fn unwritten_clauses(&self, object: &Address) -> Option<(&Self, UnwrittenClauses<'_>)> {
-        let held = self.held_when_unwritten.get(object)?.as_deref()?;
+        let past = self.past_holdings.as_ref()?;
+        let held = past.held_when_unwritten.get(object)?.as_deref()?;
         Some((held, held.owners_written_from(object)?))
     }
 
@@ -8507,24 +8517,23 @@ impl ResourceContext {
     /// Records, for each object a call left unwritten, what its caller holds as
     /// the call returns. `after` is the call's own state, where they were noted.
     pub(in crate::kernel) fn retake_unwritten_holdings(&mut self, before: &Self, after: &Self) {
-        let (before, after) = [before, after]
-            .map(|state| &state.held_when_unwritten)
-            .into();
+        let (before, after) = (before.held_when_unwritten(), after.held_when_unwritten());
         let mut held = None;
-        for (start, _, noted) in before.changed_entries(after) {
+        for (start, _, noted) in before.changed_entries(&after) {
             let Some(noted) = noted else { continue };
             let held = held.get_or_insert_with(|| self.unwritten_holdings());
             let held = noted.is_some().then(|| held.clone());
-            self.held_when_unwritten.insert(start.clone(), held);
+            let recorded = &mut self.past_holdings_mut().held_when_unwritten;
+            recorded.insert(start.clone(), held);
         }
     }
 
     /// That record is of the past: it stays however a state's resources are
     /// rebuilt since.
     pub(in crate::kernel) fn keeping_unwritten_holdings_of(mut self, before: &Self) -> Self {
-        let recorded = &before.held_when_unwritten;
-        if self.held_when_unwritten.is_empty() && !recorded.is_empty() {
-            self.held_when_unwritten = recorded.clone();
+        let recorded = before.held_when_unwritten();
+        if self.held_when_unwritten().is_empty() && !recorded.is_empty() {
+            self.past_holdings_mut().held_when_unwritten = recorded;
         }
         self
     }
@@ -8532,9 +8541,9 @@ impl ResourceContext {
     /// Adds what another arm of a join recorded. An object only one arm left
     /// unwritten is unwritten on that arm's path alone, which its record is of.
     pub(in crate::kernel) fn join_unwritten_holdings(&mut self, arm: &Self) {
-        let mut joined = self.held_when_unwritten.clone();
-        let recorded = &arm.held_when_unwritten;
-        for (start, ours, theirs) in self.held_when_unwritten.changed_entries(recorded) {
+        let ours = self.held_when_unwritten();
+        let mut joined = ours.clone();
+        for (start, ours, theirs) in ours.changed_entries(&arm.held_when_unwritten()) {
             let Some(theirs) = theirs else { continue };
             let held = match (ours, theirs) {
                 (None, _) => theirs.clone(),
@@ -8545,8 +8554,8 @@ impl ResourceContext {
             };
             joined.insert(start.clone(), held);
         }
-        if !joined.shares_root_with(&self.held_when_unwritten) {
-            self.held_when_unwritten = joined;
+        if !joined.shares_root_with(&ours) {
+            self.past_holdings_mut().held_when_unwritten = joined;
         }
     }
 

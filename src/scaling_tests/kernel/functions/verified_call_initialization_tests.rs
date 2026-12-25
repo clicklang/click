@@ -538,14 +538,14 @@ fn recorded_holdings_work(unrelated: u32) -> [usize; 2] {
         returned
     });
     assert!(returned.shares_storage_with(&before));
-    assert!(returned.held_when_unwritten.contains_key(&object));
+    assert!(returned.held_when_unwritten().contains_key(&object));
     let (joined, join) = crate::instrumentation::measure_deterministic_work(|| {
         let mut joined = before.clone();
         joined.join_unwritten_holdings(&returned);
         joined
     });
     assert!(joined.shares_storage_with(&before));
-    assert!(joined.held_when_unwritten.contains_key(&object));
+    assert!(joined.held_when_unwritten().contains_key(&object));
     [call, join]
 }
 
