@@ -2517,3 +2517,4 @@ generated in resource bodies. Speed not measured.
 - 07:53 (real, 12-25): row 338 CONFIRMED to repair the 3 Stack::pop tests (fail on 562cab361a, pass on e0f3f116eb). elaborator.rs:95 failure real on master; lane 24 testing small repair.
 - 07:53 (real, 12-25): row 338 cost clean (lane 19: nothing refused, max +0.12%, C++ -0.92%). Only cJSON (lane 1) and full Rust (lane 11) left -> ASKED USER as Q6 at 07:54.
 - 07:55 (real, 12-25): lane 9: sums 14885 and 1206 clean. PERFORMANCE defect on master (not soundness): cost grows with a constant offset B (p == z + B): 1.4 GB at B=100000 -> lane 10 finds the cause -> USER.
+- 07:57 (real, 12-25): row 313 cJSON clean, cost flat (lane 1). Row 338 cJSON running.
