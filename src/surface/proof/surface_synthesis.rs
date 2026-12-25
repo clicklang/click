@@ -6438,6 +6438,58 @@ pub(super) fn raise_kernel_term(
     SynthesisInputs::new(parameter_binding, state, bound_variables).term(term)
 }
 
+/// `(x + 1) as uint32` is kept as the signed-format sum of `x`'s low word and
+/// the constant, observed as `uint32`. `x as uint32 + 1` is the unsigned-format
+/// sum, another term. A difference is the same. Boxed and out of line, as the
+/// recursion that asks keeps a frame for it at every depth.
+#[inline(never)]
+fn raise_narrowed_wide_sum(
+    operator: MachineBinaryOp,
+    arguments: &[crate::kernel::KernelTerm; 2],
+    inputs: SynthesisInputs<'_>,
+) -> Option<Box<SyntaxTerm>> {
+    if !matches!(operator, MachineBinaryOp::Add | MachineBinaryOp::Subtract) {
+        return None;
+    }
+    let words = arguments.each_ref().map(MachineOperandView::Shared);
+    let low = usize::from(words[0].word32_constant().is_some());
+    let constant = words[1 - low].word32_constant()?;
+    if !matches!(
+        words[low].cast(),
+        Some((
+            MachineCastSpelling::UInt32From64,
+            MachineIntegerType::UInt64,
+            ..
+        ))
+    ) {
+        return None;
+    }
+    let SyntaxTerm::CUnary {
+        op:
+            CUnaryOp::Cast(CastShape {
+                target_type: ProgramType::UInt32,
+                ..
+            }),
+        operand,
+    } = inputs.term(&arguments[low])?
+    else {
+        return None;
+    };
+    let constant = Box::new(program_operand(ProgramExpression::value(
+        ProgramValue::uint64_literal(u64::from(constant)),
+    )));
+    let (left, right) = if low == 0 {
+        (operand, constant)
+    } else {
+        (constant, operand)
+    };
+    synthesize_uint32_operand(match operator {
+        MachineBinaryOp::Add => SyntaxTerm::Add(left, right),
+        _ => SyntaxTerm::Subtract(left, right),
+    })
+    .map(Box::new)
+}
+
 fn raise_kernel_term_unaudited(
     term: &crate::kernel::KernelTerm,
     inputs: SynthesisInputs<'_>,
@@ -6517,46 +6569,11 @@ fn raise_kernel_term_unaudited(
         {
             return Some(difference);
         }
-        // `(x + 1) as uint32` is kept as the signed-format sum of `x`'s low
-        // word and the constant, observed as `uint32`. `x as uint32 + 1` is
-        // the unsigned-format sum, another term. A difference is the same.
         if *format == MachineIntegerType::Int32
-            && matches!(operator, MachineBinaryOp::Add | MachineBinaryOp::Subtract)
             && term.ty() == &KernelType::Program(ProgramType::UInt32)
+            && let Some(narrowed) = raise_narrowed_wide_sum(*operator, arguments, inputs)
         {
-            let words = arguments.each_ref().map(MachineOperandView::Shared);
-            let low = usize::from(words[0].word32_constant().is_some());
-            if let Some(constant) = words[1 - low].word32_constant()
-                && matches!(
-                    words[low].cast(),
-                    Some((
-                        MachineCastSpelling::UInt32From64,
-                        MachineIntegerType::UInt64,
-                        ..
-                    ))
-                )
-                && let SyntaxTerm::CUnary {
-                    op:
-                        CUnaryOp::Cast(CastShape {
-                            target_type: ProgramType::UInt32,
-                            ..
-                        }),
-                    operand,
-                } = inputs.term(&arguments[low])?
-            {
-                let constant = Box::new(program_operand(ProgramExpression::value(
-                    ProgramValue::uint64_literal(u64::from(constant)),
-                )));
-                let (left, right) = if low == 0 {
-                    (operand, constant)
-                } else {
-                    (constant, operand)
-                };
-                return synthesize_uint32_operand(match operator {
-                    MachineBinaryOp::Add => SyntaxTerm::Add(left, right),
-                    _ => SyntaxTerm::Subtract(left, right),
-                });
-            }
+            return Some(*narrowed);
         }
         return raise_machine_binary(*format, *operator, arguments, |child| {
             let mut expression = inputs.term(child)?;
