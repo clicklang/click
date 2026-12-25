@@ -8,9 +8,7 @@ Most of the diff is moved code.
 
 Checked with `scripts/check.sh`. Verification time on the rbtree, string-get-size and Adler proofs did not change measurably. The nightly suite was not run.
 
-(+ the usual attribution footer)
 
-This can go in one PR with 763cae0156 or as a second one; they touch different files.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
