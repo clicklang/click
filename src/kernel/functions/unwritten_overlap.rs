@@ -194,7 +194,10 @@ impl InnerSpellings {
                     return None;
                 }
                 let Some(shift) = object.offset_from_base(&inner.alias) else {
-                    return Some(true);
+                    // The range may still be compared from its other name.
+                    let apart = inner.on_line == inner.base
+                        && proven_apart(&inner.alias, range, object, size, assumptions);
+                    return Some(!apart);
                 };
                 let place = inner
                     .on_line
@@ -584,6 +587,20 @@ fn proven_apart(
             || size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN
                 && bytes(first)
                     .is_some_and(|first| object_start.saturating_add(i64::from(size)) <= first);
+    }
+    // `z + k` with `k <= 1`, asked by the bounds the facts give its index.
+    if let (Some(first), Some(last)) = (range.signed_constant_start(), range.signed_constant_end())
+        && let Some(displacement) = base.offset_from_base(object)
+        && let Some((low, high)) =
+            indexed_byte_bounds(&object.with_offset(displacement), 0, assumptions)
+    {
+        let at = |bound: i64, index: i64| bound.checked_add(index.checked_mul(i64::from(width))?);
+        if at(high, last).is_some_and(|end| end <= 0)
+            || size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN
+                && at(low, first).is_some_and(|start| start >= i64::from(size))
+        {
+            return true;
+        }
     }
     let holds = |order: StoredConditionTerm| {
         assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
