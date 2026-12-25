@@ -28862,6 +28862,7 @@ test_batches! {
     expansion_batch_88: [
         known_step_and_fold_requirements_still_have_explicit_obligation_proofs,
         a_sum_reading_entry_memory_is_retyped_at_its_base,
+        a_struct_member_address_argument_expands_as_the_member,
     ],
     expansion_batch_89: [
         execution_split_dispatch_is_independent_of_lexical_resource_depth,
@@ -28886,6 +28887,66 @@ test_batches! {
         maintenance_return_restores_the_original_slot_before_closing_the_contract,
         every_refuted_constructor_leaves_no_shared_continuation,
     ],
+}
+
+/// A call argument `&s.b`, where `s` is a struct object, expands as that
+/// member, whose bounds a typed load's address does not keep.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_88")]
+fn a_struct_member_address_argument_expands_as_the_member() {
+    let types = "struct inner { int c; int d; }; struct outer { int a; int b; struct inner n; };";
+    for (object, member) in [
+        ("struct outer gs;", "gs.b"),
+        ("struct outer gs;", "gs.a"),
+        ("struct outer gs;", "gs.n.d"),
+        ("static struct outer gs;", "gs.b"),
+    ] {
+        let c = format!(
+            "{types} {object}
+            int fetch(int *y, int i) {{ return y[i]; }}
+            int caller(void) {{ return fetch(&{member}, 0); }}"
+        );
+        let sources = [("f.c", c.as_str())];
+        let source = format!(
+            r#"verifying "f.c";
+        int32 fetch(int32* y, int32 i) {{
+            owns {member};
+            requires {member} == 0;
+            requires i == 0;
+            requires y + i == &{member} + i;
+            ensures result == 0;
+        }}
+        int32 caller() {{
+            owns {member};
+            requires {member} == 0;
+            ensures result == 0;
+        }} by {{ step_until(function.exit); close(); }}"#
+        );
+        let expanded = expand_function_proof_source(&source, &sources, "caller").unwrap();
+        without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by {"),
+            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        )
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    }
+}
+
+/// `&load<T>(p)` is a typed load's address where the program also defines a
+/// function named `load`.
+#[test]
+fn a_typed_load_address_parses_beside_a_function_named_load() {
+    let sources = [("f.c", "int load(int *y) { return y[0]; }")];
+    verify_c_sources(
+        r#"verifying "f.c";
+        int32 load(int32* y) {
+            owns y[0..1];
+            requires &load<int32>(y) == y;
+            requires y[0] == 0;
+            ensures result == 0;
+        }"#,
+        &sources,
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()));
 }
 
 /// A pointer sum whose base is read at entry and whose index is current,
