@@ -93,3 +93,54 @@ fn an_open_member_leaves_the_kept_frame_without_a_scan() {
         "{samples:?}"
     );
 }
+
+/// An open member is no owner beside its own body, in the partition a state
+/// states and in every rewriting of it, however many others are held.
+#[test]
+fn an_open_member_is_not_separate_from_its_body() {
+    let head = |index: usize| Resource::Composite {
+        name: format!("population-{index:08}"),
+        arguments: ResourceArguments::default(),
+    };
+    let assumptions = PureFactContext::new();
+    let mut samples = Vec::new();
+    for size in [16usize, 64, 256, 1024] {
+        let state = ExecutionState::new()
+            .with_resource_context(
+                ResourceContext::new()
+                    .unchecked_with_facts((0..size).map(|index| ResourceFact::own(head(index)))),
+            )
+            .open_population_body("population-00000001".into(), ResourceArguments::default())
+            .unwrap();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let partition = state.owner_partition();
+            let separate = |left, right| {
+                assumptions.proves_held_resources_separate(&partition, &head(left), &head(right))
+            };
+            assert!(separate(2, 3));
+            assert!(!separate(1, 2));
+            assert!(!separate(3, 1));
+            assert!(partition.proves_exact_partition_separation(&head(2), &head(3)));
+            assert!(!partition.proves_exact_partition_separation(&head(1), &head(2)));
+            assert!(partition.proves_owned_resources_separate(&head(2), &head(3), &assumptions));
+            assert!(!partition.proves_owned_resources_separate(&head(1), &head(2), &assumptions));
+        });
+        samples.push(work);
+        assert_ne!(&state.owner_partition(), state.resources());
+        let crate::kernel::Proposition::ResourceComposition(renamed) =
+            crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
+                &crate::kernel::Proposition::ResourceComposition(state.owner_partition()),
+                crate::kernel::Variable(7),
+                &crate::kernel::test_terms::int32_literal(1),
+            )
+        else {
+            unreachable!()
+        };
+        assert!(!renamed.proves_owned_resources_separate(&head(1), &head(2), &assumptions));
+        assert!(renamed.proves_owned_resources_separate(&head(2), &head(3), &assumptions));
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 40),
+        "{samples:?}"
+    );
+}

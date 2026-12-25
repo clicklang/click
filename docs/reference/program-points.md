@@ -72,6 +72,10 @@ The plain spelling stops proving it when:
   `mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md`,
   `mdtests/a_separation_does_not_outlive_a_branch_that_changes_the_resource.md`,
   `mdtests/a_separation_does_not_outlive_a_loop_that_changes_the_resource.md`);
+- a write is made while a `with` scope has the resource open, except to a
+  local whose address is never taken
+  (`mdtests/a_separation_does_not_outlive_a_write_in_an_open_resource.md`,
+  `mdtests/a_separation_survives_a_scope_that_changes_no_memory.md`);
 - a call takes the resource and returns it;
 - any memory changes and the body does not own a cell its extent is read from,
   or has a `match`, a named child, a witness, or a condition that reads memory
@@ -79,6 +83,10 @@ The plain spelling stops proving it when:
 
 Then name the earlier state with `at(point, resource)`, or prove the fact again
 (`mdtests/a_separation_of_a_resource_is_kept_at_the_state_it_names.md`).
+
+While a `with` scope has a resource open, owning it and its exposed body does
+not make them separate: they are the same memory
+(`mdtests/an_open_resource_is_not_separate_from_its_own_body.md`).
 
 `at(...)` reads locals as well as memory at the selected point. Inside
 `at(...)`, reassigned parameters and declared scalar, pointer, and array

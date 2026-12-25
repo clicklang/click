@@ -2124,7 +2124,7 @@ fn current_store_owner(
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     state
-        .resources()
+        .owner_partition()
         .observable_facts_assuming_valid(assumptions)
         .into_iter()
         .find_map(|fact| match fact {

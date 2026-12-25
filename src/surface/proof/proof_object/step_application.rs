@@ -804,7 +804,7 @@ impl<'a> Proof<'a> {
         let state = if let (Some(goal), Some(held)) = (self.goal(), resources) {
             let facts = self.facts().with_exact_partition_separation(
                 goal,
-                held.resources(),
+                &held.owner_partition(),
                 &held.description(),
             );
             self.state

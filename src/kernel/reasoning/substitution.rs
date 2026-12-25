@@ -2197,12 +2197,14 @@ fn walk_resource_context<S: VariableSubstitution + ?Sized>(
     // Do not inherit the old graph: its equalities name the pre-substitution
     // variables. A resulting live proof input is published at its admission
     // boundary before execution; this helper performs no resource lookup.
-    ResourceContext::new().unchecked_with_facts(
-        resources
-            .facts()
-            .iter()
-            .map(|resource| walk_resource_fact(resource, s)),
-    )
+    ResourceContext::new()
+        .unchecked_with_facts(
+            resources
+                .facts()
+                .iter()
+                .map(|resource| walk_resource_fact(resource, s)),
+        )
+        .with_open_members_of(resources, |member| walk_resource(member, s))
 }
 
 fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
