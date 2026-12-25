@@ -23,6 +23,8 @@ The block is now `sizeof` the type, which is what the value's ownership already 
 
 A call that lends such a value has to know that it is initialized. It counts as initialized when its block was declared for that type, holds a recorded write or a known value of it, and has no bytes recorded as unwritten. A store of the whole value clears those records.
 
+A callee can borrow part of a fully written value of unknown size, for example `(p as (uint8 *))[8..sizeof(Option<T>)]`; one unwritten byte anywhere in the value refuses it. If a call takes some of the value's bytes and hands them back unwritten through its result pointer, the original value no longer counts as whole, even when the caller learns only later that the two pointers are equal. No C, C++ or Rust program is known to reach that second case; a kernel test covers it.
+
 ## What stops verifying
 
 True claims about individual bytes of a borrowed value whose size is known only from a `requires`, such as `viewable((p as (uint8 *))[1..2])` when `sizeof(Option<T>) == 2`. There is no remedy yet. Claims about `*p` still verify.
@@ -34,22 +36,25 @@ True claims about individual bytes of a borrowed value whose size is known only 
 
 ## Size
 
-Source: 3 files, +63 −1. Tests: +160.
+Source: 4 files, +84 −1. Tests: +329.
 
 ## Tests
 
 - `a_borrowed_rust_value_of_unknown_size_has_no_assumed_bytes`: a parameter, a local, a control of known size, and calls that borrow the value.
 - `a_partly_unwritten_value_of_unknown_size_is_not_whole`: eight written bytes do not make a value whole while others are unwritten. This is a kernel test because no program is known to reach the case.
 - `a_value_of_unknown_size_reads_only_its_own_unwritten_objects`: scaling, with 4, 32 and 256 unwritten objects elsewhere.
+- `a_whole_rust_value_of_unknown_size_lends_its_tail`: a callee takes the tail of a whole value, and is refused when one byte of it is unwritten.
+- `unwritten_bytes_returned_through_a_result_leave_the_taken_value_partial`: a kernel test, with the pointers' equality learned before or after the call.
 
 No existing test was changed.
 
 ## Checks
 
-On 890361be9c, which includes 443d0b9f7a (`claude/soundness-05-returned-by-a-call`):
+On 4b038b5e5d, which includes 388d980d42 (`claude/soundness-05-returned-by-a-call`):
 
-- Gate: 11,130 of 11,131 passed. `charon_core_methods_verify_against_their_library_contracts` timed out at 30 s; alone it passes in 12.5 s and 16.1 s.
-- Nightly `rust_import`: 583 of 589 passed. Of the six failures, three are the known `Stack<T>::pop` ones. `charon_generic_trait_instances_refine_their_interfaces` fails the same way on master 9e636dcb2b. The two `parity` failures are a syntax error in `examples/ordered-keys/compare.click`, and fail the same way on master 86c7faf888.
+- Gate: all 11,133 tests passed. Scaling tests: all 2,367 passed.
+- Nightly `rust_import`: 584 of 590 passed. The six failures are not from this change, and later master commits repair five of them: three `Stack::pop` tests (#7969) and two `parity` tests (#7968). `charon_generic_trait_instances_refine_their_interfaces` still fails on master 0d2d2100b2.
+- 50 claims about the bytes of borrowed Rust values: 24 false ones that master 7cd2653e01 accepts are refused. Four true ones it accepts are refused, all of the kind under "What stops verifying".
 - Clippy refuses one line, in `src/surface/tests/expansion_tests.rs`, which this change does not touch. It stops that crate's lint there.
 
 Not run: the other nightly suites, the fact-stability audit on this head, and a speed comparison. An earlier head without the unwritten-bytes check had the same audit counts as its base, with 0 failing.
