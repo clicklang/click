@@ -2258,3 +2258,4 @@ generated in resource bodies. Speed not measured.
 - 00:59 (real, 12-25): #7902 IN QUEUE (~01:07). 330 NEW (324 found). 325 v2 strictly better than master (lane 3, 1,700 programs); 139 #7918 attack CLEAN (384). USER still to answer 325 size + items 2-9.
 - 00:58 (real, 12-25): row 72 Rust 564/576 (12 known). Lane 17 starts final run on 0d77e639a1. NEXT after #7902: #7918 (needs lane 1 cJSON + lane 19), 325 (USER), 72.
 - 00:59 (real, 12-25): #7918 (139) HOLD: breaks Rust `&bool` reads (true programs refused), lane 29 fixing; no test caught it. #7917 author fixing 329; told it #7902 first.
+- 01:00 (real, 12-25): 325: land 2a9f49b6ab first; structural fix (Option instead of false, +37 more; loses `not defined(&g1-&g2)`) + 326 + 330 + address_base_bounds empty list = next PR. Revert of 7886 ready locally (+83/-1633) if needed.
