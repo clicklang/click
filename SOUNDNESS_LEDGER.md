@@ -2790,3 +2790,4 @@ generated in resource bodies. Speed not measured.
 - 17:38 (real, 12-25): lane 22 other ready branches (claude/soundness-22-*): generic-byte-address a5d72d4bc6, record-parameter-names 750af6d450, nested-returned-arrays 7d78703943, external-output-frame-test b48a88c1d0.
 - 17:39 (real, 12-25): #7938 MERGED (325), master 638cbce303. Auto-merge ON #7970, #7949, #7967, #7968 in that order. #7969, #7971 CI running. 7956 needs scaling test resolution after 7949.
 - 17:40 (real, 12-25): 326/330/332 HOLD: 31287b77bd refuses true programs with non-int byte index (unsigned long i on a void* cast), size_t common; lane 9 PAUSED, notes+PR text on claude/soundness-09-row-364-wip 41633e743c wip-lane-9/. 0 false (55 on base). 364 experiment loses 11 true.
+- 17:43 (real, 12-25): #7969, #7971 green, auto-merge ON behind 7970, 7949, 7967, 7968. Left: 7956 (after 7949 lands), 7907 last.
