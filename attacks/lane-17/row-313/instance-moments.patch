@@ -704,7 +704,7 @@ index dd4615650e..870c974c3b 100644
 2.43.0
 
 
-From a73609ac8ca26d181677f9f5eef0d3e02cbb139e Mon Sep 17 00:00:00 2001
+From 90e791927f1b7b75e44de9cc7fc0216d2f0f0041 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 07:38:40 +0000
 Subject: [PATCH 2/3] Restart a resource's stretch when a with scope closes
@@ -740,11 +740,11 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  src/kernel/assumptions/memory_reasoning.rs    |   2 +
  src/kernel/eval/statements.rs                 |   2 +-
  src/kernel/functions.rs                       |   7 +-
- src/kernel/population_access.rs               |  99 ++++++++-
- src/kernel/primitives.rs                      |  11 +-
+ src/kernel/population_access.rs               | 102 ++++++++-
+ src/kernel/primitives.rs                      |  43 +++-
  src/kernel/primitives/held_since.rs           | 138 ++++++++++--
- src/kernel/primitives/resource_algebra.rs     |  45 +++-
- .../primitives/resource_algebra/observable.rs |   1 +
+ src/kernel/primitives/resource_algebra.rs     |  55 ++++-
+ .../primitives/resource_algebra/observable.rs |   2 +-
  src/kernel/proof/execution.rs                 |   9 +-
  src/kernel/proof/facts.rs                     |   2 +-
  src/kernel/reasoning/substitution.rs          |  14 +-
@@ -754,7 +754,7 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  .../fixed_state_proofs/theorem_application.rs |   2 +-
  .../proof/proof_object/step_application.rs    |   2 +-
  src/surface/proof/resources.rs                |   7 +-
- 26 files changed, 977 insertions(+), 48 deletions(-)
+ 26 files changed, 1014 insertions(+), 57 deletions(-)
  create mode 100644 mdtests/a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md
  create mode 100644 mdtests/a_separation_does_not_outlive_a_write_in_an_open_resource.md
  create mode 100644 mdtests/a_separation_does_not_outlive_a_write_to_an_open_local.md
@@ -1442,10 +1442,10 @@ index 83f17c3160..23e4572ea2 100644
      let mut seen = BTreeSet::new();
      let semantic_facts = if unfold {
 diff --git a/src/kernel/population_access.rs b/src/kernel/population_access.rs
-index 4dfa852148..ca3735e0b2 100644
+index 4dfa852148..6cc50ec336 100644
 --- a/src/kernel/population_access.rs
 +++ b/src/kernel/population_access.rs
-@@ -14,6 +14,60 @@ enum Key {
+@@ -14,6 +14,63 @@ enum Key {
      Family(String, ResourceArguments),
      Instance(Arc<super::ResourceInstance>),
  }
@@ -1468,6 +1468,9 @@ index 4dfa852148..ca3735e0b2 100644
 +#[derive(Clone, Default, Eq, PartialEq)]
 +pub(super) struct OpenMembers(PersistentSet<Key>);
 +impl OpenMembers {
++    pub(super) fn is_empty(&self) -> bool {
++        self.0.is_empty()
++    }
 +    pub(super) fn contains(&self, resource: &Resource) -> bool {
 +        if self.0.is_empty() {
 +            return false;
@@ -1506,7 +1509,7 @@ index 4dfa852148..ca3735e0b2 100644
  /// Why a transition that would take an open member is refused.
  pub(in crate::kernel) const OPEN_MEMBER_REFUSAL: &str =
      "population body is open; pass explicit body pieces instead of population membership";
-@@ -91,6 +145,28 @@ impl std::fmt::Debug for PopulationAccess {
+@@ -91,6 +148,28 @@ impl std::fmt::Debug for PopulationAccess {
      }
  }
  impl PopulationAccess {
@@ -1535,7 +1538,7 @@ index 4dfa852148..ca3735e0b2 100644
      pub(super) fn checks_rewrite(&self, after: &Self, key: &(String, ResourceArguments)) -> bool {
          self.checks_key(after, &Key::Family(key.0.clone(), key.1.clone()))
      }
-@@ -158,19 +234,24 @@ impl ExecutionState {
+@@ -158,19 +237,24 @@ impl ExecutionState {
              .as_ref()?
              .entry_count_acquired_point(variable)
      }
@@ -1548,7 +1551,7 @@ index 4dfa852148..ca3735e0b2 100644
 +    pub fn owner_partition(&self) -> ResourceContext {
 +        let mut partition = self.resources.clone();
 +        if let Some(frame) = &self.population_access.0 {
-+            partition.open_members = OpenMembers(frame.active.clone());
++            partition.mark_open_members(OpenMembers(frame.active.clone()));
 +        }
 +        partition
 +    }
@@ -1570,52 +1573,101 @@ index 4dfa852148..ca3735e0b2 100644
  
      /// The owners in `resources` that may keep a cell across another
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index 774b14775a..a6fd474af1 100644
+index 774b14775a..83f998d0ba 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
-@@ -12846,6 +12846,10 @@ pub struct ResourceContext {
-     pub(super) borrow_dependencies: std::sync::Arc<crate::kernel::borrows::BorrowBindingsState>,
-     pub(super) structural_witnesses:
+@@ -12826,7 +12826,10 @@ pub struct ResourceContext {
+     /// instance's fields from it. Like `instance_consumptions`, this is path
+     /// metadata omitted from semantic equality, hashing and ordering; it
+     /// never grants ownership or supplies a fact.
+-    retired_instances: Option<std::sync::Arc<PersistentMap<InstanceId, ResourceInstance>>>,
++    ///
++    /// Behind the same pointer: the members a stated partition lists beside
++    /// their own bodies. That mark is part of what the partition says.
++    notes: Option<std::sync::Arc<ContextNotes>>,
+     /// Derived trusted-kernel index. It never supplies ownership evidence.
+     memory_equalities: std::sync::Mutex<memory_equality_index::MemoryPairings>,
+     pub(super) storage: std::sync::Arc<ResourceContextStorage>,
+@@ -12848,11 +12851,22 @@ pub struct ResourceContext {
          Option<std::sync::Arc<crate::kernel::termination::resource_descent::ResourceWitnesses>>,
+ }
+ 
++/// What few contexts carry, behind one pointer: evaluation copies a context
++/// into every frame.
++#[derive(Clone, Default)]
++struct ContextNotes {
++    retired_instances: PersistentMap<InstanceId, ResourceInstance>,
 +    /// The members listed here beside their own exposed bodies, in a
 +    /// partition a state states (`ExecutionState::owner_partition`). Empty in
 +    /// the resources the state itself holds.
-+    pub(super) open_members: super::population_access::OpenMembers,
- }
- 
++    open_members: super::population_access::OpenMembers,
++}
++
  impl Clone for ResourceContext {
-@@ -12858,6 +12862,7 @@ impl Clone for ResourceContext {
+     fn clone(&self) -> Self {
+         Self {
+             instance_consumptions: self.instance_consumptions.clone(),
+-            retired_instances: self.retired_instances.clone(),
++            notes: self.notes.clone(),
+             storage: self.storage.clone(),
+             framed_origins: self.framed_origins.clone(),
              observable_projection: self.observable_projection.clone(),
-             borrow_dependencies: self.borrow_dependencies.clone(),
-             structural_witnesses: self.structural_witnesses.clone(),
-+            open_members: self.open_members.clone(),
-             memory_equalities: std::sync::Mutex::new(
-                 self.memory_equalities
-                     .lock()
-@@ -13478,6 +13483,9 @@ impl std::fmt::Debug for ResourceContext {
+@@ -12901,18 +12915,25 @@ impl ResourceContext {
+     /// The value `identity` last held before this path stopped holding it.
+     /// One lookup; this never grants ownership or supplies a fact.
+     pub(crate) fn retired_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
+-        self.retired_instances.as_ref()?.get(&identity)
++        self.notes.as_ref()?.retired_instances.get(&identity)
+     }
+ 
+     /// Files `instance` as retired, where its owned fact is removed.
+     pub(super) fn record_retired_instance(&mut self, instance: &ResourceInstance) {
+-        let map = self
++        let notes = std::sync::Arc::make_mut(self.notes.get_or_insert_default());
++        notes.retired_instances = notes
+             .retired_instances
+-            .as_deref()
+-            .cloned()
+-            .unwrap_or_default()
+             .with_inserted(instance.identity(), instance.clone());
+-        self.retired_instances = Some(std::sync::Arc::new(map));
++    }
++
++    /// The members this partition lists beside their own bodies, if any.
++    pub(super) fn open_members(&self) -> Option<&super::population_access::OpenMembers> {
++        let notes = self.notes.as_deref()?;
++        (!notes.open_members.is_empty()).then_some(&notes.open_members)
++    }
++
++    pub(super) fn mark_open_members(&mut self, open: super::population_access::OpenMembers) {
++        std::sync::Arc::make_mut(self.notes.get_or_insert_default()).open_members = open;
+     }
+ 
+     pub(super) fn record_instance_consumption(
+@@ -13478,6 +13499,9 @@ impl std::fmt::Debug for ResourceContext {
  
  impl PartialEq for ResourceContext {
      fn eq(&self, other: &Self) -> bool {
-+        if self.open_members != other.open_members {
++        if self.open_members() != other.open_members() {
 +            return false;
 +        }
          if std::sync::Arc::ptr_eq(&self.storage, &other.storage)
              && std::sync::Arc::ptr_eq(&self.borrow_dependencies, &other.borrow_dependencies)
          {
-@@ -13540,7 +13548,7 @@ impl Ord for ResourceContext {
+@@ -13540,7 +13564,7 @@ impl Ord for ResourceContext {
          if std::sync::Arc::ptr_eq(&self.storage, &other.storage)
              && std::sync::Arc::ptr_eq(&self.borrow_dependencies, &other.borrow_dependencies)
          {
 -            return std::cmp::Ordering::Equal;
-+            return self.open_members.cmp(&other.open_members);
++            return self.open_members().cmp(&other.open_members());
          }
          let key = |context: &Self| {
              let index = &context.storage.index;
-@@ -13568,6 +13576,7 @@ impl ResourceContext {
+@@ -13568,6 +13592,7 @@ impl ResourceContext {
              .then_with(|| compare_support_graph(self, other))
              .then_with(|| compare_cached_expansions(self, other))
              .then_with(|| compare_borrow_dependencies(self, other))
-+            .then_with(|| self.open_members.cmp(&other.open_members))
++            .then_with(|| self.open_members().cmp(&other.open_members()))
      }
  }
  
@@ -1867,17 +1919,19 @@ index 1eb8752663..bbf587ab38 100644
          body.held_since = Some(Arc::new(inside));
      }
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 5e9a337f98..3316598954 100644
+index 5e9a337f98..0fc2243cca 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
-@@ -2162,6 +2162,41 @@ impl ResourceContext {
+@@ -2162,6 +2162,49 @@ impl ResourceContext {
          Some((entry, self.fact(entry).memory_own_range()?))
      }
  
 +    /// Whether this partition owns `resource` beside its own exposed body,
 +    /// which covers the same cells. One opened from a view is not owned.
 +    pub(in crate::kernel) fn lists_beside_its_body(&self, resource: &Resource) -> bool {
-+        self.open_members.contains(resource) && self.owns_exactly(resource)
++        self.open_members()
++            .is_some_and(|open| open.contains(resource))
++            && self.owns_exactly(resource)
 +    }
 +
 +    /// This partition with the members `source` lists beside their bodies,
@@ -1887,7 +1941,9 @@ index 5e9a337f98..3316598954 100644
 +        source: &Self,
 +        rename: impl Fn(&Resource) -> Resource,
 +    ) -> Self {
-+        self.open_members = source.open_members.renamed(rename);
++        if let Some(open) = source.open_members() {
++            self.mark_open_members(open.renamed(rename));
++        }
 +        self
 +    }
 +
@@ -1902,17 +1958,21 @@ index 5e9a337f98..3316598954 100644
 +    /// Whether `required` marks every member it owns that this partition
 +    /// lists beside its own body.
 +    pub(in crate::kernel) fn open_members_marked_in(&self, required: &Self) -> bool {
-+        self.open_members == required.open_members
-+            || self.open_members.members().all(|member| {
-+                crate::instrumentation::record_deterministic_work(1);
-+                required.open_members.contains(&member) || !required.owns_exactly(&member)
++        let marked = required.open_members();
++        self.open_members() == marked
++            || self.open_members().is_none_or(|open| {
++                open.members().all(|member| {
++                    crate::instrumentation::record_deterministic_work(1);
++                    marked.is_some_and(|marked| marked.contains(&member))
++                        || !required.owns_exactly(&member)
++                })
 +            })
 +    }
 +
      /// Separation of two explicitly selected, independently held resources.
      /// The valid partition supplies the authority; views alone do not separate.
      /// Inspect one exact occurrence per written representation. Cached body
-@@ -2179,6 +2214,8 @@ impl ResourceContext {
+@@ -2179,6 +2222,8 @@ impl ResourceContext {
          if left == right
              || matches!((left, right), (Resource::Memory(a), Resource::Memory(b))
              if a.spatial_key() == b.spatial_key())
@@ -1921,13 +1981,15 @@ index 5e9a337f98..3316598954 100644
          {
              return false;
          }
-@@ -5777,12 +5814,16 @@ impl ResourceContext {
+@@ -5777,12 +5822,18 @@ impl ResourceContext {
          let Some(right_positions) = self.direct_match_candidate_positions(&right_view) else {
              return false;
          };
 +        // An open member shares its cells with the body listed beside it.
++        let open = self.open_members();
 +        let owner = |entry: ResourceEntryId| {
-+            self.fact(entry).is_own() && !self.open_members.contains(self.fact(entry).resource())
++            let fact = self.fact(entry);
++            fact.is_own() && !open.is_some_and(|open| open.contains(fact.resource()))
 +        };
          left_positions.iter().any(|left_entry| {
 -            self.fact(*left_entry).is_own()
@@ -1941,17 +2003,18 @@ index 5e9a337f98..3316598954 100644
                  })
          })
 diff --git a/src/kernel/primitives/resource_algebra/observable.rs b/src/kernel/primitives/resource_algebra/observable.rs
-index 60a7c1c068..32e551d148 100644
+index 60a7c1c068..a048bbd5f6 100644
 --- a/src/kernel/primitives/resource_algebra/observable.rs
 +++ b/src/kernel/primitives/resource_algebra/observable.rs
-@@ -21,6 +21,7 @@ impl ResourceContext {
-             framed_origins: self.framed_origins.clone(),
-             borrow_dependencies: self.borrow_dependencies.clone(),
-             structural_witnesses: self.structural_witnesses.clone(),
-+            open_members: self.open_members.clone(),
-         }
-     }
- 
+@@ -14,7 +14,7 @@ impl ResourceContext {
+         };
+         Self {
+             instance_consumptions: self.instance_consumptions.clone(),
+-            retired_instances: self.retired_instances.clone(),
++            notes: self.notes.clone(),
+             memory_equalities: std::sync::Mutex::new(pairings),
+             observable_projection: Default::default(),
+             storage,
 diff --git a/src/kernel/proof/execution.rs b/src/kernel/proof/execution.rs
 index d551bd4648..c356300a6d 100644
 --- a/src/kernel/proof/execution.rs
@@ -2244,7 +2307,7 @@ index 96eadd4049..f219a05f0d 100644
 2.43.0
 
 
-From 064c72859e47aa44781e14f1ce55f80056ee738d Mon Sep 17 00:00:00 2001
+From 686a2fc0f7bfc86c4274e3e07c4a8a2ea7e5d12d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 08:45:03 +0000
 Subject: [PATCH 3/3] Keep a separation of a held list across writes to other

@@ -1,6 +1,18 @@
-Title: Name the state a separation of a resource with fields describes it in
+Title: Stop a separation from outliving the resource it was proved about
 
-#7927 made a `separate(...)` or `contains(...)` fact about a resource say which state's resource it means, but only for resources without fields. A resource with fields, refolded under the same name after its length changed, still kept its old separations. This let `click verify` accept false claims.
+`click verify` could use an old `separate(...)` or `contains(...)` fact about a resource after the resource had grown, or count a resource and its own opened body as two separate things. Either way it could accept a false claim. This closes three such holes, one of them open in Rust as well.
+
+Design check
+- Part: resource facts and checked execution (fast).
+- Why this part: every write must decide whether a held resource's facts still apply, and every separation must know who owns the cells.
+- Fast: lookups by resource occurrence, by program point, by definition name and by open scope. No fact or resource collection is scanned. Scaling tests: `src/scaling_tests/kernel/primitives/held_since.rs`, `population_access/tests.rs` and `owned_footprint_reach.rs`, each at several sizes.
+- Slow: no new search.
+- Fact-stable: the state a description names comes from the program state and the resources held, not from facts. The audit has the same single failure as master.
+- Failure: the existing "could not establish `separate(...)`" message.
+
+## The three holes
+
+**1. A resource with fields, refolded after its length changed.** #7927 made a fact about a resource say which state's resource it means, but only for resources without fields.
 
 ```c
 void put(int *n, int *d) { d[1] = 9; }
@@ -9,22 +21,18 @@ int go(int *n, int *a, int *s) { *n = 1; *s = 4; f(n, a, s); return *s; }
 int run(void) { int n; int a[2]; n = 1; a[0] = 3; a[1] = 4; return go(&n, a, &a[1]); }
 ```
 
-With `resource vec(n: int32*, d: int32*) { field tag: int32; owns *n; owns d[0..*n]; }`, `run` could prove `result == 4`; it returns 9. The proof showed that `v: vec(n, d)` is separate from `*slot` while it covered one element. It then unfolded `v`, set the length to 2 and refolded it. The new `v` covers `*slot`, but the old fact still applied.
+With `resource vec(n: int32*, d: int32*) { field tag: int32; owns *n; owns d[0..*n]; }`, `run` could prove `result == 4`; it returns 9. The proof showed `v: vec(n, d)` separate from `*slot` while it covered one element, unfolded it, set the length to 2 and refolded it. The new `v` covers `*slot`, but the old fact still applied.
+
+**2. A resource without fields, opened by `with`.** `with (vec(n, d)) { ... }` leaves the resource listed in the state beside its open body. A write to the length inside the scope did not end the separations proved before it. The same `f` gets through this way without unfolding anything.
+
+**3. An open resource and its own body.** Inside `with (cell(p))`, the state lists both `cell(p)` and `*p`. The rule "two resources a state owns are separate" counted them as two owners, so `separate(cell(p), memory(*p))` could be proved, though they are the same cell. This needs no write.
 
 ## The fix
 
-The rules #7927 set for resources without fields now also apply to resources with fields. A fact about one whose extent is read from memory names the state it was proved in. The plain spelling keeps working across a write while the resource stays folded and held, provided its body owns every cell its extent is read from.
-
-A resource inside another one, whose own length changed, is covered too.
-
-## Design check
-
-- Part: resource facts and checked execution (fast).
-- Why this part: every write must decide whether a held resource's facts still apply.
-- Fast: the lookups #7927 added, by resource occurrence and by program point, and one lookup of the resource's definition by name. The two scaling tests in `src/scaling_tests/kernel/primitives/held_since.rs` now also run with resources with fields, at 16, 64, 256 and 1024 of them.
-- Slow: no new search.
-- Fact-stable: the state a description names comes from the program state and the resources held, not from facts. The audit has the same single failure as master.
-- Failure: the existing "could not establish `separate(...)`" message.
+- A fact about a resource with fields now names the state it was proved in, as #7927 does for the others. The plain spelling keeps working across a write while the resource stays folded and held, provided its body owns every cell its extent is read from.
+- The record of how long a resource has covered the same bytes now follows open scopes. While a resource is open, any write ends the stretch, except a write to a local whose address is never taken. A new stretch starts when the scope closes.
+- A state's ownership partition marks the resources that are open, and the two-owners rule does not count a marked one.
+- "Its body owns every cell its extent is read from" is now also decided through `match` arms and named children, once per definition. Without this, any write would end every separation of a list or tree.
 
 ## Existing proofs that changed
 
@@ -32,31 +40,33 @@ One line in `mdtests/cpp_record_pointers.md`: a separation is proved before the 
 
 ## Known limits
 
-The two kinds of true claim that #7927 stopped proving for resources without fields are now also refused for resources with fields:
+These true claims were accepted before and are now refused. No checked-in proof is affected.
 
-- a separation of a resource that is folded into another resource, carried across a write to a local, and unfolded again. The proof can name the earlier state, as in `at(function.entry, v)`. A contract can state the separation of the memory itself, as in `separate(memory(d[0..*n]), memory(*slot))`, which survives the write. With no write between the fold and the unfold, the plain spelling still works;
-- a separation of a resource whose length is read through a cell it only views, carried across any write. The proof can name the earlier state or state the separation of the memory itself.
+Carrying a separation past one of these. The repair is to name the earlier state in the claim, as in `separate(at(function.entry, v), memory(*y))`, or to state the separation of the memory itself, as in `separate(memory(d[0..*n]), memory(*slot))`:
 
-No checked-in proof is affected by either.
+- a write to a local while the resource, one with fields, is open;
+- a write to an element, or one that stores the same length again, while the resource is open;
+- a write to a local while the resource is folded inside another one, which is then unfolded;
+- any write, when the resource's length is read through a cell it only views.
+
+Naming an open resource inside its own scope: `with (vec(n, d)) { have separate(vec(n, d), memory(*q)) by close(); }`, while also owning `*q`. The repair is to prove it before or after the scope, or to name the memory inside it, as in `memory(*n)` or `memory(d[0..1])`.
 
 ## Testing
 
-Five new mdtests: four must-fail and one must-verify. Master accepts three of the four false claims. The fourth, `a_viewed_resource_is_not_separate_from_another_view.md`, is already refused and pins that refusal without string literals.
+Thirteen new mdtests: ten must-fail and three must-verify. New scaling tests cover the open scopes, the marked partition and the per-definition judgement.
 
-On master f9b0b5d7d7, before the commit was moved unchanged, apart from dropping a version number, onto master 8d5895c64e:
+On master 86e7443cde:
 
 - Gate mdtests and examples pass.
-- Unit tests: 11,114 of 11,114 pass.
+- Unit tests: 11,122 of 11,122 pass.
 - All 1,210 mdtests listed in `tests/mdtests.rs`, nightly ones included, give their expected verdicts, and the five nightly examples verify.
-- `click audit raise-lower` over the repository: 135 failures, the same 135 by name as master f9b0b5d7d7.
 - `click audit fact-stability`: 1 failure, the same one as master.
-- linux-rbtree: all 15 sidecars and `check-insertion.sh` pass. `check-augmentation.py` fails on `erase_bridge` and `erase_repair`, as on master.
-- Adversarial programs: 12 false claims that master accepts are newly refused. Another 1,766 programs give the same results as on master.
-- Clippy, on that master, fails on five lines this change does not touch, in `tests/rust_import/generic_layouts.rs` and `src/surface/tests/expansion_tests.rs`.
+- `click audit raise-lower`: 211 failures, against 204 on master. The 7 more are all in four of the new must-fail mdtests. When `separate(vec(n, d), memory(*slot))` is refused, the proof search's rewritten goals about `slot` do not lower back exactly. Master has the same failures on a small program where it refuses such a claim. No other name changed.
+- linux-rbtree: all 15 sidecars, `check-insertion.sh` and `check-augmentation.py` pass.
+- Clippy fails on five lines this change does not touch, in `tests/rust_import/generic_layouts.rs` and `src/surface/tests/expansion_tests.rs`.
+- Adversarial programs: the false claims written against each hole, in C, C++ and Rust, are refused, and the true twins written beside them verify, apart from the known limits above.
 
-On master 8d5895c64e: it builds, the five new mdtests and the changed one give their expected verdicts, and the 12 false claims are refused.
-
-Not run: the full expansion audit, the nightly library and command-line tests, and the cJSON, json-c and Bitcoin projects.
+Not run: the full expansion audit, the nightly library and command-line tests, and the cJSON, json-c and Bitcoin projects. A C loop inside a `with` scope is untested in the adversarial programs that try it: neither master nor this version accepts any proof script we tried for one.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
