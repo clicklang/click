@@ -2251,3 +2251,4 @@ generated in resource bodies. Speed not measured.
 - 00:49 (real, 12-25): lane 26 FINAL on #7902 dd5dc0e0: clean (1,680 programs); random part undone. Revert branch on #7917 v115, gate ~01:20.
 - 00:50 (real, 12-25): 328 NEW. Holes found 322.
 - 00:53 (real, 12-25): 329 NEW (323 found). Row 155 leftover: source two stored names away. 305+323+chain head 3a600eea09 (+149/-29), conflicts with #7917 in 6 files.
+- 00:56 (real, 12-25): 313 now ~+164/-15, 1 moved line in 1 mdtest, tests running (lane 17). 325 cJSON 30/30.
