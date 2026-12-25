@@ -2303,6 +2303,40 @@ impl Ord for ProgramPoint {
 }
 
 impl ProgramPoint {
+    /// The input to this one call effect, when its complete recorded
+    /// writes miss the selected cell. A call may reserve input bytes and
+    /// publish writable output bytes in separate updates of the same log.
+    pub(in crate::kernel) fn before_separate_call(
+        &self,
+        object: &MemoryRange,
+        facts: &crate::kernel::PureFactContext,
+    ) -> Option<Self> {
+        let node = self.path.node()?;
+        if !node.call_effect || self.seen_memory() != node.memory {
+            return None;
+        }
+        let [previous] = node.predecessors.as_ref() else {
+            return None;
+        };
+        let input = previous.node()?;
+        let last = node.steps.as_deref()?;
+        if !last.contiguous || last.first_base != input.memory || last.produced != node.memory {
+            return None;
+        }
+        let mut cursor = Some(last);
+        while let Some(change) = cursor {
+            crate::instrumentation::record_deterministic_work(1);
+            let MemoryDerivation::CallHavoc { mutable_ranges, .. } = change.step.as_ref() else {
+                return None;
+            };
+            if !crate::kernel::memory_history::writes_miss_object(mutable_ranges, object, facts) {
+                return None;
+            }
+            cursor = change.previous.as_deref();
+        }
+        Some(Self::of_node(&input, ReadSelection::Unselected))
+    }
+
     /// The point `node` recorded, read with `read`.
     fn of_node(node: &PointNode, read: ReadSelection) -> Self {
         Self {

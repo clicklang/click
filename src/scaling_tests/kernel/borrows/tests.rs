@@ -1730,6 +1730,98 @@ fn escrow_restoration_ignores_unrelated_frame_owners() {
 }
 
 #[test]
+fn a_held_composite_lends_its_view_children_together() {
+    let mut samples = Vec::new();
+    for count in [16_u32, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let (ledger, caller, callee) = participants();
+        let root = ResourceFact::View(owned("collection").resource().clone());
+        let head = composite("element_view", true);
+        let cell = memory(0, 4, false);
+        let value = composite("payload", false);
+        let resources = ResourceContext::new()
+            .unchecked_with_facts([root.clone(), head.clone()])
+            .unchecked_with_facts((0..count).map(|i| memory(8 + 8 * i, 12 + 8 * i, true)));
+        let root_occurrence = resources.occurrences_for_fact(&root)[0];
+        let (support, _) = resources.unique_owned_occurrence_for_fact(&head).unwrap();
+        let opening = ledger
+            .borrowed_contract_input(caller, root_occurrence, root.clone(), None)
+            .unwrap();
+        let ledger = ledger.apply(&opening.transition).unwrap();
+        let binding = BorrowBinding {
+            borrow: opening.borrow,
+            scope: opening.scope,
+            share: opening.root_share,
+            support: root_occurrence,
+            viewed: root,
+            hold: None,
+        };
+        let (ledger, hold) = ledger.hold(&binding, caller).unwrap();
+        let bindings = BorrowBindings::default()
+            .with_inserted(root_occurrence, binding.clone())
+            .with_inserted(
+                support,
+                BorrowBinding {
+                    hold: Some(hold),
+                    ..binding
+                },
+            );
+        // The cell is still cached. The nested value must come from the
+        // checked expansion of that same held head.
+        let resources = resources.unchecked_with_supported_facts_from_occurrence(
+            support,
+            &head,
+            [cell.clone()],
+        );
+        let backing = CompositeBorrowBacking::from_checked_expansion(
+            support,
+            head,
+            vec![cell.clone(), value.clone()],
+        )
+        .unwrap();
+        let backings = BTreeMap::from([(support, backing)]);
+        let published = resources.occurrences_for_fact(&cell)[0];
+        let requirements = [checked(cell.clone()), checked(value.clone())];
+        let (plan, work) = crate::instrumentation::measure_deterministic_work(|| {
+            plan_stable_view_transfer_with_bindings_and_composites(
+                &resources,
+                &requirements,
+                &assumptions,
+                &ledger,
+                caller,
+                callee,
+                &bindings,
+                &backings,
+            )
+            .unwrap()
+        });
+        let [slot, payload] = plan.stable_views() else {
+            panic!("two views")
+        };
+        assert_eq!(slot.borrow, payload.borrow);
+        assert_eq!(slot.support, support);
+        assert_eq!(payload.support, support);
+        let recovery = plan
+            .recover_stable_views(&assumptions, &BTreeMap::new(), &[])
+            .unwrap();
+        let (restored, restore_work) = crate::instrumentation::measure_deterministic_work(|| {
+            recovery
+                .resources
+                .with_recovered_held_views(&resources, support)
+        });
+        assert_eq!(restored.view_fact_for_occurrence(published), Some(&cell));
+        assert!(!restored.contains_exact_representation(&value));
+        let released = restored
+            .without_exact_representation_for_occurrence(support)
+            .unwrap();
+        assert!(released.view_fact_for_occurrence(published).is_none());
+        samples.push(work + restore_work);
+    }
+    assert!(samples.iter().all(|n| *n <= samples[0] + 32), "{samples:?}");
+}
+
+#[test]
 fn composite_lending_checks_only_the_selected_frontier() {
     for conflicting in [false, true] {
         let mut samples = Vec::new();

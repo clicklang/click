@@ -608,6 +608,40 @@ theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
     }
 
     #[test]
+    fn a_match_or_fold_keeps_the_enclosing_binder_for_the_next_operand() {
+        let source = r#"spec enum Flag { Off, On, }
+theorem preserve() {
+    requires forall (f: Flag) { match f { Flag::Off => false, Flag::On => true } implies f == Flag::On };
+    ensures true by {
+        have forall (f: Flag) { match f { Flag::Off => false, Flag::On => true } implies f == Flag::On };
+        close();
+    }
+}
+theorem preserve_fold() {
+    requires forall (k: int32) { (1..4).fold(k, |acc: int32, i: int32| -> int32 { acc }) == k };
+    ensures true by {
+        have forall (k: int32) { (1..4).fold(k, |acc: int32, i: int32| -> int32 { acc }) == k };
+        close();
+    }
+}
+"#;
+        let rows = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        for operand in ["match f", ".fold("] {
+            assert!(
+                rows.iter()
+                    .any(|row| row.starts_with("same\t") && row.contains(operand)),
+                "{rows:#?}"
+            );
+        }
+        assert!(
+            rows.iter().all(|row| row.starts_with("same\t")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }

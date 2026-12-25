@@ -2224,6 +2224,7 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
     .expect("pointer substitution preserves resource validity")
     .with_resource_arguments(resource.resource_arguments().to_vec());
     substituted.intact_transfer = resource.intact_transfer;
+    substituted.view_source = resource.view_source;
     substituted.view_iteration = resource.view_iteration.as_deref().map(|(index, lo, hi)| {
         Box::new((
             index.clone(),
