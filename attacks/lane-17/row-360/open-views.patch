@@ -1,0 +1,422 @@
+From 751a265399b46b9f20dede3f471e9a8f8f02eab8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 14:39:40 +0000
+Subject: [PATCH] Withdraw what an opened resource published until its scope
+ closes
+
+While `with(r)` was open, `r` stayed listed beside its body and kept the
+views it had published. A call could take the body and free or write it, and
+the caller could still read the cell through `r`. `observe(r)` there also
+restated the body's facts after the body had been given away and changed.
+
+Opening now withdraws the head's projections, closing publishes them again,
+and observing an open resource requires its body to be held.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...nside_and_after_the_scope_that_opens_it.md | 23 ++++++++
+ ..._can_be_observed_while_its_body_is_held.md | 25 +++++++++
+ ...rce_does_not_lend_a_child_its_body_lost.md | 25 +++++++++
+ ...ource_does_not_let_a_freed_cell_be_read.md | 23 ++++++++
+ ...e_does_not_restate_a_fact_its_body_lost.md | 25 +++++++++
+ src/kernel/primitives/resource_algebra.rs     | 50 +++++++++++++++++
+ src/kernel/proof/execution.rs                 | 34 ++++++++++--
+ .../kernel/population_access/tests.rs         | 54 +++++++++++++++++++
+ src/surface/proof/resources.rs                | 18 ++++++-
+ 9 files changed, 273 insertions(+), 4 deletions(-)
+ create mode 100644 mdtests/a_cell_is_read_inside_and_after_the_scope_that_opens_it.md
+ create mode 100644 mdtests/an_open_resource_can_be_observed_while_its_body_is_held.md
+ create mode 100644 mdtests/an_open_resource_does_not_lend_a_child_its_body_lost.md
+ create mode 100644 mdtests/an_open_resource_does_not_let_a_freed_cell_be_read.md
+ create mode 100644 mdtests/an_open_resource_does_not_restate_a_fact_its_body_lost.md
+
+diff --git a/mdtests/a_cell_is_read_inside_and_after_the_scope_that_opens_it.md b/mdtests/a_cell_is_read_inside_and_after_the_scope_that_opens_it.md
+new file mode 100644
+index 0000000000..9c6646d3a5
+--- /dev/null
++++ b/mdtests/a_cell_is_read_inside_and_after_the_scope_that_opens_it.md
+@@ -0,0 +1,23 @@
++# A cell is read inside and after the scope that opens it
++
++Inside the scope `s` is read and written through the body. Closing the scope
++gives the folded resource its read permission back.
++
++```c filename=a_cell_is_read_inside_and_after_the_scope_that_opens_it.c
++#include <stdlib.h>
++void drop(int *p) { free(p); }
++void spin(int *p) { while (1) { } }
++int f(int *s) { int a; a = *s; *s = a; a = *s; return a; }
++```
++
++```click
++verifying "a_cell_is_read_inside_and_after_the_scope_that_opens_it.c";
++resource guarded(p: int32*) { owns *p; owns allocation(p, 4); }
++void drop(int32* p) { consumes *p; consumes allocation(p, 4); }
++void spin(int32* p) diverges { produces *p; produces allocation(p, 4); } by { loop diverges { invariant true; } step_until(function.exit); close(); }
++int32 f(int32* s) { owns guarded(s); ensures result == *s; } by { step(); with (guarded(s)) { step(); step(); } step_until(function.exit); close(); }
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/an_open_resource_can_be_observed_while_its_body_is_held.md b/mdtests/an_open_resource_can_be_observed_while_its_body_is_held.md
+new file mode 100644
+index 0000000000..4a804f65f6
+--- /dev/null
++++ b/mdtests/an_open_resource_can_be_observed_while_its_body_is_held.md
+@@ -0,0 +1,25 @@
++# An open resource can be observed while its body is held
++
++Nothing has taken the body of `one(s)` or written it, so observing it inside its
++own scope still states its fact.
++
++```c filename=an_open_resource_can_be_observed_while_its_body_is_held.c
++void hide(int *p) { }
++void two(int *p) { *p = 2; }
++void back(int *p) { *p = 1; }
++int f(int *s) { int a; a = *s; return a; }
++```
++
++```click
++verifying "an_open_resource_can_be_observed_while_its_body_is_held.c";
++resource one(p: int32*) { owns *p; fact *p == 1; }
++resource held(p: int32*) { owns *p; }
++void hide(int32* p) { consumes *p; produces held(p); } by { fold(held(p)); step_until(function.exit); close(); }
++void two(int32* p) { owns held(p); } by { unfold(held(p)); step(); fold(held(p)); step_until(function.exit); close(); }
++void back(int32* p) { consumes held(p); produces *p; ensures *p == 1; } by { unfold(held(p)); step(); step_until(function.exit); close(); }
++int32 f(int32* s) { owns one(s); ensures result == 1; } by { step(); with (one(s)) { observe(one(s)); step(); } step_until(function.exit); close(); }
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/an_open_resource_does_not_lend_a_child_its_body_lost.md b/mdtests/an_open_resource_does_not_lend_a_child_its_body_lost.md
+new file mode 100644
+index 0000000000..f58bb4b83f
+--- /dev/null
++++ b/mdtests/an_open_resource_does_not_lend_a_child_its_body_lost.md
+@@ -0,0 +1,25 @@
++# An open resource does not lend a child its body lost
++
++Observing `outer(s)` lets `f` look into the folded `guarded(s)` it owns. Opening
++`outer(s)` ends that: `drop` takes the cell from the body, so the next `*s` is
++refused.
++
++```c filename=an_open_resource_does_not_lend_a_child_its_body_lost.c
++#include <stdlib.h>
++void drop(int *p) { free(p); }
++void spin(int *p) { while (1) { } }
++int f(int *s) { int a; drop(s); a = *s; spin(s); return a; }
++```
++
++```click
++verifying "an_open_resource_does_not_lend_a_child_its_body_lost.c";
++resource guarded(p: int32*) { owns *p; owns allocation(p, 4); }
++void drop(int32* p) { consumes *p; consumes allocation(p, 4); }
++void spin(int32* p) diverges { produces *p; produces allocation(p, 4); } by { loop diverges { invariant true; } step_until(function.exit); close(); }
++resource outer(p: int32*) { owns guarded(p); }
++int32 f(int32* s) diverges { owns outer(s); } by { step(); observe(outer(s)); observe(guarded(s)); with (outer(s)) { unfold(guarded(s)); step(); step(); step(); fold(guarded(s)); } step_until(function.exit); close(); }
++```
++
++```expect
++fail: missing resource fact `views s[0]`
++```
+diff --git a/mdtests/an_open_resource_does_not_let_a_freed_cell_be_read.md b/mdtests/an_open_resource_does_not_let_a_freed_cell_be_read.md
+new file mode 100644
+index 0000000000..4f81ca5319
+--- /dev/null
++++ b/mdtests/an_open_resource_does_not_let_a_freed_cell_be_read.md
+@@ -0,0 +1,23 @@
++# An open resource does not let a freed cell be read
++
++`drop` takes the open body of `guarded(s)` and frees it. What the folded
++`guarded(s)` let `f` read went with the body, so the next `*s` is refused.
++
++```c filename=an_open_resource_does_not_let_a_freed_cell_be_read.c
++#include <stdlib.h>
++void drop(int *p) { free(p); }
++void spin(int *p) { while (1) { } }
++int f(int *s) { int a; drop(s); a = *s; spin(s); return a; }
++```
++
++```click
++verifying "an_open_resource_does_not_let_a_freed_cell_be_read.c";
++resource guarded(p: int32*) { owns *p; owns allocation(p, 4); }
++void drop(int32* p) { consumes *p; consumes allocation(p, 4); }
++void spin(int32* p) diverges { produces *p; produces allocation(p, 4); } by { loop diverges { invariant true; } step_until(function.exit); close(); }
++int32 f(int32* s) diverges { owns guarded(s); } by { step(); with (guarded(s)) { step(); step(); step(); } step_until(function.exit); close(); }
++```
++
++```expect
++fail: missing resource fact `views s[0]`
++```
+diff --git a/mdtests/an_open_resource_does_not_restate_a_fact_its_body_lost.md b/mdtests/an_open_resource_does_not_restate_a_fact_its_body_lost.md
+new file mode 100644
+index 0000000000..a880118ff1
+--- /dev/null
++++ b/mdtests/an_open_resource_does_not_restate_a_fact_its_body_lost.md
+@@ -0,0 +1,25 @@
++# An open resource does not restate a fact its body lost
++
++`hide` takes the open body of `one(s)` and `two` breaks its fact. `one(s)` stays
++listed while its scope is open, but observing it there would restate `*s == 1`.
++
++```c filename=an_open_resource_does_not_restate_a_fact_its_body_lost.c
++void hide(int *p) { }
++void two(int *p) { *p = 2; }
++void back(int *p) { *p = 1; }
++int f(int *s) { int a; hide(s); two(s); a = *s; back(s); return a; }
++```
++
++```click
++verifying "an_open_resource_does_not_restate_a_fact_its_body_lost.c";
++resource one(p: int32*) { owns *p; fact *p == 1; }
++resource held(p: int32*) { owns *p; }
++void hide(int32* p) { consumes *p; produces held(p); } by { fold(held(p)); step_until(function.exit); close(); }
++void two(int32* p) { owns held(p); } by { unfold(held(p)); step(); fold(held(p)); step_until(function.exit); close(); }
++void back(int32* p) { consumes held(p); produces *p; ensures *p == 1; } by { unfold(held(p)); step(); step_until(function.exit); close(); }
++int32 f(int32* s) { owns one(s); ensures result == 1; } by { step(); with (one(s)) { step(); step(); observe(one(s)); step(); step(); } step_until(function.exit); close(); }
++```
++
++```expect
++fail: its body is not held here
++```
+diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
+index 0fc2243cca..461f5046a3 100644
+--- a/src/kernel/primitives/resource_algebra.rs
++++ b/src/kernel/primitives/resource_algebra.rs
+@@ -4497,6 +4497,56 @@ impl ResourceContext {
+         self
+     }
+ 
++    /// Drops everything published from the owner that supplies `member`,
++    /// keeping the owner. Opening a member moves its body beside it, and a
++    /// view left on the head would outlive the body when a call takes it. One
++    /// indexed lookup; the work is that owner's own projections.
++    pub fn without_projections_of_opened_member(
++        mut self,
++        member: &ResourceFact,
++        assumptions: &PureFactContext,
++    ) -> Self {
++        let projections = self
++            .directly_supporting_owned_entry(member, assumptions)
++            .and_then(|(owner, _)| self.storage.projections_by_support_occurrence.get(&owner))
++            .cloned()
++            .unwrap_or_default();
++        for entry in projections.iter().copied() {
++            crate::instrumentation::record_deterministic_work(1);
++            if self.storage.facts.contains_key(&entry) {
++                self.remove_entry(entry);
++            }
++        }
++        self
++    }
++
++    /// Publishes on the owner of `member` a view of the memory `body` owns
++    /// directly. Closing a member's scope gives back what
++    /// [`Self::without_projections_of_opened_member`] withdrew.
++    pub fn with_projections_of_closed_member(
++        self,
++        member: &ResourceFact,
++        body: &[ResourceFact],
++        memory: &SymbolicMemory,
++        assumptions: &PureFactContext,
++    ) -> Self {
++        let Some((owner, support)) = self
++            .directly_supporting_owned_entry(member, assumptions)
++            .map(|(owner, support)| (owner, support.clone()))
++        else {
++            return self;
++        };
++        let views = body
++            .iter()
++            .filter_map(ResourceFact::memory_own_range)
++            .map(|range| ResourceFact::view_memory(range.clone()))
++            .filter(|view| !self.contains_exact_representation(view))
++            .collect::<Vec<_>>();
++        self.unchecked_with_supported_facts_from_occurrence_with_memory(
++            owner, &support, views, memory,
++        )
++    }
++
+     pub fn owned_occurrences_for_fact(&self, required: &ResourceFact) -> Vec<ResourceOccurrenceId> {
+         self.storage
+             .index
+diff --git a/src/kernel/proof/execution.rs b/src/kernel/proof/execution.rs
+index c356300a6d..6178fe6501 100644
+--- a/src/kernel/proof/execution.rs
++++ b/src/kernel/proof/execution.rs
+@@ -1527,7 +1527,10 @@ impl CheckedResourceRewrite {
+         }
+         let expected_resources = if exposing {
+             let base = if after_folded {
+-                before_state.resources().clone()
++                before_state
++                    .resources()
++                    .clone()
++                    .without_projections_of_opened_member(selected, assumptions)
+             } else {
+                 before_state
+                     .resources()
+@@ -1548,7 +1551,12 @@ impl CheckedResourceRewrite {
+                     .ok_or("Requires the authority control body")?;
+             }
+             if before_folded {
+-                base
++                base.with_projections_of_closed_member(
++                    selected,
++                    children,
++                    after_state.memory(),
++                    assumptions,
++                )
+             } else {
+                 base.install_established_partition(std::iter::once(selected.clone()), assumptions)
+                     .map(|(context, _)| context)
+@@ -2300,6 +2308,7 @@ impl CheckedResourceRewrite {
+                     before_state
+                         .resources()
+                         .clone()
++                        .without_projections_of_opened_member(selected, assumptions)
+                         .install_established_partition(children.iter().cloned(), assumptions)
+                         .map(|(context, _)| context)
+                         .map_err(|error| {
+@@ -2312,7 +2321,21 @@ impl CheckedResourceRewrite {
+                             .without_fact_incrementally(child, assumptions)
+                             .ok_or("member body close lacks its private ownership")?;
+                     }
+-                    resources
++                    // A close may publish the member's read views. One that
++                    // publishes none only gives up a permission.
++                    if after_state
++                        .resources()
++                        .same_exchange_from(&resources, before_state.resources())
++                    {
++                        resources
++                    } else {
++                        resources.with_projections_of_closed_member(
++                            selected,
++                            children,
++                            after_state.memory(),
++                            assumptions,
++                        )
++                    }
+                 };
+                 if !after_state
+                     .resources()
+@@ -2953,6 +2976,11 @@ impl CheckedResourceObservation {
+                         .directly_supporting_fact(fact, assumptions)
+                         .is_some()
+                 });
++        if !body_is_already_exposed && before_state.views_open_member(observed, assumptions) {
++            return Err(
++                "the observed resource is open and its body is not held here; observe it after its scope closes",
++            );
++        }
+         let borrowed = if before_state.borrow_bindings().is_empty() {
+             None
+         } else {
+diff --git a/src/scaling_tests/kernel/population_access/tests.rs b/src/scaling_tests/kernel/population_access/tests.rs
+index 15dee581b1..2b2f874f36 100644
+--- a/src/scaling_tests/kernel/population_access/tests.rs
++++ b/src/scaling_tests/kernel/population_access/tests.rs
+@@ -144,3 +144,57 @@ fn an_open_member_is_not_separate_from_its_body() {
+         "{samples:?}"
+     );
+ }
++
++/// Opening a member withdraws what its own head published, and closing gives
++/// it back. Other owners and their projections are not visited.
++#[test]
++fn moving_a_members_read_authority_ignores_unrelated_owners() {
++    let member = |index: usize| {
++        let Key::Family(name, arguments) = key(index) else {
++            unreachable!()
++        };
++        ResourceFact::own(Resource::Composite { name, arguments })
++    };
++    let cell = |index: usize| {
++        crate::kernel::test_terms::int32_literal_range(
++            crate::kernel::Address::symbolic(crate::kernel::Variable(index as u64 + 1)),
++            0,
++            1,
++        )
++    };
++    let assumptions = PureFactContext::new();
++    let memory = crate::kernel::SymbolicMemory::new();
++    let mut samples = Vec::new();
++    for unrelated in [8usize, 32, 128, 512] {
++        let mut held = ResourceContext::new().unchecked_with_facts((0..=unrelated).map(member));
++        for index in 0..=unrelated {
++            held = held.with_projections_of_closed_member(
++                &member(index),
++                &[ResourceFact::own_memory(cell(index))],
++                &memory,
++                &assumptions,
++            );
++        }
++        let view = |index| ResourceFact::view_memory(cell(index));
++        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
++            let opened = held
++                .clone()
++                .without_projections_of_opened_member(&member(0), &assumptions);
++            assert!(!opened.contains_exact_representation(&view(0)));
++            assert!(opened.contains_exact_representation(&view(1)));
++            assert!(opened.contains_exact_representation(&member(0)));
++            let closed = opened.with_projections_of_closed_member(
++                &member(0),
++                &[ResourceFact::own_memory(cell(0))],
++                &memory,
++                &assumptions,
++            );
++            assert!(closed.contains_exact_representation(&view(0)));
++        });
++        samples.push(work);
++    }
++    assert!(
++        samples.iter().all(|work| *work <= samples[0] + 40),
++        "{samples:?}"
++    );
++}
+diff --git a/src/surface/proof/resources.rs b/src/surface/proof/resources.rs
+index f219a05f0d..7f5003fb2e 100644
+--- a/src/surface/proof/resources.rs
++++ b/src/surface/proof/resources.rs
+@@ -2945,10 +2945,16 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
+         // Opening exposes the population body but does not consume one of its
+         // units. Keeping the folded unit in the context is also essential for
+         // certifying execution against the enclosing function contract.
++        // What was read through the folded unit is read through the body now.
+         state
+             .resources()
+             .satisfies_fact(&abstract_resource, &assumptions)
+-            .then(|| state.resources().clone())
++            .then(|| {
++                state
++                    .resources()
++                    .clone()
++                    .without_projections_of_opened_member(&abstract_resource, &assumptions)
++            })
+     } else {
+         state
+             .resources()
+@@ -4566,6 +4572,16 @@ fn fold_composite_resources_on_outcome_with_facts(
+                     &selected,
+                     pure_facts.assumptions(),
+                 );
++            let resources = if preserve_exposed_body || selected.is_view() {
++                resources
++            } else {
++                resources.with_projections_of_closed_member(
++                    &selected,
++                    &lowered_contained,
++                    post_state.memory(),
++                    pure_facts.assumptions(),
++                )
++            };
+             post_state = Box::new(post_state.with_resource_context(resources));
+             if let Resource::Composite { name, arguments } | Resource::Token { name, arguments } =
+                 selected.resource()
+-- 
+2.43.0
+
