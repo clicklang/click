@@ -5550,14 +5550,7 @@ impl Parser {
             kind,
             generic_pointer_parameters: parameters
                 .iter()
-                .filter(|parameter| {
-                    matches!(
-                        parameter.click_type(),
-                        ClickType::Program(InterfaceType::Pointer(interned!(
-                            InterfaceType::Parameter(_)
-                        )))
-                    )
-                })
+                .filter(|parameter| parameter.type_parameter_pointed_to().is_some())
                 .map(|parameter| parameter.name().to_owned())
                 .collect(),
             body: DeclarationBody {
@@ -7897,13 +7890,13 @@ impl Parser {
             self.position += 1;
             if self.peek() == Some(&Token::Star) {
                 self.position += 1;
-                return Ok((
-                    ClickType::Program(
-                        InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name))
-                            .ptr(),
-                    ),
-                    None,
-                ));
+                let mut ty =
+                    InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name)).ptr();
+                while self.peek() == Some(&Token::Star) {
+                    self.position += 1;
+                    ty = ty.ptr();
+                }
+                return Ok((ClickType::Program(ty), None));
             }
             return Ok((ClickType::Parameter(name), None));
         }
