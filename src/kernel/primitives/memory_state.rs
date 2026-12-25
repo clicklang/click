@@ -4688,11 +4688,14 @@ impl CallKeptOwnership {
 
 /// What a caller stops knowing about the bytes a call takes
 /// ([`crate::kernel::functions::handed_over_bytes`]).
+#[derive(Default)]
 pub(in crate::kernel) struct HandedOverBytes {
     /// Ranges where it may have recorded its own writes.
     pub(in crate::kernel) written: Vec<MemoryRange>,
     /// Objects it recorded as unwritten.
     pub(in crate::kernel) unwritten: Vec<Address>,
+    /// Consumed footprints no range names, such as a list's.
+    pub(in crate::kernel) unnamed: Vec<MemoryRange>,
 }
 
 /// How the call havoc rule treats one cell.
@@ -5532,7 +5535,7 @@ impl SymbolicMemory {
                 .constant_byte_count()
                 .unwrap_or(Self::UNBOUNDED_UNWRITTEN_SPAN);
             let start = range.start_pointer();
-            for spelling in crate::kernel::functions::base_spellings(&start, assumptions) {
+            for spelling in crate::kernel::functions::spellings_on_its_line(&start, assumptions) {
                 let mut record = self.heap.initialized.clone();
                 if record.forget_in_object_unless(&spelling, span, is_kept) {
                     std::sync::Arc::make_mut(&mut self.heap).initialized = record;
@@ -7624,6 +7627,7 @@ impl SymbolicMemory {
         // Published with this edge too: it already describes the transfer.
         if let Some(handed_over) = handed_over {
             self.drop_written_records(handed_over.written.iter(), kept, assumptions);
+            self = self.forgetting_writes_in_unnamed(&handed_over.unnamed);
             for object in &handed_over.unwritten {
                 self.forget_uninitialized_object(object);
             }
