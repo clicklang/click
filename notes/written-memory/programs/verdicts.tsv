@@ -1,4 +1,4 @@
-program	master f2cd06594b	branch 0538cdc431	merge with #7710
+program	master f2cd06594b	branch 3871d01981	merge with #7710
 fv	verifies	refused	refused
 fv2	verifies	refused	refused
 hid/equal_args_unwritten	refused	refused	refused
@@ -137,11 +137,158 @@ x3/z_midp	refused	refused	refused
 x3/z_shift	refused	refused	refused
 x3/z_viap	refused	refused	refused
 guard/box	verifies	refused	refused
-guard/box_u	refused	verifies	verifies
+guard/box_u	refused	refused	verifies
 guard/chain	verifies	refused	refused
 guard/chain_u	refused	refused	refused
-guard/auto	refused	verifies	verifies
-guard/call	refused	verifies	verifies
-guard/nested	refused	verifies	verifies
+guard/auto	refused	refused	verifies
+guard/call	refused	refused	verifies
+guard/nested	refused	refused	verifies
 guard/auto_nn	refused	refused	refused
-guard/closed	refused	verifies	verifies
+guard/closed	refused	refused	verifies
+late/bad_addassign_3	refused	refused	not run
+late/bad_arm_first_2	refused	refused	not run
+late/bad_assemble_view_3	refused	refused	not run
+late/bad_assemble_view_open_3	refused	refused	not run
+late/bad_byte_2	refused	refused	not run
+late/bad_c_if_1	refused	refused	not run
+late/bad_c_if_nested_1	refused	refused	not run
+late/bad_callee_ens_2	refused	refused	not run
+late/bad_callee_ensures_1	refused	refused	not run
+late/bad_callee_view_1	refused	refused	not run
+late/bad_case_2	refused	refused	not run
+late/bad_cond_2	refused	refused	not run
+late/bad_condidx_2	refused	refused	not run
+late/bad_count_1	refused	refused	not run
+late/bad_defined_2	refused	refused	not run
+late/bad_field_1	refused	refused	not run
+late/bad_hidden_2	refused	refused	not run
+late/bad_hidden_guard_2	refused	refused	not run
+late/bad_hidden_lend_2	refused	refused	not run
+late/bad_inst_guard_3	refused	refused	not run
+late/bad_it_late_3	refused	refused	not run
+late/bad_it_lend_3	refused	refused	not run
+late/bad_it_read_3	refused	refused	not run
+late/bad_it_with_3	refused	refused	not run
+late/bad_lend_folded_2	refused	refused	not run
+late/bad_lend_nested_3	refused	refused	not run
+late/bad_lend_open_2	refused	refused	not run
+late/bad_lend_owned_2	refused	refused	not run
+late/bad_lend_range_2	refused	refused	not run
+late/bad_lend_wrapped_2	refused	refused	not run
+late/bad_list_2	refused	refused	not run
+late/bad_list_deep_2	refused	refused	not run
+late/bad_local_none_4	refused	refused	not run
+late/bad_loop_3	refused	refused	not run
+late/bad_loop_cond_1	refused	refused	not run
+late/bad_loop_exit_2	refused	refused	not run
+late/bad_loop_idle_4	refused	refused	not run
+late/bad_loop_inside_1	refused	refused	not run
+late/bad_loop_trash_4	refused	refused	not run
+late/bad_loop_write_read_4	refused	refused	not run
+late/bad_match_2	refused	refused	not run
+late/bad_matchlist_3	refused	refused	not run
+late/bad_matchlist_late_3	refused	refused	not run
+late/bad_nested3_1	refused	refused	not run
+late/bad_nested_1	refused	refused	not run
+late/bad_nested_decided_1	refused	refused	not run
+late/bad_nested_field_1	refused	refused	not run
+late/bad_nested_plain_1	refused	refused	not run
+late/bad_nested_witness_1	refused	refused	not run
+late/bad_observe_2	refused	refused	not run
+late/bad_observe_view_2	refused	refused	not run
+late/bad_one_arm_4	refused	refused	not run
+late/bad_ptrfield_2	refused	refused	not run
+late/bad_refold_2	refused	refused	not run
+late/bad_return_plain_2	refused	refused	not run
+late/bad_returned2_3	refused	refused	not run
+late/bad_returned_1	refused	refused	not run
+late/bad_returned_3	refused	refused	not run
+late/bad_struct_copy_2	refused	refused	not run
+late/bad_symlen_1	refused	refused	not run
+late/bad_throwaway_cell_1	refused	refused	not run
+late/bad_trash_join_3	refused	refused	not run
+late/bad_trash_known_3	refused	refused	not run
+late/bad_twice_4	refused	refused	not run
+late/bad_two_parts_3	refused	refused	not run
+late/bad_two_parts_read_3	refused	refused	not run
+late/bad_vec_cap_folded_3	refused	refused	not run
+late/bad_vec_cap_open_3	refused	refused	not run
+late/bad_vec_swapped_3	refused	refused	not run
+late/ok_addassign_3	verifies	verifies	not run
+late/ok_arm_second_2	refused	verifies	not run
+late/ok_assemble_view_3	verifies	verifies	not run
+late/ok_assemble_view_open_3	verifies	verifies	not run
+late/ok_byte_2	verifies	verifies	not run
+late/ok_c_if_1	verifies	verifies	not run
+late/ok_c_if_nested_1	verifies	verifies	not run
+late/ok_callee_ens_2	verifies	verifies	not run
+late/ok_callee_ensures_1	verifies	verifies	not run
+late/ok_callee_view_1	verifies	verifies	not run
+late/ok_case_2	verifies	verifies	not run
+late/ok_cond_2	verifies	verifies	not run
+late/ok_condidx_2	verifies	verifies	not run
+late/ok_count_1	verifies	verifies	not run
+late/ok_defined_2	verifies	verifies	not run
+late/ok_field_1	verifies	verifies	not run
+late/ok_fold_written_2	refused	verifies	not run
+late/ok_hidden_2	verifies	verifies	not run
+late/ok_hidden_guard_2	verifies	verifies	not run
+late/ok_hidden_lend_2	verifies	verifies	not run
+late/ok_init_call_2	refused	verifies	not run
+late/ok_init_folded_2	refused	verifies	not run
+late/ok_inst_guard_3	verifies	verifies	not run
+late/ok_it_late_3	verifies	verifies	not run
+late/ok_it_lend_3	verifies	verifies	not run
+late/ok_it_read_3	verifies	verifies	not run
+late/ok_it_with_3	verifies	verifies	not run
+late/ok_join_none_3	refused	verifies	not run
+late/ok_lend_folded_2	verifies	verifies	not run
+late/ok_lend_nested_3	verifies	verifies	not run
+late/ok_lend_open_2	verifies	verifies	not run
+late/ok_lend_owned_2	verifies	verifies	not run
+late/ok_lend_range_2	verifies	verifies	not run
+late/ok_lend_wrapped_2	verifies	verifies	not run
+late/ok_list_2	verifies	verifies	not run
+late/ok_list_deep_2	verifies	verifies	not run
+late/ok_loop_3	verifies	verifies	not run
+late/ok_loop_cond_1	verifies	verifies	not run
+late/ok_loop_exit_2	verifies	verifies	not run
+late/ok_loop_idle_4	verifies	verifies	not run
+late/ok_loop_inside_1	verifies	verifies	not run
+late/ok_loop_trash_4	verifies	verifies	not run
+late/ok_loop_write_read_4	verifies	verifies	not run
+late/ok_match_2	verifies	verifies	not run
+late/ok_matchlist_3	verifies	verifies	not run
+late/ok_matchlist_late_3	verifies	verifies	not run
+late/ok_nested3_1	verifies	verifies	not run
+late/ok_nested_1	verifies	verifies	not run
+late/ok_nested_decided_1	verifies	verifies	not run
+late/ok_nested_field_1	verifies	verifies	not run
+late/ok_nested_plain_1	verifies	verifies	not run
+late/ok_nested_witness_1	verifies	verifies	not run
+late/ok_observe_2	verifies	verifies	not run
+late/ok_observe_view_2	verifies	verifies	not run
+late/ok_one_arm_4	verifies	verifies	not run
+late/ok_other_1	refused	verifies	not run
+late/ok_other_before_1	refused	verifies	not run
+late/ok_other_both_open_2	refused	verifies	not run
+late/ok_other_boxes_2	refused	verifies	not run
+late/ok_other_boxes_lend_2	refused	verifies	not run
+late/ok_ptrfield_2	verifies	verifies	not run
+late/ok_refold_2	verifies	verifies	not run
+late/ok_return_plain_2	verifies	verifies	not run
+late/ok_returned2_3	verifies	verifies	not run
+late/ok_returned_1	verifies	verifies	not run
+late/ok_returned_3	verifies	verifies	not run
+late/ok_sibling_2	refused	verifies	not run
+late/ok_struct_copy_2	verifies	verifies	not run
+late/ok_symlen_1	verifies	verifies	not run
+late/ok_throwaway_cell_1	verifies	verifies	not run
+late/ok_trash_none_3	refused	verifies	not run
+late/ok_twice_4	verifies	verifies	not run
+late/ok_two_parts_3	verifies	verifies	not run
+late/ok_two_parts_first_3	refused	verifies	not run
+late/ok_two_parts_read_3	refused	verifies	not run
+late/ok_vec_len_open_3	refused	verifies	not run
+late/ok_write_lend_2	refused	verifies	not run
+late/ok_write_read_2	refused	verifies	not run

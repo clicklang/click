@@ -1,7 +1,7 @@
 # Working notes: resources that say which bytes are written
 
 Not for merging. The implementation is on `claude/soundness-13-folded-initialization`,
-head 0538cdc431, based on master f2cd06594b. It waits for the user to accept the rule.
+head 3871d01981, based on master f2cd06594b. It waits for the user to accept the rule.
 
 - `summary.md`: the decision, measurements, and correct programs still refused.
 - `programs/`: the test programs, with the verdicts of three builds.
@@ -26,7 +26,7 @@ Each size is an estimate; none of the pieces has been built alone.
 0. Lane 5 (3a0006b256), #7959, #7710, in any order.
 1. Written claims on plain contract and loop clauses, about 500 lines.
 2. The rule: the word in bodies, the check at `fold`, and marks through unfold,
-   call, return, throw, loops, threads and mutexes, about 1,850 lines. Loops,
+   call, return, throw, loops, threads and mutexes, about 2,100 lines. Loops,
    threads and mutexes cannot be left for later: old evidence would survive a
    resource that comes back unwritten.
 3. The word in iterated clauses, about 65 lines.
@@ -41,9 +41,10 @@ verdict. Not run: the full suite, unit tests, examples, timings. Not covered:
 refolding one of several resources with equal arguments whose body directly owns
 the hidden pointer's bytes.
 
-## Open hole
+## Fixed: a guard settled after entry
 
-Unwritten bytes under a guard that is settled after entry: see `programs/README.md`.
+Unwritten bytes under such a guard were read or lent as written until 3871d01981: see
+`programs/README.md`. The trial merges above are older than the fix. No Rust program tests it.
 
 ## Still to check
 

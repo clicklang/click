@@ -2,7 +2,7 @@
 
 Attack programs and their correct counterparts, one per directory. Run one with
 `click verify <directory>/<name>.click`. `verdicts.tsv` records what debug builds
-of master f2cd06594b, this lane's branch, and its trial merge with #7710 answered on
+of master f2cd06594b, this lane's branch at 3871d01981, and its trial merge with #7710 answered on
 2026-12-25. The merge build has the `&next` fix described in `../README.md`.
 
 `bad` in a name means the program must be refused, `ok` that it is correct.
@@ -25,10 +25,19 @@ clang 18 at -O1 or -O2, `fv` returns 0; `fv2` was not compiled.
 verifies the rest. Master refuses many of the `hid` programs only because it has no
 `uninitialized(...)` in resource bodies.
 
-`guard` shows an **open hole in this branch** (0538cdc431). A guarded body that holds
-`uninitialized(...)` is marked only where its guard is already known, at entry or when
-a call returns it. If a later `if` in the C code settles the guard, the bytes were never
-marked and a read is accepted. `box_u`, `auto`, `call`, `nested` and `closed` must be
-refused and verify here. `closed` proves `result == 1`; clang 18 gives 0 at -O1 and -O2.
-The cause is `folded_unwritten_ranges` in `call_initialization.rs`: the expansion of a
-body whose guard is undecided is `None`, and that counts as no unwritten bytes.
+`guard` and `late` hold unwritten bytes under a guard, case or bound that is settled
+after entry: by a C `if`, an early return, a loop condition, a callee's `ensures`, or a
+match on a list. Until 0538cdc431 the branch marked such bytes only where the guard was
+known at entry or when a call returned the resource, so `guard/closed` proved
+`result == 1`; clang 18 gives 0 at -O1 and -O2. Fixed in 3871d01981: bytes that an
+`uninitialized(...)` clause supplies need evidence of a write wherever they are read,
+lent, folded or returned, and a resource that cannot be opened counts as unwritten.
+The #7710 column of these rows is older than the fix.
+
+`late` is mostly pairs that differ only by the word `uninitialized`: 69 programs to
+refuse and 78 correct ones. Master refuses all 69 only because its resource bodies do
+not have the word. Correct programs that failed on their own proof script or an
+unrelated limit were left out with their bad twins; none was refused for unwritten bytes.
+C++ is covered by the mdtests `cpp_a_test_does_not_make_a_guarded_resource_written.md` and
+`cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference.md`. Rust is not covered:
+its front end is not installed here.

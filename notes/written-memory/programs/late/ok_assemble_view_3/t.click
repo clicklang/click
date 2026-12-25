@@ -1,0 +1,5 @@
+verifying "t.c";
+resource box(p: int32*) { if p != 0 { owns p[0..1]; } }
+resource wb(p: int32*) { if p != 0 { owns *p; } }
+void h(int32* p) { views wb(p); ensures true; }
+int32 g(int32* q) { owns box(q); ensures result == result; } by { if q == 0 { step_until(function.exit); close(); } else {  step_until(function.exit);  close(); } }

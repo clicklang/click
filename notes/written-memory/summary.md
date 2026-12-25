@@ -21,18 +21,20 @@ Compiled with clang 18 at -O1 or -O2, `f` returns **0**.
 
 | | Small: check at `fold`, known sizes only | Small, and symbolic sizes too | Full |
 |---|---|---|---|
-| Source lines added | 147 | 147 | 2,427 |
+| Source lines added | 147 | 147 | 2,676 |
 | Of the 9 bad programs master accepts, refused | 8 | 9 | 9 |
-| Closed false proof still possible | **yes**, with a length `n` | none found | none found |
+| Closed false proof still possible | **yes**, with a length `n` | none found | none found since the fix below |
 | A body can say `uninitialized(...)` | no | no | yes |
 | Correct mdtests refused | 12 | 17 | 0, after the edits below |
 | Examples refused | 0 | 3: arena, owned-vector, runtime-int32-allocation | 0, after edits |
 
-The small versions are prototypes, without tests, docs or a version bump. The full count leaves out 164 lines of scaling tests.
+The small versions are prototypes, without tests, docs or a version bump. The full count leaves out 196 lines of scaling tests.
 
 **The middle column is the smallest that refuses all 9, but it cannot land by itself:** the three examples hold spare capacity nobody has written, and without the word there is no way to say so.
 
-**What the remaining lines buy:** the word in resource bodies, unwritten bytes remembered when a resource is unfolded, passed or returned, and the same rule in loops (145 lines), threads and mutexes (71) and iterated ownership (61). I have not built a version between 147 and 2,427.
+**What the remaining lines buy:** the word in resource bodies, unwritten bytes remembered when a resource is unfolded, passed or returned, and the same rule in loops (145 lines), threads and mutexes (71) and iterated ownership (61). I have not built a version between 147 and 2,676.
+
+**A hole in the full version, found and fixed.** Until 0538cdc431 it accepted a read of unwritten bytes when a guard in the resource body was settled only later, by a C `if` for example, and that gave a closed false proof. 3871d01981 fixes it in about 280 lines. 69 new attack programs, over C guards, returns, loops, calls, matches, nested resources, hidden pointers and iterated clauses, are all refused, and the 78 correct programs beside them verify. "None found" was wrong once, so read it as what it says. Rust is not tested: its front end is not installed here.
 
 **The first column has a cost too.** Of its 12 refused mdtests, 3 pass after moving a fold or splitting a clause. The other 9 need the missing word, so they would have to expect a refusal until the full version lands.
 
@@ -72,13 +74,15 @@ cJSON and json-c integrations: all pass with no edits.
 
 ## Cost of the full version
 
-Release build, mean of 5 runs:
+Release build, CPU time, mean of 6 runs, at 3871d01981 (last row: elapsed):
 
 | | master | full |
 |---|---|---|
-| arena | 8.28 s | 8.80 s (+6%) |
-| owned-vector | 2.54 s | 3.24 s (+28%) |
-| all other examples (1 run) | 56.6 s | 57.1 s |
+| arena | 8.54 s | 9.11 s (+7%) |
+| owned-vector | 2.63 s | 3.31 s (+26%) |
+| all other examples except rbtree (2 runs) | 57.0 s | 59.9 s (+5%) |
+
+The raise-lower audit reports 3 facts in arena that do not read back to the same term; master has 1. The 2 new ones are `defined(...)` facts in `arena_pipeline`. Its 438 expansion sites all pass. Not fixed.
 
 ## Correct programs the full version still refuses
 

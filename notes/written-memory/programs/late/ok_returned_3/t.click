@@ -1,0 +1,4 @@
+verifying "t.c";
+resource box(p: int32*) { if p != 0 { owns p[0..1]; } }
+extern int32* mk(int32 n) { produces box(result); }
+int32 g(int32 n) { ensures result == result; }
