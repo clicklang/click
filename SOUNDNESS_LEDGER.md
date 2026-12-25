@@ -2404,3 +2404,4 @@ generated in resource bodies. Speed not measured.
 - 04:49 (real, 12-25): #7950 lane 25 attack clean, CI green (546c4a6125): only the user's yes (audit entry) missing. #7949 CI green, waits lane 3. Old expansion gap (reassigned pointer, old(p)) -> lane 8, separate, USER. Check-in 05:39.
 - 04:50 (real, 12-25): #7929 merged (row 100).
 - 04:51 (real, 12-25): 295 1a14634caf: lane 24 clean (808 false refused, 10 lost programs back). Open: scaling test outputs x fields; possible extra loss (place only under implies with known condition) -> lane 23 classifying; USER if real.
+- 04:52 (real, 12-25): #7944 merged. #7949 (307) HELD: lane 3 found a true program refused (q[i]=1; return q[i] with q=back(a+2), variable i) + 3 false shapes still open (call input, memcpy source, variable distance; master too) -> lane 21 repair, then USER if any loss stays.
