@@ -118,8 +118,11 @@ fn wide_separation_lookup_ignores_unrelated_wide_facts() {
                     &narrow(left_alias.clone()),
                     &narrow(right_alias.clone()),
                 ),
-                context
-                    .range_proven_disjoint_from_pointer(&narrow(left_alias.clone()), &right_alias),
+                context.range_proven_disjoint_from_access(
+                    &narrow(left_alias.clone()),
+                    &right_alias,
+                    4,
+                ),
                 context.ranges_directly_disjoint_from_access(
                     &[narrow(left_alias.clone())],
                     &right_alias,

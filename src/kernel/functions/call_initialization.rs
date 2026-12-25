@@ -85,9 +85,19 @@ pub(super) fn borrowed_outputs(
         );
     }
     let memory = state.memory();
+    let returned = returned_padding(interface, borrowed, assumptions);
+    let with_padding = |rest: Option<CallInitialization>| {
+        if returned.is_empty() {
+            return rest;
+        }
+        Some(CallInitialization::Padding {
+            objects: returned,
+            rest: rest.map(Box::new),
+        })
+    };
     let raw_outputs = &interface.resource_transfer_rule.raw_outputs;
     if raw_outputs.is_empty() {
-        return Ok(None);
+        return Ok(with_padding(None));
     }
     let mut forgotten = Vec::new();
     for input in borrowed {
@@ -124,7 +134,9 @@ pub(super) fn borrowed_outputs(
         offset.checked_add(i64::from(bytes)).ok_or_else(refusal)?;
         forgotten.push((start, bytes));
     }
-    Ok((!forgotten.is_empty()).then_some(CallInitialization::Forget(forgotten)))
+    Ok(with_padding(
+        (!forgotten.is_empty()).then_some(CallInitialization::Forget(forgotten)),
+    ))
 }
 
 /// A source with every copied byte written initializes a local destination,
@@ -155,6 +167,32 @@ fn representation_copy_initialization(
     if memory.has_boolean_cell_type(destination) {
         return Err(RuntimeError::TypeMismatch);
     }
+    // Asked first: a clause opened since may have left padding unwritten that
+    // the initialization record still holds.
+    let raw_source = RawCopySource {
+        // A plain view already has an input initialization obligation.
+        raw: effect.raw_source_input.is_some(),
+        view: effect.raw_source_input.and_then(|index| {
+            inputs
+                .get(index)
+                .filter(|input| input.section_index == Some(index) && input.fact.is_view())
+                .and_then(|input| input.fact.memory_range())
+        }),
+    };
+    if let Some(copied) = copied_padding(state, destination, source, raw_source, bytes, assumptions)
+    {
+        // Storage held as unwritten claims nothing of the copied bytes.
+        if copied.is_none()
+            && let Some(range) = inputs
+                .get(effect.destination_input)
+                .filter(|input| input.section_index == Some(effect.destination_input))
+                .and_then(|input| input.fact.memory_own_range())
+            && unwritten_output(environment, memory, range)
+        {
+            return Ok(None);
+        }
+        return copied.map(Some).ok_or_else(refusal);
+    }
     // Ask for evidence of each byte. A source with no initialization history
     // counts as initialized below, but its padding may never have been written.
     // Heap storage has no declared type: it takes the source's (C11 6.5p6), so
@@ -173,15 +211,10 @@ fn representation_copy_initialization(
             bytes,
         }));
     }
-    // A plain view already has an input initialization obligation.
-    let Some(source_index) = effect.raw_source_input else {
+    if !raw_source.raw {
         return Ok(None);
-    };
-    let source_view = inputs
-        .get(source_index)
-        .filter(|input| input.section_index == Some(source_index) && input.fact.is_view())
-        .and_then(|input| input.fact.memory_range())
-        .ok_or_else(refusal)?;
+    }
+    let source_view = raw_source.view.ok_or_else(refusal)?;
     if representation_copy_source_is_initialized(
         memory,
         &state.memory_point(),
@@ -219,6 +252,194 @@ fn representation_copy_initialization(
         source: source.clone(),
         bytes,
     })))
+}
+
+/// The source clause of a copy: whether it lets bytes be unwritten, and the
+/// range it views then.
+#[derive(Clone, Copy)]
+struct RawCopySource<'a> {
+    raw: bool,
+    view: Option<&'a MemoryRange>,
+}
+
+impl RawCopySource<'_> {
+    /// Whether every byte counts as written, under each name the facts give
+    /// the source: the rule an ordinary copy uses.
+    fn is_written(&self, state: &ExecutionState, assumptions: &PureFactContext) -> bool {
+        !self.raw
+            || self.view.is_some_and(|view| {
+                representation_copy_source_is_initialized(
+                    state.memory(),
+                    &state.memory_point(),
+                    view,
+                    assumptions,
+                )
+            })
+    }
+
+    /// Whether a byte beside the padding may be unwritten, under any name the
+    /// facts give the source.
+    fn may_meet_unwritten_storage(
+        &self,
+        memory: &SymbolicMemory,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.raw
+            && self.view.is_none_or(|view| {
+                may_hold_unwritten_storage(memory, view, None, Asked::Copied, assumptions)
+            })
+    }
+}
+
+/// The effect of a copy whose source holds a clause's padded objects: their
+/// padding reaches the destination as unwritten as it is. `None` when the
+/// copy meets no such padding on either side. `Some(None)` when the unwritten
+/// bytes cannot be placed in the destination, or its own clause holds them
+/// written.
+fn copied_padding(
+    state: &ExecutionState,
+    destination: &Address,
+    source: &Address,
+    raw_source: RawCopySource<'_>,
+    bytes: Option<i64>,
+    assumptions: &PureFactContext,
+) -> Option<Option<CallInitialization>> {
+    let memory = state.memory();
+    if !memory.has_padded_objects() {
+        return None;
+    }
+    let bytes = bytes.and_then(|bytes| u32::try_from(bytes).ok());
+    let width = bytes.unwrap_or(u32::MAX);
+    let spellings = super::unwritten_overlap::base_spellings(source, assumptions);
+    let mut named = spellings
+        .iter()
+        .filter(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)));
+    let Some(source) = named.next() else {
+        // Written bytes over the destination's padding write it, whichever of
+        // its names the clause that opened it used.
+        let bytes = bytes.filter(|_| {
+            super::unwritten_overlap::base_spellings(destination, assumptions)
+                .iter()
+                .any(|name| memory.names_padded_objects(name))
+        })?;
+        let written = source.base == AddressBase::ExternalArgument
+            && raw_source.is_written(state, assumptions);
+        return written.then(|| {
+            Some(CallInitialization::WrittenBut {
+                destination: destination.clone(),
+                bytes,
+                unwritten: Vec::new(),
+            })
+        });
+    };
+    if raw_source.may_meet_unwritten_storage(memory, assumptions) {
+        return Some(None);
+    }
+    if let Some(bytes) = bytes
+        && let Some(unwritten) = memory.unwritten_padding_in(source, bytes)
+        && let unwritten = without_defined_bytes(state, source, unwritten, assumptions)
+        && unwritten.iter().all(|&(offset, length)| {
+            memory.may_leave_unwritten(&destination.offset_by_bytes(offset), length)
+        })
+    {
+        return Some(Some(CallInitialization::WrittenBut {
+            destination: destination.clone(),
+            bytes,
+            unwritten,
+        }));
+    }
+    // A number of whole objects only the facts know. The destination must
+    // hold the same objects, or be a local, where the rest can be marked.
+    let whole = |padding: &ObjectPadding| {
+        memory.padding_lines_up(source, padding)
+            && if destination.base.is_local_block() {
+                destination.offset.as_const().is_some()
+            } else {
+                memory.names_padded_objects(destination)
+                    && memory.padding_lines_up(destination, padding)
+            }
+    };
+    Some(
+        memory
+            .padding_at(source)
+            .filter(|padding| whole(padding))
+            .map(|padding| CallInitialization::Padding {
+                objects: vec![(destination.clone(), None, padding.clone())],
+                rest: None,
+            }),
+    )
+}
+
+/// The `gaps` from `source` on, less each byte a fact states `defined`, as a
+/// callee's `ensures` may. A long gap is kept whole.
+fn without_defined_bytes(
+    state: &ExecutionState,
+    source: &Address,
+    gaps: Vec<(u32, u32)>,
+    assumptions: &PureFactContext,
+) -> Vec<(u32, u32)> {
+    const BYTEWISE_LIMIT: u32 = 64;
+    if !assumptions.has_memory_read_defined_facts() {
+        return gaps;
+    }
+    let point = state.memory_point();
+    let mut left = Vec::with_capacity(gaps.len());
+    for (offset, length) in gaps {
+        if length > BYTEWISE_LIMIT {
+            left.push((offset, length));
+            continue;
+        }
+        for byte in offset..offset + length {
+            if !assumptions.has_memory_read_defined_evidence(
+                state.memory(),
+                &point,
+                &source.offset_by_bytes(byte),
+                ProgramType::UInt8,
+            ) {
+                left.push((byte, 1));
+            }
+        }
+    }
+    left
+}
+
+/// The padded objects a call lends out. Its contract promises their fields
+/// back and nothing about their padding.
+fn returned_padding(
+    interface: &FunctionContractInterface,
+    borrowed: &[CheckedResourceFact],
+    assumptions: &PureFactContext,
+) -> Vec<(Address, Option<u32>, ObjectPadding)> {
+    borrowed
+        .iter()
+        .filter_map(|input| {
+            let (index, range) = input.memory_section()?;
+            let segment = interface.resource_requires().get(index)?;
+            let padding = segment.term().memory_segment()?.padding()?;
+            input.fact.memory_own_range()?;
+            Some(opened_padding(range, padding, assumptions))
+        })
+        .flatten()
+        .collect()
+}
+
+/// The padded objects of a clause that names `range`, at their storage and
+/// under every other name the facts give it: a store before may have been
+/// recorded, and a read after may be spelled, under any of them.
+pub(in crate::kernel) fn opened_padding(
+    range: &MemoryRange,
+    padding: &ObjectPadding,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, Option<u32>, ObjectPadding)> {
+    let count = padding.count_in(range);
+    let start = range.start_pointer();
+    let storage = assumptions.equality_graph.storage_address(&start);
+    let mut names = super::unwritten_overlap::base_spellings(&start, assumptions);
+    names.retain(|name| *name != storage);
+    std::iter::once(storage)
+        .chain(names)
+        .map(|name| (name, count, padding.clone()))
+        .collect()
 }
 
 /// Check plain memory inputs, deferring symbolic scalar ranges to a checked
@@ -263,13 +484,22 @@ pub(super) fn call_input_initialization<'a>(
         {
             continue;
         }
+        let point = state.memory_point();
+        let value_runs = segment.and_then(MemorySegment::value_runs);
         if check_range_initialization(
             state.memory(),
-            &state.memory_point(),
+            &point,
             range,
-            segment.and_then(MemorySegment::value_runs),
+            value_runs,
             assumptions,
             Asked::Lent(caller),
+        ) && padding_is_initialized(
+            state.memory(),
+            &point,
+            range,
+            value_runs,
+            segment.and_then(MemorySegment::padding),
+            assumptions,
         ) {
             continue;
         }
@@ -333,27 +563,35 @@ pub(in crate::kernel) fn unwritten_body_range<'a>(
         let segment = clauses
             .get(index)
             .and_then(|spec| spec.term().memory_segment());
+        let value_runs = segment.and_then(MemorySegment::value_runs);
+        let point = state.memory_point();
+        let padding_is_written = || {
+            padding_is_initialized(
+                state.memory(),
+                &point,
+                range,
+                value_runs,
+                segment.and_then(MemorySegment::padding),
+                assumptions,
+            )
+        };
         (!segment.is_some_and(MemorySegment::is_uninitialized)
             // A fold takes these bytes from the holder as a call takes its input.
-            && !check_range_initialization(
+            && !(check_range_initialization(
                 state.memory(),
-                &state.memory_point(),
+                &point,
                 range,
-                segment.and_then(MemorySegment::value_runs),
+                value_runs,
                 assumptions,
                 Asked::Lent(Some(&lender)),
-            )
+            ) && padding_is_written())
             && !segment.is_some_and(|segment| {
                 symbolic_range_is_defined(state, names, segment, range, assumptions)
             })
             && !held_range_is_written(state, range, assumptions)
             && !range_is_stated_defined(state, range, assumptions)
-            && !range_is_written_as_owned(
-                state,
-                range,
-                segment.and_then(MemorySegment::value_runs),
-                assumptions,
-            ))
+            && !(range_is_written_as_owned(state, range, value_runs, assumptions)
+                && padding_is_written()))
         .then_some(range)
     })
 }
@@ -768,11 +1006,13 @@ pub(in crate::kernel) fn new_marks_touch_only_folded_memory(
                 &back_edge.memory_point(),
                 range,
                 None,
+                None,
                 assumptions,
             ) || !memory_range_is_initialized(
                 before,
                 &head.memory_point(),
                 range,
+                None,
                 None,
                 assumptions,
             )
@@ -891,7 +1131,7 @@ pub fn range_is_stated_defined(
 }
 
 /// Whether `part`, which is written, covers `range` up to one more element at
-/// its end that this function wrote itself.
+/// its end or its start that this function wrote itself.
 fn written_part_reaches(
     state: &ExecutionState,
     part: &MemoryRange,
@@ -909,6 +1149,7 @@ fn written_part_reaches(
         return false;
     }
     let wide = part.has_wide_bounds();
+    let width = range.element_width();
     let compare = |relation, left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
         let order = if wide {
             wide_index_comparison(relation, left, right)
@@ -918,22 +1159,26 @@ fn written_part_reaches(
         assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
     };
     let ([part_start, part_end], [start, end]) = (part.stored_bounds(), range.stored_bounds());
-    let next = if wide {
-        let one = SharedMachineIntegerTerm::literal(MachineIntegerType::UInt64, 1);
-        wide_index_binary(
-            MachineBinaryOp::Add,
-            part_end.operand_view(),
-            one.operand_view(),
-        )
-    } else {
-        let one = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, 1);
-        index_binary(
-            MachineBinaryOp::Add,
-            part_end.operand_view(),
-            one.operand_view(),
-        )
+    let after = |bound: &StoredMachineTerm| {
+        if wide {
+            let one = SharedMachineIntegerTerm::literal(MachineIntegerType::UInt64, 1);
+            wide_index_binary(
+                MachineBinaryOp::Add,
+                bound.operand_view(),
+                one.operand_view(),
+            )
+        } else {
+            let one = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, 1);
+            index_binary(
+                MachineBinaryOp::Add,
+                bound.operand_view(),
+                one.operand_view(),
+            )
+        }
     };
-    let width = range.element_width();
+    let element_at = |bound: &StoredMachineTerm| {
+        crate::kernel::range_element_address(part.base(), bound.operand_view(), width, part.kind())
+    };
     let is_written = |element: &Address| written(state.memory(), element, width, assumptions);
     // A signed 64-bit length is converted for the bound, but the program
     // indexes with it as it is: the same element where it is not negative.
@@ -952,29 +1197,36 @@ fn written_part_reaches(
             ))
         .then_some(index)
     };
-    width == part.element_width()
-        && compare(
+    let grows_at_its_end = || {
+        compare(
             CompareRelation::LessEqual,
             part_start.operand_view(),
             start.operand_view(),
-        )
-        && compare(
+        ) && compare(
             CompareRelation::Equal,
-            next.operand_view(),
+            after(part_end).operand_view(),
             end.operand_view(),
-        )
-        && (is_written(&crate::kernel::range_element_address(
-            part.base(),
+        ) && (is_written(&element_at(part_end))
+            || signed_end().is_some_and(|index| {
+                is_written(
+                    &part
+                        .base()
+                        .offset_by_typed_elements(index, width, false, true),
+                )
+            }))
+    };
+    let grows_at_its_start = || {
+        compare(
+            CompareRelation::LessEqual,
+            end.operand_view(),
             part_end.operand_view(),
-            width,
-            part.kind(),
-        )) || signed_end().is_some_and(|index| {
-            is_written(
-                &part
-                    .base()
-                    .offset_by_typed_elements(index, width, false, true),
-            )
-        }))
+        ) && compare(
+            CompareRelation::Equal,
+            after(start).operand_view(),
+            part_start.operand_view(),
+        ) && is_written(&element_at(start))
+    };
+    width == part.element_width() && (grows_at_its_end() || grows_at_its_start())
 }
 
 /// Whether every byte of `range` that holds a value is initialized in
@@ -984,6 +1236,7 @@ pub fn memory_range_is_initialized(
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
+    padding: Option<&ObjectPadding>,
     assumptions: &PureFactContext,
 ) -> bool {
     check_range_initialization(
@@ -993,7 +1246,55 @@ pub fn memory_range_is_initialized(
         value_runs,
         assumptions,
         Asked::Lent(None),
-    )
+    ) && padding_is_initialized(memory, point, range, value_runs, padding, assumptions)
+}
+
+/// Whether the padding this proof's own clauses leave open under `range` was
+/// written, where the range claims it. A range of the same padded objects
+/// claims only their fields.
+fn padding_is_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    padding: Option<&ObjectPadding>,
+    assumptions: &PureFactContext,
+) -> bool {
+    if !memory.has_padded_objects() {
+        return true;
+    }
+    super::unwritten_overlap::base_spellings(&range.start_pointer(), assumptions)
+        .iter()
+        .filter(|start| memory.names_padded_objects(start))
+        .all(|start| {
+            if padding.is_some_and(|padding| memory.padding_lies_in(start, padding)) {
+                return true;
+            }
+            let initialized = |start: &Address, bytes: u32| {
+                !memory.may_meet_unwritten_padding(start, bytes, Some(assumptions))
+                    || memory
+                        .unwritten_padding_in(start, bytes)
+                        .is_some_and(|gaps| {
+                            gaps.iter().all(|&(offset, length)| {
+                                let gap = start.offset_by_bytes(offset);
+                                (0..length).all(|byte| {
+                                    assumptions.has_memory_read_defined_evidence(
+                                        memory,
+                                        point,
+                                        &gap.offset_by_bytes(byte),
+                                        ProgramType::UInt8,
+                                    )
+                                })
+                            })
+                        })
+            };
+            match (range.constant_byte_count(), value_runs) {
+                (Some(_), Some(runs)) => runs
+                    .iter()
+                    .all(|&(offset, length)| initialized(&start.offset_by_bytes(offset), length)),
+                (bytes, _) => initialized(start, bytes.unwrap_or(u32::MAX)),
+            }
+        })
 }
 
 /// The same for a range a function hands back at `state`. What it owns there
@@ -1003,12 +1304,21 @@ pub fn returned_range_is_initialized(
     state: &ExecutionState,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
+    padding: Option<&ObjectPadding>,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(
+    let point = state.memory_point();
+    padding_is_initialized(
         state.memory(),
-        &state.memory_point(),
+        &point,
+        range,
+        value_runs,
+        padding,
+        assumptions,
+    ) && check_range_initialization(
+        state.memory(),
+        &point,
         range,
         value_runs,
         assumptions,
@@ -1194,13 +1504,14 @@ fn own_storage_is_tracked(
         || memory.is_uninitialized_heap_address(start, heap_width, assumptions)
 }
 
-fn check_range_initialization(
+/// Whether storage recorded as unwritten may lie under `range`, by its own
+/// spelling or by what the facts say about it. A local block is not asked.
+fn may_hold_unwritten_storage(
     memory: &SymbolicMemory,
-    point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
-    assumptions: &PureFactContext,
     asked: Asked<'_>,
+    assumptions: &PureFactContext,
 ) -> bool {
     let start = range.start_pointer();
     let bytes = range.constant_byte_count();
@@ -1250,19 +1561,19 @@ fn check_range_initialization(
         }
         Asked::Lent(None) | Asked::Copied => false,
     };
-    let tracked = came_without_a_value
-        || (start.base.is_local_block() && memory.has_block(&start.base))
-        || match asked {
-            Asked::Returned(resources, _) => {
-                super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
-                    memory,
-                    resources,
-                    range,
-                    assumptions,
-                )
-            }
-            Asked::Lent(_) | Asked::Copied => meets_unwritten(),
+    let recorded = match asked {
+        Asked::Returned(resources, _) => {
+            super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+                memory,
+                resources,
+                range,
+                assumptions,
+            )
         }
+        Asked::Lent(_) | Asked::Copied => meets_unwritten(),
+    };
+    came_without_a_value
+        || recorded
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
         || super::unwritten_overlap::range_may_meet_unwritten_object(
             memory,
@@ -1278,7 +1589,21 @@ fn check_range_initialization(
                 memory.written_block_may_be_uninitialized(alias, heap_width)
                     || (alias.base != start.base
                         && memory.written_storage_may_be_uninitialized(alias, heap_width))
-            });
+            })
+}
+
+fn check_range_initialization(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    assumptions: &PureFactContext,
+    asked: Asked<'_>,
+) -> bool {
+    let start = range.start_pointer();
+    let bytes = range.constant_byte_count();
+    let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
+        || may_hold_unwritten_storage(memory, range, value_runs, asked, assumptions);
     if !tracked {
         return true;
     }
@@ -1398,9 +1723,10 @@ fn written(
 }
 
 /// Each element written, or `defined` by a fact such as a callee's
-/// `ensures defined(p[k])`. An element may also be written in smaller pieces,
-/// as a struct is by a write of each byte: they are taken in order, each the
-/// widest there is at its place.
+/// `ensures defined(p[k])`. The bytes may also have been written at other
+/// widths, as a struct is by a write of each byte and an array of bytes by a
+/// write of each field: those pieces are taken in order, each the widest there
+/// is at its place.
 fn elements_are_initialized(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
@@ -1421,25 +1747,26 @@ fn elements_are_initialized(
                 assumptions.has_memory_read_defined_evidence(memory, point, element, *value_type)
             })
     };
-    let in_pieces = |element: &Address| {
-        let mut at = 0;
-        while at < width {
-            let piece = element.offset_by_bytes(at);
-            let Some(length) = [8, 4, 2, 1]
-                .into_iter()
-                .find(|length| *length <= width - at && is_written(&piece, *length))
-            else {
-                return false;
-            };
-            at += length;
-        }
-        true
-    };
-    let few_bytes = bytes <= DEFINED_EVIDENCE_ELEMENT_LIMIT * 8;
-    (0..bytes / width).all(|index| {
-        let element = start.offset_by_bytes(index * width);
-        is_written(&element, width) || (width > 1 && few_bytes && in_pieces(&element))
-    })
+    if (0..bytes / width).all(|index| is_written(&start.offset_by_bytes(index * width), width)) {
+        return true;
+    }
+    if bytes > DEFINED_EVIDENCE_ELEMENT_LIMIT * 8 {
+        return false;
+    }
+    let mut at = 0;
+    while at < bytes {
+        let piece = start.offset_by_bytes(at);
+        let wide_element = (width > 8 && at.is_multiple_of(width)).then_some(width);
+        let Some(length) = wide_element
+            .into_iter()
+            .chain([8, 4, 2, 1])
+            .find(|length| *length <= bytes - at && is_written(&piece, *length))
+        else {
+            return false;
+        };
+        at += length;
+    }
+    true
 }
 
 /// Whether a copy of the whole object at `source` reads a value nothing wrote,

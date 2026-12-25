@@ -233,6 +233,7 @@ pub(super) fn refinement_preserves_initialization(
                     &returned.memory_point(),
                     range,
                     segment.value_runs(),
+                    segment.padding(),
                     assumptions,
                 )
         }))

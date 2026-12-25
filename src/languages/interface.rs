@@ -769,6 +769,14 @@ impl GlobalDeclarations {
             })
     }
 
+    /// The `_Bool` objects visible under source spellings.
+    pub fn boolean_names(&self) -> impl Iterator<Item = String> + '_ {
+        (self.0.declarations.iter()).filter_map(|(name, declaration)| {
+            let boolean = matches!(declaration, StorageDeclaration::Complete(ProgramType::Bool));
+            boolean.then(|| name.named().map(str::to_owned))?
+        })
+    }
+
     /// Mirrors a scalar GlobalObject binding in the execution state.
     pub fn object_type(&self, name: &BindingName) -> Option<ProgramType> {
         match *self.0.declarations.get(name)? {
@@ -1571,6 +1579,33 @@ impl RecordLayout {
             crate::instrumentation::record_deterministic_work(1);
             (name.as_str(), &self.fields[name])
         })
+    }
+
+    /// The byte offset of each `_Bool` member, embedded structs' included. An
+    /// array's elements are left out, so there are no more offsets than the
+    /// declarations have members.
+    pub fn boolean_offsets(&self) -> impl Iterator<Item = u32> + '_ {
+        self.aggregate_fields.iter().filter_map(|field| {
+            // A flattened member of an array of structs is `name[index].member`.
+            let element = field.name.contains('[');
+            (field.interface_type == InterfaceType::Bool && !element)
+                .then(|| field.offset.bytes())?
+        })
+    }
+
+    /// The embedded struct whose bytes contain `offset`, found without
+    /// walking the fields before it.
+    pub fn embedded_struct_at(&self, offset: u32) -> Option<(&str, &RecordField)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let end = self
+            .fields_by_offset
+            .partition_point(|(at, _)| *at <= offset.into());
+        let (at, name) = self.fields_by_offset[..end].last()?;
+        let field = &self.fields[name];
+        (field.struct_name().is_some()
+            && field.array_shape().is_none()
+            && offset - at.bytes()? < field.byte_width())
+        .then_some((name.as_str(), field))
     }
 
     pub fn embedded_struct_field(&self, offset: u32, target: &str) -> Option<&str> {

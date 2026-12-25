@@ -61,10 +61,6 @@
 
 use crate::kernel::{Address, AddressOffset, OffsetTree, OffsetView, PureFactContext};
 
-/// The widest cell there is: no `ProgramValue` is wider, and a cell holding
-/// `Void` stands in this width too.
-const WIDEST_CELL: i64 = crate::kernel::MAX_SCALAR_ACCESS_BYTES;
-
 /// The constants the ranges ever name: small enough that every 32-bit byte
 /// difference the ladder computes between two of them is exact.
 pub(in crate::kernel) const CONSTANT_LIMIT: i64 = 1 << 29;
@@ -162,17 +158,15 @@ pub(in crate::kernel) fn store_gap_kept_ranges(
 
 /// The shift intervals, inclusive and ascending, whose cells a store of
 /// `bytes` bytes at shift `k` provably misses: every shift at most
-/// `k - WIDEST_CELL` and at least `k + bytes`, within the constant limit, and not zero where
+/// `k` less the widest cell (no `ProgramValue` is wider) and at least `k + bytes`, within the constant limit, and not zero where
 /// `exclude_zero` (the anchor itself is its own key, never inside a range).
 fn kept_shifts(k: i64, bytes: i64, exclude_zero: bool) -> Vec<(i64, i64)> {
-    if !(-CONSTANT_LIMIT..=CONSTANT_LIMIT).contains(&k) || bytes > WIDEST_CELL {
+    let widest = crate::kernel::widest_access_bytes();
+    if !(-CONSTANT_LIMIT..=CONSTANT_LIMIT).contains(&k) || bytes > widest {
         return Vec::new();
     }
     let mut intervals = Vec::new();
-    for (low, high) in [
-        (-CONSTANT_LIMIT, k - WIDEST_CELL),
-        (k + bytes, CONSTANT_LIMIT),
-    ] {
+    for (low, high) in [(-CONSTANT_LIMIT, k - widest), (k + bytes, CONSTANT_LIMIT)] {
         if exclude_zero && low <= 0 && 0 <= high {
             intervals.push((low, -1));
             intervals.push((1, high));

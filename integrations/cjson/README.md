@@ -59,8 +59,8 @@ The proofs cover these cases of the static `parse_string` function.
     `n` pairs it transfers `n + 2` bytes of storage and the allocation. The
     proof gives the exact `n` decoded bytes and the following NUL. It makes
     no claim about the last spare byte. The allocation may start
-    uninitialized. Click's separate `defined` property for the written
-    bytes remains open ([#7852](https://github.com/clicklang/click/issues/7852)).
+    uninitialized. The contract does not claim Click's separate `defined`
+    property for the written bytes.
   - Failure leaves both item fields unchanged. If allocation fails the
     offset is one. Otherwise the callback releases the entire allocation
     and the offset points to the first unknown escape's backslash, even
@@ -72,6 +72,44 @@ The proofs cover these cases of the static `parse_string` function.
   - This proof and the unescaped proof use
     [byte cursor lemmas](cjson-byte-cursors.click) to relate the C pointer
     comparison at loop exit to the consumed length.
+- [Mixed literals and escapes](cjson-parse-string-mixed.click) covers a
+  quoted string at offset zero made of any number of literal bytes and
+  backslash pairs, in any order. For example, `"a\n\"b"` decodes to `a`,
+  newline, quote, `b` and NUL. The buffer may include trailing data and must
+  be shorter than 2,147,483,647 bytes. A selector can be any byte other than
+  `u`.
+  - Success sets the string tag and advances past the closing quote. For `n`
+    tokens it transfers the allocation and its `n + 2` bytes, with the exact
+    `n` decoded bytes followed by NUL. It makes no claim about the last spare
+    byte.
+  - Failure leaves both item fields unchanged and releases the entire
+    allocation if one was made. The offset is one, or the position of the first
+    unknown escape's backslash, with every earlier token recognized.
+  - The contract takes the list of token positions as a specification
+    parameter. The C code never sees it.
+- [Mixed literals, escapes and Unicode escapes](cjson-parse-string-tokens.click)
+  covers a quoted string at offset zero made of any number of literal bytes,
+  backslash pairs, `\uXXXX` units and surrogate pairs, in any order. For
+  example, `"a\u00e9\ud83d\ude00\n"` decodes to `a`, the two bytes of `é`, the
+  four bytes of the emoji, newline and NUL. The buffer may include trailing
+  data and must be shorter than 2,147,483,647 bytes. The
+  [token lemmas](cjson-string-tokens.click) define each token's length and
+  UTF-8 bytes and the bytes a prefix of tokens decodes to.
+  - Success sets the string tag, advances past the closing quote and
+    transfers the allocation. The output is exactly the decoded bytes followed
+    by NUL. The proof bounds the decoded size by the number of scan steps, so
+    every write stays inside the allocation. It makes no claim about the spare
+    bytes after the NUL.
+  - Failure leaves both item fields unchanged and releases the entire
+    allocation if one was made. The offset is one, or the backslash of the
+    first token cJSON rejects: an unknown escape, a lone surrogate, or a high
+    surrogate with no low surrogate after it. Every earlier token is accepted.
+  - Each `\u` must have at least four bytes before the closing quote, with no
+    backslash among them. cJSON reads a group containing a non-hex digit as
+    zero, and the specification follows it.
+  - The contract takes the buffer's bytes, the closing quote's position and
+    the number of scan steps as specification parameters. The C code never
+    sees them.
 - [Simple escapes](cjson-parse-string-simple-escape.click) covers a single
   quoted escape in a four-byte input starting at offset zero. For each of
   `\b`, `\f`, `\n`, `\r`, `\t`, `\"`, `\\` and `\/`, success sets the string

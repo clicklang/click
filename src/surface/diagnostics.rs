@@ -3694,7 +3694,7 @@ fn describe_load_kind(kind: crate::kernel::LoadKind) -> &'static str {
         LoadKind::UInt16 => "an unsigned two-byte integer",
         LoadKind::Int32 | LoadKind::UInt32 => "a four-byte word",
         LoadKind::Bits64 => "an eight-byte word",
-        LoadKind::Algebraic(parameter) if parameter.has_abstract_size() => {
+        LoadKind::Algebraic(parameter) if parameter.is_type_parameter() => {
             "a value of an abstract type"
         }
         LoadKind::Algebraic(_) => "a value of an algebraic type",
@@ -7040,6 +7040,17 @@ pub(in crate::surface) fn describe_contract_segment(segment: &ContractSegment) -
             && *end == int32(1) =>
         {
             referent
+        }
+        ContractSegmentSurface::Range { base, .. } if segment.is_abstract_object() => {
+            // A reference names what it refers to.
+            reference_referent_place(base).unwrap_or_else(|| {
+                let base = describe_contract_expression(base);
+                if is_place_spelling(&base) || is_parenthesized(&base) {
+                    format!("*{base}")
+                } else {
+                    format!("*({base})")
+                }
+            })
         }
         ContractSegmentSurface::Range { base, start, end }
         | ContractSegmentSurface::RecordRange {

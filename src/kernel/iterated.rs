@@ -342,8 +342,11 @@ fn unfold_slot(
     // Guard stores preserve that partition; exposing the element is
     // construction in this same frame, not new ownership admission.
     // Keep unrelated occurrences and support metadata untouched.
+    let opened = state.opening_object_padding(iterated.padding.iter().flat_map(|padding| {
+        crate::kernel::functions::opened_padding(&element, padding, assumptions)
+    }));
     let resources = resources.unchecked_with_fact(ResourceFact::own_memory(element));
-    Ok(state.with_resource_context(resources))
+    Ok(opened.with_resource_context(resources))
 }
 
 /// `range` as an unfold hands it on, if it is proved to fit one `int32`
@@ -434,6 +437,7 @@ fn require_written(
             &state.memory_point(),
             range,
             None,
+            iterated.padding.as_ref(),
             assumptions,
         )
     {

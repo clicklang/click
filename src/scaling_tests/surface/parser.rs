@@ -514,3 +514,37 @@ fn machine_context_checks_a_pointer_difference_without_retyping_its_offsets() {
         );
     }
 }
+
+#[test]
+fn outer_field_uses_the_current_instance_in_a_nested_scope() {
+    let work = [16, 64, 256, 1024].map(|depth| {
+        let mut parser = Parser::new("outer.model").unwrap();
+        parser.proof_nesting = 1;
+        let instance = |i| {
+            let id = InstanceId::from_variable(Variable(i));
+            (
+                crate::kernel::ResourceBinder::Instance(id),
+                "Path".to_string(),
+            )
+        };
+        for i in 1..=depth {
+            parser.names.bind_instance(format!("other{i}"), instance(i));
+            parser
+                .names
+                .bind_instance("outer".into(), instance(depth + i));
+        }
+        let (term, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.parse_contract_expression().unwrap()
+        });
+        let SyntaxTerm::ResourceField(access) = term else {
+            panic!("expected an instance field");
+        };
+        assert_eq!(access.identity.instance(), instance(2 * depth).0.instance());
+        assert_eq!(access.field, "model");
+        work
+    });
+    assert!(
+        work[0] > 0 && work.windows(2).all(|w| w[0] == w[1]),
+        "{work:?}"
+    );
+}

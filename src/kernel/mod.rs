@@ -22,12 +22,6 @@ pub use source_access::{
 };
 pub use source_access::{StatementAssignSource, StatementStoreSource};
 
-/// Version of the resource and stable-view semantics used by proof
-/// artifacts.  This is deliberately separate from source and compiler
-/// identities: changing the authority interpretation must invalidate an old
-/// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 117;
-
 pub mod assumptions;
 mod difference_graph;
 pub mod effective_type;
@@ -148,6 +142,7 @@ pub use fold_read_summary::{CheckedFoldReadSummary, FoldReadDecline, FoldReadDef
 pub use fold_read_summary::{
     clear_fold_read_summaries, register_fold_read_definition, registered_fold_read_summary,
 };
+pub use types::{MAX_VALUE_CELL_BYTES, ValueLayout, ValueLayoutScope, ValueLayouts};
 pub mod reasoning;
 pub use reasoning::order_reasoning::automatic_enumeration_fits;
 #[cfg(any(test, feature = "test-support"))]
@@ -389,6 +384,7 @@ pub struct VerificationSessionState {
     opening_witnesses: u64,
     witness_floor: u64,
     mints: u64,
+    value_layouts: types::ValueLayouts,
 }
 
 /// The kernel tables of the session a returned error was built in, which
@@ -519,6 +515,7 @@ impl VerificationSession {
             opening_witnesses: quantifiers::opening_witness_count(),
             witness_floor: quantifiers::witness_floor(),
             mints: model_fields::mint_count(),
+            value_layouts: types::ValueLayouts::current(),
         }
     }
 
@@ -575,6 +572,7 @@ fn install_session_tables(state: &VerificationSessionState) {
     quantifiers::reset_opening_witnesses(state.opening_witnesses);
     quantifiers::reset_witness_floor(state.witness_floor);
     model_fields::reset_mints(state.mints);
+    state.value_layouts.clone().install();
     reasoning::clear_memory_lacks_variable();
     eval::clear_load_canonicalization_caches();
     memory_history::clear_canonical_form_caches();

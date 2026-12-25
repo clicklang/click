@@ -302,6 +302,20 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     })
 }
 
+/// Whether a read of `width` bytes at `pointer` may take a padding byte no
+/// one has written, by its own spelling or one the facts state equal to it.
+pub(in crate::kernel) fn read_may_meet_unwritten_padding(
+    memory: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    memory.has_padded_objects()
+        && base_spellings(pointer, assumptions)
+            .iter()
+            .any(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)))
+}
+
 /// Whether the clauses held together, or a stated separation, keep the whole
 /// object apart from the whole read.
 fn separate_from_object(
@@ -320,6 +334,59 @@ fn separate_from_object(
         assumptions,
     )
     .is_some()
+}
+
+/// Whether a loop body that ends in `end` left padding unwritten that a read
+/// at the loop's `head` could take: the head stands for every pass, so a read
+/// after the loop would still take it. The body reopens an object under the
+/// name it lends or unfolds, and the head may hold the bytes under another.
+/// Only what the head owns can change, found by the object's root pointer.
+pub(in crate::kernel) fn loop_body_loses_written_padding(
+    head: &ExecutionState,
+    end: &SymbolicMemory,
+    assumptions: &PureFactContext,
+) -> bool {
+    let memory = head.memory();
+    let readable = |at: &Address| !read_may_meet_unwritten_padding(memory, at, 1, assumptions);
+    end.padded_objects_changed_since(memory).any(|objects| {
+        base_spellings(&objects.start, assumptions)
+            .iter()
+            .any(|start| {
+                let ranges = || head.resources().owned_memory_ranges_from_root(start);
+                let lined_up = memory.leaves_padding_of_unwritten(start, objects);
+                ranges().any(|range| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    // None of the range's own padding was readable. A
+                    // range beside it may hold the same bytes as plain.
+                    if lined_up
+                        && memory.names_padded_objects_as(range)
+                        && ranges()
+                            .filter(|other| other.start_pointer() == range.start_pointer())
+                            .count()
+                            == 1
+                    {
+                        return false;
+                    }
+                    let gaps = range
+                        .start_pointer()
+                        .offset_from_base(start)
+                        .and_then(|offset| offset.as_const())
+                        .and_then(|offset| {
+                            let bytes = range.constant_byte_count().unwrap_or(u32::MAX);
+                            objects.unwritten_bytes_in(offset, bytes)
+                        });
+                    // Gaps that cannot be placed in the range may be its.
+                    gaps.is_none_or(|mut unwritten| {
+                        unwritten.any(|byte| {
+                            readable(&start.with_offset(AddressOffset::add(
+                                start.offset.clone(),
+                                AddressOffset::constant(byte),
+                            )))
+                        })
+                    })
+                })
+            })
+    })
 }
 
 /// Whether the facts place a read at `pointer` in a local or heap block that
@@ -453,6 +520,14 @@ pub(in crate::kernel) fn base_spellings(
         }
     }
     spellings
+}
+
+/// Every name the facts give an address in padded objects.
+pub(in crate::kernel) fn padded_object_spellings(
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    base_spellings(address, assumptions)
 }
 
 /// `base_spellings`, and the pointer as spelled from any pointer a constant

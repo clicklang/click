@@ -153,9 +153,9 @@ uint32 list_count_live(struct node* node) {
         have ((node->word & ~1) as (struct node *)) == child by { close(); }
         have separate(marked_list(child), memory(node->word)) by { close(); }
         step();
-        have contains(marked_list(child), statement(1).region(1).footprint) by { close(); }
+        have contains(at(statement(1).region(1).entry, marked_list(child)), statement(1).region(1).footprint) by { close(); }
         apply(separation::contains_refl(memory(node->word)));
-        apply(separation::separate_restrict(marked_list(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
+        apply(separation::separate_restrict(at(statement(1).region(1).entry, marked_list(child)), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
         have load<Pointer>(&node->word) == at(statement(1).call(list_count_live, 0).entry, load<Pointer>(&node->word)) by {
             close();
         }

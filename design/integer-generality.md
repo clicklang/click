@@ -13,9 +13,12 @@ queries and conversions, wrapping functions and checked laws. See
 [bitwise, shift and division proofs](../mdtests/uintn_word_laws.md)
 for generic and concrete use.
 
-The [typeclass proposal](typeclasses.md#the-machine-integer-families)
-describes how `uintn` and a future `intn` could share range and conversion
-proofs while retaining their own arithmetic rules.
+The [native bounds](typeclasses.md#the-machine-integer-families)
+`uintn` and `intn` share [range and conversion proofs](../library/int_range.click).
+Import `click::range` for the [addition policies](../library/range.click)
+on either family or any other `IntRange` instance. A signed parameter
+supports exact observations and comparisons. Use named functions when a
+signed operation needs a machine result.
 
 ## Design check
 
@@ -321,9 +324,10 @@ arguments, or changing signedness, can select another instance.
 **Bound and proof rules.** The first useful bound is `uintn` for unsigned
 machine integers. The earlier [library decision](machine-integers.md#library)
 declined generic theorem families. A single declaration can now cover
-the unsigned formats. A bound is a built-in
-formation check analogous to `Packable`. Every unsigned format is packable.
-No user implementations or overload search are involved.
+the unsigned formats. The compiler checks membership in the two native
+families and supplies their widths. Each native format is packable, and
+the library proves each instance's laws. Users can implement `IntRange`
+for their own types without granting native operations.
 
 Keep membership separate from operation availability. In particular,
 `uint128` is an unsigned integer. The [width matrix](../src/surface/tests/width_uniformity.rs)
@@ -457,7 +461,7 @@ expressions. Keep signed overflow policy separate from the unsigned laws.
 `T: uintn` quantifies over `uint8`, `uint16`, `uint32`, `uint64` and
 `uint128`. The bound supplies no default width, conversion or runtime tag.
 Each occurrence of `T` denotes the same type. Two independent parameters
-may be equal or different. The bound implies `Packable`. It does not
+may be equal or different. The bound implies `Packable` and `IntRange`. It does not
 authorize access through a pointer, fix a pointer stride or imply a
 relationship with a source language's promotion rules.
 

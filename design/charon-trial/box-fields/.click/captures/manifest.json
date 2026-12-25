@@ -23,11 +23,11 @@
         "sources": {
           "holder.rs": {
             "artifact": {
-              "bytes": 106292,
+              "bytes": 106517,
               "path": ".click/captures/box_fields/holder.rs.ullbc",
-              "sha256": "083828820d5207d262d1ad3a7e3cc487e281872625e7e36887d96a16db0b2506"
+              "sha256": "15ec58123be6fb460d079236dab915e95a13bbabf61ebaa40d134709008c44d9"
             },
-            "identity": "298a347377e0c513323c164caa9ce85db590c9770a78bcbd58a8a9932a49bdab",
+            "identity": "ebe8cc7483beb9ca662ef9e7930300fb605c87120199ed7b2ebdbbc1418147df",
             "inputs": {
               "holder.rs": "c0c3d4b174145b5c88a769c24722cf990cf733592ad79856381b250c9fb31376"
             }

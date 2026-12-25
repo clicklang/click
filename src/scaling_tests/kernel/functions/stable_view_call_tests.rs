@@ -46,15 +46,13 @@ fn assert_folded_view_preparation_uses_the_indexed_owner(decoy_body: Vec<Resourc
             vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
         );
         let frame = ResourceContext::new()
-            .unchecked_with_facts(
-                (0..count).map(|i| {
-                    let other = Address::symbolic(Variable(891_000 + i));
-                    ResourceFact::own_composite(
-                        "decoy".into(),
-                        vec![crate::kernel::test_terms::int32_pointer(other)],
-                    )
-                }),
-            )
+            .unchecked_with_facts((0..count).map(|i| {
+                let other = Address::symbolic(Variable(891_000 + i));
+                ResourceFact::own_composite(
+                    "decoy".into(),
+                    vec![crate::kernel::test_terms::int32_pointer(other)],
+                )
+            }))
             .unchecked_with_fact(owner);
         let caller = adapter_caller(&pointer).with_resource_context(frame);
         let callee = bind_program_function_arguments(

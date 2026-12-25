@@ -418,6 +418,8 @@ pub(in crate::surface) struct ProgramLayouts {
     pub(in crate::surface) struct_layouts:
         BTreeMap<String, crate::languages::interface::RecordLayout>,
     pub(in crate::surface) union_layouts: BTreeMap<String, syntax::CUnionLayout>,
+    /// The `_Bool` globals each function's contract may name.
+    pub(in crate::surface) boolean_objects: BTreeMap<String, BTreeSet<String>>,
     /// Declared record and array storage addressable in each function.
     pub(in crate::surface) object_declarations:
         BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
@@ -711,6 +713,18 @@ pub(super) fn parse_file_items(source: &str) -> Result<ClickFile, ClickError> {
         Parser::new(source).map_err(|error| error.with_kind(ClickErrorKind::Syntax))?;
     parser.plain_char = Some(crate::languages::c::target::CTarget::SUPPORTED.plain_char());
     parser.parse_file_items(&[])
+}
+
+/// The bare item parser skips declaration expansion. A test that validates
+/// or verifies the resulting file needs the standard bound catalog too.
+#[cfg(test)]
+pub(super) fn parse_file_items_with_library(source: &str) -> Result<ClickFile, ClickError> {
+    let mut file = parse_file_items(source)?;
+    let standard = super::validation::file_library(&file)?
+        .exported_bounds
+        .clone();
+    std::sync::Arc::make_mut(&mut file.bounds).attach_standard_for_test(standard);
+    Ok(file)
 }
 
 /// Parses file items as a library module reads them, for tests that state a
@@ -1301,6 +1315,8 @@ struct Parser {
     local_bindings: std::sync::Arc<SourceBindingIndex>,
     string_literal_values: std::sync::Arc<BTreeMap<crate::kernel::StringLiteralId, ProgramValue>>,
     string_literal_owners: std::sync::Arc<BTreeMap<String, BTreeSet<Option<String>>>>,
+    /// The string literals named so far in the function block being read.
+    named_string_literals: BTreeSet<crate::kernel::StringLiteralId>,
     /// The loop clause currently being read, including its phase proofs.
     /// Source-aware parsing can reject unbound values before proof execution.
     loop_name_context: Option<String>,
@@ -1512,6 +1528,8 @@ struct Parser {
     >,
     union_layouts: BTreeMap<String, syntax::CUnionLayout>,
     object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
+    /// See [`ProgramLayouts::boolean_objects`].
+    boolean_objects_by_function: BTreeMap<String, BTreeSet<String>>,
     /// The signature takes precedence over body locals of the same name.
     locals_by_function: BTreeMap<String, FunctionLocals>,
     /// An unnamed introduction gets its binder from the focused goal
@@ -1987,6 +2005,21 @@ pub(super) fn symbolic_field_segment(
 }
 
 impl ResolvedField {
+    /// Whether the field's slot is counted in cells of its own width from
+    /// the start of the struct. A scalar's is, being aligned to its size; a
+    /// datatype value's need not be.
+    fn counts_cells(&self) -> bool {
+        if !matches!(self.interface_type, InterfaceType::Parameter(_)) {
+            return true;
+        }
+        let (Some(offset), width) = (self.offset_bytes(), self.byte_width) else {
+            return true;
+        };
+        width == 0
+            || self.slot_end_bytes < offset.saturating_add(width)
+            || (offset.is_multiple_of(width) && self.slot_end_bytes.is_multiple_of(width))
+    }
+
     fn is_flat_array(&self) -> bool {
         self.interface_type
             .array_element_type()
@@ -2157,6 +2190,7 @@ impl Parser {
         parser.rust_copy_parameters = layouts.rust_copy_parameters;
         parser.rust_bodies = layouts.rust_bodies;
         parser.recursion_peers_by_function = layouts.recursion_peers;
+        parser.boolean_objects_by_function = layouts.boolean_objects;
         parser
             .implied_library_modules
             .extend(layouts.library_modules);
@@ -2476,6 +2510,7 @@ impl Parser {
             local_bindings: Default::default(),
             string_literal_values: Default::default(),
             string_literal_owners: Default::default(),
+            named_string_literals: BTreeSet::new(),
             rust_object_traits,
             cpp_object_methods,
             object_models: ObjectModels {
@@ -2576,6 +2611,7 @@ impl Parser {
             library_primitives,
             symbols,
             object_declarations_by_function,
+            boolean_objects_by_function: BTreeMap::new(),
             locals_by_function: BTreeMap::new(),
             implicit_intro: false,
             current_result_interface_type: None,
@@ -4325,20 +4361,29 @@ impl Parser {
                 }
                 Some(body)
             }
-            // An abstract resource may declare fields, and nothing else: its
-            // instances carry them, but it has no body to fold or unfold.
+            // An abstract resource may declare fields and the memory its
+            // instances own, but it has no body to fold or unfold.
             Some(Token::LBrace) => {
                 let body = self.parse_composite_resource_body(&name)?;
                 if body.fields.is_empty()
                     || !body.children.is_empty()
                     || body.matched.is_some()
                     || body.condition.is_some()
-                    || !body.contains.is_empty()
+                    || !body.contains.iter().all(|clause| {
+                        matches!(
+                            clause,
+                            ResourceClause::OwnMemory(_)
+                                | ResourceClause::MemoryAggregate {
+                                    access: ResourceAccessMode::Own,
+                                    ..
+                                }
+                        )
+                    })
                     || !body.facts.is_empty()
                     || !body.witnesses.is_empty()
                 {
                     return Err(self.error(
-                        "an `abstract resource` body declares only fields: it has no clauses of its own",
+                        "an `abstract resource` body declares only fields and the memory its instances own",
                     ));
                 }
                 Some(body)
@@ -5612,6 +5657,7 @@ impl Parser {
     ) -> Result<FunctionBlock, ClickError> {
         let previous_function_block = std::mem::replace(&mut self.in_function_block, true);
         let first_addressed = self.addressed_names.len();
+        self.named_string_literals.clear();
         if !self.in_contract_definition {
             self.contract_value_parameters.clear();
         }
@@ -5807,6 +5853,16 @@ impl Parser {
             .map(|(name, declaration)| (name.clone(), *declaration))
             .collect();
         let previous_objects = std::mem::replace(&mut self.names.object_declarations, objects);
+        let boolean_objects = table_name
+            .as_ref()
+            .and_then(|name| self.boolean_objects_by_function.get(name))
+            .into_iter()
+            .flatten()
+            .filter(|name| !parameter_names.contains(*name))
+            .cloned()
+            .collect();
+        let previous_boolean_objects =
+            std::mem::replace(&mut self.names.boolean_objects, boolean_objects);
         let previous_reference_params = self
             .names
             .replace(NameKind::ReferenceParameter, reference_params);
@@ -6428,6 +6484,7 @@ impl Parser {
         }
         let body_close = self.here();
         self.expect(Token::RBrace)?;
+        let named_string_literals = std::mem::take(&mut self.named_string_literals);
         let grouped_proof_position = self.here();
         let grouped_proof = if self.peek_ident() == Some("by") {
             let proof = self.parse_by_clause()?;
@@ -6565,6 +6622,7 @@ impl Parser {
         self.names.resource_bindings = previous_resource_bindings;
         self.names.resource_targets = previous_resource_targets;
         self.names.object_declarations = previous_objects;
+        self.names.boolean_objects = previous_boolean_objects;
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.names
@@ -6620,6 +6678,22 @@ impl Parser {
         let mut object_alignment_facts = Vec::new();
         for requirement in &requires {
             requirement_object_alignment_facts(requirement, &mut object_alignment_facts);
+            if let Requirement::Resource(clause) = requirement {
+                object_alignment_facts.extend(object_boolean_facts(clause));
+            }
+        }
+        let mut ensures = ensures;
+        for index in 0..ensures.len() {
+            if let Ensure::Resource(clause @ ResourceClause::OwnMemory(_)) = &ensures[index].ensure
+            {
+                for fact in object_boolean_facts(clause) {
+                    let mut stated = ensures[index].clone();
+                    stated.ensure = Ensure::Proposition(fact);
+                    stated.borrowed = false;
+                    ensure_source_clauses.push(ensure_source_clauses[index]);
+                    ensures.push(stated);
+                }
+            }
         }
         let mut requires = requires;
         requires.extend(
@@ -6739,6 +6813,7 @@ impl Parser {
             constructs,
             ensures,
             exceptional_ensures,
+            named_string_literals: std::sync::Arc::new(named_string_literals),
             ensure_source_clauses,
             grouped_proof: grouped_proof.map(std::sync::Arc::new),
             parameter_struct_casts,
@@ -12873,6 +12948,14 @@ impl Parser {
                 return Err(self
                     .error("`loop` block must contain at least one item or a `decreases` clause"));
             }
+            // A loop that owns or views a `_Bool` keeps its byte valid, as a
+            // contract with the same clause does.
+            items.extend(
+                resources
+                    .iter()
+                    .flat_map(object_boolean_facts)
+                    .map(|claim| StructuralItem { claim, name: None }),
+            );
             self.loop_name_context = enclosing_name_context;
             self.loop_block_depth -= 1;
             if !iterations_was_bound {
@@ -14755,7 +14838,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
-                    element_type: None,
+                    element_type: Some(ProgramType::Parameter(parameter)),
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: (**carrier).clone(),
@@ -14833,7 +14916,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
-                    element_type: None,
+                    element_type: Some(ProgramType::Parameter(parameter)),
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -14851,8 +14934,9 @@ impl Parser {
                 crate::kernel::program_expression::int32_literal(1),
             );
             let Some(layout) = self.record_range_layout(place_type)? else {
+                let element_type = boolean_referent(place_type);
                 return Ok(vec![ContractSegment {
-                    element_type: None,
+                    element_type,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -14944,6 +15028,15 @@ impl Parser {
                     "`{name}` alone names the variable that holds the pointer, which a contract cannot own; write `*{name}` for the object it points at"
                 )));
             }
+            // A `_Bool` object's clause carries the fact about its byte
+            // (`object_boolean_facts`).
+            let element_type = matches!(
+                &surface_base,
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(name),
+                )) if self.names.boolean_objects.contains(name)
+            )
+            .then_some(ProgramType::Bool);
             let base = match base {
                 ProgramExpression::TypedLoad { pointer, .. } => *pointer,
                 ProgramExpression::Value(literal_value)
@@ -14985,7 +15078,7 @@ impl Parser {
                 _ => SyntaxTerm::ProgramExpression(address),
             };
             return Ok(vec![ContractSegment {
-                element_type: None,
+                element_type,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -15006,6 +15099,15 @@ impl Parser {
         // struct's word count invents a signed-overflow obligation for a
         // perfectly valid pointer range; the kernel range carries its stride.
         let range_layout = self.record_range_layout(place_type)?;
+        if let Some(layout) = range_layout
+            .as_ref()
+            .and_then(|layout| layout.layout.symbolic_layout())
+        {
+            let name = layout.value_type().name();
+            return Err(self.error(format!(
+                "a range cannot step over `{name}`, whose size depends on a type argument; for the whole object at `p`, write `*p`"
+            )));
+        }
         self.expect(Token::LBracket)?;
         let start_expression = self.parse_contract_expression()?;
         let mut start = resource_body_program_expression(&start_expression).ok_or_else(|| {
@@ -15025,8 +15127,12 @@ impl Parser {
             start = ProgramExpression::Add(Box::new(offset.clone()), Box::new(start));
             end = ProgramExpression::Add(Box::new(offset), Box::new(end));
         }
-        Ok(vec![ContractSegment {
-            element_type: None,
+        // `b[0..1]` is `*b`.
+        let constant = super::validation::constant_program_expression_i64;
+        let element_type = boolean_referent(place_type)
+            .filter(|_| constant(&start) == Some(0) && constant(&end) == Some(1));
+        let segment = ContractSegment {
+            element_type,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
@@ -15045,7 +15151,22 @@ impl Parser {
                     end: end_expression,
                 },
             },
-        }])
+        };
+        // An instance reads the clause at its own types, where a range counts
+        // the elements its base points to. A range up to `sizeof(T)` counts
+        // bytes at every instance only from a pointer to bytes.
+        let counts_bytes = place_type
+            .and_then(|ty| ty.pointee().or_else(|| ty.indexed_leaf_type()))
+            .is_some_and(|ty| {
+                let ty = ty.to_kernel_type();
+                !matches!(ty, ProgramType::Parameter(_)) && ty.byte_width() == 1
+            });
+        if segment.spans_symbolic_object() && !counts_bytes {
+            return Err(self.error(
+                "a range up to a type argument's `sizeof` counts bytes, but its base does not point to bytes; for the whole object at `p`, write `*p`, or cast the base, as in `(p as (uint8 *))`",
+            ));
+        }
+        Ok(vec![segment])
     }
 
     fn record_range_layout(
@@ -15091,7 +15212,7 @@ impl Parser {
             // The range is in bytes, as its `sizeof` end says; the base keeps
             // the pointer's own bounds.
             return ContractSegment {
-                element_type: None,
+                element_type: Some(ProgramType::Parameter(symbolic.value_type())),
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -15396,6 +15517,21 @@ impl Parser {
                 },
             };
         };
+        if !field.counts_cells() {
+            return ContractSegment {
+                element_type: None,
+                uninitialized: false,
+                state: ContractSegmentState::Current,
+                base: crate::kernel::program_expression::pointer_offset_bytes(base, field.offset),
+                start: crate::kernel::program_expression::int32_literal(0),
+                end: crate::kernel::program_expression::int32_literal(1),
+                surface: ContractSegmentSurface::Field {
+                    base: surface_base.map(Box::new),
+                    name: field_name.to_string(),
+                    ty: Some(field.interface_type.to_kernel_type()),
+                },
+            };
+        }
         let start = offset_bytes / element_width;
         let end = field.slot_end_bytes / element_width;
         ContractSegment {
@@ -16196,6 +16332,11 @@ impl Parser {
             return Ok(());
         }
         let width = field.interface_type.to_kernel_type().byte_width();
+        // A datatype value's alignment can be less than its size. Its range
+        // is then the one cell at the field's own address.
+        if !field.counts_cells() && width != 0 && field.byte_width == width {
+            return Ok(());
+        }
         if width == 0
             || field.byte_width != width
             || !offset_bytes.is_multiple_of(width)
@@ -17797,9 +17938,11 @@ impl Parser {
         let value = self
             .string_literal_values
             .get(&id)
+            .cloned()
             .ok_or_else(|| self.error(format!("unknown string literal `{id}`")))?;
+        self.named_string_literals.insert(id);
         Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            value.clone(),
+            value,
         )))
     }
 
@@ -18141,8 +18284,9 @@ impl Parser {
         if self.proof_nesting > 0
             && self.peek_ident() == Some("outer")
             && self.peek_next() == Some(&Token::Dot)
-            // A source record named `outer` still has ordinary field
-            // accesses in proofs, including expanded postconditions.
+            // A record or resource instance named `outer` still has
+            // ordinary field accesses in proofs.
+            && !self.names.resource_bindings.contains_key("outer")
             && self.named_struct("outer").is_none()
             && self.named_struct("&outer").is_none()
             && !self.names.object_declarations.contains_key("outer")
@@ -20708,6 +20852,67 @@ fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<S
         Requirement::Resource(clause) => out.extend(object_alignment_fact(clause)),
         Requirement::LoadableSegment { .. } | Requirement::Proposition(_) => {}
     }
+}
+
+/// `Bool` for a Rust reference to a `bool`, whose clause carries the fact
+/// about its byte (`object_boolean_facts`).
+fn boolean_referent(place: Option<InterfaceType>) -> Option<ProgramType> {
+    (place?.pointee()? == InterfaceType::Bool).then_some(ProgramType::Bool)
+}
+
+/// `*(base + bytes)` as a byte is at most 1: the `_Bool` there holds a value
+/// of its type.
+fn boolean_byte_fact(base: ProgramExpression, bytes: u32) -> SyntaxProposition {
+    SyntaxProposition::Comparison {
+        left: SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::PointerOffsetBytes {
+                pointer: Box::new(base),
+                bytes: crate::kernel::LayoutOffset::Bytes(bytes),
+            }),
+            value_type: ProgramType::UInt8,
+            volatile: false,
+            pointee_constant: false,
+            access_class: None,
+            source: Default::default(),
+        }),
+        operator: ComparisonOperator::LessEqual,
+        right: SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint8_literal(1)),
+    }
+}
+
+/// The facts a live object's clause carries about its `_Bool` members: each
+/// holds 0 or 1. A caller proves them of a required object and a function of
+/// one it returns, as each `_Bool` read owes. An array of `_Bool` carries
+/// none, which would be one fact for each element; a contract states what its
+/// function reads.
+fn object_boolean_facts(clause: &ResourceClause) -> Vec<SyntaxProposition> {
+    let (ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment)) = clause else {
+        return Vec::new();
+    };
+    if segment.uninitialized {
+        return Vec::new();
+    }
+    let layout = match &segment.surface {
+        ContractSegmentSurface::Object(layout)
+        | ContractSegmentSurface::ObjectPlace { layout, .. } => layout,
+        ContractSegmentSurface::Field {
+            ty: Some(ProgramType::Bool),
+            ..
+        } => {
+            return super::validation::constant_program_expression_i64(&segment.start)
+                .and_then(|start| u32::try_from(start).ok())
+                .map(|start| boolean_byte_fact(segment.base.clone(), start))
+                .into_iter()
+                .collect();
+        }
+        ContractSegmentSurface::Range { .. } if segment.element_type == Some(ProgramType::Bool) => {
+            return vec![boolean_byte_fact(segment.base.clone(), 0)];
+        }
+        _ => return Vec::new(),
+    };
+    (layout.layout.boolean_offsets())
+        .map(|bytes| boolean_byte_fact(segment.base.clone(), bytes))
+        .collect()
 }
 
 #[cfg(test)]

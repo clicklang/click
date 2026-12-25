@@ -57,10 +57,18 @@ pub(in crate::surface) fn check_proofs(
             continue;
         }
         for owner in bounds {
-            if builtin(owner) {
+            if owner == "Packable" {
                 continue;
             }
-            if let Some(last) = catalog.instance(owner, ty)?.sealed_after
+            // The prelude was proved separately. Only the named proofs
+            // in this linked module have a comparable declaration order.
+            instrumentation::record_deterministic_work(1);
+            let key = lowering::click_type_to_algebraic_value_type(ty)?;
+            if let Some(last) = catalog
+                .instances
+                .get(owner)
+                .and_then(|table| table.get(&key))
+                .and_then(|instance| instance.sealed_after)
                 && *current <= last
             {
                 return Err(format!(
@@ -142,7 +150,7 @@ pub(in crate::surface) fn validate_laws<'a>(
         }
     }
     for (owner, table) in &local.bounds.instances {
-        let class = &file.bounds.declarations[owner];
+        let class = file.bounds.declaration(owner).expect("checked bound");
         for instance in table.values() {
             let ty = &instance.ty;
             let substitution =
