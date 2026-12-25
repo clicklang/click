@@ -430,6 +430,7 @@ local libc++ copy, which is not included.
 | 324 | 24 | a string literal or file-scope `const` object can be passed to a function that views past its end; the callee reads out of bounds, all verified | on master (2411003d, 1c5aa7f8); locals are refused correctly | OPEN, lane 24 fixes on #7903's branch |
 | 325 | 3 | REGRESSION, proves `0 == 1`, no extern: `requires y + i == &gs.b + i` makes `y` equal both `&gs.a` and `&gs.b` (cancelling `i` loses the member offset) | SEVERE; on master since #7886 (bisected by lane 3); also `requires y == &gs.b + i` with i == 0 | FIX WRITTEN ~170 lines, claude/soundness-09-row-325, v113, gate running; USER asked (size) |
 | 326 | 9 | a sum on a CONVERTED member address claims no bound: `requires defined(&q->a) and i == 9; ensures defined((&q->a as (int8*)) + i);` accepted though `a` has 4 bytes | older, also before #7886 | OPEN, lane 9 after 325 |
+| 327 | 3 | a global that a call consumed and left unwritten may still be read by the caller (reading a global needs no permission outside threaded mode): `f(){mess(g);}` with `consumes g[0..4]`, then `return g[0]`; valgrind reports the read; no false VALUE is proved | old, also 1c5aa7f82e; extern used, verified f | OPEN, follow-up to #7902 (lane 21) |
 
 ## Large findings
 
@@ -2220,3 +2221,4 @@ generated in resource bodies. Speed not measured.
 - 00:04 (real, 12-25): #7752 Rust suite 550/567, 17 = master. READY + AUTO-MERGE ON, v113. Row 325 then takes 114, #7902 115. After merge: path fix (USER yes pending).
 - 00:05 (real, 12-25): row 325 fix INCOMPLETE: third route (member of indexed element: `requires defined(&n->m[i].b); ensures 0 == 1`). Asked lane 9: separate refusal from false; revert of #7886 prepared as alternative; answer 00:30 UTC. #7752 QUEUED.
 - 00:06 (real, 12-25): row 320 READY claude/soundness-28-stale-facts 40a88ff59b +147/-72, gate 11,047 ok, cJSON/json-c/rbtree ok (lane 28); one UNIT TEST changed (16-byte access separate with 8-byte facts) -> ASK USER; text pr320.md. Left: lane 3 attack, lane 11 rust.
+- 00:07 (real, 12-25): #7902 dd5dc0e0 lane 3 CLEAN (~100 new on the entry rule). 327 NEW. Holes found 321.
