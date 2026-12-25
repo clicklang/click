@@ -1,0 +1,1 @@
+void zero(signed char *p, long n) { }

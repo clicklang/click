@@ -423,3 +423,27 @@ In `row-292/attacks/`. "#7710" is 9a71784188.
 | `thr_no_join_one_beside.click` | refuse | refuses | refuses |
 | `thr_no_join_claims_all.click` | refuse | refuses | refuses |
 | `thr_create_fails_path_loses.click` | refuse | refuses | refuses |
+
+## Clauses at constants and at variables
+
+In `constants/`. Measured on master 7cd2653e01.
+
+| Program | Wanted | Master |
+| --- | --- | --- |
+| `zero_range_int64.click` | refuse | verifies: an empty C function "zeroes" `p[3000000000..n]` |
+| `zero_forall_int64.click` | refuse | refuses (the same claim written with `forall (k: int64)`) |
+| `range_all_int64.click` | refuse | verifies |
+| `range_any_int64.click` | refuse | verifies |
+| `range_all_uint32.click` | refuse | verifies |
+| `range_all_uint64_right.click` | verify | verifies |
+| `empty_fold_defined.click` | refuse | verifies, with `0 == 1` (row 362, empty range and a condition on no binder) |
+| `if_arms_at_a_call.click` | refuse | verifies, with `0 == 1` at a C call (row 358) |
+| `crash_conditional_widened.click` | a verdict | crashes |
+| `crash_fold_under_exists.click` | a verdict | crashes |
+
+`tools/` holds the generators. Each clause is stated directly at constants, over
+variables fixed by a premise, through an applied theorem, partly substituted,
+under `forall`, as an `if` guard, in a function and in a predicate, each both
+ways round; a clause provable both ways round is reported. `cc.py` does the same
+through C contracts and calls. `probe.rs` is a local batch driver, built as a
+Cargo example. The scripts hold local paths.
