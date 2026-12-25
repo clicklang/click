@@ -218,7 +218,7 @@ In the author's 3,569 programs, 68 correct ones that master accepts are refused 
 - a helper writes `a[0..2]` through `z`, then the caller reads `z[1]`. Master refuses this too when the buffer has one name;
 - four programs read `z[k + 1]` with an unsigned `k <= 0`, just before the unwritten bytes. `z[k]` with a bounded `k` does recover.
 
-**One gap that master already has now shows through a second name.** A function holds `p[0..m]` written and `uninitialized(p[m..8])`, with `2 <= m`, and returns the fixed piece `p[0..2]`. Master refuses that. It accepted the same function returning `z[0..2]`, with `z` equal to `p` through two stored pointers, because it did not connect the two. Now both are refused, and no line recovers either.
+**One gap that master already has now shows through a second name.** A function holds `p[0..m]` written and `uninitialized(p[m..8])`, with `2 <= m`, and returns the fixed piece `p[0..2]`. Master refuses that. It accepted the same function returning `z[0..2]`, with `z` equal to `p` through two stored pointers, because it did not connect the two. Now both are refused, and no line recovers either. The same goes for taking a written piece `p[m..9]` beside `uninitialized(p[0..m])` and handing it straight back.
 
 False programs written to break this change, counted as accepted by the change and by master:
 
