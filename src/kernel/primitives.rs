@@ -12808,6 +12808,25 @@ impl ResourceOccurrenceId {
     }
 }
 
+/// Records of a path's earlier resources. One pointer in the context holds
+/// them, so that they add nothing to recursive execution frames.
+#[derive(Clone, Default)]
+struct PastHoldings {
+    /// The last value each instance held before this path stopped holding
+    /// it, filed where its owned fact is removed. Proof terms read a retired
+    /// instance's fields from it.
+    retired_instances: PersistentMap<InstanceId, ResourceInstance>,
+    /// For each unwritten object of unknown length, what was held when a clause
+    /// left it unwritten, or `None` where more than one did. A record is a clone
+    /// of the context, which shares its facts.
+    held_when_unwritten: UnwrittenHoldings,
+    /// What the function held as its body started, where a clause of known
+    /// length left memory unwritten. Two entries held then are apart for good.
+    held_at_entry: Option<std::sync::Arc<ResourceContext>>,
+}
+
+type UnwrittenHoldings = PersistentMap<Address, Option<std::sync::Arc<ResourceContext>>>;
+
 /// An immutable resource composition state.
 ///
 /// One pointer-sized storage root keeps recursive execution frames shallow.
@@ -12819,12 +12838,10 @@ pub struct ResourceContext {
     /// from semantic equality, hashing and ordering.
     /// A shared persistent root keeps clones constant-work and never copies facts.
     instance_consumptions: Option<std::sync::Arc<InstanceConsumptions>>,
-    /// The last value each instance held before this path stopped holding
-    /// it, filed where its owned fact is removed. Proof terms read a retired
-    /// instance's fields from it. Like `instance_consumptions`, this is path
+    /// What this path held before. Like `instance_consumptions`, this is path
     /// metadata omitted from semantic equality, hashing and ordering; it
     /// never grants ownership or supplies a fact.
-    retired_instances: Option<std::sync::Arc<PersistentMap<InstanceId, ResourceInstance>>>,
+    past_holdings: Option<std::sync::Arc<PastHoldings>>,
     /// Derived trusted-kernel index. It never supplies ownership evidence.
     memory_equalities: std::sync::Mutex<memory_equality_index::MemoryPairings>,
     pub(super) storage: std::sync::Arc<ResourceContextStorage>,
@@ -12850,7 +12867,7 @@ impl Clone for ResourceContext {
     fn clone(&self) -> Self {
         Self {
             instance_consumptions: self.instance_consumptions.clone(),
-            retired_instances: self.retired_instances.clone(),
+            past_holdings: self.past_holdings.clone(),
             storage: self.storage.clone(),
             framed_origins: self.framed_origins.clone(),
             observable_projection: self.observable_projection.clone(),
@@ -12899,18 +12916,21 @@ impl ResourceContext {
     /// The value `identity` last held before this path stopped holding it.
     /// One lookup; this never grants ownership or supplies a fact.
     pub(crate) fn retired_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
-        self.retired_instances.as_ref()?.get(&identity)
+        self.past_holdings
+            .as_ref()?
+            .retired_instances
+            .get(&identity)
+    }
+
+    fn past_holdings_mut(&mut self) -> &mut PastHoldings {
+        std::sync::Arc::make_mut(self.past_holdings.get_or_insert_with(Default::default))
     }
 
     /// Files `instance` as retired, where its owned fact is removed.
     pub(super) fn record_retired_instance(&mut self, instance: &ResourceInstance) {
-        let map = self
+        self.past_holdings_mut()
             .retired_instances
-            .as_deref()
-            .cloned()
-            .unwrap_or_default()
-            .with_inserted(instance.identity(), instance.clone());
-        self.retired_instances = Some(std::sync::Arc::new(map));
+            .insert(instance.identity(), instance.clone());
     }
 
     pub(super) fn record_instance_consumption(

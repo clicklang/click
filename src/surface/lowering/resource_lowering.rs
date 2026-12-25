@@ -535,7 +535,9 @@ pub(in crate::surface) fn initial_call_state(
     )?;
     let state = state.with_clause_padding(&opened_padding, &entry_assumptions);
     let mut state = crate::kernel::execution_state_with_assumed_mutex_inputs(
-        state.with_resource_context(resources),
+        state
+            .with_resource_context(resources)
+            .recording_unwritten_holdings(),
     );
     if !aggregate_parameters.is_empty() {
         state = crate::kernel::with_resource_keyed_aggregate_proof_inputs(state, function);
@@ -974,17 +976,22 @@ fn mark_uninitialized_resource_memory(
                         (start, span)
                     }
                     // Wide bounds, such as `buffer[0..size]` with a `uint64`
-                    // size: mark from the base, which covers the segment.
+                    // size: mark from the start, or from the base, which covers
+                    // the segment.
                     Err(_) => {
-                        let base =
-                            evaluate_requirement_segment_base(parameter_binding, &state, segment)
-                                .map_err(|message| {
-                                ClickError::new(format!(
-                                    "could not lower `{}`: {message}",
-                                    crate::surface::diagnostics::describe_contract_segment(segment)
-                                ))
-                            })?;
-                        (base, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
+                        let start = evaluate_requirement_segment_start(
+                            parameter_binding,
+                            &state,
+                            segment,
+                            element_width,
+                        )
+                        .map_err(|message| {
+                            ClickError::new(format!(
+                                "could not lower `{}`: {message}",
+                                crate::surface::diagnostics::describe_contract_segment(segment)
+                            ))
+                        })?;
+                        (start, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
                     }
                 };
             memory = memory.with_uninitialized_object(start, span);
