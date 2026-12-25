@@ -61,7 +61,7 @@ On master 86e7443cde:
 - Unit tests: 11,122 of 11,122 pass.
 - All 1,210 mdtests listed in `tests/mdtests.rs`, nightly ones included, give their expected verdicts, and the five nightly examples verify.
 - `click audit fact-stability`: 1 failure, the same one as master.
-- `click audit raise-lower`: 211 failures, against 204 on master. The 7 more are all in four of the new must-fail mdtests. When `separate(vec(n, d), memory(*slot))` is refused, the proof search's rewritten goals about `slot` do not lower back exactly. Master has the same failures on a small program where it refuses such a claim. No other name changed.
+- `click audit raise-lower`: 211 failures, against 204 on master. The 7 more are all in four of the new must-fail mdtests. When `separate(vec(n, d), memory(*slot))` is refused, the proof search's rewritten goals about `slot` do not lower back exactly. Master fails the same way, with the same raised and lowered forms, on two small programs where it refuses such a claim. No other name changed.
 - linux-rbtree: all 15 sidecars, `check-insertion.sh` and `check-augmentation.py` pass.
 - Clippy fails on five lines this change does not touch, in `tests/rust_import/generic_layouts.rs` and `src/surface/tests/expansion_tests.rs`.
 - Adversarial programs: the false claims written against each hole, in C, C++ and Rust, are refused, and the true twins written beside them verify, apart from the known limits above.
