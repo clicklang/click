@@ -2415,3 +2415,4 @@ generated in resource bodies. Speed not measured.
 - 05:06 (real, 12-25): lane 11: 7918@77caa0f43d attacks clean (104), 1a14634caf clean (107 false refused, 30 more true verify); now full Rust suite on the combined set. #7918 waits only lane 29 audit+scaling.
 - 05:08 (real, 12-25): 295: implies-only place is a SOUND proof newly refused; one-line fix accepts it (lane 23 adds to candidate + index for outputs x fields + scaling test + audit). USER: final size.
 - 05:09 (real, 12-25): #7942 merged (rows 281, 311). Lane 11 combined d2f9a34436: attacks 05:25, Rust 05:35.
+- 05:09 (real, 12-25): #7710 local bee213b1bb (+1,694/-248 src, no new losses); gate etc. queued; then push draft, lane 11 full Rust suite.
