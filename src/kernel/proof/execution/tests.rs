@@ -3188,7 +3188,7 @@ fn opening_a_pointer_cell_names_its_full_width_after_an_upper_word_store() {
         plain_integer: false,
         padding: None,
     };
-    let after = before.naming_resource_cells([(&layout, &range)]);
+    let after = before.naming_resource_cells([(&layout, &range)], &PureFactContext::new());
     let expected = Pointer::from_point_read(point.pointer_read_point(&slot), ty, &slot);
     assert_eq!(
         after.memory().known_value(&slot),

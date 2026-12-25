@@ -439,6 +439,21 @@ impl PureFactContext {
                 .is_some_and(|(source, kind)| *kind == value_type && evidence_at(source))
     }
 
+    /// Whether a live cell cached at `pointer` holds a value of `value_type`.
+    pub(in crate::kernel) fn holds_written_cell(
+        &self,
+        memory: &SymbolicMemory,
+        pointer: &Address,
+        value_type: ProgramType,
+    ) -> bool {
+        memory
+            .known_value(pointer)
+            .is_some_and(|value| value_type.read_cell(&value).is_some())
+            && !memory.is_ended_local_address(pointer)
+            && !memory.is_deallocated_heap_address(pointer, self)
+            && !memory.is_uninitialized_heap_address(pointer, value_type.byte_width(), self)
+    }
+
     /// Typed read validity requires initialization as well as a live range.
     /// Specification evaluation and value equalities alone cannot initialize bytes.
     pub(crate) fn proves_memory_read_defined(
@@ -461,15 +476,7 @@ impl PureFactContext {
         ) {
             return false;
         }
-        let initialized_cell = |address: &Address| {
-            memory
-                .known_value(address)
-                .is_some_and(|value| value_type.read_cell(&value).is_some())
-                && !memory.is_ended_local_address(address)
-                && !memory.is_deallocated_heap_address(address, self)
-                && !memory.is_uninitialized_heap_address(address, value_type.byte_width(), self)
-        };
-        if initialized_cell(pointer) {
+        if self.holds_written_cell(memory, pointer, value_type) {
             return true;
         }
         // The equality index selects one concrete storage anchor, including
@@ -549,9 +556,12 @@ impl PureFactContext {
                 && path.facts.iter().all(|fact| fact.is_logical_read_equation()
                     || self.proves_exact(fact.proposition())
                     || crate::kernel::is_load_variable_defining_fact(fact.proposition()))
+                // The evaluation owing that the bytes are written is this
+                // question left open, so nothing answers it.
                 && path.obligations.iter().all(|obligation|
-                    self.proves_exact(obligation.proposition())
-                    || self.proves_atomic_memory_or_resource(obligation.proposition())))
+                    !matches!(obligation.proposition(), Proposition::MemoryReadDefined { .. })
+                    && (self.proves_exact(obligation.proposition())
+                    || self.proves_atomic_memory_or_resource(obligation.proposition()))))
     }
 
     #[cfg(test)]
