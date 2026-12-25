@@ -32912,3 +32912,48 @@ int f(int x) {
 }"#;
     checked_branch_expansion(source, &program, "ensures result == 0;");
 }
+
+/// An equality over an `if` that holds a converted arm beside a plain
+/// `uint64` one expands to a proof that verifies. The plain arm was once
+/// raised as `x as int64`, a different term.
+#[test]
+fn an_equality_over_a_conditional_with_a_converted_arm_expands_to_a_checked_proof() {
+    for arm in ["y", "y as uint64"] {
+        let source = format!(
+            "theorem c(y: uint32, x: uint64) {{\nrequires (if 1 == 1 {{ {arm} }} else {{ x }}) == 5u64;\n\
+             ensures (y as uint64) == 5u64 by {{\nclose();\n}}\n}}\n"
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
+/// `defined` of a fold whose step owes a condition on its accumulator is
+/// refused as the contract's error, in a requirement and in a claim.
+#[test]
+fn a_fold_whose_definedness_is_not_stated_is_a_contract_error() {
+    let fold = "defined((0..n).fold((0 : int32), |a, k| { a + 1 }))";
+    for clause in [
+        format!("requires {fold}; ensures n == n;"),
+        format!("ensures {fold};"),
+    ] {
+        let source = format!("theorem c(n: int32) {{ {clause} }}");
+        let error = verify_c_sources(&source, &[]).expect_err("the fold owes a condition");
+        assert_eq!(
+            error.proof_refusal(),
+            Some(crate::surface::ProofRefusal::Contract),
+            "{}",
+            error.report()
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("whose step owes a condition on its accumulator"),
+            "{error}"
+        );
+    }
+}
