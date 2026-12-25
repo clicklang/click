@@ -4951,8 +4951,7 @@ fn address_base_bounds(
             }],
             // No `int32` size reaches an offset that no `int32` holds.
             Some(_) => vec![never_formed()],
-            None if whole => return byte_block_bounds(pointer, block_size),
-            None => Vec::new(),
+            None => return byte_block_bounds(pointer, block_size),
         });
     };
 
