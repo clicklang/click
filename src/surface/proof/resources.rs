@@ -2787,7 +2787,13 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 .flatten()
         })
     {
-        abstract_resource = authority.clone();
+        // `unfold` opens the units it names out of those held.
+        abstract_resource = match (authority, requested_quantity.as_ref(), access) {
+            (ResourceFact::Own(held, _), Some(units), ResourceBodyAccess::Finalize) => {
+                ResourceFact::own_quantity(held.clone(), units.clone())
+            }
+            _ => authority.clone(),
+        };
     }
     let opening_view = abstract_resource.is_view();
     let borrowed_parent_binding = if opening_view {
@@ -3860,6 +3866,33 @@ fn fold_composite_resources_on_outcome_with_facts(
                 ))
             })?
         };
+        // The children are one instance's; `fold(n of r(..))` takes `n` of each.
+        let units = folded_quantity
+            .as_ref()
+            .filter(|units| units.as_const() != Some(1));
+        // Units already held stand for this one only where its body is not in
+        // hand. Taking an owned body makes a further unit, whose facts and
+        // views the held units do not support.
+        let mut owned_body = guard_children
+            .iter()
+            .filter(|child| child.is_own())
+            .peekable();
+        if folded_representation_already_present
+            && !authority_control_body
+            && owned_body.peek().is_some()
+            && owned_body.all(|child| {
+                let needed = units.map_or_else(
+                    || Some(child.clone()),
+                    |units| child.in_units(units, &body_assumptions),
+                );
+                needed.is_some_and(|needed| {
+                    state.resources().satisfies_fact(&needed, &body_assumptions)
+                })
+            })
+        {
+            folded_representation_already_present = false;
+            opened_owner = None;
+        }
         for lowered in guard_children {
             if lowered.is_view()
                 && state.fold_view_dependency(&lowered, &body_assumptions)
@@ -4201,10 +4234,6 @@ fn fold_composite_resources_on_outcome_with_facts(
             )
             .map_err(refuse)?
         };
-        // The children are one instance's; `fold(n of r(..))` takes `n` of each.
-        let units = folded_quantity
-            .as_ref()
-            .filter(|units| units.as_const() != Some(1));
         let mut written_contained = Vec::new();
         for (source, mut lowered) in contained_clauses.iter().zip(children) {
             let mut written = instantiate_resource_clause(source, &substitutions).map_err(|message| {
