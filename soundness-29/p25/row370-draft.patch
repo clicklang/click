@@ -1,0 +1,433 @@
+diff --git a/src/kernel/eval/expression.rs b/src/kernel/eval/expression.rs
+index dbca3a43e7..8a080a69e8 100644
+--- a/src/kernel/eval/expression.rs
++++ b/src/kernel/eval/expression.rs
+@@ -1257,7 +1257,11 @@ pub(in crate::kernel) fn refuse_freed_pointer_value_paths(
+     paths
+         .into_iter()
+         .map(|path| match &path.outcome {
+-            ExpressionOutcome::Value(value) => match freed_pointer_use(state, value, assumptions) {
++            ExpressionOutcome::Value(value) => match freed_pointer_use(
++                state,
++                value,
++                &assumptions_with_path_context(assumptions, &path.facts, &[]),
++            ) {
+                 Some(undefined_behavior) => ExpressionPath {
+                     outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
+                     ..path
+@@ -1302,8 +1306,11 @@ pub(in crate::kernel) fn evaluate_retained_condition_paths(
+             continue;
+         };
+         if !state.memory().has_no_stale_pointers()
+-            && let Some(error) =
+-                retained_expression::freed_expression_value_pointer_use(state, value, assumptions)
++            && let Some(error) = retained_expression::freed_expression_value_pointer_use(
++                state,
++                value,
++                &assumptions_with_path_context(assumptions, &path.facts, &[]),
++            )
+         {
+             path.outcome = ExpressionOutcome::UndefinedBehavior(error);
+         } else if pointer.is_wide() {
+diff --git a/src/kernel/eval/memory_loads.rs b/src/kernel/eval/memory_loads.rs
+index 0ecaaa37e7..0e5a9af219 100644
+--- a/src/kernel/eval/memory_loads.rs
++++ b/src/kernel/eval/memory_loads.rs
+@@ -2736,7 +2736,7 @@ fn evaluate_retained_memory_load_case(
+ 
+     let symbolic_fallback =
+         |memory: &SymbolicMemory, mut facts: ExecutionFacts, obligations, selected| {
+-            let path = if let Some(origin) = origin
++            let mut path = if let Some(origin) = origin
+                 && let Some(version) = origin.entry_cell_version(&pointer, value_type)
+             {
+                 let evaluate = if purpose == LoadPurpose::Program {
+@@ -2770,6 +2770,9 @@ fn evaluate_retained_memory_load_case(
+                     obligations,
+                 }
+             };
++            if purpose == LoadPurpose::Program && read_authority.predates_other_blocks(&pointer) {
++                publish_live_cell_before_frees(&mut path, origin, &pointer, value_type);
++            }
+             vec![with_selected_cell_equation(
+                 path,
+                 selected,
+@@ -3436,7 +3439,48 @@ fn finish_unresolved_load(
+         )];
+     }
+ 
+-    vec![symbolic_path(memory, facts, obligations, assumptions)]
++    let mut path = symbolic_path(memory, facts, obligations, assumptions);
++    if purpose == LoadPurpose::Program && read_authority.predates_other_blocks(pointer) {
++        publish_live_cell_before_frees(&mut path, origin, pointer, value_type);
++    }
++    vec![path]
++}
++
++/// A cell the program may read is live, so no free changed its bytes: the
++/// value `path` read is the one an older version holds.
++fn publish_live_cell_before_frees(
++    path: &mut ExecutionValuePath,
++    origin: Option<&ProgramPoint>,
++    pointer: &Address,
++    value_type: ProgramType,
++) {
++    if let ExpressionOutcome::Value(value) = &path.outcome
++        && let Some(equation) = live_cell_equation_before_frees(origin, pointer, value_type, value)
++    {
++        path.facts.push(equation);
++    }
++}
++
++fn live_cell_equation_before_frees(
++    origin: Option<&ProgramPoint>,
++    pointer: &Address,
++    value_type: ProgramType,
++    value: &ExecutionValue,
++) -> Option<ExecutionPureFact> {
++    let version = origin?.live_cell_version_before_frees(pointer, value_type.byte_width())?;
++    let before = if value_type.is_thin_pointer() {
++        ProgramValue::Pointer(Pointer::from_point_read(version, value_type, pointer))
++    } else {
++        MachineIntegerType::from_program_type(value_type)?;
++        let kind = LoadKind::of_type(value_type)?;
++        let read = crate::kernel::KernelMemoryRead::at(version, pointer).written_read(kind);
++        if kind.is_word32() {
++            ProgramValue::from_word32_read(read)?
++        } else {
++            crate::kernel::cell_run_value(value_type, read)
++        }
++    };
++    read_value_equation(&value.clone().into_native(), &before)
+ }
+ 
+ /// The state whose value of an abstract type at `pointer` this
+diff --git a/src/kernel/eval/operators.rs b/src/kernel/eval/operators.rs
+index 5a2e218c50..7a0bc9d6cd 100644
+--- a/src/kernel/eval/operators.rs
++++ b/src/kernel/eval/operators.rs
+@@ -955,9 +955,11 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
+             continue;
+         };
+ 
++        let right_assumptions =
++            assumptions_with_path_context(assumptions, &left_facts, &left_obligations);
+         // A binary operator operating on a freed pointer uses its
+         // indeterminate value; see `freed_pointer_use`.
+-        if let Some(undefined_behavior) = freed_pointer_use(state, &left, assumptions) {
++        if let Some(undefined_behavior) = freed_pointer_use(state, &left, &right_assumptions) {
+             paths.push(ExpressionPath {
+                 outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
+                 facts: left_facts,
+@@ -965,8 +967,6 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
+             });
+             continue;
+         }
+-        let right_assumptions =
+-            assumptions_with_path_context(assumptions, &left_facts, &left_obligations);
+         for right_path in refuse_freed_pointer_value_paths(
+             state,
+             evaluate_program_expression_paths(state, right, &right_assumptions, budget)?,
+diff --git a/src/kernel/eval/retained_expression.rs b/src/kernel/eval/retained_expression.rs
+index f9607752f5..e7ab23fe2f 100644
+--- a/src/kernel/eval/retained_expression.rs
++++ b/src/kernel/eval/retained_expression.rs
+@@ -2824,7 +2824,12 @@ pub(super) fn refuse_freed_pointer(
+     assumptions: &PureFactContext,
+ ) {
+     if let ExpressionOutcome::Value(value) = &path.outcome
+-        && let Some(undefined) = freed_expression_value_pointer_use(state, value, assumptions)
++        && !state.memory().has_no_stale_pointers()
++        && let Some(undefined) = freed_expression_value_pointer_use(
++            state,
++            value,
++            &assumptions_with_path_context(assumptions, &path.facts, &[]),
++        )
+     {
+         path.outcome = ExpressionOutcome::UndefinedBehavior(undefined);
+     }
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index 8a47540f23..397545d5a4 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -4477,7 +4477,13 @@ fn execute_verified_function_applications_with_suspension(
+                 .filter_map(|(_, value)| Some(&value.pointer()?.address().base))
+                 .filter(|block| matches!(block, AddressBase::Temporary(_)))
+                 .collect::<Vec<_>>();
+-            post_state.complete_staged_memory_as_call_effect(created, &received);
++            // An allocation is returned as a token, or inside a resource that
++            // is not plain memory; the call's write covers returned memory.
++            let may_return_block = interface
++                .resource_ensures()
++                .iter()
++                .any(|resource| resource.family() != ResourceFamily::Memory);
++            post_state.complete_staged_memory_as_call_effect(created, &received, may_return_block);
+         }
+         // A `produces` binder owns nothing at entry: the call creates the
+         // instance under the identity the caller's `let` introduced. It is
+@@ -24073,7 +24079,7 @@ fn fresh_result_claim(
+     // of unknown provenance here, so a temporary the call received, which is
+     // older, would add nothing.
+     let mut written = effect.clone();
+-    written.complete_staged_memory_as_call_effect(Some(&base.base), &[]);
++    written.complete_staged_memory_as_call_effect(Some(&base.base), &[], false);
+     for resource in interface.resource_ensures() {
+         if resource.role() != ResourceTransferRole::Produce
+             || !matches!(resource.term(), ResourceTerm::Token { name, .. } if name == "allocation")
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 30c94eca7e..9ad3a27744 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -13475,13 +13475,17 @@ impl ExecutionState {
+         &mut self,
+         created: Option<&AddressBase>,
+         received: &[&AddressBase],
++        may_return_block: bool,
+     ) {
+         let steps = self.state_at_mut().memory.pending_steps.take();
+         let shared = super::intern_memory_ref(&self.state_at().memory);
+-        self.state_at_mut().point = self
+-            .state_at()
+-            .point
+-            .after_call_effect(shared, steps, created, received);
++        self.state_at_mut().point = self.state_at().point.after_call_effect(
++            shared,
++            steps,
++            created,
++            received,
++            may_return_block,
++        );
+     }
+ 
+     /// The state at the effect point this state's call reached its exit
+diff --git a/src/kernel/primitives/program_point.rs b/src/kernel/primitives/program_point.rs
+index 32c0bfc3c3..4ce499292e 100644
+--- a/src/kernel/primitives/program_point.rs
++++ b/src/kernel/primitives/program_point.rs
+@@ -930,8 +930,9 @@ enum PointTransition<'a> {
+     /// exit: `call(f, j).effect`, a migration measure until reads are named
+     /// by the write that made their value. Holds the block of the object the
+     /// call returns, when the call created it, and the temporaries of earlier
+-    /// calls' returned objects that its arguments point into.
+-    CallEffect(Option<&'a AddressBase>, &'a [&'a AddressBase]),
++    /// calls' returned objects that its arguments point into. The flag says
++    /// whether what the call returns may hold a block it allocated.
++    CallEffect(Option<&'a AddressBase>, &'a [&'a AddressBase], bool),
+     Provisional,
+     LoopHead,
+ }
+@@ -1268,11 +1269,12 @@ impl PathLink {
+         steps: Option<Arc<StepLog>>,
+         created: Option<&AddressBase>,
+         received: &[&AddressBase],
++        may_return_block: bool,
+     ) -> Self {
+         self.after_with_index(
+             memory,
+             steps,
+-            PointTransition::CallEffect(created, received),
++            PointTransition::CallEffect(created, received, may_return_block),
+         )
+     }
+ 
+@@ -1511,13 +1513,16 @@ impl PathLink {
+             let touch = touches::Touch::at(id, depth);
+             let mut touch_index =
+                 touches::after_steps(&predecessors, steps.as_deref(), &touch, edge.is_some());
+-            if let PointTransition::CallEffect(created, received) = transition {
++            if let PointTransition::CallEffect(created, received, may_return_block) = transition {
+                 if let Some(created) = created {
+                     touch_index.create(created, &touch);
+                 }
+                 for temporary in received {
+                     touch_index.expose_temporary(temporary);
+                 }
++                if may_return_block || created.is_some() || !received.is_empty() {
++                    touch_index.restart_without_frees(&touch);
++                }
+             }
+             let array_block_versions = edge.and_then(|edge| ArrayBlockVersions::after(edge, id));
+             let external_entry_writes = edge.and_then(|edge| ExternalEntryWrites::after(edge, id));
+@@ -2693,6 +2698,23 @@ impl ProgramPoint {
+         Some(Self::of_node(&version, ReadSelection::CellVersion))
+     }
+ 
++    /// An older version of a cell live at this point, with the frees since it
++    /// left out. Its bytes are the ones the cell holds now: a live cell lies
++    /// outside every block freed.
++    pub(in crate::kernel) fn live_cell_version_before_frees(
++        &self,
++        pointer: &Address,
++        bytes: u32,
++    ) -> Option<Self> {
++        let stored = Self::stored_cell(pointer);
++        let version = self
++            .memory_node()?
++            .touch_index
++            .last_change_of_live_cell(stored.as_ref().unwrap_or(pointer), bytes)?
++            .node()?;
++        Some(Self::of_node(&version, ReadSelection::CellVersion))
++    }
++
+     /// [`Self::unchanged_since`] for a read of `extent`. A value of an
+     /// abstract type has no fixed width, `sizeof(T)` bytes, so it is named
+     /// after the last change to any byte of its object: coarser than its own
+@@ -3750,12 +3772,12 @@ mod tests {
+         let observed = before.clone().with_memory(observe(&before));
+         assert_eq!(observed.program_point_id(), Some(point));
+         let mut call = observed.clone();
+-        call.complete_staged_memory_as_call_effect(None, &[]);
++        call.complete_staged_memory_as_call_effect(None, &[], false);
+         assert_eq!(call.program_point().predecessor_ids(), vec![point]);
+ 
+         let mut staged = before.clone();
+         staged.stage_memory(observe(&before));
+-        staged.complete_staged_memory_as_call_effect(None, &[]);
++        staged.complete_staged_memory_as_call_effect(None, &[], false);
+         assert_eq!(staged.program_point().predecessor_ids(), vec![point]);
+ 
+         // A proof-only view names the cell at the current point; the region
+@@ -3765,7 +3787,7 @@ mod tests {
+             .with_materialized_memory_at_current_point(observe(&before));
+         viewed.complete_staged_memory();
+         assert_eq!(viewed.program_point_id(), Some(point));
+-        viewed.complete_staged_memory_as_call_effect(None, &[]);
++        viewed.complete_staged_memory_as_call_effect(None, &[], false);
+         assert_eq!(viewed.program_point().predecessor_ids(), vec![point]);
+     }
+ 
+diff --git a/src/kernel/primitives/program_point/touches.rs b/src/kernel/primitives/program_point/touches.rs
+index 6271985e0f..229cd724ac 100644
+--- a/src/kernel/primitives/program_point/touches.rs
++++ b/src/kernel/primitives/program_point/touches.rs
+@@ -212,6 +212,10 @@ pub(super) struct TouchIndex {
+     /// reach (a global or a `static`) may have changed.
+     visible_latest: Touch,
+     blocks: PersistentMap<AddressBase, TouchObject>,
++    /// This index with every free left out, once there was one. A free changes
++    /// no byte of a cell still live, but which cells its block holds takes
++    /// facts to tell, so `last_change` counts it.
++    without_frees: Option<std::sync::Arc<TouchIndex>>,
+ }
+ 
+ /// The bucket a cell's changes are kept under: the read index's bucket, or,
+@@ -277,9 +281,23 @@ impl TouchIndex {
+             nonlocal_latest: touch.clone(),
+             visible_latest: touch.clone(),
+             blocks: PersistentMap::default(),
++            without_frees: None,
+         }
+     }
+ 
++    /// [`Self::last_change`] of a cell known to be live at this index's
++    /// point, with frees left out, where that is an older point.
++    pub(super) fn last_change_of_live_cell(&self, pointer: &Address, bytes: u32) -> Option<Touch> {
++        let change = self.without_frees.as_ref()?.last_change(pointer, bytes);
++        (change.depth < self.last_change(pointer, bytes).depth).then_some(change)
++    }
++
++    /// A block this step made may lie at a freed address under a name the
++    /// index does not know, so no cell is followed back past `touch`.
++    pub(super) fn restart_without_frees(&mut self, touch: &Touch) {
++        self.without_frees = Some(std::sync::Arc::new(Self::starting(touch)));
++    }
++
+     /// The newest point at or before this index's point after which nothing
+     /// could have changed bytes `pointer..pointer + bytes`.
+     pub(super) fn last_change(&self, pointer: &Address, bytes: u32) -> Touch {
+@@ -405,6 +423,20 @@ impl TouchIndex {
+     /// Apply one step made at `touch`.
+     pub(super) fn apply(&mut self, step: &MemoryDerivation, touch: &Touch) {
+         crate::instrumentation::record_deterministic_work(1);
++        match step {
++            MemoryDerivation::HeapFreed { .. }
++            | MemoryDerivation::ContractAllocationRetired { .. } => {
++                if self.without_frees.is_none() {
++                    self.without_frees = Some(std::sync::Arc::new(self.clone()));
++                }
++            }
++            MemoryDerivation::LoopHavoc { .. } => self.restart_without_frees(touch),
++            _ => {
++                if let Some(index) = &mut self.without_frees {
++                    std::sync::Arc::make_mut(index).apply(step, touch);
++                }
++            }
++        }
+         match step {
+             MemoryDerivation::Store { pointer, .. }
+             | MemoryDerivation::RepresentationWrite { pointer, .. }
+@@ -589,6 +621,13 @@ impl TouchIndex {
+                 result.blocks.insert(key.clone(), merged);
+             }
+         }
++        result.without_frees = arms.iter().any(|arm| arm.without_frees.is_some()).then(|| {
++            let arms = arms
++                .iter()
++                .map(|arm| arm.without_frees.as_deref().unwrap_or(arm))
++                .collect::<Vec<_>>();
++            std::sync::Arc::new(Self::joining(&arms, touch))
++        });
+         result
+     }
+ }
+diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
+index b2889e8c24..12377bccd2 100644
+--- a/src/kernel/primitives/resource_algebra.rs
++++ b/src/kernel/primitives/resource_algebra.rs
+@@ -1864,6 +1864,21 @@ impl ReadAuthority<'_> {
+         }
+     }
+ 
++    /// Whether the permitting entry is known and is not a block this path
++    /// allocated that `pointer` only equals.
++    pub(in crate::kernel) fn predates_other_blocks(self, pointer: &Address) -> bool {
++        self.held
++            && self.supplier.is_some_and(|(resources, entry)| {
++                let fact = resources.fact(entry);
++                fact.memory_range()
++                    .or_else(|| fact.memory_view_range())
++                    .is_some_and(|range| {
++                        let base = &range.base().base;
++                        *base == pointer.base || !matches!(base, AddressBase::Heap(_))
++                    })
++            })
++    }
++
+     /// Whether the permitting entry holds none of the `size` bytes at `object`.
+     pub(in crate::kernel) fn is_apart_from(
+         self,
+diff --git a/src/scaling_tests/kernel/primitives/program_point.rs b/src/scaling_tests/kernel/primitives/program_point.rs
+index bc3bb8f203..7283feb74f 100644
+--- a/src/scaling_tests/kernel/primitives/program_point.rs
++++ b/src/scaling_tests/kernel/primitives/program_point.rs
+@@ -1045,7 +1045,7 @@ fn a_block_a_call_creates_is_read_no_earlier_than_that_call() {
+     };
+     let creating_call = |state: &ExecutionState, block: &AddressBase| {
+         let mut state = state.clone();
+-        state.complete_staged_memory_as_call_effect(Some(block), &[]);
++        state.complete_staged_memory_as_call_effect(Some(block), &[], false);
+         state
+     };
+     let entry = version(&start, &held).expect("a version at entry");
+@@ -1093,7 +1093,7 @@ fn a_returned_temporary_renames_a_pointer_read_only_once_a_callee_receives_it()
+     let call =
+         |state: &ExecutionState, created: Option<&AddressBase>, received: &[&AddressBase]| {
+             let mut state = state.clone();
+-            state.complete_staged_memory_as_call_effect(created, received);
++            state.complete_staged_memory_as_call_effect(created, received, false);
+             state
+         };
+     let entry = version(&start).expect("a version at entry");
+diff --git a/src/scaling_tests/kernel/proof/preservation.rs b/src/scaling_tests/kernel/proof/preservation.rs
+index 93da1827e1..06547b35eb 100644
+--- a/src/scaling_tests/kernel/proof/preservation.rs
++++ b/src/scaling_tests/kernel/proof/preservation.rs
+@@ -557,7 +557,7 @@ fn one_abstract_cell_keeps_the_input_value_across_one_separate_call() {
+                 &PureFactContext::new(),
+                 None,
+             ));
+-            result.complete_staged_memory_as_call_effect(None, &[]);
++            result.complete_staged_memory_as_call_effect(None, &[], false);
+             result.program_point().for_exact_read()
+         };
+         let read = |point, address: &Address| {

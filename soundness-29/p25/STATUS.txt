@@ -1,0 +1,1 @@
+Row 370 DRAFT. Applies on top of p24/row363.patch. Not gated: no tests, scaling test, Clippy or full audits yet. 164 added source lines, over the agreed 150, so work stopped for a decision.

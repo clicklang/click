@@ -1,0 +1,17 @@
+# x
+```c filename=t.c
+#include <stdlib.h>
+struct bx { int *p; };
+struct bx *mk(struct bx *p);
+int h(struct bx *p, int *a) { int *x = p->p; free(a); struct bx *q = mk(p); int *y = q->p; free(q); if (x == y) { return 1; } return 0; }
+```
+```click
+verifying "t.c";
+resource nd(q: struct bx*) { owns q->p; owns allocation(q, 8); }
+resource nd2(q: struct bx*) { owns nd(q); }
+extern struct bx* mk(struct bx* p) { consumes nd2(p); produces nd2(result); ensures result == p; }
+int32 h(struct bx* p, int32* a) { consumes p->p; consumes allocation(p, 8); consumes a[0..1]; consumes allocation(a, 4); ensures 0 == 0; } by { step(); step(); step(); fold(nd(p)); fold(nd2(p)); step(); step(); unfold(nd2(q)); unfold(nd(q)); step_until(function.exit); close(); }
+```
+```expect
+pass
+```
