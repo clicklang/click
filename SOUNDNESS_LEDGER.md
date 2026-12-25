@@ -2901,3 +2901,4 @@ generated in resource bodies. Speed not measured.
 - 22:04 (real, 12-25): #7994 final random: 4 of 1011 wrong accepted (gap: param block, u = id(p); u+1; same on master), 0/1362 lost -> lane 29 with the n==3 question.
 - 22:06 (real, 12-25): #7996 cJSON no cost; waits only lane 26's attack.
 - 22:08 (real, 12-25): #7989 MERGED (speed).
+- 22:09 (real, 12-25): #7992 two-valued if = DOCUMENTED rule on master (index.md ~1447), not a hole; corrected with user. n==1 loss stays -> ASK USER with repairs' size. Lane 27 repairs written, tests/gate next.
