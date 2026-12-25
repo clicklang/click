@@ -17652,6 +17652,19 @@ impl ReasoningPolicy {
     }
 }
 
+/// The `defined` facts about one typed cell.
+#[derive(Clone, Debug, Default)]
+pub(super) struct DefinedReadFacts {
+    pub(super) by_view: crate::persistent::PersistentMap<
+        Proposition,
+        crate::persistent::PersistentSet<Proposition>,
+    >,
+    /// The address of a fact about each version of the cell: a version names
+    /// bytes no recorded step wrote since, wherever it is read.
+    pub(super) versions:
+        crate::persistent::PersistentMap<crate::kernel::program_point::ProgramPointId, Address>,
+}
+
 /// Each admitted fact's admission ordinal: one lookup per fact, so a
 /// selection sorts by it in `O(k log n)` for `k` selected of `n` admitted.
 #[derive(Clone, Debug, Default)]
@@ -17917,25 +17930,10 @@ pub struct PureFactContext {
     /// separation by ownership reads the compositions that can answer rather
     /// than every one the path stated.
     pub(super) composition_members: composition_member_index::CompositionMemberIndex,
-    /// The address of a `defined` fact about each version of a cell: a version
-    /// names bytes no recorded step wrote since, wherever it is read.
-    pub(super) defined_cell_versions: crate::persistent::PersistentMap<
-        (
-            Address,
-            ProgramType,
-            crate::kernel::program_point::ProgramPointId,
-        ),
-        Address,
-    >,
     /// Memory-view keys for validity checking, with the original point-bound
     /// propositions retained as sources for explicit proof construction.
-    pub(super) memory_read_defined_facts: crate::persistent::PersistentMap<
-        (Address, ProgramType),
-        crate::persistent::PersistentMap<
-            Proposition,
-            crate::persistent::PersistentSet<Proposition>,
-        >,
-    >,
+    pub(super) memory_read_defined_facts:
+        crate::persistent::PersistentMap<(Address, ProgramType), DefinedReadFacts>,
     pub(super) memory_loadable_facts: crate::persistent::PersistentMap<
         AddressBase,
         crate::persistent::PersistentSet<Proposition>,

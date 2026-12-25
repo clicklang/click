@@ -5510,7 +5510,6 @@ impl PureFactContext {
         self.store_owners = None;
         self.composition_members = Default::default();
         self.composition_object_resources = Default::default();
-        self.defined_cell_versions = crate::persistent::PersistentMap::default();
         self.memory_read_defined_facts = crate::persistent::PersistentMap::default();
         self.memory_loadable_facts = crate::persistent::PersistentMap::default();
         self.memory_loadable_object_facts = crate::persistent::PersistentMap::default();
@@ -5583,7 +5582,7 @@ impl PureFactContext {
                 crate::kernel::api::canonicalize_pointer_loads(pointer),
                 *value_type,
             );
-            let facts = self
+            let mut facts = self
                 .memory_read_defined_facts
                 .get(&key)
                 .cloned()
@@ -5591,9 +5590,7 @@ impl PureFactContext {
             if let Some(version) =
                 crate::kernel::memory_history::cell_version_at(memory, point, pointer, *value_type)
             {
-                self.defined_cell_versions = self
-                    .defined_cell_versions
-                    .with_inserted((key.0.clone(), key.1, version), pointer.clone());
+                facts.versions = facts.versions.with_inserted(version, pointer.clone());
             }
             // The evaluator asks about validity of a memory view. The exact
             // fact store separately retains the observation's point.
@@ -5605,13 +5602,14 @@ impl PureFactContext {
                 value_type: *value_type,
             };
             let sources = facts
+                .by_view
                 .get(&validity)
                 .cloned()
                 .unwrap_or_default()
                 .with_value(proposition.clone());
-            self.memory_read_defined_facts = self
-                .memory_read_defined_facts
-                .with_inserted(key, facts.with_inserted(validity, sources));
+            facts.by_view = facts.by_view.with_inserted(validity, sources);
+            self.memory_read_defined_facts =
+                self.memory_read_defined_facts.with_inserted(key, facts);
             return;
         }
         let Proposition::MemoryLoadable { base, .. } = proposition else {
@@ -6101,6 +6099,7 @@ impl PureFactContext {
             })
             .flat_map(|facts| {
                 facts
+                    .by_view
                     .values()
                     .flat_map(crate::persistent::PersistentSet::iter)
             })
@@ -7488,7 +7487,7 @@ impl PureFactContext {
                         *value_type,
                     ))
                     .is_some_and(|facts| {
-                        facts.contains_key(&Proposition::MemoryReadDefined {
+                        facts.by_view.contains_key(&Proposition::MemoryReadDefined {
                             at: None,
                             memory: memory.clone(),
                             point: point.clone(),

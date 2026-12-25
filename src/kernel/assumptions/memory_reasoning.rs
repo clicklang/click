@@ -340,7 +340,11 @@ impl PureFactContext {
                 value_type,
             );
             crate::instrumentation::record_deterministic_work(1);
-            let Some(facts) = self.memory_read_defined_facts.get(&key) else {
+            let Some(DefinedReadFacts {
+                by_view: facts,
+                versions,
+            }) = self.memory_read_defined_facts.get(&key)
+            else {
                 return false;
             };
             let exact = Proposition::MemoryReadDefined {
@@ -392,9 +396,7 @@ impl PureFactContext {
             // written between them, so it still holds what it held.
             if let Some(version) =
                 crate::kernel::memory_history::cell_version_at(memory, point, candidate, value_type)
-                && let Some(source) =
-                    self.defined_cell_versions
-                        .get(&(key.0.clone(), key.1, version))
+                && let Some(source) = versions.get(&version)
                 && !source.blocks_proven_distinct(pointer)
                 && self.pointers_known_equal(source, pointer)
             {
