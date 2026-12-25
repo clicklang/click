@@ -2467,3 +2467,4 @@ generated in resource bodies. Speed not measured.
 - 06:40 (real, 12-25): lane 27 done on 337 (loops, C++, Rust; nothing through; retest 2^61/2^32/2^29 indices after lane 28's change). List for user: C++ 'int f(const Pair& x, Pair y) { y = x; return y.a; }' with views x -> internal error (master, not soundness).
 - 06:40 (real, 12-25): row 345. Lane 26: 7,500 programs at lane 5's dropped mark, 0 wrong. Final table for b42a8eaafd vs 562cab361a running.
 - 06:42 (real, 12-25): design D regression = own-hand-built fact in try_local_viewability_preservation; fix +7/-7 -> D +42/-26; lane 2 tests; needs USER again.
+- 06:46 (real, 12-25): lane 5 FROZEN head 3a0006b256 (+595/-60 src); lanes 26, 3 recheck; gate running. Row 345 cause: owners_of_range finds one owner only, falls back to 'apart'; fix 25-35 lines as follow-up.
