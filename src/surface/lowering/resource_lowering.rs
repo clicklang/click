@@ -925,17 +925,22 @@ fn mark_uninitialized_resource_memory(
                         (start, span)
                     }
                     // Wide bounds, such as `buffer[0..size]` with a `uint64`
-                    // size: mark from the base, which covers the segment.
+                    // size: mark from the start where it is a number, else from
+                    // the base, which covers the segment.
                     Err(_) => {
-                        let base =
-                            evaluate_requirement_segment_base(parameter_binding, &state, segment)
-                                .map_err(|message| {
-                                ClickError::new(format!(
-                                    "could not lower `{}`: {message}",
-                                    crate::surface::diagnostics::describe_contract_segment(segment)
-                                ))
-                            })?;
-                        (base, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
+                        let start = evaluate_requirement_segment_anchor(
+                            parameter_binding,
+                            &state,
+                            segment,
+                            element_width,
+                        )
+                        .map_err(|message| {
+                            ClickError::new(format!(
+                                "could not lower `{}`: {message}",
+                                crate::surface::diagnostics::describe_contract_segment(segment)
+                            ))
+                        })?;
+                        (start, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
                     }
                 };
             memory = memory.with_uninitialized_object(start, span);

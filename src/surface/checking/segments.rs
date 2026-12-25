@@ -107,6 +107,30 @@ pub(in crate::surface) fn evaluate_requirement_segment_base(
     Ok(base.address().clone())
 }
 
+/// Where a requirement segment starts, as far as is known before its bounds
+/// are: past its base by a start written as a number, or at its base.
+pub(in crate::surface) fn evaluate_requirement_segment_anchor(
+    parameter_binding: ParameterBinding<'_>,
+    entry_state: &ExecutionState,
+    segment: &ContractSegment,
+    element_width: u32,
+) -> Result<Address, String> {
+    let base = evaluate_requirement_segment_base(parameter_binding, entry_state, segment)?;
+    let ProgramExpression::Value(start) = &segment.start else {
+        return Ok(base);
+    };
+    // A negative start reads as too large a number here, and stays out.
+    let bytes = start
+        .value()
+        .written_machine()
+        .and_then(|(_, word)| word.written_input_view().written_literal_bits())
+        .and_then(|(_, start)| start.checked_mul(u128::from(element_width)))
+        .and_then(|bytes| i32::try_from(bytes).ok());
+    Ok(bytes.map_or(base.clone(), |bytes| {
+        base.offset_by_bytes(bytes.unsigned_abs())
+    }))
+}
+
 /// A segment's base, start, and end, each evaluated by the kernel at
 /// `state` as the C fragment it is.
 pub(in crate::surface) fn evaluate_segment_bounds(
