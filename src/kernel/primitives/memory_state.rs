@@ -5072,6 +5072,17 @@ impl SymbolicMemory {
         Self::default()
     }
 
+    /// This memory's storage holding only the cells `recorded` holds.
+    pub(super) fn with_cells_of(&self, recorded: &Self) -> Self {
+        let mut storage = self.clone();
+        storage.construction = None;
+        storage.pending_steps = None;
+        storage.retains_written_cells = recorded.retains_written_cells;
+        storage.cells = recorded.cells.clone();
+        storage.union_cells = recorded.union_cells.clone();
+        storage
+    }
+
     pub fn with_block(
         mut self,
         block: impl Into<AddressBase>,
