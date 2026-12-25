@@ -2920,3 +2920,4 @@ generated in resource bodies. Speed not measured.
 - 22:58 (real, 12-25): number 10 + master 525fa34d71: projects PASS no cost, 0 of ~4,700 false, 520 random: +40/-3 correct (losses a,b in notif 6f5972cf; add to pair text). 335 on 8fafa: 9,718+3,263 programs, 214 false closed, 21 lost/24 gained; gate running.
 - 23:00 (real, 12-25): 373 reproduced on ab2099e243, 0 == 1; lane 21 refuses contains() of abstract owners (~130 lines, nothing checked in uses it) -> USER.
 - 23:11 (real, 12-25): check-in; lane 29 building a #7994 repair (constants via equalities/bounds; displaced-from-freed links), fixes most n==3 forms. Master 0395733bd6. #7996 still waits for the user.
+- 23:13 (real, 12-25): 322 verdict (lane 20): 0 false accepted, but 5 correct shapes lost with no way round (Option drop during borrow + internal error; C block in owner returned then freed; 8-byte variable index; arrays; loop break). NOT ready; lane 16 repairs 1-3. Lane 20 idle.
