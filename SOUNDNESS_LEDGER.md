@@ -2291,3 +2291,4 @@ generated in resource bodies. Speed not measured.
 - 01:42 (real, 12-25): #7920 and #7919 MERGED (v115). Closed 285 by count (rows of #7902 not yet marked: lane 21).
 - 01:42 (real, 12-25): 281+311 head 435ccb493e on 56e7021f, final checks; row 328 lane 7 builds (est. 40-100 lines, block size = sizeof(X)), no PR.
 - 01:42 (real, 12-25): 295 lane 23 all ok on 54e171eb; now on 56e7021f v115 local, full checks running (+476/-85).
+- 01:42 (real, 12-25): row 72 NEW COST: separation about a resource whose length is read through a cell it only VIEWS (`part(n,d) { views *n; owns d[0..*n]; }`) is lost across any write -> USER asked before merging (approval terms). Workarounds: at(function.entry, ...) or separate(memory(...)). #7903 conflicts with master (version?), draft.
