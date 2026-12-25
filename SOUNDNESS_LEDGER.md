@@ -2585,3 +2585,4 @@ generated in resource bodies. Speed not measured.
 - 09:58 (real, 12-25): lane 25 combined FINISHED clean (Stack::pop 3/3, 74 new mdtests, only row 337's three messages). So #7956, #7710, 338 wait ONLY for USER.
 - 10:05 (real, 12-25): display fix + 338 trial gate clean; text pr-display-generic-byte.md (title: Name a byte of a generic value by its offset). By-value C++ record error reproduced, cause found (lane 22), repair in test.
 - 10:05 (real, 12-25): lane 4's 347+345 fix: rewritten f51cb079 gate pass at 8 MB (stack as master); a530ef80 also closes lane 26's stored-pointer form and padding hole 4; +180/-58 source now; gate running, then lane 26. Row 353 filed.
+- 10:08 (real, 12-25): 325's 7 raise-lower failures: repair +14/-6 in surface_synthesis.rs (lane 9, separate follow-up, on 8a8394872f) -> next list. Expand defect &load<int32>(..) -> lane 8.
