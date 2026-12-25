@@ -2233,3 +2233,4 @@ generated in resource bodies. Speed not measured.
 - 00:21 (real, 12-25): 281+311 new head 279d1b4b0e (+962/-173; one unit test SETUP edit; possible extra loss &param of Option<T>), v118 placeholder, checks restarted. TOLD USER.
 - 00:27 (real, 12-25): row 72 144b1d16 cJSON 30/30. Lane 1 builds #7902 0d77e639 (~00:39).
 - 00:29 (real, 12-25): #7902 0d77e639 CI GREEN. #7917 head 46a9cffe fixed its test, auto-merge ON, may merge ~00:50; user pinged by push notification. Lane 2: #7869 slowdown option 1 = remove EntrySetup::Seeded branch (+3/-30, 849b9e09fb) but contradicts test a_seeded_entry_and_its_unfold_quote_the_same_loadability_state -> USER; full nightly on prototype started.
+- 00:30 (real, 12-25): lane 11 attack: #7902 dd5dc0e0 holds (675 programs, 5 correct won back); lane 5 4da53130 holds (676; 37 more false refused). Rust tests in minutes.
