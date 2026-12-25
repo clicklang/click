@@ -282,7 +282,7 @@ impl EqualityGraph {
         base: &Address,
     ) -> Option<BTreeSet<Address>> {
         let mut bases = BTreeSet::new();
-        self.visit_alias_objects(base, |pointer| {
+        self.visit_alias_objects(vec![base.clone()], |pointer| {
             if let Some(variable) = parameter_partition_variable(pointer) {
                 if self.admitted.bitvector64_equality_facts.contains_key(
                     &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::for_format(
@@ -302,15 +302,14 @@ impl EqualityGraph {
         Some(bases)
     }
 
-    /// Visits the object `base` lies in and every object that a chain of
-    /// pointer or numeric address equalities joins to it, until `visit`
-    /// returns `None`. The work is the equalities on those chains.
+    /// Visits once each object that a chain of pointer or numeric address
+    /// equalities joins to one of the `pending` addresses, theirs included,
+    /// until `visit` returns `None`. The work is the equalities on those chains.
     pub(in crate::kernel) fn visit_alias_objects(
         &self,
-        base: &Address,
+        mut pending: Vec<Address>,
         mut visit: impl FnMut(&Address) -> Option<()>,
     ) -> Option<()> {
-        let mut pending = vec![base.clone()];
         let mut seen = BTreeSet::new();
         let mut visited_terms = BTreeSet::new();
         while let Some(pointer) = pending.pop() {

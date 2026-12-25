@@ -508,15 +508,22 @@ fn marking_taken_statics_ignores_other_objects_and_equalities() {
 }
 
 /// Following compared addresses from a taken pointer to a static object visits
-/// that pointer's own comparisons only.
+/// that pointer's own comparisons only, and so does following stated equal
+/// pointers, each of which is one more name to start from.
 #[test]
 fn marking_statics_at_compared_addresses_follows_their_own_chain() {
     let object = |index: u32| {
         let name = format!("global:object-{index}");
         Address::new(name.as_str().into(), AddressOffset::constant(0))
     };
-    let compared = crate::kernel::eval::program_pointer_comparison_condition;
-    let work = |others: u32, chain: u32| {
+    let work = |equal_pointers: bool, others: u32, chain: u32| {
+        let compared = |left: Address, right: Address| {
+            if equal_pointers {
+                StoredConditionTerm::address_equal(&left, &right)
+            } else {
+                crate::kernel::eval::program_pointer_comparison_condition(left, right)
+            }
+        };
         let _session = crate::kernel::VerificationSession::enter();
         let mut memory = SymbolicMemory::new();
         let mut assumptions = PureFactContext::new();
@@ -550,11 +557,14 @@ fn marking_statics_at_compared_addresses_follows_their_own_chain() {
         }
         work
     };
-    let one = work(0, 1);
-    for others in [16, 128, 1024] {
-        assert_eq!(work(others, 1), one, "{others}");
-    }
-    for chain in [16, 128] {
-        assert!(work(0, chain) <= one * chain as usize, "{chain}");
+    for equal_pointers in [false, true] {
+        let one = work(equal_pointers, 0, 1);
+        for others in [16, 128, 1024] {
+            assert_eq!(work(equal_pointers, others, 1), one, "{others}");
+        }
+        for chain in [16, 128] {
+            let work = work(equal_pointers, 0, chain);
+            assert!(work <= one * chain as usize, "{chain}: {work}, one: {one}");
+        }
     }
 }

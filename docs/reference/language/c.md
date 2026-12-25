@@ -1854,7 +1854,10 @@ that gives the global back is enough
 (`mdtests/a_global_given_back_by_a_call_is_read.md`). The caller is not asked for
 an owner when the read is in a function it calls, or when the call took the
 global inside a list or through a pointer not known, at that call, to be its
-address.
+address. A comparison counts as known only when it is tested directly, as in
+`if (p == &s)`: not when its result was first stored in a variable
+(`int e = p == &s; if (e)`), nor when the equality follows only from `<=` with
+`>=` or from integer arithmetic on addresses.
 
 A file-scope `static int32 counter = 0;` is a separate object in each source
 file that defines it. The owning source file's functions can name it in

@@ -14861,20 +14861,20 @@ fn requiring_owners_of_taken_statics(
     taken: &[MemoryRange],
     assumptions: &PureFactContext,
 ) -> SymbolicMemory {
-    let names = taken.iter().flat_map(|range| {
-        unwritten_overlap::spellings_on_its_line(&range.start_pointer(), assumptions)
-    });
-    for name in names {
-        // The address without its index too: `p` is the array `p + i` is in.
-        for start in [name.object_base(), name] {
-            assumptions
-                .equality_graph
-                .visit_alias_objects(&start, |object| {
-                    memory.require_read_authority_for_static(object);
-                    Some(())
-                });
-        }
-    }
+    // Each address without its index too: `p` is the array `p + i` is in.
+    let names = taken
+        .iter()
+        .flat_map(|range| {
+            unwritten_overlap::spellings_on_its_line(&range.start_pointer(), assumptions)
+        })
+        .flat_map(|name| [name.object_base(), name])
+        .collect();
+    assumptions
+        .equality_graph
+        .visit_alias_objects(names, |object| {
+            memory.require_read_authority_for_static(object);
+            Some(())
+        });
     memory
 }
 
