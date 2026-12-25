@@ -2353,3 +2353,4 @@ generated in resource bodies. Speed not measured.
 - 03:25 (real, 12-25): row 139 #7918 final rule pushed f4a36288b0 (v122 placeholder, 339 src), CI running; needs projects from lanes 1, 19 and Rust from 11.
 - 03:24: lint fix pushed claude/soundness-28-stale-facts 104c46deb2 (+1/-1; full clippy clean); no PR until USER yes.
 - 03:25: row 100 #7929 GO (55c0e8f2d5: gate, CI, 528/530 nightly C++ (2 known Bitcoin capture), attacks clean). Queue order after #7917: 7903, 72, 100, then 139/295/325/281+311/7710.
+- 03:27 (real, 12-25): #7869 slowdown fix DROPPED (v2 breaks two older tests; option 1 would delete a valid check; no measurable time gain, up to 15% work at 128 owners). Leave #7869 as is; lane 2 checks design D only. Pthread nightly test fix (+2/-7 tests.rs) ready -> ASK USER. WIP ff2b4aa35c on claude/soundness-02-arithmetic-tactics: no PR.
