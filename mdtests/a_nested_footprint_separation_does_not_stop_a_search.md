@@ -1,10 +1,12 @@
-# A refusal beside a footprint separation proved in a loop names its reason
+# A nested footprint separation does not stop a search
 
-`put` writes `a[0]`, so the equality is false. The nested proof holds a
-separation from the call's footprint, which it proved itself; `close()` reads
-it in the form it was written and reports the refusal as usual.
+The nested proof first shows the call's footprint separate from `b[k]`. That
+fact is written only inside this proof. The search for the next equality reads
+every footprint separation in scope and must find its written form there. The
+equality is about `a[0]`, which the call writes, so the search ends with an
+ordinary refusal.
 
-```c filename=footprint_refusal.c
+```c filename=loop.c
 int put(int *p) { *p = 1; return 1; }
 int run(int *a, const int *b, int n) {
     int r = 0;
@@ -18,7 +20,7 @@ int run(int *a, const int *b, int n) {
 ```
 
 ```click
-verifying "footprint_refusal.c";
+verifying "loop.c";
 int32 put(int32* p) { owns p[0..1]; ensures result == 1; } by { step(); step(); }
 int32 run(int32* a, const int32* b, int32 n) {
     owns a[0..1]; views b[0..n];
@@ -46,5 +48,5 @@ int32 run(int32* a, const int32* b, int32 n) {
 ```
 
 ```expect
-fail: `a[0]` may have changed since the retained_state the other side reads
+fail: `a[0]` may have changed
 ```

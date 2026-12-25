@@ -364,6 +364,36 @@ fn charon_references_to_type_parameter_values_are_verified_once() {
     }
 }
 
+// `slot[0..sizeof(T)]` read as bytes at `T` is four `u32`s at the caller, whose
+// `slots.b` starts one `u32` after the `slots.a` it gave away.
+#[test]
+fn charon_a_generic_range_does_not_grow_at_an_instance() {
+    let p = Project::from_fixture("design/charon-trial/generic-refs");
+    fs::write(p.root.join("borrow.click"), REFERENCE_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    let put = "slot: &mut T, value: T) {\n    owns *slot;";
+    assert!(REFERENCE_SIDECAR.contains(put));
+    for range in [
+        "slot[0..sizeof(T)]",
+        "slot[0u64..sizeof(T)]",
+        "uninitialized(slot[0u64..sizeof(T)])",
+    ] {
+        let widened =
+            format!("slot: &mut T, value: T) {{\n    consumes *slot;\n    produces {range};");
+        let error = ProgramVerificationSession::new_program_prepared(
+            &REFERENCE_SIDECAR.replacen(put, &widened, 1),
+            &prepared,
+        )
+        .err()
+        .unwrap_or_else(|| panic!("accepted `{range}`"));
+        let rendered = format!("{error:?} {error}");
+        assert!(
+            rendered.contains("counts bytes, but its base does not point to bytes"),
+            "{rendered}"
+        );
+    }
+}
+
 // A store of a `T` writes all of its bytes. Taking it for eight bytes proved
 // that a wider value keeps its ninth.
 #[test]

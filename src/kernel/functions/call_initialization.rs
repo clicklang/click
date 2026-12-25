@@ -314,8 +314,13 @@ fn copied_padding(
         .iter()
         .filter(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)));
     let Some(source) = named.next() else {
-        // Written bytes over the destination's padding write it.
-        let bytes = bytes.filter(|_| memory.names_padded_objects(destination))?;
+        // Written bytes over the destination's padding write it, whichever of
+        // its names the clause that opened it used.
+        let bytes = bytes.filter(|_| {
+            super::unwritten_overlap::base_spellings(destination, assumptions)
+                .iter()
+                .any(|name| memory.names_padded_objects(name))
+        })?;
         let written = source.base == AddressBase::ExternalArgument
             && raw_source.is_written(state, assumptions);
         return written.then(|| {
@@ -331,6 +336,7 @@ fn copied_padding(
     }
     if let Some(bytes) = bytes
         && let Some(unwritten) = memory.unwritten_padding_in(source, bytes)
+        && let unwritten = without_defined_bytes(state, source, unwritten, assumptions)
         && unwritten.iter().all(|&(offset, length)| {
             memory.may_leave_unwritten(&destination.offset_by_bytes(offset), length)
         })
@@ -363,6 +369,39 @@ fn copied_padding(
     )
 }
 
+/// The `gaps` from `source` on, less each byte a fact states `defined`, as a
+/// callee's `ensures` may. A long gap is kept whole.
+fn without_defined_bytes(
+    state: &ExecutionState,
+    source: &Address,
+    gaps: Vec<(u32, u32)>,
+    assumptions: &PureFactContext,
+) -> Vec<(u32, u32)> {
+    const BYTEWISE_LIMIT: u32 = 64;
+    if !assumptions.has_memory_read_defined_facts() {
+        return gaps;
+    }
+    let point = state.memory_point();
+    let mut left = Vec::with_capacity(gaps.len());
+    for (offset, length) in gaps {
+        if length > BYTEWISE_LIMIT {
+            left.push((offset, length));
+            continue;
+        }
+        for byte in offset..offset + length {
+            if !assumptions.has_memory_read_defined_evidence(
+                state.memory(),
+                &point,
+                &source.offset_by_bytes(byte),
+                ProgramType::UInt8,
+            ) {
+                left.push((byte, 1));
+            }
+        }
+    }
+    left
+}
+
 /// The padded objects a call lends out. Its contract promises their fields
 /// back and nothing about their padding.
 fn returned_padding(
@@ -379,20 +418,27 @@ fn returned_padding(
             input.fact.memory_own_range()?;
             Some(opened_padding(range, padding, assumptions))
         })
+        .flatten()
         .collect()
 }
 
-/// The padded objects of a clause that names `range`, at their storage.
-pub(super) fn opened_padding(
+/// The padded objects of a clause that names `range`, at their storage and
+/// under every other name the facts give it: a store before may have been
+/// recorded, and a read after may be spelled, under any of them.
+pub(in crate::kernel) fn opened_padding(
     range: &MemoryRange,
     padding: &ObjectPadding,
     assumptions: &PureFactContext,
-) -> (Address, Option<u32>, ObjectPadding) {
+) -> Vec<(Address, Option<u32>, ObjectPadding)> {
     let count = padding.count_in(range);
-    let start = assumptions
-        .equality_graph
-        .storage_address(&range.start_pointer());
-    (start, count, padding.clone())
+    let start = range.start_pointer();
+    let storage = assumptions.equality_graph.storage_address(&start);
+    let mut names = super::unwritten_overlap::base_spellings(&start, assumptions);
+    names.retain(|name| *name != storage);
+    std::iter::once(storage)
+        .chain(names)
+        .map(|name| (name, count, padding.clone()))
+        .collect()
 }
 
 /// Check plain memory inputs, deferring symbolic byte ranges to a checked
@@ -532,7 +578,7 @@ fn padding_is_initialized(
         .iter()
         .filter(|start| memory.names_padded_objects(start))
         .all(|start| {
-            if padding.is_some_and(|padding| memory.padding_lines_up(start, padding)) {
+            if padding.is_some_and(|padding| memory.padding_lies_in(start, padding)) {
                 return true;
             }
             let initialized = |start: &Address, bytes: u32| {
@@ -689,7 +735,7 @@ fn may_hold_unwritten_storage(
             returned_by,
             assumptions,
         )
-        || super::unwritten_overlap::base_spellings(&start, assumptions)
+        || super::unwritten_overlap::spellings_on_its_line(&start, assumptions)
             .iter()
             .skip(1)
             .any(|alias| {
@@ -783,10 +829,12 @@ fn written(
             || memory.is_zeroed_heap_address(start, bytes, assumptions)
     };
     written_at(start)
-        || super::unwritten_overlap::base_spellings(start, assumptions)
+        || super::unwritten_overlap::spellings_on_its_line(start, assumptions)
             .iter()
             .skip(1)
-            .any(written_at)
+            .any(&written_at)
+        // A store through an equal pointer is kept at the storage it reaches.
+        || written_at(&assumptions.equality_graph.storage_address(start))
 }
 
 /// Each element written, or `defined` by a fact such as a callee's
@@ -805,7 +853,7 @@ fn elements_are_initialized(
     }
     (0..bytes / width).all(|index| {
         let element = start.offset_by_bytes(index * width);
-        let names = || super::unwritten_overlap::base_spellings(&element, assumptions);
+        let names = || super::unwritten_overlap::spellings_on_its_line(&element, assumptions);
         written(memory, &element, width, assumptions)
             || super::unwritten_overlap::bytes_are_written(memory, &names(), width, assumptions)
             || element_types_of_width(width).iter().any(|value_type| {

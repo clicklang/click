@@ -3478,8 +3478,9 @@ impl Renderer<'_> {
             return;
         }
         if let Some((name, words)) = operand.word_call() {
-            if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
-                self.push(&crate::languages::display_source_names(&layout));
+            if let Some(layout) = crate::surface::diagnostics::source_layout_term(name, words.len())
+            {
+                self.push(&layout);
             } else {
                 self.push(name);
                 self.push("(");

@@ -22,7 +22,7 @@ the general proof
 
 [`ordered-keys/`](ordered-keys/README.md) proves one prefix exclusion
 lemma for an arbitrary ordered key. Its program contracts connect a C
-callback and a C++ function pointer to that order.
+callback, a C++ function pointer and a Rust trait to that order.
 
 ## Source provenance
 

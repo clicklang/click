@@ -345,8 +345,7 @@ to record a rewrite. Tests also construct malformed inputs to check refusal.
 The raw representation of a native input confers no proof authority.
 
 The [C proof artifact identity](../src/surface/verification.rs) covers the
-immutable input bundle, canonical Click source, target and
-[resource semantics version](../src/kernel/mod.rs). Internal discriminants,
+immutable input bundle, canonical Click source and target. Internal discriminants,
 intern slots, pool addresses and fact-tree shape never enter that digest.
 This migration changes internal keys and can change parenthesization in
 a printed diagnostic. It preserves the resource and stable-view rules,

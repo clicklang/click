@@ -773,7 +773,9 @@ impl PureFactContext {
         if let Some(value) = self.decide_exact_unsigned32_constant_order(view) {
             return Some(value);
         }
-        if relation == CompareRelation::Equal {
+        // Memory resolution can replace a read by the preceding store even
+        // before condition_after_read. A logical guard keeps the read itself.
+        if relation == CompareRelation::Equal && !reads_as_written() {
             match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                     let [left_view, right_view] = operands;

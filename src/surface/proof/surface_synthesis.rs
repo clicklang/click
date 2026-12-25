@@ -8751,7 +8751,7 @@ fn raise_kernel_term_dispatch(
                     {
                         SyntaxTerm::Old(Box::new(raise(&entry)?))
                     } else {
-                        synthesize_at_read_origin(point, state, raise)?
+                        synthesize_at_first_point(point, state, raise)?
                     }
                 }
                 // An array read at no state is an argument of a function
@@ -10111,12 +10111,15 @@ fn recorded_result_range_base(
     {
         return None;
     }
+    // Keep the result's declared pointee. A complete datatype cell may
+    // be wider than any scalar (e.g. 24 bytes for a Rust vector).
+    let width = pointer.program_type().pointee_width()?;
     Some((
         SyntaxTerm::At {
             selector,
             expression: Box::new(SyntaxTerm::RegionResult(region.clone())),
         },
-        pointer.program_type().pointee_width()?,
+        width,
     ))
 }
 
@@ -10408,6 +10411,21 @@ pub(super) fn synthesize_surface_resource_subject(
                     )?),
                 })
             };
+            // The region may consume a result of an earlier call in the
+            // same statement. Function entry can have the same memory
+            // without the result that is in scope at the region's entry.
+            if let Some(selector) = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone())
+                && let Some(raised) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                    let points = slot.borrow();
+                    crate::instrumentation::record_deterministic_work(1);
+                    let entry = points.as_ref()?.get(&selector)?;
+                    resource
+                        .names_resource_of(&entry.description())
+                        .then(|| raise_at(selector, entry))
+                })
+            {
+                return raised;
+            }
             let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
             if let Some(entry) = entry.filter(|entry| moment.is_of(entry.memory())) {
                 return raise_at(
@@ -13568,6 +13586,29 @@ fn synthesize_at_read_origin(
     } else {
         synthesize_at_memory(&point.seen_memory(), state, raise)
     }
+}
+
+/// An array argument at the first name of the point it is read at. Assigning
+/// the pointer makes no point, so the state and the point's later names can
+/// have lost it. Kept out of the recursive raiser's stack frame.
+#[inline(never)]
+fn synthesize_at_first_point(
+    point: &crate::kernel::ProgramPoint,
+    state: &ExecutionState,
+    raise: impl Fn(&ExecutionState) -> Option<SyntaxTerm>,
+) -> Option<SyntaxTerm> {
+    let first = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let slot = slot.borrow();
+        let (selector, recorded) = slot.as_ref()?.first_point_naming_read(point)?;
+        Some((selector.clone(), recorded.clone()))
+    });
+    let Some((selector, recorded)) = first else {
+        return synthesize_at_read_origin(point, state, raise);
+    };
+    Some(SyntaxTerm::At {
+        selector,
+        expression: Box::new(raise(&recorded)?),
+    })
 }
 
 /// A state-bearing argument selects its memory by identity. An intermediate
