@@ -2052,6 +2052,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_definedness_by_bounds");
+        // A pointer distance has the same written subtraction, but its
+        // domain is a relationship between pointers, not signed overflow.
+        if matches!(search_input.goal(), Some(Proposition::Predicate { name, .. })
+            if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME)
+        {
+            return Ok(None);
+        }
         let goal_spelling = search_input.goal_spelling();
         let Some(SyntaxProposition::Defined { expression }) = goal_spelling.as_ref() else {
             return Ok(None);
@@ -2086,9 +2093,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let kernel =
                     base.lower_cited_surface_proposition(&defined, "signed read domain")?;
                 if matches!(kernel, Proposition::MemoryReadDefined { .. }) {
-                    let scope = base.driver().open_have(defined)?;
-                    let closed = scope.driver().apply_step(ProofStep::CloseByFact)?;
-                    base = closed.join()?;
+                    let Some(next) = Self::prepare_integer_read_domain(&base, defined)? else {
+                        return Ok(None);
+                    };
+                    base = next;
                 }
             }
         }

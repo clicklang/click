@@ -3880,6 +3880,22 @@ fn execute_verified_function_applications_with_suspension(
         // An unnamed byte projection can still have a checked resource
         // bound. Separate that bound from the entire retained borrow frame.
         let caller_borrows = caller_state.borrow_ledger();
+        // The call writes what its bound covers in the caller's state here.
+        let described = |requirement: Proposition| match requirement {
+            Proposition::ResourceSeparate { left, right } => {
+                let describe = |resource: &Resource| {
+                    Box::new(resource.described_in(
+                        &interface.composite_resource_definitions,
+                        &caller_state.description(),
+                    ))
+                };
+                Proposition::ResourceSeparate {
+                    left: describe(&left),
+                    right: describe(&right),
+                }
+            }
+            other => other,
+        };
         let first_write_ordinal = interface.contract_requires().len();
         let written_write_requirements = transfer.written_write_bounds.as_ref().map(|bounds| {
             let site = Arc::new(call_site());
@@ -3891,7 +3907,8 @@ fn execute_verified_function_applications_with_suspension(
                     let mut requirement = match bound {
                         Resource::Memory(range) => ledger.memory_access_requirement(range),
                         _ => ledger.resource_access_requirement(bound),
-                    }?;
+                    }
+                    .map(described)?;
                     if let Some(guard) = guard {
                         requirement =
                             Proposition::Implies(Box::new(guard.clone()), Box::new(requirement));
@@ -3921,6 +3938,7 @@ fn execute_verified_function_applications_with_suspension(
                         && interface.construction_parameter().is_none()
                 })
                 .and_then(|bound| ledger.resource_access_requirement(bound))
+                .map(described)
             else {
                 paths.push(FunctionPath::new(
                     FunctionOutcome::RuntimeError(RuntimeError::UnboundedWriteWithLiveView {
@@ -20423,15 +20441,8 @@ fn evaluate_resource_clauses_in_section(
         )?;
         match outcome {
             Ok(resource) => {
-                // The scratch prefix may already contain this exact owned
-                // instance. Repeating it makes identity lookup ambiguous;
-                // the final clause context still checks duplicate ownership.
-                if !matches!(resource.resource(), Resource::Instance(_))
-                    || !evaluation_resources.contains_exact_representation(&resource)
-                {
-                    evaluation_resources = evaluation_resources
-                        .unchecked_with_fact(resource_clause_read_supply(&resource, assumptions));
-                }
+                evaluation_resources =
+                    with_resource_clause_supply(evaluation_resources, &resource, assumptions);
                 supplied.push(resource.clone());
                 evaluated[index] = Some(resource);
             }
@@ -20729,6 +20740,24 @@ fn resource_clause_read_supply(fact: &ResourceFact, assumptions: &PureFactContex
     }
 }
 
+/// The scratch context `resources` with what an evaluated clause supplies.
+/// It may already hold this exact view or instance, as a contract's entry
+/// does. Repeating it makes an identity or whole-object lookup ambiguous; the
+/// final clause context still checks duplicate ownership.
+fn with_resource_clause_supply(
+    resources: ResourceContext,
+    fact: &ResourceFact,
+    assumptions: &PureFactContext,
+) -> ResourceContext {
+    let supply = resource_clause_read_supply(fact, assumptions);
+    let named_once = matches!(supply, ResourceFact::View(_))
+        || matches!(supply.resource(), Resource::Instance(_));
+    if named_once && resources.contains_exact_representation(&supply) {
+        return resources;
+    }
+    resources.unchecked_with_fact(supply)
+}
+
 /// The read authority a section's already-evaluated clauses supply to the
 /// clauses that still need one.
 ///
@@ -20745,11 +20774,7 @@ pub(in crate::kernel) fn resource_clause_section_supply(
     let mut base = state.resources().clone();
     base.capture_empty_memory_input(assumptions);
     for fact in supplied {
-        if !matches!(fact.resource(), Resource::Instance(_))
-            || !base.contains_exact_representation(fact)
-        {
-            base = base.unchecked_with_fact(resource_clause_read_supply(fact, assumptions));
-        }
+        base = with_resource_clause_supply(base, fact, assumptions);
     }
     if definitions.is_empty() {
         return base;
@@ -25583,7 +25608,7 @@ pub(super) fn function_outcome_from_body(
             restore_ledgers(&mut caller_state);
         }
         if return_resources.is_none() {
-            caller_state.instance_field_scope = state.instance_field_scope;
+            caller_state.instance_field_scope = state.instance_field_scope.clone();
         }
         for block in &retired_local_blocks {
             let slot = Address::new(block.clone(), AddressOffset::constant(0));
@@ -25604,7 +25629,7 @@ pub(super) fn function_outcome_from_body(
             )?;
         }
         caller_state.population_access = state.population_access.clone();
-        caller_state.observed_population_families = state.observed_population_families;
+        caller_state.observed_population_families = state.observed_population_families.clone();
 
         caller_state.restore_population_creation_after_call(
             original_creation.as_ref(),
@@ -25612,6 +25637,10 @@ pub(super) fn function_outcome_from_body(
         );
         caller_state.next_local_frame = state.next_local_frame;
         caller_state.next_local_lifetime = state.next_local_lifetime;
+        if return_resources.is_none() {
+            // Leaving the frame ends its automatic objects and nothing else.
+            caller_state.continue_held_since(&state);
+        }
         Ok(caller_state)
     };
     match outcome {

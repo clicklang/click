@@ -56,13 +56,12 @@ impl AccessExtent {
     /// `sizeof(T)`, for a type Click knows only by name, and the model's
     /// width for an algebraic value it lays out itself.
     pub fn of_algebraic(algebraic_type: &super::AlgebraicType) -> Self {
-        if algebraic_type.is_rigid()
-            && let parameter = TypeParameterName::of(algebraic_type)
+        if let parameter = TypeParameterName::of(algebraic_type)
             && parameter.has_abstract_size()
         {
             Self::Object(parameter)
         } else {
-            Self::Bytes(super::ABSTRACT_VALUE_WIDTH)
+            Self::Bytes(TypeParameterName::of(algebraic_type).cell_width())
         }
     }
 

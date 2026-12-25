@@ -1115,6 +1115,7 @@ mod tests {
             logical_source: "borrow.rs".into(),
             records: vec![],
             enums: vec![],
+            value_layouts: vec![],
             functions: vec![f],
         }
     }

@@ -323,6 +323,27 @@ mod tests {
         assert!(named.known_value(&base).is_some());
     }
 
+    /// A view of a whole abstract value permits reading it, and no write to
+    /// it or read of a value of another type.
+    #[test]
+    fn a_view_of_a_whole_abstract_value_permits_reading_it() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::new(
+            AddressBase::Symbolic(crate::kernel::Variable(7)),
+            AddressOffset::constant(0),
+        );
+        let object = |name| {
+            let ty = ProgramType::Parameter(TypeParameterName::intern(name));
+            MemoryRange::access(base.clone(), ty)
+        };
+        let resources = crate::kernel::ResourceContext::new()
+            .unchecked_with_fact(ResourceFact::view_memory(object("T")));
+        let facts = crate::kernel::PureFactContext::new();
+        assert!(resources.permits_object_access(&object("T"), false, &facts));
+        assert!(!resources.permits_object_access(&object("T"), true, &facts));
+        assert!(!resources.permits_object_access(&object("U"), false, &facts));
+    }
+
     /// Names the bytes `pointer[0..count]`.
     fn name_bytes(
         point: &ProgramPoint,

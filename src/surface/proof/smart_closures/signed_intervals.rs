@@ -484,7 +484,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("prepare_integer_read_domain");
         let scope = proof.driver().open_have(domain)?;
-        if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
+        if let Some(closed) =
+            attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
+        {
             return Ok(Some(closed.join()?));
         }
         Ok(None)

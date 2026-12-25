@@ -264,11 +264,14 @@ fn expand_composite_body_propositions_at_state(
                 .map_err(|_| internal("could not compose the checked authority members"))?
                 .0;
             let mut relations = vec![Proposition::ResourceComposition(child_context)];
+            let described = state.description();
             for child in children {
                 if let Some(owned) = child.owned_resource() {
                     relations.push(Proposition::ResourceContains {
-                        parent: Box::new(composite.resource().clone()),
-                        child: Box::new(owned.clone()),
+                        parent: Box::new(
+                            composite.resource().described_in(definitions, &described),
+                        ),
+                        child: Box::new(owned.described_in(definitions, &described)),
                     });
                 }
             }
@@ -278,6 +281,7 @@ fn expand_composite_body_propositions_at_state(
                 &composite,
                 definitions,
                 &at,
+                &state.description(),
                 assumptions,
                 anonymous_witnesses.as_deref_mut(),
             )
@@ -561,15 +565,24 @@ pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    described: &StateDescription,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
-    composite_resource_relation_propositions(composite, definitions, at, assumptions, None)
+    composite_resource_relation_propositions(
+        composite,
+        definitions,
+        at,
+        described,
+        assumptions,
+        None,
+    )
 }
 
 fn composite_resource_relation_propositions(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    described: &StateDescription,
     assumptions: &PureFactContext,
     anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
 ) -> Option<Vec<Proposition>> {
@@ -652,8 +665,8 @@ fn composite_resource_relation_propositions(
     }
     for child in &children {
         propositions.push(Proposition::ResourceContains {
-            parent: Box::new(composite.resource().clone()),
-            child: Box::new(child.clone()),
+            parent: Box::new(composite.resource().described_in(definitions, described)),
+            child: Box::new(child.described_in(definitions, described)),
         });
     }
     Some(propositions)

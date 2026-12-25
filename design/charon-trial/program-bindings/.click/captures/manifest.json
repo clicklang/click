@@ -23,11 +23,11 @@
         "sources": {
           "bindings.rs": {
             "artifact": {
-              "bytes": 22818,
+              "bytes": 22885,
               "path": ".click/captures/program_bindings/bindings.rs.ullbc",
-              "sha256": "72597535a8294863411a07561efbcdee1b38744aff8389ae39eb60079ef2662f"
+              "sha256": "a11076bfb4b4927b779f6f0cc2d1dc3527c8cd5c49eba5a3d138833e9e7a029b"
             },
-            "identity": "abd91d7e2057a7b11dcda2e862554d9f7355cdb846b60bc1639735336a256543",
+            "identity": "6f049378b72e06e718e97dbedf503da5225b90e7bddd29a9316dfc7b31a39fbb",
             "inputs": {
               "bindings.rs": "60f53f58c7e334dca7d56db274fcc984e646d958376ec1108284d08247325605"
             }

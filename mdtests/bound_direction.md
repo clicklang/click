@@ -2,6 +2,7 @@
 
 ```click
 import click::integer;
+import click::range;
 
 function least() -> Integer { -1 }
 function greatest() -> Integer { 1 }
@@ -145,28 +146,11 @@ instance IntRange<Direction> {
     law rebuild = direction_rebuild;
 }
 
-theorem range<T: IntRange>(x: T) {
-    ensures IntRange::lo<T>() <= IntRange::value(x) by {
-        apply(IntRange::limits<T>());
-        apply(IntRange::rebuild(x));
-        apply(IntRange::read<T>(IntRange::value(x)));
-        apply(int_range::clip_range(IntRange::value(x), IntRange::lo<T>(), IntRange::hi<T>()));
-        close();
-    }
-    ensures IntRange::value(x) <= IntRange::hi<T>() by {
-        apply(IntRange::limits<T>());
-        apply(IntRange::rebuild<T>(x));
-        apply(IntRange::read<T>(IntRange::value(x)));
-        apply(int_range::clip_range(IntRange::value(x), IntRange::lo<T>(), IntRange::hi<T>()));
-        close();
-    }
-}
-
 theorem next_increases<T: IntRange>(x: T) {
     let n: Integer = IntRange::value(x);
     requires n < IntRange::hi<T>();
     ensures IntRange::value(IntRange::clamp<T>(n + 1)) > n by {
-        apply(range<T>(x));
+        apply(range::observed(x));
         have IntRange::lo<T>() <= n + 1;
         have n + 1 <= IntRange::hi<T>();
         apply(IntRange::read<T>(n + 1));
