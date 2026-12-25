@@ -1745,7 +1745,7 @@ pub(super) fn evaluate_native_expression_paths(
                             path.facts,
                             path.obligations,
                             assumptions,
-                            state.resources(),
+                            state,
                         )
                     }
                     ExpressionOutcome::Value(_) => vec![ExpressionPath {
