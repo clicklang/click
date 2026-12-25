@@ -2859,3 +2859,4 @@ generated in resource bodies. Speed not measured.
 - 19:51 (real, 12-25): nightly test a_call_result_is_refused_in_a_definition_opened_at_entry fails on master since user's #7973 (enum call result accepted at entry); lane 7 found no hole; loops/branch calls untested. Told user; owner decides (restore refusal or change test).
 - 19:52 (real, 12-25): 359 (#7983) attack clean: auto-merge ON (standing). LATER: matching same Rust variable twice 'match binding b_some_N is already in scope'.
 - 19:52 (real, 12-25): #7983 PULLED from queue: attack was on 10ea5a5762 and missed one spot; lane 26 reruns on 6c3ed78290, then ready+auto-merge again.
+- 19:54 (real, 12-25): 337 (#7986) lane 12: 1,400 generated copies, master 19 false, fix 0; gate ok; NEW LOSS: copy at right-shift index (a + (i >> 1)); one-line have. ASKED USER.
