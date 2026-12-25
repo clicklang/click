@@ -316,6 +316,21 @@ impl InitializedBytes {
             })
     }
 
+    /// The runs of `block` recorded at an index rather than a constant offset.
+    pub(super) fn indexed_runs<'a>(
+        &'a self,
+        block: &'a AddressBase,
+    ) -> impl Iterator<Item = (&'a Address, u32)> + 'a {
+        use std::ops::Bound::{Excluded, Unbounded};
+        self.entries
+            .range((Excluded(constant_start(block, i64::MAX)), Unbounded))
+            .take_while(move |(at, _)| at.base == *block)
+            .map(|(at, length)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (at, *length)
+            })
+    }
+
     /// Whether one run of `block` holds every byte in `start..end`.
     pub(crate) fn covers_interval(
         &self,

@@ -7041,6 +7041,17 @@ pub(in crate::surface) fn describe_contract_segment(segment: &ContractSegment) -
         {
             referent
         }
+        ContractSegmentSurface::Range { base, .. } if segment.is_abstract_object() => {
+            // A reference names what it refers to.
+            reference_referent_place(base).unwrap_or_else(|| {
+                let base = describe_contract_expression(base);
+                if is_place_spelling(&base) || is_parenthesized(&base) {
+                    format!("*{base}")
+                } else {
+                    format!("*({base})")
+                }
+            })
+        }
         ContractSegmentSurface::Range { base, start, end }
         | ContractSegmentSurface::RecordRange {
             base, start, end, ..

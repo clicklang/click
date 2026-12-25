@@ -11356,6 +11356,15 @@ mod checked_singleton_substitution_tests {
                 &source,
             )
         };
+        // Matching a quantified fact to a goal renames the fact's binder.
+        let aligned = || {
+            crate::kernel::api::substitute_quantified_body_capture_free(
+                &source,
+                variable,
+                Variable(70_135),
+                &crate::kernel::Sort::INT32,
+            )
+        };
         // Forty-one instances spend every limit below while one is formed.
         let index = crate::kernel::test_terms::int32_variable(70_133);
         let less_equal = |left: KernelTerm, right: KernelTerm| {
@@ -11406,6 +11415,7 @@ mod checked_singleton_substitution_tests {
             &guided,
             &close,
             &enumerated,
+            &aligned,
         ] {
             assert!(walk().is_some());
             for limit in [0, 4, 64] {

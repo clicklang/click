@@ -843,6 +843,13 @@ method-interface rules below
 
 ### Trait method interfaces
 
+In [ordered keys](https://github.com/clicklang/click/blob/master/examples/ordered-keys/compare.click) the method contracts refer to
+`TotalOrder::lt` on the keys. Each `impl` checks its own method bodies.
+The proof of `dynamic` uses the [prefix lemma](https://github.com/clicklang/click/blob/master/examples/ordered-keys/order.click) under
+the comparison contract. The caller still needs the borrow and the
+precondition on the comparison counter. The verifier reports the
+abstract `Compare::cmp` contract as an external assumption.
+
 A method of a crate trait, `pub trait Shape { fn area(&self, scale: i32) ->
 i32; }`, has a contract in a `trait` block. Put required methods in an
 imported `.interface.click` file and name the trait by its path, as in
@@ -1057,7 +1064,7 @@ resource may own a value of an abstract type in its own allocation through
 a raw pointer to it: `resource owned_box<T>(p: *mut T) { ...; owns
 allocation(p, sizeof(T)); owns *p; }`. There `sizeof(T)` is the number of
 bytes a value of `T` takes, a term that is the type argument's own size at
-each instance, and `*p` is `p[0u64..sizeof(T)]`
+each instance, and `*p` owns that many bytes
 (`charon_generic_resource_owns_a_value_of_any_type_in_its_allocation`). A
 generic struct holding a `T`, `Wrap<T>`, has a symbolic layout: rustc may
 reorder its fields, so each field lies at `offsetof(Wrap<T>, value)` and the

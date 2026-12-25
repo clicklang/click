@@ -153,8 +153,10 @@ borrowing and storage identity independently of element ownership.
 
 ## Bounds and traits
 
-The [typeclass proposal](typeclasses.md) separates laws that a pure model
-must satisfy from the contract that connects a program call to the model.
+[Typeclasses](typeclasses.md) separate laws that a pure model must
+satisfy from the contract that connects a program call to the model. See
+[ordered keys](../examples/ordered-keys/README.md) for one shared proof
+used by C, C++ and Rust clients.
 
 Generalize the [Rust trait contract rule](../docs/reference/rust.md#trait-method-interfaces).
 Check the generic body against the bound's interface. At a call, forward

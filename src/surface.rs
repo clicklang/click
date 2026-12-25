@@ -8104,6 +8104,13 @@ impl ContractSegment {
             })
     }
 
+    /// Whether the segment is the whole object of an abstract type, `*p`.
+    /// The parser refuses the range spelling of one: `p[0..sizeof(T)]` counts
+    /// `T`s, not bytes, once an instance gives `T` a size.
+    pub(crate) fn is_abstract_object(&self) -> bool {
+        matches!(self.element_type, Some(ProgramType::Parameter(_))) && self.spans_symbolic_object()
+    }
+
     /// The width of the elements this range steps by, where its surface
     /// form or the elaboration of its base gives one: a field's width, a
     /// struct range's struct size, or the width of the cell type a plain

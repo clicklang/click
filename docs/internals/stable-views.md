@@ -476,10 +476,7 @@ out of an owned resource the body opened
 Borrow transitions are part of the proof object; expansion, profile, and
 audit run under the same rules and agree with verification. Refusals carry
 a category, the operation, a bounded subject, identifiers, and the origin;
-proven overlap is distinguished from unproved separation. Artifacts carry a
-resource-semantics version so no artifact minted under the retired
-interpretation certifies a claim. Version 3 includes checked implicit-local
-borrows and automatic lifetime retirement.
+proven overlap is distinguished from unproved separation.
 
 Shares, borrows, and support are indexed by identity; memory by allocation
 and range; dependencies by their immediate parent. Persistent edits are

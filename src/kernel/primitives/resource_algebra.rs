@@ -2081,6 +2081,20 @@ impl ResourceContext {
         &self.storage.index.owned_non_memory_facts
     }
 
+    /// The owned ranges whose base shares `pointer`'s root: one index lookup.
+    pub(in crate::kernel) fn owned_memory_ranges_from_root(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<Item = &MemoryRange> {
+        self.storage
+            .index
+            .owned_memory_by_root
+            .get(&memory_base_root(pointer))
+            .into_iter()
+            .flat_map(|entries| entries.iter())
+            .filter_map(|entry| self.fact(*entry).memory_own_range())
+    }
+
     pub(in crate::kernel) fn flat_owned_memory_ranges(&self) -> &HashedOrdMap<MemoryRange, ()> {
         &self.storage.index.owned_memory_ranges
     }
