@@ -84,8 +84,9 @@ A record shares its facts with the state it was taken from, so taking one copies
 
 A returned range of variable length is now also matched to the clause that supplies it under another name. Before, a range with no clause of its own name counted as apart.
 
-Two smaller changes go with it:
+Three smaller changes go with it:
 
+- After a call, the caller holds a range as an owner and as a view of it. The lookup for the clause that lends part of it now takes the owner. Without this, `fill(p, n); look(p, h, n)` was refused beside any other unwritten buffer.
 - Two unwritten clauses written from one address, such as `p[0..1]` beside `p[m..4]` with `m` unknown, now keep the longer of the two.
 - `owns uninitialized(p[i..n])` with 64-bit or unsigned bounds was recorded from `p`, not from `p + i`. It now starts where the clause does. That makes correct programs verify that master refuses, such as reading `z[1]` with `z == p` and `owns p[0..2]` beside `uninitialized(p[2..n])`.
 
@@ -228,7 +229,16 @@ False programs written to break this change, counted as accepted by the change a
 | Random array indexes | 6,082 | 0 | 66 |
 | Hand-written, buffer under two names | about 372 | 0 | not counted |
 
+**Two shapes are refused beside a second unwritten buffer `y`, and no proof line recovers them.** Master accepts them. Each verifies when the contract writes the first buffer under one name:
+
+- `consumes p[0..m]; consumes z[m..n]; produces p[0..n];` with `z == p`, where `y[0..m]` is consumed. Write `consumes p[m..n]`.
+- `fill(z, n)`, then a call that takes part of `y`, then a call that views `z[k..n]`, where the contract owns `p[0..n]` and `z == p`. Write `z[0..n]` in the contract.
+
+They came up in 2 of 2,058 and 1 of 437 correct random programs, from sets built to stress such shapes, so this is no general rate.
+
 **One hole this change does not close.** In 6,000 random programs with two or three names for a buffer, three false ones are still accepted, as on master. Each returns a range held in two pieces, one of them unwritten, under names that are equal only through two stored pointers. A separate change closes it.
+
+A further 900 random programs fill, wipe, lend, consume and view parts of a buffer under two names, beside a second buffer. Of 463 false ones none is accepted. Of 437 correct ones, 3 that master accepts are refused: 2 recover with `have z == p`, and one is the second shape above. 26 that master refuses verify.
 
 A further 2,811 programs, 1,497 of them aimed at filling through a second name, show no false program newly accepted. In those, 60 correct ones are lost, all recovered by one equality line, and 215 correct two-name ones are gained.
 
@@ -236,9 +246,10 @@ In the random sets, 178 correct call and body programs are lost and 298 gained; 
 
 ## Testing
 
-- Kernel tests: 7,708 of 7,708. Library tests: 3,705 of 3,706; `rewriting_a_pointer_cell_address_names_the_complete_read` ran past its 30-second limit on a slow machine. It passes when run alone, and the work of its slow fixture is unchanged (2,278,429 units, 2,278,425 on master).
+- Kernel tests: 7,708 of 7,708. Library tests: 3,706 of 3,706.
 - mdtests, examples, 142 nightly mdtests about bytes, 13 linux-rbtree proofs, formatting: pass.
-- cJSON: 33 of 33 pass, 273,427,715 work units (273,427,649 on master).
+- cJSON, before the last commit (the owner beside its view): 33 of 33 pass, 273,427,715 work units (273,427,649 on master).
+- Work: a function with 21 loads, stores or calls beside 4 to 32 unrelated unwritten locals, unwritten ranges or padded structs costs what it does on master, except beside unwritten ranges of variable length, and for calls of variable length beside unwritten ranges: one more unit for each such range at each load or call (5 where master has 4), at most 2% of the function's work.
 - An earlier version of this branch gave the same results as master on json-c, Bitcoin, 151 C++ mdtests and 124 Rust proof files, with no measurable cost.
 - Clippy, all targets: one error, `.err().expect()` in `src/surface/tests/expansion_tests.rs`, which is master's and not changed here. It keeps click-verifier's own tests from being linted.
 - 3,569 programs written by the author, compared with master: no false one accepted that master refuses, and 178 false ones that master accepts are refused.
