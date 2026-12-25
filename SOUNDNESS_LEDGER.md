@@ -2436,3 +2436,4 @@ generated in resource bodies. Speed not measured.
 - 05:48 (real, 12-25): lane 15 work-count fix: flaky test 7/10 fails -> 0/10; one expression in integer.rs + 1 test; 3 units still vary. Gate then USER.
 - 05:55 (real, 12-25): lane 5 head 08e6d2dae0, part C redesigned (call returning exactly the unwritten range drops the mark), +583/-61 src; store-after-fill now verifies. Audit, 2,784 comparison, gate running; attacks 26, 3, 28. #7955 in queue.
 - 05:58 (real, 12-25): lane 29 on #7956: 138/142 closed, 114 twins kept; open: program compares addresses (if (p == &s)) -> lane 21 adds if <=15 lines, else document. Lane 11: 338 generic store case = false theorem only, no closed program.
+- 05:59 (real, 12-25): #7956 newly refuses a second correct pattern: put() { consumes s; ensures s == 5; } then caller reads s (repair: owns s in callee). ASK USER; lane 29 counts uses.
