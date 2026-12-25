@@ -1,6 +1,6 @@
-From 63899babce5e39dddd109c28fe8e2d6b8db64cc5 Mon Sep 17 00:00:00 2001
+From ae65f517f665965c3bdbfa0aa6c3ef78f203db74 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 24 Dec 2026 20:13:55 +0000
+Date: Fri, 25 Dec 2026 01:43:52 +0000
 Subject: [PATCH] Owe a byte of 0 or 1 at each `_Bool` read
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
@@ -9,6 +9,7 @@ Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
  docs/concepts/undefined-behavior.md           |  31 ++++
  docs/internals/kernel.md                      |   2 +-
  docs/reference/language/c.md                  |   9 +-
+ docs/reference/rust.md                        |   5 +-
  ...ell_is_not_written_through_another_type.md |   4 +-
  ...ll_read_is_its_byte_tested_against_zero.md |   5 +-
  ...global_reads_as_its_byte_in_annotations.md |   3 +
@@ -27,17 +28,20 @@ Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
  .../proof/fact_reasoning/machine_ranges.rs    |  24 ++-
  src/languages/interface.rs                    |  20 +++
  .../kernel/eval/memory_loads/tests.rs         |  54 ++++++
- src/surface/parser.rs                         | 107 +++++++++++-
+ src/surface/parser.rs                         | 122 +++++++++++++-
  src/surface/parser/name_table.rs              |   2 +
  .../validation/definition_validation.rs       |   4 +-
  src/surface/verification/c_frontend.rs        |  19 +++
- 25 files changed, 815 insertions(+), 16 deletions(-)
+ tests/rust_import.rs                          |   2 +
+ tests/rust_import/bool_references.rs          |  46 ++++++
+ 28 files changed, 880 insertions(+), 19 deletions(-)
  create mode 100644 mdtests/a_bool_read_after_a_byte_write_is_refused.md
  create mode 100644 mdtests/a_bool_read_after_a_copy_of_a_good_byte.md
  create mode 100644 mdtests/a_bool_read_after_a_representation_copy_is_refused.md
  create mode 100644 mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md
  create mode 100644 mdtests/a_struct_copy_of_a_bad_bool_byte_is_refused.md
  create mode 100644 mdtests/a_struct_filled_by_memcpy_owes_its_bool_byte_to_a_reader.md
+ create mode 100644 tests/rust_import/bool_references.rs
 
 diff --git a/docs/concepts/undefined-behavior.md b/docs/concepts/undefined-behavior.md
 index 76738b02..8743ab7f 100644
@@ -114,6 +118,22 @@ index 2d23dd39..995e050b 100644
  objects and boolean pointer arithmetic are not modeled.
  
  ## Supported expressions and statements
+diff --git a/docs/reference/rust.md b/docs/reference/rust.md
+index 5bab7ad1..ce9d5d65 100644
+--- a/docs/reference/rust.md
++++ b/docs/reference/rust.md
+@@ -569,7 +569,10 @@ In the program, a Rust `bool` is Click's `Bool`. A comparison, `!`, `&&` or
+ split: `let c = a < b;` and `match o { Some(b) => !b, None => true }` need no
+ written case split, and `a != b` over two `bool`s is their logical
+ disequality. `b as u8` and `b as i32` are 1 when `b` holds and 0 otherwise.
+-`&bool` parameters and slices of `bool` are not supported.
++Slices of `bool` are not supported. Reading a `bool` through a reference `b`
++owes that its byte is 0 or 1. The clause `views *b;` or `owns *b;`, written or
++derived from the signature, says so. A `loop` block whose body writes `*b` and
++reads it again needs its own `owns *b;`.
+ 
+ ### Integer literals
+ 
 diff --git a/mdtests/a_bool_cell_is_not_written_through_another_type.md b/mdtests/a_bool_cell_is_not_written_through_another_type.md
 index c73a8cc0..8ce603f4 100644
 --- a/mdtests/a_bool_cell_is_not_written_through_another_type.md
@@ -619,10 +639,10 @@ index cb02afd1..abe327ad 100644
  mod operators;
  pub(in crate::kernel) mod pointer_tags;
 diff --git a/src/kernel/eval/expression.rs b/src/kernel/eval/expression.rs
-index 0b9d5199..1299da27 100644
+index 301b7bb7..14d21afd 100644
 --- a/src/kernel/eval/expression.rs
 +++ b/src/kernel/eval/expression.rs
-@@ -4478,6 +4478,10 @@ fn read_retained_lvalue_paths_without_ranges(
+@@ -4494,6 +4494,10 @@ fn read_retained_lvalue_paths_without_ranges(
                          &mut path.facts,
                      );
                  }
@@ -634,11 +654,11 @@ index 0b9d5199..1299da27 100644
                      for path in &mut paths {
                          if let ExpressionOutcome::Value(value) = &mut path.outcome
 diff --git a/src/kernel/eval/memory_loads.rs b/src/kernel/eval/memory_loads.rs
-index 19c11105..b96c14ae 100644
+index d33eb488..16238461 100644
 --- a/src/kernel/eval/memory_loads.rs
 +++ b/src/kernel/eval/memory_loads.rs
-@@ -1830,6 +1830,114 @@ fn owe_initialized_read(
-     );
+@@ -1838,6 +1838,114 @@ fn owe_initialized_read(
+         add_proof_obligation_with_context(obligations, assumptions, proposition, Some(&context));
  }
  
 +/// A C read of a `_Bool` owes that its byte is 0 or 1: any other byte is no
@@ -753,10 +773,10 @@ index 19c11105..b96c14ae 100644
  /// this memory decides, with the distinct case of an undecided cell left in
  /// `distinct_case` for the caller. `written` is the memory the load was read
 diff --git a/src/kernel/functions/globals_and_aggregates.rs b/src/kernel/functions/globals_and_aggregates.rs
-index 6e3c9286..11cc18b7 100644
+index 2fbeab3a..7dd02a94 100644
 --- a/src/kernel/functions/globals_and_aggregates.rs
 +++ b/src/kernel/functions/globals_and_aggregates.rs
-@@ -1333,6 +1333,7 @@ pub(super) fn copy_aggregate_fields_from(
+@@ -1338,6 +1338,7 @@ pub(super) fn copy_aggregate_fields_from(
                  .is_some_and(|value| value.byte_width() != element_type.byte_width());
              if let Some(value) = known.filter(|_| !holds_other_width) {
                  let value = copied_cell_value(value, source_point, &source_field);
@@ -764,7 +784,7 @@ index 6e3c9286..11cc18b7 100644
                  memory = memory.store_retained_invalidating_with_context(
                      destination_field,
                      value,
-@@ -1451,8 +1452,12 @@ pub(super) fn copy_aggregate_fields_from(
+@@ -1456,8 +1457,12 @@ pub(super) fn copy_aggregate_fields_from(
                  )
              });
              if let Some(value) = value {
@@ -779,7 +799,7 @@ index 6e3c9286..11cc18b7 100644
              }
          }
      }
-@@ -1490,6 +1495,20 @@ pub(super) fn copy_aggregate_fields_from(
+@@ -1495,6 +1500,20 @@ pub(super) fn copy_aggregate_fields_from(
      memory
  }
  
@@ -801,15 +821,15 @@ index 6e3c9286..11cc18b7 100644
  /// 64-bit word that is itself a read keeps the pointer its bytes represent, as
  /// reading the field and storing it does.
 diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
-index 08d11400..2e2afd81 100644
+index 426d77f2..79e774ac 100644
 --- a/src/kernel/mod.rs
 +++ b/src/kernel/mod.rs
 @@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
  /// artifacts.  This is deliberately separate from source and compiler
  /// identities: changing the authority interpretation must invalidate an old
  /// certificate even when its inputs are byte-identical.
--pub const RESOURCE_SEMANTICS_VERSION: u32 = 110;
-+pub const RESOURCE_SEMANTICS_VERSION: u32 = 111;
+-pub const RESOURCE_SEMANTICS_VERSION: u32 = 115;
++pub const RESOURCE_SEMANTICS_VERSION: u32 = 116;
  
  pub mod assumptions;
  mod difference_graph;
@@ -891,10 +911,10 @@ index f18fd2aa..4883baf2 100644
  mod tests {
      use super::*;
 diff --git a/src/languages/interface.rs b/src/languages/interface.rs
-index 97c036ff..f40b4319 100644
+index f2af5487..0376ceeb 100644
 --- a/src/languages/interface.rs
 +++ b/src/languages/interface.rs
-@@ -742,6 +742,14 @@ impl GlobalDeclarations {
+@@ -769,6 +769,14 @@ impl GlobalDeclarations {
              })
      }
  
@@ -909,7 +929,7 @@ index 97c036ff..f40b4319 100644
      /// Mirrors a scalar GlobalObject binding in the execution state.
      pub fn object_type(&self, name: &BindingName) -> Option<ProgramType> {
          match *self.0.declarations.get(name)? {
-@@ -1546,6 +1554,18 @@ impl RecordLayout {
+@@ -1573,6 +1581,18 @@ impl RecordLayout {
          })
      }
  
@@ -991,10 +1011,10 @@ index fdbfdf3e..531444eb 100644
 +    );
 +}
 diff --git a/src/surface/parser.rs b/src/surface/parser.rs
-index d7fc85c6..e8c8f719 100644
+index 5511fb08..aac353df 100644
 --- a/src/surface/parser.rs
 +++ b/src/surface/parser.rs
-@@ -417,6 +417,8 @@ pub(in crate::surface) struct ProgramLayouts {
+@@ -418,6 +418,8 @@ pub(in crate::surface) struct ProgramLayouts {
      pub(in crate::surface) struct_layouts:
          BTreeMap<String, crate::languages::interface::RecordLayout>,
      pub(in crate::surface) union_layouts: BTreeMap<String, syntax::CUnionLayout>,
@@ -1003,8 +1023,8 @@ index d7fc85c6..e8c8f719 100644
      /// Declared record and array storage addressable in each function.
      pub(in crate::surface) object_declarations:
          BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
-@@ -1501,6 +1503,8 @@ struct Parser {
-     rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
+@@ -1512,6 +1514,8 @@ struct Parser {
+     >,
      union_layouts: BTreeMap<String, syntax::CUnionLayout>,
      object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
 +    /// See [`ProgramLayouts::boolean_objects`].
@@ -1012,7 +1032,7 @@ index d7fc85c6..e8c8f719 100644
      /// The signature takes precedence over body locals of the same name.
      locals_by_function: BTreeMap<String, FunctionLocals>,
      /// An unnamed introduction gets its binder from the focused goal
-@@ -2130,6 +2134,7 @@ impl Parser {
+@@ -2157,6 +2161,7 @@ impl Parser {
          parser.rust_copy_parameters = layouts.rust_copy_parameters;
          parser.rust_bodies = layouts.rust_bodies;
          parser.recursion_peers_by_function = layouts.recursion_peers;
@@ -1020,7 +1040,7 @@ index d7fc85c6..e8c8f719 100644
          parser
              .implied_library_modules
              .extend(layouts.library_modules);
-@@ -2544,6 +2549,7 @@ impl Parser {
+@@ -2576,6 +2581,7 @@ impl Parser {
              library_primitives,
              symbols,
              object_declarations_by_function,
@@ -1028,7 +1048,7 @@ index d7fc85c6..e8c8f719 100644
              locals_by_function: BTreeMap::new(),
              implicit_intro: false,
              current_result_interface_type: None,
-@@ -5714,6 +5720,16 @@ impl Parser {
+@@ -5807,6 +5813,16 @@ impl Parser {
              .map(|(name, declaration)| (name.clone(), *declaration))
              .collect();
          let previous_objects = std::mem::replace(&mut self.names.object_declarations, objects);
@@ -1045,7 +1065,7 @@ index d7fc85c6..e8c8f719 100644
          let previous_reference_params = self
              .names
              .replace(NameKind::ReferenceParameter, reference_params);
-@@ -6419,6 +6435,7 @@ impl Parser {
+@@ -6565,6 +6581,7 @@ impl Parser {
          self.names.resource_bindings = previous_resource_bindings;
          self.names.resource_targets = previous_resource_targets;
          self.names.object_declarations = previous_objects;
@@ -1053,7 +1073,7 @@ index d7fc85c6..e8c8f719 100644
          self.names
              .replace(NameKind::ReferenceParameter, previous_reference_params);
          self.names
-@@ -6461,6 +6478,22 @@ impl Parser {
+@@ -6620,6 +6637,22 @@ impl Parser {
          let mut object_alignment_facts = Vec::new();
          for requirement in &requires {
              requirement_object_alignment_facts(requirement, &mut object_alignment_facts);
@@ -1076,7 +1096,7 @@ index d7fc85c6..e8c8f719 100644
          }
          let mut requires = requires;
          requires.extend(
-@@ -12702,6 +12735,14 @@ impl Parser {
+@@ -12873,6 +12906,14 @@ impl Parser {
                  return Err(self
                      .error("`loop` block must contain at least one item or a `decreases` clause"));
              }
@@ -1091,7 +1111,18 @@ index d7fc85c6..e8c8f719 100644
              self.loop_name_context = enclosing_name_context;
              self.loop_block_depth -= 1;
              if !iterations_was_bound {
-@@ -14772,6 +14813,15 @@ impl Parser {
+@@ -14851,8 +14892,9 @@ impl Parser {
+                 crate::kernel::program_expression::int32_literal(1),
+             );
+             let Some(layout) = self.record_range_layout(place_type)? else {
++                let element_type = boolean_referent(place_type);
+                 return Ok(vec![ContractSegment {
+-                    element_type: None,
++                    element_type,
+                     uninitialized: false,
+                     state: ContractSegmentState::Current,
+                     base,
+@@ -14944,6 +14986,15 @@ impl Parser {
                      "`{name}` alone names the variable that holds the pointer, which a contract cannot own; write `*{name}` for the object it points at"
                  )));
              }
@@ -1107,7 +1138,7 @@ index d7fc85c6..e8c8f719 100644
              let base = match base {
                  ProgramExpression::TypedLoad { pointer, .. } => *pointer,
                  ProgramExpression::Value(literal_value)
-@@ -14813,7 +14863,7 @@ impl Parser {
+@@ -14985,7 +15036,7 @@ impl Parser {
                  _ => SyntaxTerm::ProgramExpression(address),
              };
              return Ok(vec![ContractSegment {
@@ -1116,10 +1147,30 @@ index d7fc85c6..e8c8f719 100644
                  uninitialized: false,
                  state: ContractSegmentState::Current,
                  base,
-@@ -20512,6 +20562,61 @@ fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<S
+@@ -15025,8 +15076,12 @@ impl Parser {
+             start = ProgramExpression::Add(Box::new(offset.clone()), Box::new(start));
+             end = ProgramExpression::Add(Box::new(offset), Box::new(end));
+         }
++        // `b[0..1]` is `*b`.
++        let constant = super::validation::constant_program_expression_i64;
++        let element_type = boolean_referent(place_type)
++            .filter(|_| constant(&start) == Some(0) && constant(&end) == Some(1));
+         Ok(vec![ContractSegment {
+-            element_type: None,
++            element_type,
+             uninitialized: false,
+             state: ContractSegmentState::Current,
+             base,
+@@ -20710,6 +20765,67 @@ fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<S
      }
  }
  
++/// `Bool` for a Rust reference to a `bool`, whose clause carries the fact
++/// about its byte (`object_boolean_facts`).
++fn boolean_referent(place: Option<InterfaceType>) -> Option<ProgramType> {
++    (place?.pointee()? == InterfaceType::Bool).then_some(ProgramType::Bool)
++}
++
 +/// `*(base + bytes)` as a byte is at most 1: the `_Bool` there holds a value
 +/// of its type.
 +fn boolean_byte_fact(base: ProgramExpression, bytes: u32) -> SyntaxProposition {
@@ -1192,10 +1243,10 @@ index 435eabbe..035f744b 100644
      /// The C names (parameters, locals and file-scope objects) visible to the
      /// C function block being parsed. `true` and `false` are specification
 diff --git a/src/surface/validation/definition_validation.rs b/src/surface/validation/definition_validation.rs
-index e6db9427..b40f51d8 100644
+index 2cbd408c..594864fb 100644
 --- a/src/surface/validation/definition_validation.rs
 +++ b/src/surface/validation/definition_validation.rs
-@@ -3801,7 +3801,9 @@ fn constant_segment_covers_index(
+@@ -3833,7 +3833,9 @@ fn constant_segment_covers_index(
      start <= index && index < end
  }
  
@@ -1250,6 +1301,71 @@ index 66c204da..65e55ab9 100644
      tables.object_declarations.insert(
          function.name().to_string(),
          declarations
+diff --git a/tests/rust_import.rs b/tests/rust_import.rs
+index 1c1d1fd0..1217a1d9 100644
+--- a/tests/rust_import.rs
++++ b/tests/rust_import.rs
+@@ -10168,6 +10168,8 @@ mod array_lengths;
+ mod array_values;
+ #[path = "rust_import/assignment_order.rs"]
+ mod assignment_order;
++#[path = "rust_import/bool_references.rs"]
++mod bool_references;
+ #[path = "rust_import/capturing_closures.rs"]
+ mod capturing_closures;
+ #[path = "rust_import/closures.rs"]
+diff --git a/tests/rust_import/bool_references.rs b/tests/rust_import/bool_references.rs
+new file mode 100644
+index 00000000..7e7a75c7
+--- /dev/null
++++ b/tests/rust_import/bool_references.rs
+@@ -0,0 +1,46 @@
++use super::*;
++
++/// A `bool` read owes that its byte is 0 or 1. The clause a reference grants,
++/// written or derived from the signature, says so of its referent, and a
++/// function that owns one proves it again on return.
++#[test]
++fn a_rust_bool_is_read_and_written_through_a_reference() {
++    let p = Project::new(
++        "pub fn read(b: &bool) -> bool { *b }
++pub fn pass(b: &bool) -> bool { read(b) }
++pub fn flip(b: &mut bool) -> bool { let was = *b; *b = !was; was }
++pub fn again(b: &mut bool) -> bool { flip(b); *b }",
++    );
++    let unit = serde_json::json!({"units": {"borrow": {
++        "language": "rust",
++        "sources": {"borrow.rs": {}},
++        "crate": {"name": "borrow", "edition": "2024", "features": [],
++            "roots": ["borrow::read", "borrow::pass", "borrow::flip", "borrow::again"],
++            "files": ["borrow.rs"]},
++    }}});
++    fs::write(p.project_file(), unit.to_string()).unwrap();
++    p.refresh().unwrap();
++    let sidecar = "verifying \"borrow.rs\";
++fn borrow::read(b: &bool) -> bool { views *b; ensures result == *b; }
++fn borrow::pass(b: &bool) -> bool { ensures result == *b; }
++fn borrow::flip(b: &mut bool) -> bool { owns b[0..1]; ensures result == old(*b); }
++fn borrow::again(b: &mut bool) -> bool { ensures 0 == 0; }
++";
++    let verify = |sidecar: &str| {
++        fs::write(p.root.join("borrow.click"), sidecar).unwrap();
++        ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
++            .map(|_| ())
++            .map_err(|error| format!("{error:?} {error}"))
++    };
++    verify(sidecar).unwrap();
++    let error = verify(&sidecar.replace("result == old(*b)", "result == *b")).unwrap_err();
++    assert!(error.contains("result == *b"), "{error}");
++    // A callee that promises only the byte leaves the next read unproved.
++    let bytes = sidecar.replace(
++        "fn borrow::flip(b: &mut bool) -> bool { owns b[0..1]; ensures result == old(*b); }",
++        "extern fn borrow::flip(b: &mut bool) -> bool { owns (b as (uint8 *))[0..1]; }",
++    );
++    assert_ne!(bytes, sidecar);
++    let error = verify(&bytes).unwrap_err();
++    assert!(error.contains("whose byte may not be 0 or 1"), "{error}");
++}
 -- 
 2.43.0
 
