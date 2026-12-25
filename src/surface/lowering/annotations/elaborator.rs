@@ -571,6 +571,17 @@ impl Elaborator<'_> {
             | SyntaxTerm::Field {
                 field_type: Some(InterfaceType::Parameter(ty)),
                 ..
+            }
+            // A raised field of a local struct records its declared type
+            // only in its load.
+            | SyntaxTerm::Field {
+                field_type: None,
+                lowered:
+                    ProgramExpression::TypedLoad {
+                        value_type: ProgramType::Parameter(ty),
+                        ..
+                    },
+                ..
             } if crate::surface::holds_spec_value(*ty) => Some(*ty),
             SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
                 self.enum_program_value_type(inner, typing)

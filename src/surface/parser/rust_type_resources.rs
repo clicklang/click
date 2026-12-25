@@ -10,9 +10,9 @@
 //!   `Box<Box<u32>>` or `Box<Wrap<T>>`;
 //! - a type parameter not bound by `Copy` holds its abstract resource,
 //!   `T(v)`. A scalar or a `Copy` parameter owns nothing;
-//! - a generic struct without a separate drop invariant holds what its
-//!   fields' values hold, `Wrap<T>(w)` being `T(w.value)` and
-//!   `Wrap<Box<u32>>(w)` being `Box<u32>(w.value)`;
+//! - a struct without a separate drop invariant holds what its fields'
+//!   values hold, `Wrap<T>(w)` being `T(w.value)`, `Wrap<Box<u32>>(w)`
+//!   being `Box<u32>(w.value)` and `m::Log(l)` being `Vec<u8>(l.bytes)`;
 //! - an enum holds what the fields of its active variant own. The
 //!   imported declaration retains each field's source type even when
 //!   several distinct types have the same representation.
@@ -45,7 +45,10 @@ struct TypeParameters {
 /// a name is `Copy` in every function or in none. A written library
 /// instance's head, `extern fn Box::new<T>`, declares its parameters but
 /// bounds nothing and is not read for `Copy`.
-fn type_parameters(source: &[Spanned]) -> Result<TypeParameters, ClickError> {
+fn type_parameters(
+    source: &[Spanned],
+    structs: &BTreeMap<String, RecordLayout>,
+) -> Result<TypeParameters, ClickError> {
     let token = |at: usize| source.get(at).map(|(token, _)| token);
     let mut copy = BTreeMap::<String, SourcePosition>::new();
     let mut owning = BTreeMap::<String, SourcePosition>::new();
@@ -78,8 +81,9 @@ fn type_parameters(source: &[Spanned]) -> Result<TypeParameters, ClickError> {
                 continue;
             };
             // A written instance's head names its concrete arguments, `u32`
-            // or a box's instance name `Box_A3_u32`: types, not parameters.
-            if concrete_type_name(name) {
+            // a box's instance name `Box_A3_u32`, or a single-file unit's
+            // struct `Log`: types, not parameters.
+            if concrete_type_name(name) || external && structs.contains_key(name) {
                 at += 1;
                 while at < close && token(at) != Some(&Token::Comma) {
                     at += 1;
@@ -275,8 +279,8 @@ enum Owned {
     Declared(String),
     /// An enum's resource name and the importer name of its declaration.
     Enum { name: String, instance: String },
-    /// An instance of a generic crate struct: what each field's value owns,
-    /// `Wrap<T>(w)` being `T(w.value)`.
+    /// A crate struct: what each field's value owns, `Wrap<T>(w)` being
+    /// `T(w.value)`.
     Fields(Vec<(String, Owned)>),
 }
 
@@ -320,31 +324,31 @@ impl Types<'_> {
                 }
                 return Some(Owned::Declared(resource));
             }
-            // Resolve this instance's fields directly. A crate may only
-            // import Wrap<Box<u32>>, with no abstract Wrap<T> declaration
-            // in the sidecar. The compiler substitutes the fields in both.
-            if let Some(layout) = self.struct_layouts.get(name) {
-                if layout.has_rust_drop_glue() {
-                    // The explicit destructor contract carries the recursive
-                    // invariant instead of expanding it one link at a time.
-                    return Some(Owned::Nothing);
-                }
-                let mut fields = Vec::new();
-                for (field, layout) in layout.fields_in_order() {
-                    let Some(ty) = layout.rust_type() else {
-                        continue;
-                    };
-                    let owned = self.owned(ty)?;
-                    if owned != Owned::Nothing {
-                        fields.push((field.to_string(), owned));
-                    }
-                }
-                return Some(if fields.is_empty() {
-                    Owned::Nothing
-                } else {
-                    Owned::Fields(fields)
-                });
+        }
+        // Resolve this instance's fields directly. A crate may only
+        // import Wrap<Box<u32>>, with no abstract Wrap<T> declaration
+        // in the sidecar. The compiler substitutes the fields in both.
+        if let Some(layout) = self.struct_layouts.get(name) {
+            if layout.has_rust_drop_glue() {
+                // The explicit destructor contract carries the recursive
+                // invariant instead of expanding it one link at a time.
+                return Some(Owned::Nothing);
             }
+            let mut fields = Vec::new();
+            for (field, layout) in layout.fields_in_order() {
+                let Some(ty) = layout.rust_type() else {
+                    continue;
+                };
+                let owned = self.owned(ty)?;
+                if owned != Owned::Nothing {
+                    fields.push((field.to_string(), owned));
+                }
+            }
+            return Some(if fields.is_empty() {
+                Owned::Nothing
+            } else {
+                Owned::Fields(fields)
+            });
         }
         let instance = instance_name(name, base, &arguments);
         if let Some(imported) = self.enums.get(&instance) {
@@ -372,9 +376,7 @@ impl Types<'_> {
                 instance,
             });
         }
-        self.struct_layouts
-            .contains_key(name)
-            .then_some(Owned::Nothing)
+        None
     }
 
     /// An explicitly modeled recursive record keeps its own invariant.
@@ -933,7 +935,7 @@ pub(super) fn write_type_resources(
         types: Types {
             struct_layouts,
             enums,
-            parameters: type_parameters(&source)?,
+            parameters: type_parameters(&source, struct_layouts)?,
             declared,
         },
         definitions: BTreeMap::new(),
