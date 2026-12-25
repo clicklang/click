@@ -248,7 +248,31 @@ False programs written to break this change, counted as accepted by the change a
 - `views p[0..k]; views p[k..n]; consumes uninitialized(y[0..n]);`, where the body gives `y` away and then lends `p[k..n]`. `consumes` in place of `views` is the same. Write `views p[0..n]`.
 - `consumes y[0..n]; consumes uninitialized(p[0..n]);` with `v == y`, where the body calls `fill(v, 0, n)`, fills only part of `p`, and then lends `y[0..n]` or `v[0..n]`. Write `consumes v[0..n]`.
 
-**One hole this change does not close.** In 6,000 random programs with two or three names for a buffer, three false ones are still accepted, as on master. Each returns a range held in two pieces, one of them unwritten, under names that are equal only through two stored pointers. A separate change closes it.
+Another author's attack found one more: `consumes uninitialized(x[n..1]); owns p[0..k];` with `x == p + 2` and `k == 2`, and an empty body. Writing `owns p[0..2]` recovers it.
+
+**One hole this change does not close.** In 6,000 random programs with two or three names for a buffer, three false ones are still accepted, as on master. Each returns a range held in two pieces, one of them unwritten, under names that are equal only through two stored pointers. A separate change closes it. The same hole now also reaches a piece that a call filled, which master refuses because it doesn't accept the fill at all:
+
+```c
+void fill(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p, unsigned char *z, unsigned char **o, unsigned char **oo, unsigned long k, unsigned long n) { fill(p, k, n); }
+```
+
+```click
+extern void fill(uint8* q, uint64 a, uint64 b) { consumes uninitialized(q[a..b]); produces q[a..b]; }
+void f(uint8* p, uint8* z, uint8** o, uint8** oo, uint64 k, uint64 n) {
+    owns o[0..1];
+    requires oo == o;
+    requires o[0] == p;
+    requires z == oo[0];
+    requires k <= n;
+    requires n <= 5;
+    consumes uninitialized(p[k..n]);
+    consumes uninitialized(z[0..k]);
+    produces p[0..n];                // false: z[0..k] is unwritten. Verifies; master refuses it
+}
+```
+
+With `consumes p[k..n]` and no call, master accepts the same false claim.
 
 A further 4,800 random programs fill, wipe, lend and hand back buffers under one or two names, beside globals, parameters or a second buffer. Of 2,124 false ones none is accepted. No correct one that master accepts is lost, and 212 that master refuses verify.
 
