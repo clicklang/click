@@ -15547,6 +15547,17 @@ fn combine_memory_resource_facts(
         }
         _ => {}
     }
+    // Two ranges written end to start hold no common element, so neither is
+    // searched for inside the other. Clauses that split one array at a
+    // boundary, as the written and spare parts of a vector do, are such a pair.
+    if let (Some(left), Some(right)) = (
+        memory_resource_fact_range(left),
+        memory_resource_fact_range(right),
+    ) && (memory_ranges_meet_as_written(left, right)
+        || memory_ranges_meet_as_written(right, left))
+    {
+        return None;
+    }
     match (left, right) {
         _ if memory_resource_fact_entails(left, right, assumptions) => Some(left.clone()),
         _ if memory_resource_fact_entails(right, left, assumptions) => Some(right.clone()),
@@ -15560,6 +15571,14 @@ fn combine_memory_resource_facts(
         ) => merge_memory_ranges(left, right, assumptions).map(ResourceFact::own_memory),
         _ => None,
     }
+}
+
+/// Whether `high` starts at the very bound that ends `low`, over one base.
+fn memory_ranges_meet_as_written(low: &MemoryRange, high: &MemoryRange) -> bool {
+    low.base() == high.base()
+        && low.element_width() == high.element_width()
+        && low.has_wide_bounds() == high.has_wide_bounds()
+        && low.stored_bounds()[1] == high.stored_bounds()[0]
 }
 
 /// Joins two abutting ranges named through one provenance.
