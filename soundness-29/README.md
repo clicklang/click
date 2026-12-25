@@ -24,6 +24,9 @@ tests, and not meant to be merged.
   commit 23ad8152; apply with `git am`. It replaces the older version in this
   branch's own sources. Its results are in the PR text.
 - `p7/{x,y}.py`: the rule's Rust cases. `p10/cpp.py`: its C++ cases.
+- `global-byte-names.patch`: names a non-static global's bytes in proofs, which
+  the rule needs. Base commit f4a36288b0, the head of PR #7918; apply with
+  `git am`. `p11/gen.py` holds its cases.
 - `bool-read-rule-pr.md`: title and body for its pull request.
 - `p8/b.py`: programs that put a bad byte in a `_Bool` by a copy, a wrapper or
   a byte write. Run `python3 b.py <old>,<new> [regex]`.

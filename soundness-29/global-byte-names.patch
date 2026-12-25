@@ -1,0 +1,86 @@
+From d26e6c912a387f701330ab9dc3ca48fb191a2ecc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 03:53:10 +0000
+Subject: [PATCH] Name an external global's bytes from its own slot
+
+A proof found from a bound on a byte of a non-static global was dropped,
+because its premise could not be written back in source form.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
+---
+ ...ound_on_a_global_s_byte_is_written_back.md | 47 +++++++++++++++++++
+ src/surface/proof/surface_synthesis.rs        |  3 +-
+ 2 files changed, 49 insertions(+), 1 deletion(-)
+ create mode 100644 mdtests/a_bound_on_a_global_s_byte_is_written_back.md
+
+diff --git a/mdtests/a_bound_on_a_global_s_byte_is_written_back.md b/mdtests/a_bound_on_a_global_s_byte_is_written_back.md
+new file mode 100644
+index 00000000..fa8c27ed
+--- /dev/null
++++ b/mdtests/a_bound_on_a_global_s_byte_is_written_back.md
+@@ -0,0 +1,47 @@
++# A bound on a global's byte is written back as the source wrote it
++
++A proof found from a fact about one byte of a global cites that fact in
++source form, `(&count as (uint8 *))[2] <= 1u8`. The address is named from the
++global's own slot, whether the global is `static` or visible to other files.
++
++```c filename=bytes.c
++int count;
++static int hidden;
++_Bool flag;
++
++int look(void) { return 0; }
++int look_hidden(void) { return 0; }
++
++void fill(unsigned char *c) { *c = 1; }
++int set(void) { fill((unsigned char *)&flag); return 0; }
++```
++
++```click
++verifying "bytes.c";
++
++int32 look() {
++    views (&count as (uint8 *))[0..4];
++    requires (&count as (uint8 *))[2] <= 1u8;
++    ensures (&count as (uint8 *))[2] <= 3u8;
++}
++
++int32 look_hidden() {
++    views (&hidden as (uint8 *))[0..4];
++    requires (&hidden as (uint8 *))[2] <= 1u8;
++    ensures (&hidden as (uint8 *))[2] <= 3u8;
++}
++
++void fill(uint8* c) {
++    owns c[0..1];
++    ensures c[0] == 1u8;
++}
++
++int32 set() {
++    owns flag;
++    ensures (&flag as (uint8 *))[0] == 1u8;
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
+index 5c12a741..3d9d3690 100644
+--- a/src/surface/proof/surface_synthesis.rs
++++ b/src/surface/proof/surface_synthesis.rs
+@@ -15083,7 +15083,8 @@ fn synthesize_surface_pointer_in_frame(
+             .name_for_slot(&pointer.with_offset(AddressOffset::constant(0)))
+         && name.local_id().is_none_or(|id| !id.is_temporary())
+         && (state.locals().aggregate_layout(name).is_some()
+-            || state.locals().scalar_object_type(name).is_some())
++            || state.locals().scalar_object_type(name).is_some()
++            || state.global_object_type(name).is_some())
+     {
+         let base = ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
+             surface_local_name(name),
+-- 
+2.43.0
+

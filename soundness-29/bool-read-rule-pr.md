@@ -31,6 +31,15 @@ int f(void) {                       /* ensures result == 1 */
 - Copying a struct owes nothing, as in C. The copy keeps the byte, and the
   later read owes it.
 
+## Bytes of a global that is not `static`
+
+A caller must now prove a bound on the byte of a `_Bool` global it returns.
+Click found that proof and then dropped it, because it could not write
+`(&g as (uint8 *))[0] <= 1u8` back in source form for a global that is not
+`static`. One line in `surface_synthesis.rs` names the address from the
+global's own slot. Byte bounds on such `int` and `long` globals, which failed
+before this change, prove as well.
+
 ## Compatibility
 
 Some existing proofs will be refused until they are changed:
