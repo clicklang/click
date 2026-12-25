@@ -2777,3 +2777,4 @@ generated in resource bodies. Speed not measured.
 - 17:24 (real, 12-25): lane 4 call-beside-views fix works (55 lines, linear: 141,058 -> 29,976 at 64), local; needs gate + attack (26). 347 merges with cad0f7f92e, merged gate running.
 - 17:26 (real, 12-25): row 363 is a wrong value (gcc -O1+; clang and -O0 agree with the proof). Lane 29 designs a class mark at free. Ended locals (row 297, documented #7883) have the same gap: USER choice.
 - 17:29 (real, 12-25): USER YES: merge nine (stack, nightly, 338, expand, D, 7956, 7938, 7949; 7907 only after its loss-F repair passes) and session 27 may push its three fixes to its own branch.
+- 17:30 (real, 12-25): OPENED #7967 stack, #7968 nightly, #7969 row 338 (squashed onto master 63104f28a8), #7970 expand, #7971 observe speed. Auto-merge ON for #7938 only. ORDER: 7938, 7949, 7956 (resolve scaling test conflict), 7967, 7968, 7969, 7970, 7971, 7907 last after loss F repair.
