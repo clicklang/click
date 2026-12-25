@@ -357,6 +357,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "type",
     "type_of",
     "uint8",
+    "intn",
     "uintn",
     "unfold",
     "unpack",
@@ -763,6 +764,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/result.click",
         include_str!("../library/result.click"),
+    ),
+    (
+        "library/int_range.click",
+        include_str!("../library/int_range.click"),
     ),
     (
         "library/permutation.click",
@@ -1997,6 +2002,9 @@ pub struct FunctionBlock {
     constructs: Vec<ResourceClause>,
     ensures: Vec<EnsureClause>,
     exceptional_ensures: Vec<EnsureClause>,
+    /// The string literals the clauses name (`f.string_literal(0)`). A
+    /// caller's entry views them, as it does the callee's own.
+    named_string_literals: std::sync::Arc<BTreeSet<crate::kernel::StringLiteralId>>,
     /// As `requirement_source_clauses`, for `ensures`.
     ensure_source_clauses: Vec<usize>,
     /// Shared: every frontier `loop` binds its clause into a copy of this
@@ -6653,6 +6661,23 @@ impl RecordedStates {
             .program_point()
             .names_read_view(point)
             .then_some((selector, state))
+    }
+
+    /// A recorded point in the state a resource is described in: the point it
+    /// was described at, or else where that memory first occurred. Two hash
+    /// lookups.
+    fn point_describing(
+        &self,
+        moment: &crate::kernel::ResourceMoment,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        moment
+            .point_id()
+            .and_then(|id| self.recorded_point_holding(id))
+            .filter(|(_, state)| moment.is_of(state.memory()))
+            .or_else(|| {
+                self.point_holding_shared_memory(moment.shared_memory())
+                    .filter(|(_, state)| moment.is_of(state.memory()))
+            })
     }
 
     /// The recorded point a memory first occurred at, when it has a name.
@@ -12761,6 +12786,12 @@ impl FunctionBlock {
 
     pub fn is_external(&self) -> bool {
         self.external
+    }
+
+    pub(in crate::surface) fn named_string_literals(
+        &self,
+    ) -> &BTreeSet<crate::kernel::StringLiteralId> {
+        &self.named_string_literals
     }
 
     pub fn requires(&self) -> &[Requirement] {

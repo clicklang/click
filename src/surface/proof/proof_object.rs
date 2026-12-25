@@ -598,8 +598,9 @@ struct MaintenanceResourceScope {
 #[derive(Clone)]
 pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// Number of enclosing C arm boundaries privately crossed and still
-    /// awaiting their certificate. A nested split starts at zero and its
-    /// certificate accounts for exactly its own boundary.
+    /// awaiting their certificate. A nested split starts at zero. Its
+    /// certificate accounts for its own boundary only when the arm is
+    /// written as the shared suffix, not with `finish()`.
     private_arm_depth: usize,
     maintenance_scope: Option<Arc<MaintenanceResourceScope>>,
     pub(in crate::surface::proof) departures: PersistentMap<usize, Arc<OutcomeEvidence>>,

@@ -2678,7 +2678,42 @@ impl AnnotationLowerer<'_> {
                     .iter()
                     .map(|argument| self.lower_declared_resource_argument(argument, environment))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(super::declared_resource(*kind, name, arguments))
+                // A footprint read from memory is described in the state this
+                // spelling is read in.
+                let while_held = match self
+                    .spec_definitions
+                    .resources
+                    .and_then(|resources| resources.compiled_definitions.get())
+                {
+                    Some(definitions) => {
+                        crate::kernel::CompositeResourceDefinition::footprint_moment(
+                            definitions,
+                            name,
+                        )
+                    }
+                    None => Some(false),
+                };
+                let moment = while_held.map(|while_held| {
+                    let point = if environment.at_function_entry {
+                        SpecPoint::FunctionEntry
+                    } else {
+                        environment.current_point.clone()
+                    };
+                    let held = match &point {
+                        SpecPoint::At(_) => environment
+                            .reference_state
+                            .as_ref()
+                            .map(|state| state.held_record())
+                            .unwrap_or_default(),
+                        _ => Default::default(),
+                    };
+                    crate::kernel::SpecResourceMoment {
+                        point,
+                        while_held,
+                        held,
+                    }
+                });
+                Ok(super::declared_resource(*kind, name, arguments, moment))
             }
             R::Authority {
                 family,
@@ -2909,7 +2944,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        if let Some(value) = self.unsigned_primitive(&term, typing) {
+        if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }
         let boxed_integer = |child: SyntaxTerm| Box::new(self.integer_surface_term(child, typing));
@@ -3563,7 +3598,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        if let Some(value) = self.unsigned_primitive(&term, typing) {
+        if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }
         let boxed_native = |child: SyntaxTerm| Box::new(self.native_surface_term(child, typing));
@@ -6327,7 +6362,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        if let Some(value) = self.unsigned_primitive(&term, typing) {
+        if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }
         if let SyntaxTerm::MachineContext(ty @ InterfaceType::Parameter(p), value) = term {

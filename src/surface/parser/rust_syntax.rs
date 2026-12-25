@@ -527,6 +527,11 @@ impl Parser {
                 Some(Token::Ident(method)) => Some(method.clone()),
                 _ => None,
             };
+            // The clause proofs of a method written out at concrete types are
+            // checked on the generic method.
+            if written && external {
+                self.rust_written_instances.insert(self.position);
+            }
             match self.parse_function_block(external) {
                 Ok(block) => {
                     if let (Some(trait_name), Some(method)) = (&self.rust_impl_trait, method)

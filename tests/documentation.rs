@@ -1074,8 +1074,25 @@ fn declare_library_inventory(
     module: Option<&str>,
     declarations: &mut BTreeSet<String>,
 ) {
-    for line in source.lines() {
-        let line = line.trim_start();
+    for_each_library_declaration(source, |declaration| {
+        let line = declaration.lines().next().unwrap_or_default();
+        // A member is named by its bound. Bindings inside an instance
+        // refer to existing declarations and introduce no new symbols.
+        if let Some((owner, _)) = line
+            .strip_prefix("bound ")
+            .and_then(|rest| rest.split_once('<'))
+        {
+            declarations.insert(format!("bound.{owner}"));
+            for member in declaration.lines().skip(1) {
+                let Some((kind @ ("function" | "law"), rest)) = member.trim_start().split_once(' ')
+                else {
+                    continue;
+                };
+                let (name, _) = rest.split_once('(').expect("member parameters");
+                declarations.insert(format!("{kind}.{owner}::{name}"));
+            }
+            return;
+        }
         if let Some(rest) = line.strip_prefix("abstract resource ") {
             let name = rest
                 .split(|ch: char| ch == '(' || ch.is_whitespace())
@@ -1114,11 +1131,7 @@ fn declare_library_inventory(
                 }
             }
         }
-    }
-    for_each_library_declaration(source, |declaration| {
-        if let Some(name) =
-            c_interface_function_name(declaration.lines().next().unwrap_or_default())
-        {
+        if let Some(name) = c_interface_function_name(line) {
             declarations.insert(format!("extern.{name}"));
         }
     });
@@ -1232,7 +1245,9 @@ fn for_each_library_declaration(source: &str, mut check: impl FnMut(&str)) {
     let mut declaration = String::new();
     let mut depth = 0usize;
     for line in source.lines() {
-        let starts = line.starts_with("theorem ")
+        let starts = line.starts_with("bound ")
+            || line.starts_with("instance ")
+            || line.starts_with("theorem ")
             || line.starts_with("axiom ")
             || line.starts_with("type ")
             || line.starts_with("spec enum ")

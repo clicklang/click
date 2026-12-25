@@ -84,10 +84,9 @@ pub(super) fn check_packable(
             | ClickType::Algebraic(AlgebraicTypeApplication {
                 rigid: true, name, ..
             }) => {
-                if !allowed
-                    .get(name)
-                    .is_some_and(|set| set.contains("Packable") || set.contains("uintn"))
-                {
+                if !allowed.get(name).is_some_and(|set| {
+                    set.contains("Packable") || set.contains("uintn") || set.contains("intn")
+                }) {
                     return Err(format!(
                         "packing an arbitrary `{name}` requires the bound `{name}: Packable`"
                     ));
@@ -122,32 +121,39 @@ fn check_packable_leaf(ty: &ClickType) -> Result<(), String> {
 
 /// A lexical parameter may itself forward a bound. Neither its source
 /// spelling nor a proof about its type value supplies that evidence.
-fn check_uintn(ty: &ClickType, allowed: Option<&TypeBounds>) -> Result<(), String> {
+fn check_native(ty: &ClickType, allowed: Option<&TypeBounds>, family: &str) -> Result<(), String> {
     use InterfaceType as I;
-    let name = match ty {
-        ClickType::Program(I::UInt8 | I::UInt16 | I::UInt32 | I::UInt64(_) | I::UInt128) => {
-            return Ok(());
-        }
-        ClickType::Parameter(name)
-        | ClickType::Algebraic(AlgebraicTypeApplication {
-            rigid: true, name, ..
-        }) => name.as_str(),
-        ClickType::Program(I::Parameter(parameter)) if parameter.has_abstract_size() => {
-            parameter.name()
-        }
-        _ => {
+    let unsigned = family == "uintn";
+    if let Some(name) = forwarded_parameter(ty) {
+        if allowed.is_some_and(|bounds| !bounds.get(name).is_some_and(|set| set.contains(family))) {
+            let description = if unsigned { "an unsigned" } else { "a signed" };
             return Err(format!(
-                "type `{}` does not satisfy `uintn`; use a typed unsigned operand or write the type argument explicitly, for example `<uint32>`",
-                validation::describe_click_type(ty)
+                "using `{name}` as {description} integer requires the bound `{name}: {family}`"
             ));
         }
-    };
-    if allowed.is_some_and(|bounds| !bounds.get(name).is_some_and(|set| set.contains("uintn"))) {
-        return Err(format!(
-            "using `{name}` as an unsigned integer requires the bound `{name}: uintn`"
-        ));
+        return Ok(());
     }
-    Ok(())
+    if matches!(
+        (family, ty),
+        (
+            "uintn",
+            ClickType::Program(I::UInt8 | I::UInt16 | I::UInt32 | I::UInt64(_) | I::UInt128)
+        ) | (
+            "intn",
+            ClickType::Program(I::Int8 | I::Int16 | I::Int32 | I::Int64(_) | I::Int128)
+        )
+    ) {
+        return Ok(());
+    }
+    let (kind, example) = if unsigned {
+        ("unsigned", "uint32")
+    } else {
+        ("signed", "int32")
+    };
+    Err(format!(
+        "type `{}` does not satisfy `{family}`; use a typed {kind} operand or write the type argument explicitly, for example `<{example}>`",
+        validation::describe_click_type(ty)
+    ))
 }
 
 pub(super) fn check_bounds(
@@ -187,11 +193,18 @@ pub(super) fn check_requirements(
     catalog: &bounds::Catalog,
     allowed: &TypeBounds,
 ) -> Result<(), String> {
+    // Diagnose a native argument at its written bound before reporting
+    // a derived parent, such as IntRange.
+    for family in ["uintn", "intn"] {
+        if required.contains(family) {
+            check_native(ty, Some(allowed), family)?;
+        }
+    }
     for name in required {
         crate::instrumentation::record_deterministic_work(1);
         match name.as_str() {
             "Packable" => check_packable(ty, datatypes, allowed)?,
-            "uintn" => check_uintn(ty, Some(allowed))?,
+            "uintn" | "intn" => {}
             _ => {
                 if let Some(p) = forwarded_parameter(ty) {
                     if !allowed.get(p).is_some_and(|set| set.contains(name)) {
@@ -222,8 +235,10 @@ fn check_bound_instances(
         if bound.contains("Packable") {
             check_packable_leaf(ty)?;
         }
-        if bound.contains("uintn") {
-            check_uintn(ty, None)?;
+        for family in ["uintn", "intn"] {
+            if bound.contains(family) {
+                check_native(ty, None, family)?;
+            }
         }
     }
     Ok(())

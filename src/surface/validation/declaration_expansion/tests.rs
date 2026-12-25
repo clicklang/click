@@ -328,7 +328,7 @@ int32* __errno_location() {
 "#
     );
     let modules = load_library_modules(&[("library/c/errno.interface.click", &interface)]).unwrap();
-    let (library, _) = build_library_selection(&modules, 1).unwrap();
+    let (library, _, _) = build_library_selection(&modules, 1).unwrap();
     let sidecar = format!(
         "{RESOURCE}\n{}",
         r#"
@@ -381,7 +381,7 @@ int32 set_error(int32* cell) {
 fn standard_library_cache_preserves_all_declarations() {
     // Build the selection independently from the same parsed modules.
     // A second parse introduces fresh binder identities even for equal text.
-    let (fresh, _) = build_library_selection(library_modules().unwrap(), u64::MAX).unwrap();
+    let (fresh, _, _) = build_library_selection(library_modules().unwrap(), u64::MAX).unwrap();
     assert_eq!(standard_library().unwrap(), &fresh);
     // Accessors return independently owned categories, never a mutable view
     // of the process-wide syntax or a clone of unrelated categories.
@@ -418,8 +418,11 @@ fn prove_library_part(part: usize) {
         .unwrap_or_else(|error| panic!("standard library failed: {}", error.message()));
     // A kernel law over an index type is proved once per index type it
     // admits, so compare the proved clauses rather than counting results.
+    // A law is a conditional statement. Its concrete proof obligations
+    // are the ordinary named theorems checked below.
     let declared = theorems
         .iter()
+        .filter(|theorem| !theorem.is_bound_law())
         .flat_map(|theorem| (0..theorem.ensures().len()).map(|index| (theorem.name(), index)))
         .collect::<BTreeSet<_>>();
     let proved = verified
@@ -427,6 +430,17 @@ fn prove_library_part(part: usize) {
         .map(|result| (result.theorem_definition.name(), result.ensure_index))
         .collect::<BTreeSet<_>>();
     assert_eq!(proved, declared);
+    let library = full_library().unwrap();
+    for table in library.file.bounds.instances.values() {
+        for instance in table.values() {
+            for proof in instance.laws.values() {
+                assert!(
+                    proved.contains(&(proof.as_str(), 0)),
+                    "unproved witness {proof}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

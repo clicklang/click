@@ -386,6 +386,7 @@ const IMPLICIT_LIBRARY_MODULES: &[&str] = &[
     "library/list.click",
     "library/option.click",
     "library/result.click",
+    "library/int_range.click",
 ];
 
 /// The `library/` identities of the implicit Click library modules.
@@ -405,7 +406,9 @@ struct LibraryModule {
 /// a name index of its theorems.
 #[derive(Debug)]
 pub(in crate::surface) struct LibrarySelection {
-    pub(super) file: ClickFile,
+    pub(in crate::surface) file: ClickFile,
+    /// No local proof ordinals escape the checked library.
+    pub(in crate::surface) exported_bounds: Arc<bounds::Catalog>,
     theorem_index: BTreeMap<String, usize>,
     theorem_conclusions: planning::theorems::TheoremConclusionIndex,
     next_resource_field_variable: u64,
@@ -576,7 +579,7 @@ fn library_selection(mask: u64) -> Result<&'static LibrarySelection, ClickError>
     // the first one stored is kept. A selection can first be needed in the
     // middle of a proof, and expansion resets the thread's ambient proof
     // source and diagnostic naming, so it is built on its own thread.
-    let (file, theorem_index) = std::thread::scope(|scope| {
+    let (file, theorem_index, exported_bounds) = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("click-library-selection".to_string())
             .stack_size(64 * 1024 * 1024)
@@ -597,12 +600,15 @@ fn library_selection(mask: u64) -> Result<&'static LibrarySelection, ClickError>
             theorem_conclusions: {
                 let mut index = planning::theorems::TheoremConclusionIndex::default();
                 for (ordinal, theorem) in file.theorem_definitions().iter().enumerate() {
-                    index.insert(theorem, ordinal);
+                    if !theorem.is_bound_law() {
+                        index.insert(theorem, ordinal);
+                    }
                 }
                 index
             },
             file,
             theorem_index,
+            exported_bounds,
             next_resource_field_variable: modules.last().map_or(
                 crate::surface::lowering::FIRST_RESOURCE_FIELD_VARIABLE,
                 |module| module.next_resource_field_variable,
@@ -787,19 +793,26 @@ pub(in crate::surface) fn library_import_hint(name: &str) -> String {
     })
 }
 
+type LibraryDeclarations = (ClickFile, BTreeMap<String, usize>, Arc<bounds::Catalog>);
+
 fn build_library_selection(
     modules: &[LibraryModule],
     mask: u64,
-) -> Result<(ClickFile, BTreeMap<String, usize>), ClickError> {
+) -> Result<LibraryDeclarations, ClickError> {
     let mut file = empty_library_file()?;
     // The built-in tuple datatypes are part of every library selection.
     file.algebraic_type_definitions
         .extend(crate::surface::tuples::definitions());
     for (index, module) in modules.iter().enumerate() {
         if mask & (1 << index) != 0 {
+            std::sync::Arc::make_mut(&mut file.bounds).import(&module.file.bounds)?;
             append_library_module(&mut file, module.file.clone());
         }
     }
+    // Retain the public tables before expansion attaches proof ordinals.
+    // Two selections differing only in imports can number the same
+    // witnesses differently. Clients depend on the bindings themselves.
+    let exported_bounds = file.bounds.clone();
     let mut file = expand_declared_resource_clauses(file)?;
     // The library's contracts are bodiless: each range is elaborated from
     // its block's declared signature.
@@ -811,7 +824,7 @@ fn build_library_selection(
         .enumerate()
         .map(|(index, theorem)| (theorem.name().to_string(), index))
         .collect();
-    Ok((file, theorem_index))
+    Ok((file, theorem_index, exported_bounds))
 }
 
 /// The whole Click library, for the accessors that are not specific to one
@@ -913,10 +926,14 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
         let mut module = module;
         let path = crate::surface::library_module_path(identity);
         for theorem in &mut module.theorem_definitions {
-            theorem.name = format!("{path}::{}", theorem.name);
+            if !theorem.is_bound_law() {
+                theorem.name = format!("{path}::{}", theorem.name);
+            }
         }
         for function in &mut module.click_function_definitions {
-            if crate::surface::names::is_qualified_declaration(identity, &function.name) {
+            if !function.name.contains("::")
+                && crate::surface::names::is_qualified_declaration(identity, &function.name)
+            {
                 function.name = format!("{path}::{}", function.name);
             }
         }
@@ -946,7 +963,7 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
 
 #[cfg(test)]
 fn load_standard_library(modules: &[(&str, &str)]) -> Result<ClickFile, ClickError> {
-    build_library_selection(&load_library_modules(modules)?, u64::MAX).map(|(file, _)| file)
+    build_library_selection(&load_library_modules(modules)?, u64::MAX).map(|(file, _, _)| file)
 }
 
 /// Appends one library module's declarations after the earlier modules', so
@@ -1026,7 +1043,7 @@ pub(in crate::surface) fn expand_declared_resource_clauses_for_project(
     locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     let library = file_library(&file)?;
-    expand_declarations(file, Some(&library.file), None, locals)
+    expand_declarations(file, Some(library), None, locals)
 }
 
 /// An imported declaration has already been expanded where it was defined.
@@ -1038,7 +1055,7 @@ pub(in crate::surface) fn expand_module_declarations(
     locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     let library = file_library(imports)?;
-    expand_declarations(local, Some(&library.file), Some(imports), locals)
+    expand_declarations(local, Some(library), Some(imports), locals)
 }
 
 /// Resolve ghost parameters after imports and forward declarations are
@@ -1098,12 +1115,13 @@ fn resolve_contract_value_parameters(
 
 fn expand_declarations(
     mut file: ClickFile,
-    library: Option<&ClickFile>,
+    library: Option<&LibrarySelection>,
     imports: Option<&ClickFile>,
     locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     crate::surface::clear_ambient_proof_source();
-    bounds::resolve(&mut file, imports)?;
+    bounds::resolve(&mut file, imports, library.map(|l| &l.exported_bounds))?;
+    let library = library.map(|l| &l.file);
     // The library itself has neither a parent library nor family rules.
     let family_rules = library.is_some();
     let inherited = library.into_iter().chain(imports);
