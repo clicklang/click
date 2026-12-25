@@ -49,11 +49,12 @@ def prog(seed):
     return ' '.join(m.decl)+' int main(void) { '+' '.join(m.loc+m.init)+' '+b+f' return {m.v()}; }}\n'
 def one(seed):
     src=prog(seed); out=[]
-    for cc,o in (('clang','-O0'),('gcc','-O2')):
-        b=f'{S}/p16/n/M{seed}{cc}'; open(b+'.c','w').write('#include <stdio.h>\n#define main f\n'+src+'#undef main\nint main(void) { printf("%d", f()); return 0; }\n')
-        p=subprocess.run([cc,'-w',o,*(['-fsanitize=undefined','-fsanitize-trap=undefined'] if cc=='clang' else []),b+'.c','-o',b],capture_output=True,text=True)
+    for cc,o in (('clang','-O0'),('gcc','-O2'),('gcc','-O0')):
+        b=f'{S}/p16/n/M{seed}{cc}{o}'; open(b+'.c','w').write('#include <stdio.h>\n#define main f\n'+src+'#undef main\nint main(void) { printf("%d", f()); return 0; }\n')
+        p=subprocess.run([cc,'-w',o,*(['-fsanitize=undefined','-fsanitize-trap=undefined'] if cc=='clang' else [] if o=='-O2' else ['-fsanitize=undefined','-fno-sanitize-recover']),b+'.c','-o',b],capture_output=True,text=True)
         if p.returncode: return seed,'CC',src,p.stderr[:200]
         p=subprocess.run([b],capture_output=True,text=True); out.append('UB' if p.returncode else p.stdout); os.remove(b); os.remove(b+'.c')
+    out=g.fix(out)
     sp=lambda e: f'int32 main() {{ ensures {e}; }}\n'
     if out[0]=='UB': a=g.click(f'M{seed}u',src,sp('0 == 0')); return seed,'UB-'+a[0],src,a[1][:300]
     if out[0]!=out[1]: return seed,'CCDIFF',src,str(out)

@@ -60,16 +60,20 @@ def prog(seed):
     t=r.choice(list(TY)[:-1]); loc=''
     body=g.seq(r.randint(1,3),1 if r.random()<.6 else 2); ret=g.e(r.randint(0,2),True)
     R=r.choice([t,'int','long']); return P,body,ret,R
+# clang checks the arm of a constant `? :` that is not taken; gcc does not. Undefined only if both say so.
+def fix(o):
+    if len(o)<3 or o[0].startswith('CC'): return o
+    return [o[2],o[1]] if o[0]=='UB' and o[2]!='UB' else o[:2]
 def native(seed):
     P,b,ret,R=prog(seed); sig=', '.join(f'{t} {v}' for v,t,_ in P); src=f'{R} f({sig}) {{ {b} return {ret}; }}\n'
     out=[]
-    for cc,o in (('clang','-O0'),('gcc','-O2')):
-        d=f'{S}/p16/n/{seed}{cc}'; h='#include <stdio.h>\n'+src+'int main(void){ printf("%s\\n",'+('""' if 0 else '"") ;')+f' {R} x = f({", ".join(lit(v) for _,_,v in P)}); printf((({R})-1)<0 ? "%ld" : "%lu", (long)x); return 0; }}\n'
-        open(d+'.c','w').write(h); fl=['-fsanitize=undefined','-fsanitize-trap=undefined'] if cc=='clang' else ['-fno-strict-aliasing']
+    for cc,o in (('clang','-O0'),('gcc','-O2'),('gcc','-O0')):
+        d=f'{S}/p16/n/{seed}{cc}{o}'; h='#include <stdio.h>\n'+src+'int main(void){ printf("%s\\n",'+('""' if 0 else '"") ;')+f' {R} x = f({", ".join(lit(v) for _,_,v in P)}); printf((({R})-1)<0 ? "%ld" : "%lu", (long)x); return 0; }}\n'
+        open(d+'.c','w').write(h); fl=['-fsanitize=undefined','-fsanitize-trap=undefined'] if cc=='clang' else ['-fno-strict-aliasing'] if o=='-O2' else ['-fsanitize=undefined','-fno-sanitize-recover']
         p=subprocess.run([cc,'-w',o,*fl,d+'.c','-o',d],capture_output=True,text=True)
         if p.returncode: out.append('CC'+p.stderr[:200]); continue
         p=subprocess.run([d],capture_output=True,text=True); out.append('UB' if p.returncode else p.stdout.split()[-1]); os.remove(d); os.remove(d+'.c')
-    return P,src,R,out
+    return P,src,R,fix(out)
 def click(name,src,spec):
     f=f'{S}/p16/run/{name}.md'; open(f,'w').write(f'# x\n```c filename=t.c\n{src}```\n```click\nverifying "t.c";\n{spec}```\n```expect\npass\n```\n')
     try: p=subprocess.run([f'{S}/bin/{BIN}','verify',f],capture_output=True,text=True,timeout=60)

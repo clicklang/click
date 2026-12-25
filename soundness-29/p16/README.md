@@ -12,3 +12,8 @@ Click gets the true result, a false one, and `0 == 0` where the program is undef
 Set `S` to a folder with `bin/click-m7c` and `p16/`, and `B` to another binary name.
 
 No false claim and no undefined program was accepted. Two crashes and some refusals of correct programs were found.
+
+clang's checker also traps on a bad constant shift in the arm of `? :` that is not taken.
+`g.py` and `g2.py` now call a program undefined only when gcc's checker agrees. The saved result files are from before that;
+`recount.py` rechecks them: 27 of 569 were defined, and Click accepted no false result for them (`r.recount`).
+`g3.py` still uses clang alone.
