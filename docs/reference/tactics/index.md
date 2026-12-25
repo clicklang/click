@@ -2403,11 +2403,11 @@ execution can publish `contains(R, region.footprint)` directly. `R` is the
 checked caller-side resource selected for the call input, or their separating
 conjunction in contract order. The producer retains those abstract resources
 without unfolding their bodies. Borrowed and consumed inputs both count: the
-call writes only memory they hand it, and a named resource it produces is made
-from them, so such an output does not cancel the bound. A produced memory
-range that no consumed input covers is memory the callee held already: it is
-part of the call's footprint and does cancel the bound
-(`mdtests/a_produced_range_no_input_covers_cancels_the_footprint_bound.md`).
+call writes only memory they hand it. Produced memory that no consumed input
+covers, whether a range or the body of a named resource, is memory the callee
+held already: it is part of the call's footprint and cancels the bound
+(`mdtests/a_produced_range_no_input_covers_cancels_the_footprint_bound.md`). An
+abstract resource names no memory, so producing one does not cancel it.
 After the call a
 consumed instance is no longer held; name it as it was before the call with
 `at(point, name)`

@@ -1307,6 +1307,22 @@ impl PathLink {
             .then(|| log.step.clone())
     }
 
+    /// The steps before the last one, newest first, as far as they run
+    /// without a gap back from `after`, the memory the last one starts from.
+    pub(in crate::kernel) fn recorded_steps_before(
+        &self,
+        after: &SharedMemory,
+    ) -> impl Iterator<Item = Arc<MemoryDerivation>> + use<> {
+        let mut log = self.steps().and_then(|last| last.previous.clone());
+        let mut after = after.clone();
+        std::iter::from_fn(move || {
+            let current = log.take().filter(|log| log.produced == after)?;
+            after = current.step.base().clone();
+            log = current.previous.clone();
+            Some(current.step.clone())
+        })
+    }
+
     /// Whether this is a contract call's effect point.
     pub(crate) fn is_call_effect(&self) -> bool {
         self.node().is_some_and(|node| node.call_effect)
