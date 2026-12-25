@@ -7661,7 +7661,12 @@ impl SymbolicMemory {
             }
             self = prepared;
         }
-        let names = crate::kernel::functions::padded_object_spellings(destination, context);
+        // Without a record, no other name of a local's bytes needs one.
+        let names = if destination.base.is_local_block() && !self.has_padded_objects() {
+            vec![destination.clone()]
+        } else {
+            crate::kernel::functions::padded_object_spellings(destination, context)
+        };
         for name in &names {
             self.open_padding(name, Some(1), padding);
         }

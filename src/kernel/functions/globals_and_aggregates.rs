@@ -1252,8 +1252,11 @@ fn padding_written_on_both_sides(
 ) -> Vec<u32> {
     /// Longer gaps are taken as unwritten.
     const GAP_LIMIT: u32 = 64;
-    let names = super::unwritten_overlap::base_spellings(destination, assumptions);
-    if names.iter().any(|name| name.base.is_local_block()) {
+    if destination.base.is_local_block()
+        || super::unwritten_overlap::base_spellings(destination, assumptions)
+            .iter()
+            .any(|name| name.base.is_local_block())
+    {
         return Vec::new();
     }
     let written = |object: &Address, byte: u32| {
