@@ -421,7 +421,7 @@ impl PureFactContext {
         let [argument] = arguments else {
             return false;
         };
-        let Some(ProgramValue::Pointer(pointer)) = argument.program_value_native() else {
+        let Some(pointer) = argument.pointer_value() else {
             return false;
         };
         let Some(evidence) = pointer.object_type_evidence() else {

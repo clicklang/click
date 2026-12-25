@@ -4607,6 +4607,63 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    fn a_range_and_a_cell_past_a_pointer_field_round_trip() {
+        let records = round_trip_records(
+            "field_pointer_range.md",
+            r#"# A range and a cell through a pointer a resource field holds
+
+```c filename=field_pointer_range.c
+struct slice { int start; int end; int *data; };
+void put(struct slice *s, int value) { s->data[s->start] = value; }
+```
+
+```click
+resource slice(s: struct slice*) {
+    field data: int32*;
+    field start: int32;
+    field end: int32;
+    owns *s;
+    owns data[start..end];
+    fact s->start == start;
+    fact s->end == end;
+    fact s->data == data;
+    fact 0 <= start;
+    fact start < end;
+}
+
+verifying "field_pointer_range.c";
+
+void put(struct slice* s, int32 value) {
+    owns r: slice(s);
+    ensures r.data == old(r.data);
+} by {
+    let { data: d, start: a, end: e } = unfold(r);
+    step();
+    have d[a] == value by { close(); }
+    let r = fold(slice(s), { data: d, start: a, end: e });
+    step_until(function.exit);
+    close();
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        for spelling in ["r.data[a..e]", "r.data + a", "r.data + old(s->start)"] {
+            assert!(
+                records.iter().any(|fields| fields[7].contains(spelling)),
+                "{spelling}: {records:#?}"
+            );
+        }
+        assert!(
+            records.iter().all(|fields| fields[0] == "same"),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_saved_pointer_range_round_trips_with_its_symbolic_endpoints() {
         let records = round_trip_records(
             "saved_pointer_range.md",

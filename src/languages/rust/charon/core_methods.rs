@@ -270,9 +270,7 @@ impl Adapter<'_> {
         for argument in std::iter::once(&payload).chain(error.as_ref()) {
             super::super::names::push_type_argument(
                 &mut function,
-                &self
-                    .library_argument_spelling(argument)
-                    .ok_or_else(refused)?,
+                &argument.resource_type_name().ok_or_else(refused)?,
             );
         }
         let (default, specification) = if method == "unwrap_or" {
@@ -329,9 +327,7 @@ impl Adapter<'_> {
             return Err(refused());
         };
         let payload = self.ty(payload)?;
-        let type_name = self
-            .library_argument_spelling(&payload)
-            .ok_or_else(refused)?;
+        let type_name = payload.resource_type_name().ok_or_else(refused)?;
         let option = self.option_enum(payload)?;
         let reference = Type::Reference {
             mutable: true,

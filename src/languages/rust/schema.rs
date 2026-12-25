@@ -99,9 +99,8 @@ pub enum Type {
     Box {
         pointee: Box<Type>,
     },
-    /// A `Vec<T>` of a scalar: the value of the library's primitive type
-    /// `Vec<T>`, the sequence the vector holds. Its heap buffer and capacity
-    /// are outside the model.
+    /// A logical sequence with its source element type retained for
+    /// instantiation of the library's ownership contracts.
     Vec {
         element: Box<Type>,
     },
@@ -263,8 +262,16 @@ impl Type {
                 super::names::push_type_argument(&mut name, &pointee.resource_type_name()?);
                 Some(name)
             }
+            Self::Vec { element } => {
+                Some(super::names::vec_type_name(&element.resource_type_name()?))
+            }
             scalar => scalar.scalar_name().map(str::to_owned),
         }
+    }
+
+    /// An imported value carried by one datatype in a program slot.
+    pub fn is_algebraic_value(&self) -> bool {
+        matches!(self, Type::Enum { .. } | Type::Vec { .. })
     }
 
     /// An integer or `bool`: what a scalar parameter, result or field is.
@@ -450,6 +457,10 @@ pub struct Function {
     /// function of this path, `click::rust::u32::min`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core_method: Option<String>,
+    /// Its type parameters the source bounds by `Copy`: a sidecar may
+    /// write that bound on no other.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub copy_parameters: BTreeSet<String>,
     pub span: Span,
     /// The function's statements as written, by their `statement(i)...`
     /// paths, in preorder; a MIR `Site` names one by its index here.

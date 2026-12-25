@@ -2713,6 +2713,20 @@ impl RetainedProgramValue {
         Some((&word.numeric, &word.pointer))
     }
 
+    /// The numeric word of an address (`p as uint64`) or of a tag on one,
+    /// whose spelling lowers back to this complete value. A complete word that
+    /// was passed in or loaded has an identity its number does not determine.
+    pub fn computed_address_word(&self) -> Option<KernelTerm> {
+        match &self.0.value {
+            StoredProgramPayload::PointerInteger { word, .. }
+                if !matches!(word.kind, PointerIntegerKind::Word { .. }) =>
+            {
+                word.numeric.producer_root()
+            }
+            _ => None,
+        }
+    }
+
     pub(in crate::kernel) fn same_producer(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }

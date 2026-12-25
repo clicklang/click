@@ -727,6 +727,7 @@ pub(in crate::surface) fn verify_click_project_theorem_context(
         .iter()
         .find(|theorem| theorem.name() == theorem_name)
         && !theorem.is_interface_export()
+        && !theorem.is_bound_law()
         && !file.theorem_is_selected(theorem)
     {
         return Err(ClickError::new(format!(
@@ -754,6 +755,11 @@ fn verify_click_file_theorem_context(
         .iter()
         .find(|definition| definition.name() == theorem_name)
         .ok_or_else(|| ClickError::new(format!("unknown theorem `{theorem_name}`")))?;
+    if theorem.is_bound_law() {
+        return Err(ClickError::new(format!(
+            "law `{theorem_name}` is proved by each instance"
+        )));
+    }
     if theorem.is_interface_export() {
         return Err(ClickError::new(format!(
             "theorem `{theorem_name}` is a library interface assumption and has no proof to verify"
@@ -2696,9 +2702,12 @@ fn verify_program_in_context(
         .filter(|theorem| file.theorem_is_selected(theorem))
         .map(|theorem| theorem.name().to_string())
         .collect::<Vec<_>>();
+    // A bound law is conditional on the selected witnesses. Their
+    // ordinary theorem names carry any assumptions in a partial check.
     let all_theorem_names = file
         .theorem_definitions()
         .iter()
+        .filter(|theorem| !theorem.is_bound_law())
         .map(|theorem| theorem.name().to_string())
         .collect::<Vec<_>>();
     let all_function_names = file
@@ -5339,12 +5348,9 @@ impl parser::ProgramLayouts {
     fn of_execution(execution: &crate::languages::PreparedExecution, cpp: bool) -> Self {
         let mut tables = parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
-            rust_enum_types: execution
-                .rust_enums
-                .iter()
-                .map(|(name, instance)| (name.clone(), instance.value_type))
-                .collect(),
-            rust_enums: execution.rust_enums.clone(),
+            rust_enum_types: execution.rust_types.carriers.clone(),
+            rust_enums: execution.rust_types.enums.clone(),
+            rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
                 execution.rust_binding_conversions.clone(),
@@ -5428,22 +5434,6 @@ impl parser::ProgramLayouts {
                         })
                         .collect(),
                 );
-            }
-            for interface_type in function
-                .parameters()
-                .iter()
-                .map(|parameter| parameter.interface_type())
-                .chain([function.return_type()])
-            {
-                // An enum or a `Vec` a parameter or result holds or refers to.
-                if let InterfaceType::Parameter(enum_type) =
-                    interface_type.pointee().unwrap_or(interface_type)
-                    && enum_type.primitive_instance().is_some()
-                {
-                    tables
-                        .rust_enum_types
-                        .insert(rust_enum_type_name(enum_type), enum_type);
-                }
             }
             if let Some(generic) = function.generic_instance() {
                 if let Some(target) = function.rust_destructor() {
@@ -7030,6 +7020,20 @@ pub(super) fn function_resource_summary_with_entry_ranges(
     _resource_environment: &ResourceEnvironment,
     mut entry_ranges: Option<&mut BTreeMap<usize, ContractSegment>>,
 ) -> Result<(Vec<ResourceSpec>, Vec<ResourceSpec>), ClickError> {
+    // An interface imported as an assumption can also be selected for
+    // verification. Its body must never inherit an unchecked move promise.
+    let move_spec = |spec: ResourceSpec| {
+        if !function_block.is_external() {
+            return Err(ClickError::new(
+                "moves_in and moves_out require an assumed function interface",
+            )
+            .with_kind(ClickErrorKind::Type));
+        }
+        spec.with_intact_transfer().ok_or_else(|| {
+            ClickError::new("moves_in and moves_out require an owned declared resource")
+                .with_kind(ClickErrorKind::Type)
+        })
+    };
     let borrowed_resources = function_block
         .ensures()
         .iter()
@@ -7163,6 +7167,13 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                 .with_role(role)
                 .with_state_source(ResourceStateSource::Entry)
                 .with_clause_position(clause_index, clause_count);
+            if function_block
+                .requirement_source_clauses
+                .get(index)
+                .is_some_and(|source| function_block.moves_in.contains(source))
+            {
+                *spec = move_spec(spec.clone())?;
+            }
         }
         resource_clause_index += 1;
     }
@@ -7186,7 +7197,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
         .count();
     let ensure_positions = function_block.resource_ensure_positions();
     let mut ensure_clause_index = 0;
-    for ensure in function_block.ensures() {
+    for (index, ensure) in function_block.ensures().iter().enumerate() {
         let Ensure::Resource(resource) = ensure.ensure() else {
             continue;
         };
@@ -7240,6 +7251,13 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             })
             .transpose()?;
         for mut spec in specs {
+            if function_block
+                .ensure_source_clauses
+                .get(index)
+                .is_some_and(|source| function_block.moves_out.contains(source))
+            {
+                spec = move_spec(spec)?;
+            }
             // Instance ownership is identity-borrowed but field-produced: its
             // selected identity comes from entry while its declared fields are
             // checked against the post-call instance.  Keep that exceptional
@@ -9914,104 +9932,6 @@ mod retained_caller_tests {
 
 #[cfg(test)]
 mod construction_return_tests;
-
-/// The name a sidecar's Rust type resolves to for enum type `enum_type`: a
-/// crate enum's own name, or an `Option` or `Result` instance's importer
-/// name.
-fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
-    let algebraic_type = enum_type.algebraic_type();
-    let spelling = |argument: &crate::kernel::AlgebraicValueType| -> String {
-        match argument {
-            // A value of a Rust type parameter is a C value of that type.
-            crate::kernel::AlgebraicValueType::Program(crate::kernel::ProgramType::Parameter(
-                name,
-            )) => name.name().to_string(),
-            crate::kernel::AlgebraicValueType::Program(crate::kernel::ProgramType::Pointer(
-                interned!(crate::kernel::ProgramType::Str),
-            )) => "&str".into(),
-            // A shared slice, one wide pointer: the chunk of
-            // `Option<&[u8]>`.
-            crate::kernel::AlgebraicValueType::Program(
-                slice @ crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Slice(_)),
-                ),
-            ) => {
-                let element = match slice
-                    .slice_element()
-                    .unwrap_or(crate::kernel::ProgramType::Void)
-                {
-                    crate::kernel::ProgramType::Int8 => "i8",
-                    crate::kernel::ProgramType::Int16 => "i16",
-                    crate::kernel::ProgramType::Int32 => "i32",
-                    crate::kernel::ProgramType::Int64 => "i64",
-                    crate::kernel::ProgramType::UInt8 => "u8",
-                    crate::kernel::ProgramType::UInt16 => "u16",
-                    crate::kernel::ProgramType::UInt32 => "u32",
-                    crate::kernel::ProgramType::UInt64 => "usize",
-                    _ => "?",
-                };
-                format!("&[{element}]")
-            }
-            // A crate enum payload is spelled by its name.
-            crate::kernel::AlgebraicValueType::Application(app) => app.name().to_owned(),
-            crate::kernel::AlgebraicValueType::Program(interface_type) => match *interface_type {
-                crate::kernel::ProgramType::Int8 => "i8",
-                crate::kernel::ProgramType::Int16 => "i16",
-                crate::kernel::ProgramType::Int32 => "i32",
-                crate::kernel::ProgramType::Int64 => "i64",
-                crate::kernel::ProgramType::UInt8 => "u8",
-                crate::kernel::ProgramType::UInt16 => "u16",
-                crate::kernel::ProgramType::UInt32 => "u32",
-                crate::kernel::ProgramType::UInt64 => "usize",
-                crate::kernel::ProgramType::Bool => "bool",
-                // A shared reference to a scalar, the item of a slice
-                // iterator: `Option<&u8>`.
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int8),
-                ) => "&i8",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int16),
-                ) => "&i16",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int32),
-                ) => "&i32",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int64),
-                ) => "&i64",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt8),
-                ) => "&u8",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt16),
-                ) => "&u16",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt32),
-                ) => "&u32",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt64),
-                ) => "&usize",
-                _ => "?",
-            }
-            .into(),
-            _ => "?".into(),
-        }
-    };
-    if let Some(instance) = algebraic_type.primitive_instance()
-        && instance.name() == "Vec"
-        && let [element] = instance.arguments()
-    {
-        return crate::languages::rust::names::vec_type_name(&spelling(element));
-    }
-    match algebraic_type.arguments() {
-        [argument] if algebraic_type.name() == "Option" => {
-            crate::languages::rust::names::option_type_name(&spelling(argument))
-        }
-        [ok, err] if algebraic_type.name() == "Result" => {
-            crate::languages::rust::names::result_type_name(&spelling(ok), &spelling(err))
-        }
-        _ => algebraic_type.name().to_owned(),
-    }
-}
 
 pub(in crate::surface) fn termination_analysis_error(
     error: &crate::kernel::TerminationError,

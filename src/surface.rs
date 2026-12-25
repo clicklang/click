@@ -304,6 +304,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "intro",
     "invariant",
     "known",
+    "law",
     "let",
     "load",
     "loop",
@@ -311,6 +312,8 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "match",
     "memory",
     "mode",
+    "moves_in",
+    "moves_out",
     "normalize",
     "not",
     "object",
@@ -390,6 +393,8 @@ pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "algebraic-declaration",
     "bound-declaration",
     "bound-instance",
+    "bound-operation",
+    "bound-law",
     "all",
     "and",
     "any",
@@ -1548,6 +1553,8 @@ impl ResourceWitness {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TheoremKind {
     Proved,
+    /// A conditional schema. Every concrete instance must supply a proof.
+    BoundLaw,
     /// A built-in axiom about the library's primitive operations.
     Axiom,
     /// A claim published by a library for its callers to assume.
@@ -1976,6 +1983,10 @@ pub struct FunctionBlock {
     /// Empty when the block was built without a source (tests), in which
     /// case each requirement counts as its own clause.
     requirement_source_clauses: Vec<usize>,
+    /// Source clauses of an assumed interface that transfer a resource
+    /// intact. Indices precede expansion, as for the diagnostic positions.
+    moves_in: BTreeSet<usize>,
+    moves_out: BTreeSet<usize>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
     decreases: Option<FunctionDecrease>,
@@ -2377,6 +2388,9 @@ pub struct StructuralClauseData {
     /// binders. The clause keeps its written spelling, which expansion
     /// prints; every lowering reads it through [`StructuralClause::resolved`].
     scope: BinderMap<SyntaxTerm>,
+    /// Obtained algebraic witnesses have no program-expression spelling.
+    /// Preserve their checked identities alongside the lexical names.
+    algebraic_scope: PersistentBinderMap<SpecAlgebraicExpression>,
     /// Resource clauses declared beside the invariants. They give the region
     /// the write and read authority of a callee contract: the body executes
     /// owning exactly these resources, and the loop's write footprint is the
@@ -5210,6 +5224,17 @@ impl RecordedStates {
             .is_some_and(lowering::SourceExecutionLayout::snapshots_step_results)
     }
 
+    fn result_uses_snapshot(&self, index: usize) -> bool {
+        self.records_call_snapshots()
+            && self.source_layout.as_ref().is_some_and(|layout| {
+                layout.call_number(index).is_some()
+                    || layout
+                        .call_result_local(index)
+                        .and_then(crate::kernel::BindingName::local_id)
+                        .is_some_and(crate::kernel::LocalBindingId::is_return_place)
+            })
+    }
+
     fn region_result_value_at(
         &self,
         region: &CodeRegionRef,
@@ -5235,14 +5260,7 @@ impl RecordedStates {
         }
         let index = self.result_region_index(region)?;
         if let Some(selector) = selector
-            && self.records_call_snapshots()
-            && self.source_layout.as_ref().is_some_and(|layout| {
-                layout.call_number(index).is_some()
-                    || layout
-                        .call_result_local(index)
-                        .and_then(crate::kernel::BindingName::local_id)
-                        .is_some_and(crate::kernel::LocalBindingId::is_return_place)
-            })
+            && self.result_uses_snapshot(index)
         {
             return self
                 .call_results_at(selector)
@@ -10584,6 +10602,8 @@ fn binding_pointer_type(
 /// its Click functions, and the sizes of the C structs its pointers step over.
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
+    /// Proof being checked, including for selected verification.
+    proving: Option<&'a str>,
     /// Lexical type parameters in the proof currently checked at rigid types.
     /// These bounds do not participate in type identity.
     type_bounds: &'a TypeBounds,
@@ -10661,6 +10681,7 @@ impl<'a> SpecDefinitions<'a> {
         record_sizes: &'a BTreeMap<ProgramType, u32>,
     ) -> Self {
         Self {
+            proving: None,
             type_bounds: &NO_TYPE_BOUNDS,
             stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
@@ -10685,6 +10706,7 @@ impl<'a> SpecDefinitions<'a> {
     #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
+            proving: None,
             type_bounds: &NO_TYPE_BOUNDS,
             stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
@@ -11432,8 +11454,10 @@ impl TheoremEnvironment {
     }
 
     fn insert(&mut self, definition: TheoremDefinition) {
-        self.definition_conclusions
-            .insert(&definition, self.definitions.len());
+        if !definition.is_bound_law() {
+            self.definition_conclusions
+                .insert(&definition, self.definitions.len());
+        }
         self.definitions
             .insert(definition.name().to_string(), definition);
     }
@@ -12105,7 +12129,7 @@ impl ClickFile {
     }
 
     fn theorem_is_selected(&self, theorem: &TheoremDefinition) -> bool {
-        if theorem.is_interface_export() {
+        if theorem.is_interface_export() || theorem.is_bound_law() {
             return false;
         }
         match &self.entry_module {
@@ -12364,6 +12388,10 @@ impl TheoremDefinition {
     /// Whether this statement is assumed through a library interface.
     pub fn is_interface_export(&self) -> bool {
         self.kind == TheoremKind::InterfaceExport
+    }
+
+    pub fn is_bound_law(&self) -> bool {
+        self.kind == TheoremKind::BoundLaw
     }
 
     /// Where the parser read this theorem's clauses.
