@@ -1,0 +1,4 @@
+verifying "t.c";
+resource text(p: const uint8*, length: uint64) { owns p[0..length]; }
+int32 first(const uint8* s) { owns text(s, 4u64); ensures 0 == 0; }
+int32 run() { ensures 0 == 0; }

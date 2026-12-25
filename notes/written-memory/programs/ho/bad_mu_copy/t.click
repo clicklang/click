@@ -1,0 +1,4 @@
+target "x86_64-unknown-linux-gnu"; runtime "modeled-pthread"; verifying "t.c";
+resource cell(q: int32*) { field v: int32; owns uninitialized(*q); fact v == 1; }
+void put(struct holder* h) { owns h->q; ensures h->q == old(h->q); owns access: mutex_use(&h->mu, cell(h->q)); } by { let { guard: g, state: s } = step(pthread_mutex_lock, { access: access }); unfold(s); step(); step(); let r = fold(cell(h->q), { v: 1 }); step(pthread_mutex_unlock, { access: access, guard: g, state: r }); step(); close(); }
+int32 one(struct holder* h) { owns h->mu; owns h->q; requires aligned(&h->mu, 8); ensures result == result; } by { step(); step(); step(); let i = fold(cell(&x), { v: 1 }); let { lifetime: l } = step(pthread_mutex_init, { state: i }); step(put, { access: l }); step(pthread_mutex_destroy, { lifetime: l }); unfold(i); step(); close(); }

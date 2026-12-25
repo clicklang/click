@@ -4,6 +4,7 @@ Not for merging. The implementation is on `claude/soundness-13-folded-initializa
 head 0538cdc431, based on master f2cd06594b. It waits for the user to accept the rule.
 
 - `summary.md`: the decision, measurements, and correct programs still refused.
+- `programs/`: the test programs, with the verdicts of three builds.
 - `merge-7710.patch`: a trial merge of c319612c11 into #7710 at bd417b2d9b.
   Apply with `git checkout bd417b2d9b && git apply --index merge-7710.patch`.
 
