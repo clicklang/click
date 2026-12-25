@@ -2810,3 +2810,4 @@ generated in resource bodies. Speed not measured.
 - 18:00 (real, 12-25): #7971 MERGED, master 8889bdd188. SEVEN of nine in. Left: 7956 (CI unit shards + lane 19 projects), 7907 (lane 23 repair).
 - 18:01 (real, 12-25): #7956 CI GREEN at 44f365ba59; waits lane 19 projects. #7710 conflicts with master (known), lane 14 resolves after row 367.
 - 18:04 (real, 12-25): 355 READY ef1ac1bbe3 (incl. parity repair 08455c6c28, already in master via #7968?), gate, Rust 586/590 (4 known), pr355.md. Newest part attacked only by its author; Stack::pop failures fixed by #7969 since.
+- 18:05 (real, 12-25): 356 + vector-field repair tested together: raise-lower 8 -> 0, gate 11,125, audits clean; pr-vector-fields.md. Leftover: a local struct's 24-byte vector field at offset 0 is written back as the whole 32-byte struct (raising defect, expansion effect untested).
