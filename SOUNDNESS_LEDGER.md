@@ -2747,3 +2747,4 @@ generated in resource bodies. Speed not measured.
 - 16:12 (real, 12-25): lane 5 candidate bbdd8f52d9 (claude/soundness-05-keep-history; +40 on 388d980d42; A,B,D back, 0 lost of 900). Gate: lane 15; with lane 17's patch: lane 12; attacks: 2, 26. 351 cJSON 33/33.
 - 16:16 (real, 12-25): lane 18: raise-lower gap for vector fields of local structs (enum_program_value_type), ~10 lines, patch coming, NEXT list. Lane 4's calls-beside-views change dropped (no gain).
 - 16:20 (real, 12-25): 328 final = 890361be9c + bd1764c357 + 05536d53d4 (lane 24 local; diff with lane 7 to push): both lane 22 points fixed, 0 false of 3,000, gate 11,015. NEXT list. Lane 24 (c) missing-spelling patch +6/-1, paste asked.
+- 16:21 (real, 12-25): lane 24 (c) saved: have-spelling.patch + pr-have-spelling.md (NEXT list). 355 follow-up: written instance proof block, 200-350 lines, optional.

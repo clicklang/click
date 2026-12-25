@@ -1,0 +1,99 @@
+From a6ab4734d8b5436f3e853331216905f44db9eade Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 16:21:38 +0000
+Subject: [PATCH] Find the spelling of a separation proved inside the same have
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8
+---
+ .../smart_execution/history_equalities.rs     |  7 ++-
+ tests/rust_import/generic_layouts.rs          | 58 +++++++++++++++++++
+ 2 files changed, 64 insertions(+), 1 deletion(-)
+
+diff --git a/src/surface/proof/smart_execution/history_equalities.rs b/src/surface/proof/smart_execution/history_equalities.rs
+index 019cbdacd6..c501b5301e 100644
+--- a/src/surface/proof/smart_execution/history_equalities.rs
++++ b/src/surface/proof/smart_execution/history_equalities.rs
+@@ -1029,7 +1029,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
+             if !matches!(left.as_ref(), crate::kernel::Resource::Footprint(_)) {
+                 continue;
+             }
+-            let premise = spellings.surface(fact)?;
++            // A separation proved inside the enclosing `have` is recorded with
++            // that scope's facts, not with the state's.
++            let premise = match search_input.local_surface_facts().recorded_surface(fact) {
++                Some(local) => local,
++                None => spellings.surface(fact)?,
++            };
+             if preservation_separation_matches(source, target, premise)
+                 && !premises.contains(premise)
+             {
+diff --git a/tests/rust_import/generic_layouts.rs b/tests/rust_import/generic_layouts.rs
+index de6af84289..ccdf4d10a4 100644
+--- a/tests/rust_import/generic_layouts.rs
++++ b/tests/rust_import/generic_layouts.rs
+@@ -372,3 +372,61 @@ fn digest(bytes: &[u8]) -> String {
+     use sha2::{Digest, Sha256};
+     format!("{:x}", Sha256::digest(bytes))
+ }
++
++// A footprint separation proved inside a `have` is spelled from that scope's
++// facts, so a later `close()` in the same scope can carry a read across the
++// write, and a false claim there is refused as unproved.
++#[test]
++fn rust_separation_proved_inside_a_have_carries_a_read_across_a_write() {
++    let p = project(
++        "pub fn keep(p: &mut u32, q: &mut u32, x: u32, n: u32) {
++    *p = x;
++    let mut i: u32 = 0;
++    while i < n {
++        *q = 1;
++        i += 1;
++    }
++}",
++        &["borrow::keep".to_owned()],
++    );
++    let check = |claim: &str| {
++        let sidecar = format!(
++            "verifying \"borrow.rs\";
++fn borrow::keep(p: &mut u32, q: &mut u32, x: u32, n: u32) {{
++    owns *p;
++    owns *q;
++    ensures *p == x;
++}} by {{
++    step_until(loop(0).entry);
++    loop {{
++        invariant i <= n;
++        invariant *p == x;
++        decreases n - i;
++        initialize by {{ close(); }}
++        maintain by {{
++            {}
++            have i <= n by {{ close(); }}
++            have {claim} by {{
++                have separate(region(27).footprint, memory(*p)) by {{ close(); }}
++                have at(region(21).exit, *p) == at(region(21).entry, *p) by {{ close(); }}
++                close();
++            }}
++            close();
++        }}
++    }}
++    step_until(function.exit);
++    close();
++}}
++",
++            "step(); ".repeat(16)
++        );
++        fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
++        ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap())
++            .map(|_| ())
++            .map_err(|error| format!("{error:?}"))
++    };
++    check("*p == x").unwrap();
++    let error = check("*q == x").unwrap_err();
++    assert!(error.contains("could not establish"), "{error}");
++    assert!(!error.contains("no recorded Click surface form"), "{error}");
++}
+-- 
+2.43.0
+
