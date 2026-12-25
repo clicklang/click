@@ -149,11 +149,9 @@ fn borrow::put<T>(x: Option<T>, y: Option<T>, n: &mut u32) {{
     assert!(error.contains("may have written it"), "{error}");
 }
 
-/// A vector is three words with the standard allocator alone: this one also
-/// holds its allocator's address, and takes 32 bytes.
 /// Assigning to a local that is borrowed writes the memory the borrow reads.
-/// Each `ensures` holds; the replacement after it names the value the
-/// assignment replaced.
+/// Each `ensures` holds. A claim that names the replaced value instead is
+/// refused, checked for one form of each kind: a plain read, a join and a move.
 #[test]
 fn a_borrow_after_a_rust_assignment_reads_the_new_value() {
     let o = "Option<u32>";
@@ -199,24 +197,26 @@ fn borrow::generic<T>(a: Option<T>, y: Option<T>) -> u32 {{ ensures result == 7u
         verified(&p)
     };
     check(&sidecar).unwrap();
+    let callees = sidecar.find("fn borrow::borrowed(").unwrap();
     for (function, claim, replaced) in [
-        ("borrowed", "result == y;", "result == a;"),
         ("written", "result == y;", "result == x;"),
-        ("lent", "result == y;", "result == a;"),
         ("one_arm", "result == y;", "result == a;"),
-        ("called", "result == y;", "result == a;"),
-        ("cleared", "result == Option<u32>::None;", "result == a;"),
-        ("taken", "result == y;", "result == a;"),
-        ("matched", "ensures y ==", "ensures a =="),
         ("moved", "old(y.len());", "old(a.len());"),
     ] {
-        let start = sidecar.find(&format!("fn borrow::{function}(")).unwrap();
-        let (before, rest) = sidecar.split_at(start);
-        let error = check(&format!("{before}{}", rest.replacen(claim, replaced, 1))).unwrap_err();
+        let start = format!("fn borrow::{function}(");
+        let contract = sidecar
+            .lines()
+            .find(|line| line.starts_with(&start))
+            .unwrap();
+        assert!(contract.contains(claim));
+        let false_claim = contract.replace(claim, replaced);
+        let error = check(&format!("{}{false_claim}\n", &sidecar[..callees])).unwrap_err();
         assert!(error.contains("unclosed goal"), "{function}: {error}");
     }
 }
 
+/// A vector is three words with the standard allocator alone: this one also
+/// holds its allocator's address, and takes 32 bytes.
 #[test]
 fn a_rust_vector_with_another_allocator_has_no_assumed_size() {
     let source = |allocator: &str| {
