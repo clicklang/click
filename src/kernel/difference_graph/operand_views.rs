@@ -1211,7 +1211,7 @@ mod tests {
             (MachineBinaryOp::Multiply, (6, 12)),
             (MachineBinaryOp::Divide, (0, 1)),
             (MachineBinaryOp::Remainder, (0, 2)),
-            (MachineBinaryOp::BitwiseAnd, unbounded),
+            (MachineBinaryOp::BitwiseAnd, (0, 3)),
             (MachineBinaryOp::BitwiseXor, unbounded),
         ] {
             for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
@@ -1219,6 +1219,9 @@ mod tests {
                 cases.push((Domain::Int32, root, expected));
             }
         }
+        // A negative mask keeps the sign bit, so it bounds nothing.
+        let kept_sign = binary(int32, MachineBinaryOp::BitwiseAnd, &x, &literal(int32, -4));
+        cases.push((Domain::Int32, kept_sign, unbounded));
         let cast = |spelling: MachineCastSpelling| {
             let (source, destination) = spelling.legacy_formats().unwrap();
             KernelTerm::machine_cast_shared(
