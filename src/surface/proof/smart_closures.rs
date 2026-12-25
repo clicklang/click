@@ -4317,7 +4317,9 @@ fn source_call_argument_surface(argument: &ProgramExpression) -> SyntaxTerm {
             arguments: fields.iter().map(source_call_argument_surface).collect(),
         };
     }
-    SyntaxTerm::ProgramExpression(super::surface_synthesis::source_c_argument(argument))
+    super::surface_synthesis::source_member_address(argument).unwrap_or_else(|| {
+        SyntaxTerm::ProgramExpression(super::surface_synthesis::source_c_argument(argument))
+    })
 }
 
 /// `argument` with a `uint8 *` view written as a proof can write it. The C

@@ -274,6 +274,9 @@ pub(in crate::surface) struct SynthesisStructOwners {
     /// The scalar fields of the function's global and static struct objects,
     /// by the address of the field: the object, the field and its type.
     storage_fields: BTreeMap<Address, StorageField>,
+    /// The layouts of those struct objects, by kernel name.
+    storage_layouts:
+        BTreeMap<crate::kernel::BindingName, crate::languages::interface::RecordLayout>,
     /// Declaration spellings for kernel identifiers in retained C arguments.
     storage_source_names: BTreeMap<String, SyntaxTerm>,
 }
@@ -421,6 +424,17 @@ impl LocalStructLayoutScope {
                     .collect::<Vec<_>>()
             })
             .collect();
+        let storage_layouts = function
+            .global_aggregates()
+            .values()
+            .map(|object| (object.kernel_name().clone(), object.layout().clone()))
+            .chain(
+                function
+                    .static_aggregates()
+                    .values()
+                    .map(|object| (object.kernel_name().clone(), object.layout().clone())),
+            )
+            .collect();
         let storage_source_names = function
             .globals()
             .values()
@@ -475,6 +489,7 @@ impl LocalStructLayoutScope {
             storage_source_names,
             storage_scalars,
             storage_fields,
+            storage_layouts,
             locals,
             structs: function.structs().clone(),
             prepared_record_layouts: function.prepared_record_layouts().clone(),
@@ -500,6 +515,54 @@ pub(in crate::surface) fn source_c_argument(argument: &ProgramExpression) -> Pro
             &owners.storage_source_names,
         )
         .expect("declaration names are C fragments")
+    })
+}
+
+/// A call argument `&s.f`, where `s` is a struct object, written as that
+/// member. The member keeps its own bounds; the typed load the C retains
+/// prints without them and would read back as another pointer.
+pub(in crate::surface) fn source_member_address(
+    argument: &ProgramExpression,
+) -> Option<SyntaxTerm> {
+    let ProgramExpression::AddressOf(place) = argument else {
+        return None;
+    };
+    let ProgramExpression::TypedLoad {
+        pointer,
+        value_type,
+        volatile: false,
+        ..
+    } = place.as_ref()
+    else {
+        return None;
+    };
+    let mut root = pointer.as_ref();
+    let mut offset = 0u32;
+    loop {
+        root = match root {
+            ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
+                offset = offset.checked_add(bytes.bytes()?)?;
+                pointer
+            }
+            ProgramExpression::Subobject { pointer, .. } => pointer,
+            _ => break,
+        };
+    }
+    let ProgramExpression::Variable(object) = root else {
+        return None;
+    };
+    let member = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        let owners = slot.borrow();
+        let owners = owners.as_ref()?;
+        let layout = owners
+            .storage_layouts
+            .get(object)
+            .or_else(|| owners.structs.get(object.program_type()?.struct_name()?))?;
+        Some(scalar_field_read_at_offset(layout, source_c_argument(root), offset, *value_type)?.0)
+    })?;
+    Some(SyntaxTerm::CUnary {
+        operand: Box::new(member),
+        op: CUnaryOp::split(argument)?.0,
     })
 }
 
@@ -8751,7 +8814,7 @@ fn raise_kernel_term_dispatch(
                     {
                         SyntaxTerm::Old(Box::new(raise(&entry)?))
                     } else {
-                        synthesize_at_read_origin(point, state, raise)?
+                        synthesize_at_first_point(point, state, raise)?
                     }
                 }
                 // An array read at no state is an argument of a function
@@ -13568,6 +13631,29 @@ fn synthesize_at_read_origin(
     } else {
         synthesize_at_memory(&point.seen_memory(), state, raise)
     }
+}
+
+/// An array argument at the first name of the point it is read at. Assigning
+/// the pointer makes no point, so the state and the point's later names can
+/// have lost it. Kept out of the recursive raiser's stack frame.
+#[inline(never)]
+fn synthesize_at_first_point(
+    point: &crate::kernel::ProgramPoint,
+    state: &ExecutionState,
+    raise: impl Fn(&ExecutionState) -> Option<SyntaxTerm>,
+) -> Option<SyntaxTerm> {
+    let first = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let slot = slot.borrow();
+        let (selector, recorded) = slot.as_ref()?.first_point_naming_read(point)?;
+        Some((selector.clone(), recorded.clone()))
+    });
+    let Some((selector, recorded)) = first else {
+        return synthesize_at_read_origin(point, state, raise);
+    };
+    Some(SyntaxTerm::At {
+        selector,
+        expression: Box::new(raise(&recorded)?),
+    })
 }
 
 /// A state-bearing argument selects its memory by identity. An intermediate

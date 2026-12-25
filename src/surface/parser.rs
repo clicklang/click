@@ -17117,12 +17117,14 @@ impl Parser {
 
     /// The function `&name` addresses at `&`, with its declared signature:
     /// `name` is a C function no value in scope shadows, and no postfix
-    /// operator follows it.
+    /// operator follows it. `&load<T>(p)` is a typed load's address even
+    /// where the program defines a function named `load`.
     fn c_function_address_follows(&self) -> Option<(String, crate::kernel::CallbackSignature)> {
         let Some(Token::Ident(name)) = self.peek_next() else {
             return None;
         };
         if self.names.contains_any(NameKind::VALUES, name)
+            || (name == "load" && self.tokens.get(self.position + 2) == Some(&Token::LessThan))
             || matches!(
                 self.tokens.get(self.position + 2),
                 Some(
