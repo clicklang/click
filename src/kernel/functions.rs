@@ -22056,7 +22056,9 @@ fn resolve_retained_aggregate_fields(
                     name,
                     SpecExpression::PointerOffset {
                         pointer: Box::new(pointer),
-                        elements: Box::new(SpecExpression::value(int32(bytes))),
+                        elements: Box::new(SpecExpression::ProgramExpression(
+                            crate::kernel::program_expression::layout_bytes_literal(bytes),
+                        )),
                         byte_width: 1,
                     },
                 ))
