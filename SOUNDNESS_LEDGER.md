@@ -2476,3 +2476,4 @@ generated in resource bodies. Speed not measured.
 - 06:56 (real, 12-25): row 313 ready (lane 17 f6d8738a7e patch; +192/-18 src, 1 checked-in proof line moved, two losses of row 72's kinds). Lane 18 attacks, lane 1 cJSON, lane 17 drops version + trial on #7710 -> USER.
 - 06:57 (real, 12-25): row 337 index gap fixed (+45/-16 on top of +91/-5): lane 27's 124 programs 0 wrong either way, 45 gained; gate running. ASKED USER. Row 343 not closed by #7959 or 336: lane 4 design. #7959 2023f144a9 clean from lane 28.
 - 07:01 (real, 12-25): later list: C++ write to a by-value record parameter as first statement with any views clause -> internal error; lane 27 recommends declaration identities for C++ parameters (medium, cpp/lowering.rs); also two views + stored scalar on master.
+- 07:04 (real, 12-25): lane 4 YES on #7959 2023f144a9; designs row 343; rechecks #7919 attacks in own target folder.
