@@ -2649,3 +2649,4 @@ generated in resource bodies. Speed not measured.
 - 12:56 (real, 12-25): PR #7956 moved to 5b6d86614d (docs sentence only). 319 prototype reworked after one gate failure.
 - 12:56 (real, 12-25): row 328 890361be9c: fact stability ok, cost ~0. UNLISTED LOSS of merged #7942: generic put<T>(p:&mut Option<T>, y) consumes uninitialized(*p) produces *p refused since a3896bd437 (workaround owns *p); user told; lane 7 checks 338 mends it, else fixes locally.
 - 12:57 (real, 12-25): stack commit 763cae0156 pushed on claude/soundness-25-execution-proofs (take only that commit). Second stack commits local (raise move; boxed connectives), gate queued. C depth limit = USER choice (~60-90 lines, refuses 129+ levels).
+- 12:58 (real, 12-25): rows 345+347+352+353 one patch 7aaf7a2b72 (rows-347-353.patch) +285/-79 src, gate 11,121 ok; pending audits, merge with 443d0b9f7a; pr347.md.
