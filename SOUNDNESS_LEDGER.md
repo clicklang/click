@@ -2412,3 +2412,4 @@ generated in resource bodies. Speed not measured.
 - 04:59 (real, 12-25): 295 c2a763d6bd projects clean, no slowdown (lane 19). Lane 19 now combined run: master+7942+7918+1a14634caf+b5367f3009+7950, ~45 min. #7945 in queue.
 - 04:59 (real, 12-25): lane 5: snapshot is shared (constant), scaling test at record/join added, both-arms-if NOT a loss; head = tip of claude/soundness-05-returned-by-a-call; audit, comparison, gate running.
 - 05:03 (real, 12-25): lane 1: cJSON 31/31 on master+7929+7942+7918; widening to full set df57368e. Lane 19 full set d498f3ab (05:22 projects, 05:35 gate, 05:45 clippy). Lane 8: expansion gap fix local (after #7950; one shape stays: p=p+1 before the store) -> USER with size.
+- 05:06 (real, 12-25): lane 11: 7918@77caa0f43d attacks clean (104), 1a14634caf clean (107 false refused, 30 more true verify); now full Rust suite on the combined set. #7918 waits only lane 29 audit+scaling.
