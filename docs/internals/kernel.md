@@ -1193,6 +1193,21 @@ program's layout and does not depend on what the process saw first.
 `sizeof(Cell<T>)`, which the parser reads through the declaring program's own
 record (`struct_layouts`) back to that program's layout.
 
+### Sizes of datatype values
+
+A value of a program datatype, a Rust enum or tuple or a library's `Vec<u32>`,
+is one cell of the size and alignment its compiler gave it. The import supplies
+them (`PreparedExecution::value_layouts`), and `ValueLayouts`
+(`src/kernel/types/value_layouts.rs`) binds them on the thread while the
+program is lowered and verified. A size belongs to one program, not to the
+type's identity: two programs can declare one enum with different `repr`s. A
+type with no recorded layout, a zero-sized one, or one above
+`MAX_VALUE_CELL_BYTES` takes `sizeof` bytes, as a type parameter does. The
+kernel never assumes a width for one. `widest_access_bytes()` is the widest
+access of the bound program, which a caller that cannot name its access
+width stands in; it is a scalar's 16 bytes unless the program has a wider
+datatype.
+
 A read at `base + offsetof(L, f)` raises as the field read `base->f` through
 any base synthesis can spell, not only a parameter or local: the field is
 named by the offset term the address retains, and its record is found by the

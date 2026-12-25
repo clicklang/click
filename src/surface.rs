@@ -10812,7 +10812,7 @@ impl<'a> SpecDefinitions<'a> {
                     && self.stand_in_elements.contains(parameter.name())) =>
             {
                 let name = parameter.name();
-                return Err(if parameter.has_abstract_size() {
+                return Err(if parameter.is_type_parameter() {
                     format!(
                         "a pointer to the type parameter `{name}` has no known step: the size of `{name}` differs between its instances"
                     )

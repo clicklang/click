@@ -2001,6 +2001,21 @@ pub(super) fn symbolic_field_segment(
 }
 
 impl ResolvedField {
+    /// Whether the field's slot is counted in cells of its own width from
+    /// the start of the struct. A scalar's is, being aligned to its size; a
+    /// datatype value's need not be.
+    fn counts_cells(&self) -> bool {
+        if !matches!(self.interface_type, InterfaceType::Parameter(_)) {
+            return true;
+        }
+        let (Some(offset), width) = (self.offset_bytes(), self.byte_width) else {
+            return true;
+        };
+        width == 0
+            || self.slot_end_bytes < offset.saturating_add(width)
+            || (offset.is_multiple_of(width) && self.slot_end_bytes.is_multiple_of(width))
+    }
+
     fn is_flat_array(&self) -> bool {
         self.interface_type
             .array_element_type()
@@ -15414,6 +15429,21 @@ impl Parser {
                 },
             };
         };
+        if !field.counts_cells() {
+            return ContractSegment {
+                element_type: None,
+                uninitialized: false,
+                state: ContractSegmentState::Current,
+                base: crate::kernel::program_expression::pointer_offset_bytes(base, field.offset),
+                start: crate::kernel::program_expression::int32_literal(0),
+                end: crate::kernel::program_expression::int32_literal(1),
+                surface: ContractSegmentSurface::Field {
+                    base: surface_base.map(Box::new),
+                    name: field_name.to_string(),
+                    ty: Some(field.interface_type.to_kernel_type()),
+                },
+            };
+        }
         let start = offset_bytes / element_width;
         let end = field.slot_end_bytes / element_width;
         ContractSegment {
@@ -16214,6 +16244,11 @@ impl Parser {
             return Ok(());
         }
         let width = field.interface_type.to_kernel_type().byte_width();
+        // A datatype value's alignment can be less than its size. Its range
+        // is then the one cell at the field's own address.
+        if !field.counts_cells() && width != 0 && field.byte_width == width {
+            return Ok(());
+        }
         if width == 0
             || field.byte_width != width
             || !offset_bytes.is_multiple_of(width)

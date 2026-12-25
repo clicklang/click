@@ -7495,10 +7495,10 @@ pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
         let written = resources
             .owned_memory_member_covering_extent(pointer, bytes.into(), assumptions)
             .map(|(member, _)| member);
-        refresh_unnamed_locals(state, pointer, assumptions, |slot, width| {
+        refresh_unnamed_locals(state, pointer, assumptions, |slot, extent| {
             written.is_some_and(|written| {
                 resources
-                    .owned_memory_member_covering_access(slot, width, assumptions)
+                    .owned_memory_member_covering_extent(slot, extent, assumptions)
                     .is_some_and(|(member, _)| member != written)
             })
         });
@@ -7546,20 +7546,20 @@ pub(in crate::kernel) fn refresh_locals_a_pointer_may_reach(
     kept: &crate::kernel::ResourceContext,
     assumptions: &PureFactContext,
 ) {
-    refresh_unnamed_locals(state, pointer, assumptions, |slot, width| {
-        kept.owned_memory_member_covering_access(slot, width, assumptions)
+    refresh_unnamed_locals(state, pointer, assumptions, |slot, extent| {
+        kept.owned_memory_member_covering_extent(slot, extent, assumptions)
             .is_some()
     });
 }
 
 /// The body of [`refresh_locals_a_pointer_may_reach`]. `owned_apart` says that
-/// ownership separates a local's cell, of the given width, from the write; it
+/// ownership separates a local's cell, of the given extent, from the write; it
 /// is asked once for each local that nothing cheaper settles.
 fn refresh_unnamed_locals(
     state: &mut ExecutionState,
     pointer: &Address,
     assumptions: &PureFactContext,
-    owned_apart: impl Fn(&Address, u32) -> bool,
+    owned_apart: impl Fn(&Address, crate::kernel::AccessExtent) -> bool,
 ) {
     let named = assumptions.equality_graph.local_slot_alias_blocks(pointer);
     let slots = if named.is_empty() {
@@ -7574,7 +7574,9 @@ fn refresh_unnamed_locals(
                 .locals
                 .name_for_slot(slot)
                 .and_then(|name| state.locals.scalar_object_type(name))
-                .is_some_and(|program_type| owned_apart(slot, program_type.byte_width()))
+                .is_some_and(|program_type| {
+                    owned_apart(slot, crate::kernel::AccessExtent::of_type(program_type))
+                })
         };
         state
             .locals
