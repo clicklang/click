@@ -2469,3 +2469,4 @@ generated in resource bodies. Speed not measured.
 - 06:42 (real, 12-25): design D regression = own-hand-built fact in try_local_viewability_preservation; fix +7/-7 -> D +42/-26; lane 2 tests; needs USER again.
 - 06:46 (real, 12-25): lane 5 FROZEN head 3a0006b256 (+595/-60 src); lanes 26, 3 recheck; gate running. Row 345 cause: owners_of_range finds one owner only, falls back to 'apart'; fix 25-35 lines as follow-up.
 - 06:48 (real, 12-25): row 338 ready e0f3f116eb (+323/-163, no losses, repairs Stack::pop, 5 lints); lane 24 Rust suite, lane 19 projects+cost, lane 22 expansion audit -> USER.
+- 06:50 (real, 12-25): lane 6: 747f0463e0 NOT clear, wrap again at an access ending at/past 2^31 (27/336, 18 new). Lane 9 told: exact end by construction in one place. Question to user on +325/-76 is out of date.
