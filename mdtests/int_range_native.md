@@ -1,9 +1,49 @@
-# Generic unsigned observations and all five concrete widths
+# Native ranges preserve both signedness and width
 
 ```click
 theorem unsigned<T: uintn>(x: T) {
     ensures IntRange::value(x) == to_integer(x);
     ensures IntRange::clamp<T>(to_integer(x)) == x by {
+        apply(IntRange::rebuild(x));
+        close();
+    }
+}
+
+theorem reads_int8(x: int8) {
+    ensures IntRange::value(x) == to_integer(x);
+    ensures IntRange::clamp<int8>(to_integer(x)) == x by {
+        apply(IntRange::rebuild(x));
+        close();
+    }
+}
+
+theorem reads_int16(x: int16) {
+    ensures IntRange::value(x) == to_integer(x);
+    ensures IntRange::clamp<int16>(to_integer(x)) == x by {
+        apply(IntRange::rebuild(x));
+        close();
+    }
+}
+
+theorem reads_int32(x: int32) {
+    ensures IntRange::value(x) == to_integer(x);
+    ensures IntRange::clamp<int32>(to_integer(x)) == x by {
+        apply(IntRange::rebuild(x));
+        close();
+    }
+}
+
+theorem reads_int64(x: int64) {
+    ensures IntRange::value(x) == to_integer(x);
+    ensures IntRange::clamp<int64>(to_integer(x)) == x by {
+        apply(IntRange::rebuild(x));
+        close();
+    }
+}
+
+theorem reads_int128(x: int128) {
+    ensures IntRange::value(x) == to_integer(x);
+    ensures IntRange::clamp<int128>(to_integer(x)) == x by {
         apply(IntRange::rebuild(x));
         close();
     }

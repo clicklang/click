@@ -4931,9 +4931,22 @@ fn synthesize_surface_atomic_proposition(
         // A saved-memory range keeps its pointer read's selector inside its
         // base and takes the memory it is viewable in from an outer
         // selector: at this point that is the state holding the fact's
-        // memory, when this state does not.
+        // memory, when this state does not. A state that views its point's
+        // memory with more cells named, or with padding opened, quotes the
+        // point's own memory, as lowering does.
+        let quotes_memory_here = || {
+            holds(state)
+                || (current_point
+                    && Proposition::memory_loadable(
+                        state.memory(),
+                        state.memory_point(),
+                        base.clone(),
+                        bytes.clone(),
+                        *wide,
+                    ) == *proposition)
+        };
         let historical = match historical {
-            None if !holds(state)
+            None if !quotes_memory_here()
                 && matches!(
                     loadable,
                     SyntaxProposition::ResourceViewable {
@@ -11224,12 +11237,13 @@ fn scalar_array_member_place(
     base: &ProgramExpression,
     name: &str,
     field: &crate::languages::interface::RecordField,
+    offset: crate::kernel::LayoutOffset,
 ) -> (ProgramExpression, SyntaxTerm) {
     let lowered = ProgramExpression::TypedLoad {
         pointer: Box::new(ProgramExpression::Subobject {
             pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
                 base.clone(),
-                field.offset(),
+                offset,
             )),
             width: field.byte_width(),
         }),
@@ -11244,7 +11258,7 @@ fn scalar_array_member_place(
         field: name.to_owned(),
         field_type: Some(field.interface_type()),
         lowered: lowered.clone(),
-        offset_bytes: field.offset(),
+        offset_bytes: offset,
     };
     (lowered, surface)
 }
@@ -11286,7 +11300,8 @@ fn synthesize_member_array_range(
         }) else {
             continue;
         };
-        let (member, member_surface) = scalar_array_member_place(&owner.base, name, field);
+        let (member, member_surface) =
+            scalar_array_member_place(&owner.base, name, field, field.offset());
         let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
         if index == 0 {
             let format = Some(range.kind().machine_format());
@@ -11374,7 +11389,7 @@ fn synthesize_member_array_element_address(
         let (Some((name, field)), None) = (members.next(), members.next()) else {
             continue;
         };
-        let (_, member) = scalar_array_member_place(&owner.base, name, field);
+        let (_, member) = scalar_array_member_place(&owner.base, name, field, field.offset());
         let first = SyntaxTerm::Index(
             Box::new(member),
             Box::new(program_operand(ProgramExpression::value(int32(0)))),
@@ -16080,17 +16095,30 @@ fn returned_array_member(
     let tag = ty.pointee()?.struct_name()?;
     SYNTHESIS_STRUCT_OWNERS.with(|owners| {
         let owners = owners.borrow();
-        let layout = owners.as_ref()?.structs.get(tag)?;
-        let (field_name, field) = layout.fields_from_byte_offset(offset).next()?;
-        if field.offset() != offset.into()
-            || field.byte_width() != width
-            || scalar_array_field_element_type(field)?.ptr() != pointer_type
-        {
-            return None;
-        }
+        let structs = &owners.as_ref()?.structs;
+        let mut layout = structs.get(tag)?;
+        // The array may lie inside structs embedded in the record. Follow
+        // the one that contains it, extending the member's path.
+        let (mut path, mut inner_offset) = (String::new(), offset);
+        let field = loop {
+            if let Some((name, field)) = layout.fields_from_byte_offset(inner_offset).next()
+                && field.offset() == inner_offset.into()
+                && field.byte_width() == width
+                && scalar_array_field_element_type(field).map(ProgramType::ptr)
+                    == Some(pointer_type)
+            {
+                path.push_str(name);
+                break field;
+            }
+            let (name, embedded) = layout.embedded_struct_at(inner_offset)?;
+            path.push_str(name);
+            path.push('.');
+            inner_offset -= embedded.offset().bytes()?;
+            layout = structs.get(embedded.struct_name()?)?;
+        };
         let name = "returned_record";
         let base = ProgramExpression::Variable(name.into());
-        let (_, member) = scalar_array_member_place(&base, field_name, field);
+        let (_, member) = scalar_array_member_place(&base, &path, field, offset.into());
         Some(SyntaxTerm::Let {
             name: name.into(),
             click_type: Some(ClickType::Program(InterfaceType::struct_type(tag).ptr())),
