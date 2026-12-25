@@ -2357,3 +2357,4 @@ generated in resource bodies. Speed not measured.
 - 03:28 (real, 12-25): #7917 MERGED (v119), row 329 closed (294). #7903 repushed 59bb84a5ad v120, auto-merge ON, lands ~03:52. TRAP: #7929 has v119 = master, merges silently: set 122. Next: 72 at 121.
 - 03:29 (real, 12-25): #7917 follow-up head 1a1e8771f3 (claude/upbeat-heisenberg-9qu6i1): lane 4 attacks padding rules, lane 28 attacks single write across several owned ranges.
 - 03:32: pthread test fix pushed claude/soundness-02-arithmetic-tactics 7c7cf71804, text saved; lint text saved; both wait USER.
+- 03:34: library test split ready 56d4ce1ec9 (claude/soundness-01-integer-model), gate 11,085 ok, text saved -> USER. #7918 CI green at f4a36288b0.
