@@ -2485,3 +2485,4 @@ generated in resource bodies. Speed not measured.
 - 07:17 (real, 12-25): rows 46/95 answer (lane 13, c319612c11): closed false program proved (clang 0, Click 1); full fix +2,427 src (uninitialized(...) in resource bodies), 36 mdtests + 3 examples edited, 0 lost; stopgap 147 lines refuses 9 correct mdtests. Lane 13 measures overlap. -> USER next list.
 - 07:18 (real, 12-25): row 313 refreshed 6ac952d091 (on master 8d5895c64e), composes with #7710, loss 1 has three ways round.
 - 07:18 (real, 12-25): row 307 repair NOT sound (named resource returning s->p[0..2] uninitialized); lane 21 traces; #7949 stays held at 8fe1eed8cf. #7956 pushes on gate success. #7959 now 4d545f7b2f (tests only), auto-merge on.
+- 07:19 (real, 12-25): lane 4: #7919 recheck clean; only 336 relies on impossible ==; quick test for new reports: prove the opposite of the precondition with no assumptions. Lane 1: #7956+#7959 cJSON cost flat.
