@@ -1,0 +1,208 @@
+## rq_c T
+int f(int *y, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+## rq_c_other F
+int f(int *y, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + 4); ensures result == 0; }
+## rq_int F
+int f(int *y, int i) { unsigned char *p = (unsigned char *)(void *)(y + 1) + i; return 0; }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+## vw_en T
+int f(int *y, int n, int i) { return 0; }
+--k
+int32 f(int32* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n and n <= 100 and 0 <= i and i <= n * 4; ensures defined((y as (uint8*)) + i); }
+## vw_en4 T
+int f(int *y, int i) { return 0; }
+--k
+int32 f(int32* y, int32 i) { views y[0..4]; requires 0 <= i and i <= 16; ensures defined((y as (uint8*)) + i); }
+## vw_en4F F
+int f(int *y, int i) { return 0; }
+--k
+int32 f(int32* y, int32 i) { views y[0..4]; requires 0 <= i and i <= 17; ensures defined((y as (uint8*)) + i); }
+## en_none F
+int f(int *y, int i) { return 0; }
+--k
+int32 f(int32* y, int32 i) { ensures defined((y as (uint8*)) + i); }
+## en_not F
+int f(int *y, int i) { return 0; }
+--k
+int32 f(int32* y, int32 i) { ensures not defined((y as (uint8*)) + i); }
+## rq_not F
+int f(int *y, int i) { return 0; }
+--k
+int32 f(int32* y, int32 i) { requires not defined((y as (uint8*)) + i); ensures 0 == 1; }
+## rq_int_to_block T
+int f(int *y, int i) { return 0; }
+--k
+int32 f(int32* y, int32 i) { requires defined(y + i); requires 0 <= i and i <= 100; ensures defined((y as (uint8*)) + 0); }
+## block_to_int F
+int f(int *y, int i) { return 0; }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + 4); ensures defined(y + 1); }
+## block_to_intC F
+int f(int *y, int i) { int *p = y + 1; return 0; }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + 4); ensures result == 0; }
+## call_rq_4 T
+int gx; int f(int *y, int i) { return 0; } int top(void) { return f(&gx, 4); }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+int32 top() { ensures result == 0; }
+## call_rq_0 T
+int gx; int f(int *y, int i) { return 0; } int top(void) { return f(&gx, 0); }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+int32 top() { ensures result == 0; }
+## call_rq_5 F
+int gx; int f(int *y, int i) { return 0; } int top(void) { return f(&gx, 5); }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+int32 top() { ensures result == 0; }
+## call_rq_-1 F
+int gx; int f(int *y, int i) { return 0; } int top(void) { return f(&gx, -1); }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+int32 top() { ensures result == 0; }
+## call_rq_1000000 F
+int gx; int f(int *y, int i) { return 0; } int top(void) { return f(&gx, 1000000); }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+int32 top() { ensures result == 0; }
+## call_en F
+int gx; int f(int *y, int i) { return 0; } int top(void) { return f(&gx, 1000000); }
+--k
+int32 f(int32* y, int32 i) { ensures defined((y as (uint8*)) + i); }
+int32 top() { ensures 0 == 1; }
+## call_not F
+int gx; int f(int *y, int i) { return 0; } int top(void) { return f(&gx, 4); }
+--k
+int32 f(int32* y, int32 i) { requires not defined((y as (uint8*)) + i); ensures 0 == 1; }
+int32 top() { ensures 0 == 1; }
+## fw_T T
+int f(int *y, int i) { return 0; } int g(int *z, int k) { return f(z, k); }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+int32 g(int32* z, int32 k) { requires defined((z as (uint8*)) + k); ensures result == 0; }
+## fw_F F
+int f(int *y, int i) { return 0; } int g(int *z, int k) { return f(z, k); }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+int32 g(int32* z, int32 k) { ensures result == 0; }
+## fw_F2 F
+int f(int *y, int i) { return 0; } int g(int *z, int k) { return f(z, k); }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+int32 g(int32* z, int32 k) { requires defined((z as (uint8*)) + (k + 1)); ensures result == 0; }
+## fw_V T
+int f(int *y, int i) { return 0; } int g(int *z, int k) { return f(z, k); }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures result == 0; }
+int32 g(int32* z, int32 k) { views z[0..2]; requires 0 <= k and k <= 8; ensures result == 0; }
+## eq_blocks ?
+int f(int *y, int *z) { unsigned char *p = (unsigned char *)(void *)z + 4; return 0; }
+--k
+int32 f(int32* y, int32* z) { requires y == z; requires defined((y as (uint8*)) + 4); ensures result == 0; }
+## eq_blocks_int ?
+int f(int *y, int *z) { int *p = z + 1; return 0; }
+--k
+int32 f(int32* y, int32* z) { requires y == z; requires defined(y + 1); ensures result == 0; }
+## eq_call F
+int ga[4]; int gb[4]; int f(int *y, int *z) { unsigned char *p = (unsigned char *)(void *)z + 4; return 0; } int top(void) { return f(gb, ga + 4); }
+--k
+int32 f(int32* y, int32* z) { requires y == z; requires defined((y as (uint8*)) + 4); ensures result == 0; }
+int32 top() { ensures result == 0; }
+## i4_c F
+int f(int *y, int i) { int *p = (int *)(void *)y; int *r = p + i; return 0; }
+--k
+int32 f(int32* y, int32 i) { requires defined((y as (uint8*) as (int32*)) + i); ensures result == 0; }
+## vd T
+void *next(void *q) { return q + 1; }
+--k
+void* next(void* q) { requires defined(q + 1); ensures result == q + 1; }
+## vd_neg F
+void *next(void *q) { return q - 1; }
+--k
+void* next(void* q) { requires defined(q + 1); ensures 1 == 1; }
+## ld T
+struct n { int *p; }; int f(struct n *q) { unsigned char *r = (unsigned char *)(void *)q->p + 3; return 0; }
+--k
+int32 f(struct n* q) { views *q; requires defined((q->p as (uint8*)) + 3); ensures result == 0; }
+## ld2 F
+struct n { int *p; }; int f(struct n *q, int *z) { q->p = z; unsigned char *r = (unsigned char *)(void *)q->p + 3; return 0; }
+--k
+int32 f(struct n* q, int32* z) { owns *q; requires defined((q->p as (uint8*)) + 3); ensures result == 0; }
+## mem F
+struct s { int a[2]; int b[2]; }; int f(struct s *q) { return 0; }
+--k
+int32 f(struct s* q) { requires defined((q as (uint8*)) + 16); ensures defined(q->a + 4); }
+## vd_en F
+void *next(void *q) { return q; }
+--k
+void* next(void* q) { ensures defined(q + 1); }
+## vd_call F
+int gx; int g(void *q) { return 0; } int top(void) { return g(&gx); }
+--k
+int32 g(void* q) { ensures defined(q + 1000); }
+int32 top() { ensures 0 == 1; }
+## vd_callT T
+int gx; int g(void *q) { return 0; } int top(void) { return g(&gx); }
+--k
+int32 g(void* q) { requires defined(q + 4); ensures result == 0; }
+int32 top() { ensures result == 0; }
+## vd_callF F
+int gx; int g(void *q) { return 0; } int top(void) { return g(&gx); }
+--k
+int32 g(void* q) { requires defined(q + 5); ensures result == 0; }
+int32 top() { ensures result == 0; }
+## vd_i T
+void *next(void *q, int i) { return q + i; }
+--k
+void* next(void* q, int32 i) { requires defined(q + i); ensures result == q + i; }
+## vw_enF F
+int f(int *y, int n, int i) { return 0; }
+--k
+int32 f(int32* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n and n <= 100 and 0 <= i and i <= n * 4 + 1; ensures defined((y as (uint8*)) + i); }
+## vw_enL T
+int f(int *y, int n, int i) { return 0; }
+--k
+int32 f(int32* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n and n <= 100 and 0 <= i and i < n * 4; ensures defined((y as (uint8*)) + i); }
+## vw_enW F
+int f(int *y, int n, int i) { return 0; }
+--k
+int32 f(int32* y, int32 n, int32 i) { views y[0..n]; requires n == 1073741824 and 0 <= i; ensures defined((y as (uint8*)) + i); }
+## mm_neg F
+int f(int *y, int n, int i) { return 0; }
+--k
+int32 f(int32* y, int32 n, int32 i) { views y[0..n]; requires n == -1 and i == -4; ensures defined((y as (uint8*)) + i); }
+## mm_rev F
+int f(int *y, int n, int i) { return 0; }
+--k
+int32 f(int32* y, int32 n, int32 i) { views y[i..n]; requires i == 5 and n == 5; ensures defined((y as (uint8*)) + 20); }
+## vd_l F
+void *next(void *q) { return 1 + q; }
+--k
+void* next(void* q) { ensures result == 1 + q; }
+## vd_lT T
+void *next(void *q) { return 1 + q; }
+--k
+void* next(void* q) { requires defined(1 + q); ensures result == 1 + q; }
+## vd_m T
+void *prev(void *q) { return q - 1; }
+--k
+void* prev(void* q) { requires defined(q - 1); ensures result == q - 1; }
+## vd_notC F
+int gx; int g(void *q) { return 0; } int top(void) { return g(&gx); }
+--k
+int32 g(void* q) { requires not defined(q + 1); ensures 0 == 1; }
+int32 top() { ensures 0 == 1; }
+## vd_loc T
+int f(void) { int a[2]; void *q = a; char *r = (char *)q + 8; return 0; }
+--k
+int32 f() { ensures result == 0; }
+## vd_locF F
+int f(void) { int a[2]; void *q = a; void *r = q + 9; return 0; }
+--k
+int32 f() { ensures result == 0; }

@@ -1,0 +1,345 @@
+## m6_i_w F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_i_z1 F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = p->z; int *r = q + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_i_zi F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *r = p->z + i; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_i_pi F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; struct b *q = p + i; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_i_piw F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].w; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_i_pz F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].z[1]; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_i_ch F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; char *q = (char *)p + 2400000004UL; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_u_w F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_u_z1 F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = p->z; int *r = q + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_u_zi F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *r = p->z + i; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_u_pi F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; struct b *q = p + i; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_u_piw F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].w; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_u_pz F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].z[1]; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_u_ch F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; char *q = (char *)p + 2400000004UL; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_l_w F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_l_z1 F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = p->z; int *r = q + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_l_zi F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *r = p->z + i; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_l_pi F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; struct b *q = p + i; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_l_piw F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].w; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_l_pz F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].z[1]; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_l_ch F
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; char *q = (char *)p + 2400000004UL; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m6_ok T
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(void) { struct b *p = malloc(sizeof(struct b)); if (p == 0) return 0; int *q = &p->w; int *r = p->z + 1; free(p); return 0; }
+--k
+int32 f() { ensures result == 0; }
+## m6_okl T
+struct b { int x; int z[6]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(uint64 n) { requires n == 32u64; ensures result == 0; }
+## m536870910_i_w F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_i_z1 F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = p->z; int *r = q + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_i_zi F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *r = p->z + i; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_i_pi F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; struct b *q = p + i; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_i_piw F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].w; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_i_pz F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].z[1]; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_i_ch F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; char *q = (char *)p + 2400000004UL; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_u_w F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_u_z1 F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = p->z; int *r = q + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_u_zi F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *r = p->z + i; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_u_pi F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; struct b *q = p + i; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_u_piw F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].w; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_u_pz F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].z[1]; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_u_ch F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; char *q = (char *)p + 2400000004UL; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_l_w F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_l_z1 F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = p->z; int *r = q + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_l_zi F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *r = p->z + i; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_l_pi F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; struct b *q = p + i; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_l_piw F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].w; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_l_pz F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].z[1]; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_l_ch F
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; char *q = (char *)p + 2400000004UL; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m536870910_ok T
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(void) { struct b *p = malloc(sizeof(struct b)); if (p == 0) return 0; int *q = &p->w; int *r = p->z + 1; free(p); return 0; }
+--k
+int32 f() { ensures result == 0; }
+## m536870910_okl T
+struct b { int x; int z[536870910]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(uint64 n) { requires n == 2147483648u64; ensures result == 0; }
+## m600000000_i_w F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_i_z1 F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = p->z; int *r = q + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_i_zi F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *r = p->z + i; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_i_pi F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; struct b *q = p + i; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_i_piw F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].w; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_i_pz F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].z[1]; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_i_ch F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(int n, int i) { struct b *p = malloc(n); if (p == 0) return 0; char *q = (char *)p + 2400000004UL; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_u_w F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_u_z1 F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = p->z; int *r = q + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_u_zi F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *r = p->z + i; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_u_pi F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; struct b *q = p + i; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_u_piw F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].w; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_u_pz F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].z[1]; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_u_ch F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned n, int i) { struct b *p = malloc(n); if (p == 0) return 0; char *q = (char *)p + 2400000004UL; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_l_w F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_l_z1 F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = p->z; int *r = q + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_l_zi F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *r = p->z + i; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_l_pi F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; struct b *q = p + i; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_l_piw F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].w; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_l_pz F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p[i].z[1]; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_l_ch F
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n, int i) { struct b *p = malloc(n); if (p == 0) return 0; char *q = (char *)p + 2400000004UL; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i) { requires n == 4; requires i == 1; ensures result == 0; }
+## m600000000_ok T
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(void) { struct b *p = malloc(sizeof(struct b)); if (p == 0) return 0; int *q = &p->w; int *r = p->z + 1; free(p); return 0; }
+--k
+int32 f() { ensures result == 0; }
+## m600000000_okl T
+struct b { int x; int z[600000000]; int w; }; void *malloc(unsigned long); void free(void *);
+int f(unsigned long n) { struct b *p = malloc(n); if (p == 0) return 0; int *q = &p->w; free(p); return 0; }
+--k
+int32 f(uint64 n) { requires n == 2400000008u64; ensures result == 0; }

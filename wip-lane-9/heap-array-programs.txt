@@ -1,0 +1,1350 @@
+## mi_z2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_z2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_z2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_zk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_zk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_zk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_az2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_az2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_az2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_w1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_w1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_w1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_wr_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_wr_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_wr_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_wk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_wk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_wk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_qs_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_qs_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_qs_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_rz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_rz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_rz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_pz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_pz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_pz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_t_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_t_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_t_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_tk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_tk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_tk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_mz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_mz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_mz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_mk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_mk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_mk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_a1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_a1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_a1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_ak_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_ak_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mi_ak_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_z2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_z2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_z2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_zk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_zk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_zk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_az2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_az2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_az2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_w1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_w1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_w1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_wr_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_wr_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_wr_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_wk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_wk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_wk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_qs_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_qs_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_qs_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_rz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_rz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_rz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_pz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_pz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_pz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_t_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_t_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_t_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_tk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_tk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_tk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_mz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_mz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_mz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_mk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_mk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_mk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_a1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_a1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_a1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_ak_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires 0 <= i and i < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_ak_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires i == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ci_ak_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(int n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(int32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1 <= n and n <= 1000; requires n < i; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_z2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_z2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_z2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_zk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_zk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_zk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_az2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_az2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_az2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_w1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_w1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_w1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_wr_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_wr_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_wr_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_wk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_wk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_wk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_qs_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_qs_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_qs_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_rz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_rz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_rz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_pz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_pz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_pz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_t_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_t_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_t_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_tk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_tk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_tk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_mz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_mz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_mz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_mk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_mk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_mk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_a1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_a1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_a1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_ak_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_ak_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## mu_ak_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_z2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_z2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_z2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_zk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_zk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_zk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_az2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_az2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_az2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_w1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_w1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_w1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_wr_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_wr_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_wr_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_wk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_wk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_wk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_qs_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_qs_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_qs_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_rz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_rz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_rz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_pz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_pz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_pz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_t_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_t_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_t_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_tk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_tk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_tk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_mz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_mz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_mz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_mk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_mk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_mk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_a1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_a1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_a1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_ak_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and i < 1000 and (i as uint32) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_ak_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and (i as uint32) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cu_ak_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint32 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u32 <= n and n <= 1000u32; requires 0 <= i and n < (i as uint32); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_z2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_z2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_z2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_zk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_zk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_zk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_az2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_az2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_az2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_w1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_w1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_w1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_wr_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_wr_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_wr_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_wk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_wk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_wk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_qs_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_qs_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_qs_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_rz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_rz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_rz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_pz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_pz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_pz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = malloc(n * sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_t_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_t_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_t_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_tk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_tk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_tk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_mz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_mz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_mz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_mk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_mk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_mk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = malloc(n * sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_a1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_a1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_a1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_ak_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_ak_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## ml_ak_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = malloc(n * sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_z2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_z2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_z2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_zk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_zk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_zk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_az2_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_az2_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_az2_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].z[2]; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_w1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_w1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_w1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = &p[i].w + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_wr_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_wr_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_wr_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_wk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_wk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_wk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; p[i].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_qs_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_qs_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_qs_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z + 2; *q = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_rz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_rz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_rz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; struct b *r = p + i; int *q = r->z + 2; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_pz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_pz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_pz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct b *p = calloc(n, sizeof(struct b)); if (p == 0) return 0; int *q = p[i].z; q++; q = q + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_t_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_t_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_t_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[1][2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_tk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_tk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_tk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].t[k3][k2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_mz_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_mz_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_mz_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[1].z[2] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_mk_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_mk_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_mk_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct g *p = calloc(n, sizeof(struct g)); if (p == 0) return 0; p[i].m[k3].z[k] = 5; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_a1_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_a1_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_a1_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + 1; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_ak_ok T
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and i < 1000 and (i as uint64) < n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_ak_at F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and (i as uint64) == n; requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
+## cl_ak_pa F
+struct b { int x; int z[6]; int w; }; struct g { int h; int t[2][3]; struct b m[2]; }; struct c { int a[6]; }; void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *);
+int f(unsigned long n, int i, int k, int k2, int k3) { struct c *p = calloc(n, sizeof(struct c)); if (p == 0) return 0; int *q = p[i].a + k; free(p); return 0; }
+--k
+int32 f(uint64 n, int32 i, int32 k, int32 k2, int32 k3) { requires 1u64 <= n and n <= 1000u64; requires 0 <= i and n < (i as uint64); requires 0 <= k and k < 6; requires 0 <= k2 and k2 < 3; requires 0 <= k3 and k3 < 2; ensures result == 0; }
