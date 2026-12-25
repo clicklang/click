@@ -9186,9 +9186,13 @@ fn literal_element_index(index: &SyntaxTerm) -> Option<u32> {
 }
 
 /// A member offset as byte elements of a pointer offset: its number, or a
-/// symbolic layout's 64-bit `offsetof` term.
+/// symbolic layout's 64-bit `offsetof` term. A pointer offset reads an `int32`
+/// number as signed, so an offset of 2 GiB or more is a `uint64` one.
 fn layout_offset_elements(bytes: crate::kernel::LayoutOffset) -> SpecExpression {
     match bytes {
+        crate::kernel::LayoutOffset::Bytes(bytes) if i32::try_from(bytes).is_err() => {
+            SpecExpression::uint64_literal(u64::from(bytes))
+        }
         crate::kernel::LayoutOffset::Bytes(bytes) => SpecExpression::int32_literal(bytes),
         crate::kernel::LayoutOffset::Field(layout, field) => layout.offset_spec_expression(field),
     }
