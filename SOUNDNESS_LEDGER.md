@@ -2671,3 +2671,4 @@ generated in resource bodies. Speed not measured.
 - 13:24 (real, 12-25): row 359 filed (lane 7), severe safe Rust. #7942 loss: 338 does not mend it; lane 7 has a local fix on 338+328.
 - 13:25 (real, 12-25): row 350: lands as is, COST in PR text (part of a member cut short by its block can't be owned/viewed: struct hack); text in notification 99273f65; keeping that C = later step after 351 (prototype unsound in one form).
 - 13:27 (real, 12-25): PR #7949 (307) head da20357a9d, kernel +58/-7, no true loss in lane 21's batches; body updated; lane 3 reruns -> standing approval if clean.
+- 13:31 (real, 12-25): expand reassigned fix now 7aad90bb94 (on top of ebb9d1f2b3; cherry-pick alone onto master for the PR); nightly expansion tests running.
