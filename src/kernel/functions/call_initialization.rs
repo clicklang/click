@@ -872,6 +872,7 @@ pub(in crate::kernel) fn handed_over_bytes<'a>(
         } else {
             Vec::new()
         },
+        unnamed: Vec::new(),
     }
 }
 
