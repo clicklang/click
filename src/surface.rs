@@ -2005,6 +2005,9 @@ pub struct FunctionBlock {
     constructs: Vec<ResourceClause>,
     ensures: Vec<EnsureClause>,
     exceptional_ensures: Vec<EnsureClause>,
+    /// The string literals the clauses name (`f.string_literal(0)`). A
+    /// caller's entry views them, as it does the callee's own.
+    named_string_literals: std::sync::Arc<BTreeSet<crate::kernel::StringLiteralId>>,
     /// As `requirement_source_clauses`, for `ensures`.
     ensure_source_clauses: Vec<usize>,
     /// Shared: every frontier `loop` binds its clause into a copy of this
@@ -12779,6 +12782,12 @@ impl FunctionBlock {
 
     pub fn is_external(&self) -> bool {
         self.external
+    }
+
+    pub(in crate::surface) fn named_string_literals(
+        &self,
+    ) -> &BTreeSet<crate::kernel::StringLiteralId> {
+        &self.named_string_literals
     }
 
     pub fn requires(&self) -> &[Requirement] {

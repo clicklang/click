@@ -12889,33 +12889,44 @@ fn string_literal_instance_constant(
     })
 }
 
-/// Whether `fact` is a composite every piece of whose checked one-level
-/// expansion is a range of string-literal bytes, and whose body facts those
-/// bytes decide: a composite over read-only storage that holds by
-/// construction, such as `cstr_at(p, len)` with `p` into a literal.
-fn string_literal_composite_holds(
+/// What a composite over string-literal bytes gives a call that views it.
+enum LiteralCompositeView {
+    Holds,
+    /// The bytes are the literal's, but this body fact is not established.
+    Unestablished(Box<UnestablishedCompositeFact>),
+    /// The pieces lie in two literals, which can share storage.
+    TwoLiterals,
+}
+
+/// The view a call takes of `fact` when every piece of its checked one-level
+/// expansion is a range of string-literal bytes, such as `cstr_at(p, len)`
+/// with `p` into a literal. It holds when those bytes, or facts the caller
+/// established, decide each body fact. `None` when some piece is not a
+/// literal's.
+fn string_literal_composite_view(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<bool> {
+) -> ExecutionResult<Option<LiteralCompositeView>> {
     let Resource::Composite { name, arguments } = fact.resource() else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(definition) = definitions
         .iter()
         .find(|definition| definition.name() == name)
     else {
-        return Ok(false);
+        return Ok(None);
     };
     if definition.is_recursive()
         || definition.owns_population_authority()
         || !definition.witnesses().is_empty()
         || !definition.facts_are_borrow_stable()
     {
-        return Ok(false);
+        return Ok(None);
     }
+    let written_arguments = arguments;
     let arguments =
         ResourceFieldValues::from_stored(string_literal_instance_fields(arguments, assumptions));
     let literal_pointer = |argument: ResourceFieldValue<'_>| {
@@ -12927,7 +12938,7 @@ fn string_literal_composite_holds(
             || literal_pointer(argument)
     });
     if !pointers_are_literal || !arguments.iter().any(literal_pointer) {
-        return Ok(false);
+        return Ok(None);
     }
     let owned = ResourceFact::own(Resource::Composite {
         name: name.clone(),
@@ -12936,46 +12947,47 @@ fn string_literal_composite_holds(
     let Some((frontier, written)) =
         unheld_composite_frontier(&owned, definitions, state, assumptions)
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    let within_literals = !frontier.is_empty()
-        && frontier.iter().all(|piece| {
-            let Some(range) = piece.memory_range() else {
-                return false;
-            };
-            let base = range.start_pointer();
-            let AddressBase::StringLiteral { bytes: literal, .. } = &base.base else {
-                return false;
-            };
-            match (base.offset.as_const(), range.constant_byte_count()) {
-                (Some(start), Some(length)) => {
-                    start >= 0
-                        && start
-                            .checked_add(i64::from(length))
-                            .is_some_and(|end| end <= literal.len() as i64)
-                }
-                _ => false,
-            }
-        });
-    if !within_literals
-        || !written_pieces_are_separate(&written, assumptions, |base| match base {
-            AddressBase::StringLiteral { bytes, .. } => {
-                u32::try_from(bytes.len()).ok().map(AllocationSize::int32)
-            }
-            _ => None,
-        })
-    {
-        return Ok(false);
+    // Every written piece is spent from its literal's whole block, so the
+    // bytes lie in the literal and are named once. A length may be a term the
+    // caller's facts bound.
+    let literal_size = |base: &AddressBase| match base {
+        AddressBase::StringLiteral { bytes, .. } => {
+            u32::try_from(bytes.len()).ok().map(AllocationSize::int32)
+        }
+        _ => None,
+    };
+    if frontier.is_empty() {
+        return Ok(None);
     }
-    composite_definition_facts_hold(
-        definition,
-        &arguments,
-        state,
-        assumptions,
-        budget,
-        CompositeFactCheck::Assembly(&mut None),
-    )
+    if names_two_string_literals(&written, assumptions) {
+        return Ok(Some(LiteralCompositeView::TwoLiterals));
+    }
+    if !whole_blocks_cover_pieces(&written, assumptions, literal_size) {
+        return Ok(None);
+    }
+    // The bytes decide the facts at the literal's own name. A fact the caller
+    // established is about the pointer it passed.
+    let mut unestablished = None;
+    for arguments in [&arguments, written_arguments] {
+        unestablished = None;
+        if composite_definition_facts_hold(
+            definition,
+            arguments,
+            state,
+            assumptions,
+            budget,
+            CompositeFactCheck::Assembly(&mut unestablished),
+        )? {
+            return Ok(Some(LiteralCompositeView::Holds));
+        }
+    }
+    Ok(unestablished.map(|fact| LiteralCompositeView::Unestablished(Box::new(fact))))
 }
+
+const TWO_LITERALS_VIEW_REFUSAL: &str =
+    "a composite view cannot join pieces of two string literals, which may share storage";
 
 /// Whether two memory pieces lie in different string literals. Those can share
 /// bytes, so holding both does not make them separate.
@@ -13005,9 +13017,17 @@ fn written_pieces_are_separate(
     if written.len() < 2 {
         return true;
     }
-    if names_two_string_literals(written, assumptions) {
-        return false;
-    }
+    !names_two_string_literals(written, assumptions)
+        && whole_blocks_cover_pieces(written, assumptions, block_size)
+}
+
+/// Whether one owner of each written piece's whole block supplies every
+/// piece, for blocks that need no owner.
+fn whole_blocks_cover_pieces(
+    written: &[ResourceFact],
+    assumptions: &PureFactContext,
+    block_size: impl Fn(&AddressBase) -> Option<AllocationSize>,
+) -> bool {
     let mut blocks = BTreeMap::new();
     for piece in written {
         crate::instrumentation::record_deterministic_work(1);
@@ -13901,30 +13921,37 @@ fn prepare_contract_resource_transfer_unexplained(
         .cloned()
         .collect::<Vec<_>>();
     let mut implicit_read_views = implicit_read_views;
+    // A pointer that equals one into permanent constant storage, such as a
+    // string literal a call returned, names it through the view the caller
+    // holds. Nothing can write that storage, so there is no owner to borrow
+    // from and the held range stands for the requirement's.
+    let mut permanent_view_ranges = BTreeMap::new();
+    for requirement in &checked_required_resources {
+        if requirement.fact.is_view()
+            && requirement.fact.memory_range().is_some()
+            && !implicit_read_views.contains(requirement)
+            && let Some(held) = caller_state
+                .resources()
+                .view_occurrences_for_fact(&requirement.fact, assumptions)
+                .into_iter()
+                .filter_map(|view| caller_state.resources().view_fact_for_occurrence(view))
+                .filter_map(ResourceFact::memory_range)
+                .find(|held| {
+                    callee_state
+                        .memory()
+                        .is_permanent_constant_block(&held.base().base)
+                })
+        {
+            permanent_view_ranges.insert(requirement.fact.clone(), held.clone());
+            implicit_read_views.push(requirement.clone());
+        }
+    }
     // A view of a composite whose every piece is string-literal storage, such
     // as `cstr_at` of a literal, is intrinsic read authority on the same
     // terms: the literal's bytes decide the body's facts, and nothing can
     // write them.
     for requirement in &checked_required_resources {
-        if requirement.fact.is_view()
-            && !implicit_read_views.contains(requirement)
-            && string_literal_composite_holds(
-                &requirement.fact,
-                interface.composite_resource_definitions(),
-                callee_state,
-                assumptions,
-                budget,
-            )?
-        {
-            implicit_read_views.push(requirement.clone());
-            continue;
-        }
-        // A view of a composite whose every piece is implicit local storage,
-        // such as `cstr_at` of a local `char` array, is backed the way a view
-        // of those bytes is: each piece is lent as a checked local borrow, and
-        // the composite itself needs no owner. Its body facts are the
-        // caller's to establish at the call.
-        if requirement.fact.is_view()
+        let unheld_view = requirement.fact.is_view()
             && !implicit_read_views.contains(requirement)
             && caller_state
                 .resources()
@@ -13933,7 +13960,40 @@ fn prepare_contract_resource_transfer_unexplained(
             && caller_state
                 .resources()
                 .view_occurrences_for_fact(&requirement.fact, assumptions)
-                .is_empty()
+                .is_empty();
+        if unheld_view
+            && let Some(view) = string_literal_composite_view(
+                &requirement.fact,
+                interface.composite_resource_definitions(),
+                callee_state,
+                assumptions,
+                budget,
+            )?
+        {
+            match view {
+                LiteralCompositeView::Holds => {}
+                LiteralCompositeView::Unestablished(fact) => {
+                    return Ok(Err(RuntimeError::UnestablishedAssemblyFact {
+                        assembled: Box::new(requirement.fact.clone()),
+                        fact: Box::new(fact.proposition),
+                        source: fact.source,
+                    }));
+                }
+                LiteralCompositeView::TwoLiterals => {
+                    return Ok(Err(RuntimeError::FunctionContract(
+                        TWO_LITERALS_VIEW_REFUSAL.to_string(),
+                    )));
+                }
+            }
+            implicit_read_views.push(requirement.clone());
+            continue;
+        }
+        // A view of a composite whose every piece is implicit local storage,
+        // such as `cstr_at` of a local `char` array, is backed the way a view
+        // of those bytes is: each piece is lent as a checked local borrow, and
+        // the composite itself needs no owner. Its body facts are the
+        // caller's to establish at the call.
+        if unheld_view
             && let Some((pieces, unestablished)) = local_storage_composite_pieces(
                 &requirement.fact,
                 interface.composite_resource_definitions(),
@@ -14019,7 +14079,15 @@ fn prepare_contract_resource_transfer_unexplained(
             .iter()
             .chain(local_read_views.iter())
             .chain(empty_composite_views.iter())
-            .filter_map(|requirement| Some((requirement.fact.memory_range().cloned()?, None)))
+            .filter_map(|requirement| {
+                let range = permanent_view_ranges
+                    .get(&requirement.fact)
+                    .or_else(|| requirement.fact.memory_range())?;
+                // Nothing can own a string literal's bytes, so no effect of
+                // the call can reach them.
+                (!matches!(range.base().base, AddressBase::StringLiteral { .. }))
+                    .then(|| (range.clone(), None))
+            })
             .collect::<Vec<_>>()
     } else {
         Vec::new()
@@ -14211,7 +14279,7 @@ fn prepare_contract_resource_transfer_unexplained(
                 // The callee may rely on the pieces being separate.
                 if names_two_string_literals(&written, assumptions) {
                     return Ok(Err(RuntimeError::FunctionContract(
-                        "a composite view cannot join pieces of two string literals, which may share storage".to_string(),
+                        TWO_LITERALS_VIEW_REFUSAL.to_string(),
                     )));
                 }
                 // A viewed piece is a description the head packages (a
@@ -14544,11 +14612,18 @@ fn prepare_contract_resource_transfer_unexplained(
         // callee's first read of the cells beyond the block, which names the
         // wrong invariant: the call is refused because the view is not
         // backed, not because the storage happens to be uninitialized.
+        // Read-only storage has no owner or borrow to bound its view either.
         if matches!(
             intrinsic_view.fact.resource(),
             Resource::Memory(range)
-                if range.base().base.is_local_block()
-                    && !local_view_range_within_block(range, callee_state.memory())
+                if (range.base().base.is_local_block()
+                    && !local_view_range_within_block(range, callee_state.memory()))
+                    || (callee_state.memory().is_read_only_block(&range.base().base)
+                        && !super::borrows::block_storage_covers(
+                            callee_state.memory(),
+                            range,
+                            assumptions,
+                        ))
         ) {
             return Ok(Err(RuntimeError::MissingResource {
                 resource: Box::new(intrinsic_view.fact.clone()),
