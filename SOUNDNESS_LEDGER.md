@@ -2456,3 +2456,4 @@ generated in resource bodies. Speed not measured.
 - 06:27 (real, 12-25): #7956 audits clean (lane 25; same 120/1 as base). Left: p == &s shape + text (lane 21).
 - 06:27 (real, 12-25): row 341: 27 lines, covers pointer differences, nothing lost, needs #7938 first; let-case stays open.
 - 06:30 (real, 12-25): row 337 loss WIDER: all non-int index types refused, no other spelling. Lane 28 to size a bounds-proof fix (<60 lines) before merging. Question to user withdrawn/corrected.
+- 06:30 (real, 12-25): lane 28: 336 fix composes with #7959 (5 false closed), lands after it. Lane 5 08e6d2dae0: 794 clean, loses 11 true (one: written part read via pointer equal only through memory; have z == p fixes z[0]).
