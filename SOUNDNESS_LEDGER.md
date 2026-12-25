@@ -2615,3 +2615,4 @@ generated in resource bodies. Speed not measured.
 - 11:28 (real, 12-25): row 350 patch b97faf7861 (lane 6, base ed28584d6d, ~74 lines operators.rs, gate ok; PR text in notification 3e5b3b1a); lane 1 cJSON, lane 29 attack; needs #7938 first. 2 older click expand defects noted (member claim index; void* struct cast).
 - 11:30 (real, 12-25): 295 cJSON work flat; #7907 pushed to 35e395b245, body updated, still draft. Lane 17 cJSON flat. ASK USER 295 now.
 - 11:31 (real, 12-25): lane 4 patch 347+345+352+holes 3/4 gate PASS (+200/-58 src, 7a91985bea row-347.patch); lane 26 attacks; merge with lane 5 building; then 353. USER list now SEVEN (295 added).
+- 11:32 (real, 12-25): six-way cost: 7938 (8a8394872f) causes nearly all small-file rises (4..13%); other five +0.2% overall. Lane 19 repeats with lane 9's 270157b1.
