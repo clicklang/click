@@ -35,5 +35,5 @@ int32 first(struct box* b) {
 ```
 
 ```expect
-fail: missing resource fact `views b->d[0..1]`
+fail: read of uninitialized storage
 ```
