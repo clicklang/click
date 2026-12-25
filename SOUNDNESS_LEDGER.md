@@ -2363,3 +2363,4 @@ generated in resource bodies. Speed not measured.
 - 03:40: opened #7938 (row 325, 230d0de701 v120 placeholder = #7903 number, TRAP), auto-merge OFF until USER answers second loss.
 - 03:42 (real, 12-25): lane 15: allocate_fresh counter confirmed cause of varying derived facts; 5 shifts over 8,551 files: 0 verdict or output changes. Leave as is; work-count fix coming. OPEN QUESTIONS TO USER: lint, pthread test, library split, version number, #7938 second loss + 3 raise-lower.
 - 03:43: 327 rule 75e04359: Rust suite no cost (lane 11). Needs lane 21 final C count, then USER.
+- 03:44 (real, 12-25): lane 26 on B: false calls 140->0, in-function 127->6 (one hole left); correct 177 lost/263 gained of 3,787; 153 recoverable by one line, 24 none (22 fake, 2 REAL: uninitialized(buf[len..8]) marks unrelated src). Lane 5 fixing. USER asked "open qs" 03:39: gave list of 5.
