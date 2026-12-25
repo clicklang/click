@@ -2236,3 +2236,4 @@ generated in resource bodies. Speed not measured.
 - 00:30 (real, 12-25): lane 11 attack: #7902 dd5dc0e0 holds (675 programs, 5 correct won back); lane 5 4da53130 holds (676; 37 more false refused). Rust tests in minutes.
 - 00:30 (real, 12-25): row 320 HOLD: lane 3 found write to q[n..m] with 1 <= n still keeps the int; lane 28 fixes. Merge with #7902 ok otherwise.
 - 00:32 (real, 12-25): #7917 took v114 + merged master; CI restarted ~00:31, could merge ~00:55. That session also asks the user the order. #7902 Rust 437/441 ok on dd5dc0e0.
+- 00:35 (real, 12-25): #7918 + #7902 cf77016e: gate 11,057+5 PASS (29). 29 attacks 281+311 (0f8120c2fd).
