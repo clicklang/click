@@ -32732,7 +32732,7 @@ void* f(uint8** b, uint8* p) {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: replay machine arguments over a theorem's Integer parameter"]
 fn machine_tactics_accept_calls_over_integers_but_not_bare_integers() {
-    let source = r#"function g(j: Integer) -> uint64 { 0u64 }
+    let source = r#"function g(j: Integer) -> uint64 { if j == 0 { 0u64 } else { 1u64 } }
 theorem t(m: Integer) {
     requires forall (k: uint64) { k <= k };
     ensures exists (w: uint64) { w == g(m) } by {
@@ -32744,17 +32744,18 @@ theorem t(m: Integer) {
     let claim = crate::surface::claim_labels::claim(source, &[], "ensures exists");
     let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
     replay_expanded_theorem(source, &expanded, &claim).unwrap();
-    for (call, bare, expected) in [
+    for (call, replacement, expected) in [
         ("}, g(m));", "}, m);", "is an Integer binding"),
         (
             "witness(g(m))",
             "witness(m)",
             "expected uint64, got Integer",
         ),
+        ("witness(g(m))", "witness(g(m + 1))", "could not establish"),
     ] {
-        let refusal = verify_click_theorems(&source.replace(call, bare))
+        let refusal = verify_click_theorems(&source.replace(call, replacement))
             .err()
-            .expect("a bare Integer cannot open a machine binder");
+            .expect("wrong argument type or witness value");
         let report = refusal.concise_report();
         assert!(report.contains(expected), "{report}");
     }
