@@ -3237,6 +3237,125 @@ impl ResourceContext {
         self
     }
 
+    /// This context and `returned` without the units they share of each resource
+    /// that `hides` a pointer, or `None` when they share none. Units with equal
+    /// arguments stand for one another, so one returned unit answers for one
+    /// held unit, whichever it is. A held fact of several units is one group:
+    /// it is given back whole or not at all.
+    pub(in crate::kernel) fn without_returned_units(
+        &self,
+        returned: &Self,
+        hides: impl Fn(&Resource) -> bool,
+    ) -> Option<(Self, Self)> {
+        struct Returned {
+            units: u32,
+            entries: Vec<ResourceEntryId>,
+            unpaired: u32,
+        }
+        let owned_units = |context: &Self, entry| {
+            crate::instrumentation::record_deterministic_work(1);
+            let fact = context.fact(entry);
+            fact.owned_quantity().filter(|_| hides(fact.resource()))
+        };
+        let mut by_resource = BTreeMap::<Resource, Returned>::new();
+        for entry in returned.composite_entries() {
+            let Some(units) = owned_units(returned, entry) else {
+                continue;
+            };
+            let group = by_resource
+                .entry(returned.fact(entry).resource().clone())
+                .or_insert_with(|| Returned {
+                    units: 0,
+                    entries: Vec::new(),
+                    unpaired: 0,
+                });
+            // A total past the range pairs only what it can count. The rest
+            // stays unpaired, which refuses.
+            group.units = group.units.saturating_add(units);
+            group.unpaired = group.units;
+            group.entries.push(entry);
+        }
+        if by_resource.is_empty() {
+            return None;
+        }
+        let held = self
+            .composite_entries()
+            .into_iter()
+            .filter_map(|entry| Some((entry, owned_units(self, entry)?)))
+            .collect::<Vec<_>>();
+        let (singles, groups): (Vec<_>, Vec<_>) =
+            held.into_iter().partition(|(_, units)| *units <= 1);
+        let mut paired = Vec::new();
+        for (entry, units) in groups.into_iter().chain(singles) {
+            let Some(group) = by_resource.get_mut(self.fact(entry).resource()) else {
+                continue;
+            };
+            if let Some(left) = group.unpaired.checked_sub(units) {
+                group.unpaired = left;
+                paired.push(entry);
+            }
+        }
+        if paired.is_empty() {
+            return None;
+        }
+        let mut answered = Vec::new();
+        let mut unpaired = Vec::new();
+        for (resource, group) in by_resource {
+            if group.unpaired == group.units {
+                continue;
+            }
+            answered.extend(group.entries);
+            if group.unpaired > 0 {
+                unpaired.push(
+                    ResourceFact::own_quantity(
+                        resource,
+                        crate::kernel::StoredMachineTerm::from(group.unpaired),
+                    )
+                    .without_held_instance(),
+                );
+            }
+        }
+        Some((
+            self.clone().without_entries(&paired),
+            returned
+                .clone()
+                .without_entries(&answered)
+                .unchecked_with_facts(unpaired),
+        ))
+    }
+
+    /// This context without `entries` and what they support. Their opened
+    /// bodies are dropped together first, so that equal entries are not ranked
+    /// again for each one removed.
+    fn without_entries(mut self, entries: &[ResourceEntryId]) -> Self {
+        let mut expansions = self.storage.expansions_by_support_occurrence.clone();
+        let mut opened = BTreeSet::new();
+        for entry in entries {
+            crate::instrumentation::record_deterministic_work(1);
+            let occurrence = self.occurrence(*entry);
+            if expansions.contains_key(&occurrence) {
+                expansions = expansions.without_key(&occurrence);
+                opened.insert(self.fact(*entry).clone());
+            }
+        }
+        if !opened.is_empty() {
+            self.replace_expansion_indexes(
+                expansions,
+                self.storage.expansions_by_support_entry.clone(),
+                self.storage.history.clone(),
+            );
+            for fact in &opened {
+                self.rekey_cached_support_entries(fact);
+            }
+        }
+        for entry in entries {
+            if self.storage.facts.contains_key(entry) {
+                self.remove_entry(*entry);
+            }
+        }
+        self
+    }
+
     /// `fact`, read for the body of one unit of it. A fact of several units is
     /// no one instance, so the unit read is one nothing else names.
     pub fn one_held_unit(fact: &ResourceFact) -> ResourceFact {
@@ -3750,7 +3869,8 @@ impl ResourceContext {
         if let ResourceFact::Own(Resource::Instance(instance), _) = &fact {
             self.record_retired_instance(instance);
         }
-        if fact.is_own() {
+        // Ranks matter only where an equal owner has an opened body.
+        if fact.is_own() && self.storage.expansions_by_support_entry.contains_key(&fact) {
             self.rekey_cached_support_entries(&fact);
         }
         fact

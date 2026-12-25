@@ -23618,6 +23618,11 @@ fn unreturned_allocation_obligation(
     function: &ProgramFunction,
     assumptions: &PureFactContext,
 ) -> Result<Option<(ResourceFact, Option<ResourceFact>)>, RuntimeError> {
+    let kept = without_returned_units(actual_state, returned_resources, function);
+    let (actual_state, returned_resources) = match &kept {
+        Some((state, returned)) => (state, returned),
+        None => (actual_state, returned_resources),
+    };
     let Some(actual) = project_exit_allocations(actual_state, function, assumptions)? else {
         return Ok(None);
     };
@@ -23628,6 +23633,24 @@ fn unreturned_allocation_obligation(
         function,
         assumptions,
     )
+}
+
+/// `state` and `returned` without the units of resources that hide a pointer
+/// that `returned` gives back as `state` holds them. No one can tell which
+/// block such a unit owns, so what counts is how many come back, and only the
+/// units left over need their bodies opened.
+fn without_returned_units(
+    state: &ExecutionState,
+    returned: &ResourceContext,
+    function: &ProgramFunction,
+) -> Option<(ExecutionState, ResourceContext)> {
+    let definitions = function.composite_resource_definitions();
+    let (held, returned) = state
+        .resources()
+        .without_returned_units(returned, |resource| {
+            resource_hides_pointer(resource, definitions)
+        })?;
+    Some((state.clone().with_resource_context(held), returned))
 }
 
 fn could_hold_packaged_allocation(state: &ExecutionState, function: &ProgramFunction) -> bool {
@@ -23889,7 +23912,22 @@ fn unreturned_allocation_from_projection(
         .unchecked_with_facts(population_bodies.facts().iter().cloned());
     // What expansion left folded is undecided, recursive, or an instance: it
     // may hold an allocation that the token walk below cannot see.
+    let mut unclaimed = returned_resources.clone();
     if let Some(holder) = folded_allocation_owners(actual, function).find(|fact| {
+        // Units that hide a pointer are each a block of their own, so one
+        // returned unit answers for one of them.
+        if resource_hides_pointer(fact.resource(), function.composite_resource_definitions()) {
+            if let Some(rest) = unclaimed
+                .clone()
+                .without_fact_incrementally(fact, assumptions)
+            {
+                unclaimed = rest;
+                return false;
+            }
+            return !fact
+                .owned_held_instance()
+                .is_some_and(|instance| checked_return_frontier.holds_instance(instance));
+        }
         !checked_return_frontier.satisfies_fact(fact, assumptions)
             && !returned_resources.satisfies_fact(fact, assumptions)
     }) {
@@ -24240,16 +24278,8 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     {
         return Ok(None);
     }
-    let Some(actual) = project_exit_allocations(&output_state, function, assumptions)? else {
-        return Ok(None);
-    };
-    let Some((allocation, holder)) = unreturned_allocation_from_projection(
-        &output_state,
-        &actual,
-        returned_resources,
-        function,
-        assumptions,
-    )?
+    let Some((allocation, holder)) =
+        unreturned_allocation_obligation(&output_state, returned_resources, function, assumptions)?
     else {
         return Ok(None);
     };
@@ -24447,13 +24477,19 @@ pub(crate) fn unreturned_allocation_at_function_exit(
         Ok(resources) => resources,
         Err(error) => return Ok(Err(error)),
     };
-    match unreturned_allocation_from_projection(
-        &output_state,
-        &actual,
-        &returned_resources,
-        function,
-        assumptions,
-    ) {
+    let unreturned = match without_returned_units(&output_state, &returned_resources, function) {
+        Some((state, returned)) => {
+            unreturned_allocation_obligation(&state, &returned, function, assumptions)
+        }
+        None => unreturned_allocation_from_projection(
+            &output_state,
+            &actual,
+            &returned_resources,
+            function,
+            assumptions,
+        ),
+    };
+    match unreturned {
         Ok(obligation) => Ok(Ok(obligation.map(|(allocation, holder)| {
             crate::kernel::proof::LiveAllocationObligation::new(allocation, holder)
         }))),
