@@ -2308,3 +2308,4 @@ generated in resource bodies. Speed not measured.
 - 02:10 (real, 12-25): USER YES to slice/Adler repair (lane 8, 1901687fed): open + merge once raise-lower and fact-stability audits and CI are clean.
 - 02:18 (real, 12-25): #7922 clean (lane 11 565/577, 12 known), auto-merge ON; #7926 in queue.
 - 02:19 (real, 12-25): row 333 added (lane 13); 327 found, 290 closed. #7922 in queue.
+- 02:19 (real, 12-25): lane 5: A (variable-length CALL) bac8128071 +168/-24, 9 false refused, 9 correct need 1-2 lines; B (308+331) 08b8ef123c +96/-30 +66 scaling test, on top of A, 41 false refused, 18 correct refused (17 recovered by one have line). Ask USER A+B together once lane 26 count (A) and gate+lane 3 (B) are in; two PRs or one combined.
