@@ -2554,3 +2554,4 @@ generated in resource bodies. Speed not measured.
 - 08:49 (real, 12-25): #7966 merged (row 349, Rust too). Lane 22: ~85 programs clean, 338+#7966 clean; full gate on 338 + master 7cd2653e01 running. Display defect fix ca0d23558f on claude/soundness-22-generic-byte-address.
 - 08:50 (real, 12-25): row 345 to be closed by lane 4's 347 fix; lane 5's follow-up dropped. Lane 5 gate: one timeout (slow machine?) being compared with master.
 - 08:53 (real, 12-25): 313+346+348 patch pushed (claude/soundness-17-allocation 4c097b4d5d, on 86e7443cde): lists kept (+72/-26), Rust covered; full run going; lane 18 attacks, lane 14 reruns 54.
+- 08:55 (real, 12-25): lane 4's 40dc24ea closes 347, padding hole 3 AND 345 without lane 5's branch; ~100 lines, 1 correct needs extra step; gate running; lane 26 attacks on top of 443d0b9f7a.
