@@ -444,6 +444,7 @@ local libc++ copy, which is not included.
 | 338 | 7, 22 | a generic `T` value is counted as 8 bytes when Click asks whether a call left it unchanged: C++ template with `requires sizeof(T) >= 9; requires raw == (&v as (uint8*)) + 8`, `poke(raw)` changes byte 8, `v == old(this->value)` still proved | size of T taken as 8; older than #7930, which closed bytes 1-7 only | on 2af8df7833; no Rust version found | OPEN, lane 22 (one fix with the #7930 regression: Stack<T>::pop) |
 | 339 | 9 | `ensures sizeof(struct b) < 0` verifies for a struct of 2 GiB or more: the contract parser writes the size as an int32 (`src/surface/parser.rs:18482`); also two debug-only panics at such sizes | layout sizes and offsets read signed | also 1c5aa7f82e; no 0 == 1 tried yet | OPEN, lane 9, standing approval if small |
 | 340 | 3 | getting one byte back unwritten overwrites the 4-byte unwritten record at the same address: `init(uint8* a) { consumes uninitialized(a[0..4]); produces a[0..4]; }` writes only a[0] around `take(a)` and verifies; the caller returns a byte nothing wrote | record at the same address replaced by a shorter one | closed, all verified, no extern; on 5e1a9ab2b9 | OPEN, lane 3 (870a069526, one fix with 335, ~240 lines -> USER) |
+| 341 | 6 | low, perhaps wording: `defined((g + j) + i)` checks only the final position on a whole object or pointer parameter, so with `int g[8]`, i == 8, j == -1 both `defined((g + j) + i)` and `not defined(g + j)` verify; C code forming such a pointer is refused; a struct member is refused correctly | SMALL? | open; ask user whether to fix or document |
 
 ## Large findings
 
@@ -2418,3 +2419,4 @@ generated in resource bodies. Speed not measured.
 - 05:09 (real, 12-25): #7710 local bee213b1bb (+1,694/-248 src, no new losses); gate etc. queued; then push draft, lane 11 full Rust suite.
 - 05:09 (real, 12-25): 338 + Stack::pop repair (lane 22, claude/soundness-22-abstract-value-extent): +138/-77 src, no losses seen, tests running -> USER.
 - 05:11 (real, 12-25): #7918 (139) all checks clean; ready + auto-merge ON.
+- 05:12 (real, 12-25): #7945 merged; #7918 in queue. Lane 6 on b5367f3009: 0 false from the PR, full table ~06:00; 3 vacuous 'losses' (requirement was false on master). Row 341 added.
