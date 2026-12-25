@@ -290,17 +290,9 @@ impl EqualityGraph {
         &self,
         base: &Address,
     ) -> Option<BTreeSet<Address>> {
-        let mut pending = vec![base.clone()];
-        let mut seen = BTreeSet::new();
         let mut bases = BTreeSet::new();
-        let mut visited_terms = BTreeSet::new();
-        while let Some(pointer) = pending.pop() {
-            let pointer = parameter_alias_bucket(&pointer);
-            if !seen.insert(pointer.clone()) {
-                continue;
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            if let Some(variable) = parameter_partition_variable(&pointer) {
+        self.visit_alias_objects(vec![base.clone()], |pointer| {
+            if let Some(variable) = parameter_partition_variable(pointer) {
                 if self.admitted.bitvector64_equality_facts.contains_key(
                     &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::for_format(
                         MachineIntegerType::UInt64,
@@ -314,6 +306,28 @@ impl EqualityGraph {
                 }
                 bases.insert(pointer.clone());
             }
+            Some(())
+        })?;
+        Some(bases)
+    }
+
+    /// Visits once each object that a chain of pointer or numeric address
+    /// equalities joins to one of the `pending` addresses, theirs included,
+    /// until `visit` returns `None`. The work is the equalities on those chains.
+    pub(in crate::kernel) fn visit_alias_objects(
+        &self,
+        mut pending: Vec<Address>,
+        mut visit: impl FnMut(&Address) -> Option<()>,
+    ) -> Option<()> {
+        let mut seen = BTreeSet::new();
+        let mut visited_terms = BTreeSet::new();
+        while let Some(pointer) = pending.pop() {
+            let pointer = parameter_alias_bucket(&pointer);
+            if !seen.insert(pointer.clone()) {
+                continue;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            visit(&pointer)?;
             let mut terms: Vec<_> = self
                 .admitted
                 .wide_pointer_alias_endpoints_by_object
@@ -358,7 +372,7 @@ impl EqualityGraph {
                 }
             }
         }
-        Some(bases)
+        Some(())
     }
 
     pub(in crate::kernel) fn addresses_numerically_connected(

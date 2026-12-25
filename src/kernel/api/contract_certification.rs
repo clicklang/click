@@ -1445,15 +1445,24 @@ pub(crate) fn program_function_contract_entry_with_refusal(
     // A proof of consumption alone does not prove that the transferred
     // allocations and their contents survived. Only an assumed interface
     // can make that additional promise.
-    if function
+    for resource in function
         .resource_requires()
         .iter()
         .chain(function.resource_ensures())
-        .any(|resource| resource.intact_transfer)
     {
-        return Err(ContractEntryRefusal::Unsupported(
-            "moves_in and moves_out require an assumed function interface".into(),
-        ));
+        if resource.intact_transfer {
+            return Err(ContractEntryRefusal::Unsupported(
+                "moves_in and moves_out require an assumed function interface".into(),
+            ));
+        }
+        if matches!(
+            resource.view_source,
+            Some(crate::kernel::ResourceViewSource::Projection(_))
+        ) {
+            return Err(ContractEntryRefusal::Unsupported(
+                "projects requires an assumed function interface".into(),
+            ));
+        }
     }
     let (assumptions, facts, resources) =
         program_function_contract_entry_facts(caller_state, function, arguments)?;

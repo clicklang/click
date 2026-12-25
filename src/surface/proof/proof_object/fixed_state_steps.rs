@@ -17,13 +17,18 @@ pub(in crate::surface::proof) struct OutcomeBindings<'a> {
     pub(in crate::surface::proof) values: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     pub(in crate::surface::proof) integers:
         Option<&'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
+    pub(in crate::surface::proof) algebraics:
+        Option<&'a PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>>,
+    /// The scope the node was written in. Names a shared return sequence
+    /// obtained since are not in it.
+    pub(in crate::surface::proof) written: Option<&'a LexicalScope>,
 }
 
 impl OutcomeEvidence {
     fn bindings_at<'a>(
         &'a self,
         scope: Option<usize>,
-        lexical_values: Option<&'a PersistentBinderMap<SyntaxTerm>>,
+        written: Option<&'a LexicalScope>,
     ) -> OutcomeBindings<'a> {
         let arm = scope.and_then(|scope| self.match_arms.get(&scope));
         let bound = self
@@ -33,12 +38,17 @@ impl OutcomeEvidence {
             .filter(|binding| binding.scope == scope)
             .map(|binding| binding.checked.state.locals());
         OutcomeBindings {
-            values: lexical_values
+            values: written
+                .map(|scope| &scope.values)
                 .or_else(|| bound.map(|l| &l.values))
-                .or_else(|| arm.map(|arm| &arm.values)),
+                .or_else(|| arm.map(|arm| &arm.scope.values)),
             integers: bound
                 .map(|l| &l.integer_values)
-                .or_else(|| arm.map(|arm| &arm.integers)),
+                .or_else(|| arm.map(|arm| &arm.scope.integers)),
+            algebraics: bound
+                .map(|l| &l.algebraic_values)
+                .or_else(|| arm.map(|arm| &arm.scope.algebraics)),
+            written,
         }
     }
 }
@@ -57,7 +67,7 @@ fn outcome_cursor(
 struct OutcomeCase<'a> {
     goals: ReturnGoals,
     scope: Option<usize>,
-    lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
+    lexical_bindings: Option<&'a LexicalScope>,
     occurrence: usize,
     bound_guard: bool,
     fingerprint: u64,
@@ -74,7 +84,7 @@ struct OutcomeCase<'a> {
 struct OutcomeMatch<'a> {
     goals: ReturnGoals,
     scope: Option<usize>,
-    lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
+    lexical_bindings: Option<&'a LexicalScope>,
     occurrence: usize,
     source: &'a ProofMatch,
     arms: &'a [DeferredArm],

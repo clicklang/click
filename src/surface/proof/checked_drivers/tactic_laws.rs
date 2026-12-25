@@ -440,6 +440,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
                 &mut successor,
                 proof_context,
                 &Default::default(),
+                &Default::default(),
                 exit.pure_facts.store(),
                 None,
             )

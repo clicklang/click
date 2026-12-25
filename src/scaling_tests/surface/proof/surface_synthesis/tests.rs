@@ -1898,3 +1898,51 @@ fn an_earlier_resource_description_is_raised_by_its_own_point() {
         "raising a description visited unrelated points: {samples:?}"
     );
 }
+
+/// In `discard(pass(full(x)))` the call to `pass` consumes a resource
+/// whose argument is the result of `full`. Function entry can name the
+/// same memory, but the call's entry is where that argument is available.
+#[test]
+fn a_footprint_resource_keeps_the_consuming_calls_entry() {
+    use crate::kernel::{Address, Resource, ResourceFieldValues, SymbolicMemory};
+    let _session = crate::kernel::VerificationSession::enter();
+    let entry = ExecutionState::new();
+    let region = ProgramPointSelector::test_entry("pass".into());
+    let resource = Resource::Composite {
+        name: "payload".into(),
+        arguments: ResourceFieldValues::default(),
+    }
+    .described_in(&[], &entry.description());
+    let post = entry.clone().with_memory(SymbolicMemory::new().store(
+        Address::symbolic(Variable(742_000)),
+        t::int32_literal_value(1),
+    ));
+    let _function =
+        SynthesisEntryScope(SYNTHESIS_ENTRY_STATE.with(|slot| slot.replace(Some(entry.clone()))));
+    let _footprint = SynthesisFootprintEntryScope::enter(Some(region.clone()));
+    let samples = [16, 64, 256].map(|count| {
+        let mut points = RecordedStates::new();
+        points.insert(region.clone(), entry.clone());
+        for i in 0..count {
+            points.insert(
+                ProgramPointSelector::test_entry(format!("other_{i}")),
+                entry.clone(),
+            );
+        }
+        let _points = SynthesisRecordedPointsScope::enter(&points);
+        let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
+            synthesize_surface_resource_subject(
+                &resource,
+                ParameterBinding::default(),
+                &post,
+                &BTreeMap::new(),
+            )
+        });
+        assert!(matches!(raised, Some(ResourceSubject::At { selector, .. }) if selector == region));
+        work
+    });
+    assert!(
+        samples[0] > 0 && samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
+}

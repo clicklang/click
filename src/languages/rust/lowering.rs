@@ -944,6 +944,8 @@ fn lower_function(
 ) -> Result<ImportedFunction, String> {
     if !(f.return_type.is_scalar()
         || f.return_type.is_wide_reference()
+        // A scoped library result has an explicit end-of-loan transition.
+        || super::standard_library::on_expiry(f).is_some()
         || matches!(
             f.return_type,
             Type::Unit
@@ -1688,7 +1690,15 @@ impl<'ctx> Context<'ctx> {
         value: ProgramExpression,
         value_type: &Type,
     ) -> Result<(ProgramStatement, ProgramExpression), String> {
-        let step = self.result_step();
+        self.capture_operand_at(self.result_step(), value, value_type)
+    }
+
+    fn capture_operand_at(
+        &self,
+        step: u32,
+        value: ProgramExpression,
+        value_type: &Type,
+    ) -> Result<(ProgramStatement, ProgramExpression), String> {
         let interface_type = scalar_type(value_type)?.to_kernel_type();
         let constant = matches!(value_type, Type::Reference { mutable: false, .. });
         let expression = if matches!(value_type, Type::Reference { .. }) {
