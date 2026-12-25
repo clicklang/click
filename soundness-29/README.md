@@ -82,3 +82,6 @@ random generator needs `ASAN_OPTIONS=detect_leaks=0`.
 | `7752f` | #7752, true imports only: targets, modes and project files (columns in `out` differ) |
 | `7750`, `7750r`, `7750x`, `7750y` | #7750, generic element sizes |
 | `7687/F_ulb`, `7687/F_ulbo` | an address saved as an integer before `realloc` |
+- `bool-choice-rewrite.patch`: fix, on master 86c7faf888, for the internal error
+  on a `_Bool` result with a known byte. Work in progress: gate, Clippy and
+  raise-lower audit not finished when saved.

@@ -1,0 +1,355 @@
+From e0fe4cacb5ff71265ffba2d810ccc9e2c6ef4ae1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 09:19:13 +0000
+Subject: [PATCH] Compute a converted Boolean and skip a rewrite by its bare
+ guard
+
+A Boolean conditional equated with a literal arm lowers to its guard, such
+as 1 != 0. The search planned a rewrite by it and stopped with an internal
+error. It now tries the next candidate, and the goal check computes an
+integer converted from a Boolean whose guard compares literals.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
+---
+ ...al_with_a_known_byte_has_no_other_value.md | 24 ++++++
+ ...global_with_a_known_byte_has_that_value.md | 76 +++++++++++++++++++
+ ..._converted_boolean_of_literals_computes.md | 24 ++++++
+ ...onverted_boolean_of_literals_is_refused.md | 14 ++++
+ .../proof/fact_reasoning/computation.rs       | 49 ++++++++++++
+ .../proof/fact_reasoning/computation/tests.rs | 61 +++++++++++++++
+ .../proof/smart_closures/machine_bridges.rs   | 13 +++-
+ 7 files changed, 258 insertions(+), 3 deletions(-)
+ create mode 100644 mdtests/a_bool_global_with_a_known_byte_has_no_other_value.md
+ create mode 100644 mdtests/a_bool_global_with_a_known_byte_has_that_value.md
+ create mode 100644 mdtests/a_converted_boolean_of_literals_computes.md
+ create mode 100644 mdtests/a_false_converted_boolean_of_literals_is_refused.md
+
+diff --git a/mdtests/a_bool_global_with_a_known_byte_has_no_other_value.md b/mdtests/a_bool_global_with_a_known_byte_has_no_other_value.md
+new file mode 100644
+index 0000000000..201254975c
+--- /dev/null
++++ b/mdtests/a_bool_global_with_a_known_byte_has_no_other_value.md
+@@ -0,0 +1,24 @@
++# A `_Bool` global with a known byte has no other value
++
++The byte of `flag` is 1, so the result is 1 and the claim that it is 0 is
++refused as an ordinary unproved claim, not as an internal error.
++
++```c filename=known_byte.c
++_Bool flag;
++
++unsigned long as_unsigned_long(void) { return flag; }
++```
++
++```click
++verifying "known_byte.c";
++
++uint64 as_unsigned_long() {
++    views flag;
++    requires (&flag as (uint8 *))[0] == 1u8;
++    ensures result == (0 as uint64);
++}
++```
++
++```expect
++fail: `ensures result == (0 as uint64)` failed
++```
+diff --git a/mdtests/a_bool_global_with_a_known_byte_has_that_value.md b/mdtests/a_bool_global_with_a_known_byte_has_that_value.md
+new file mode 100644
+index 0000000000..06a8f537bc
+--- /dev/null
++++ b/mdtests/a_bool_global_with_a_known_byte_has_that_value.md
+@@ -0,0 +1,76 @@
++# A `_Bool` global with a known byte has that value
++
++A read of a `_Bool` global tests its byte against zero, and an integer result
++converts that test. When the byte is known to be 1, the result is 1 at every
++integer type. The proof search used to plan a `rewrite` by the bare condition
++`1 != 0` here, which is not an equation, and stopped with an internal error.
++
++```c filename=known_byte.c
++_Bool flag;
++
++void fill(unsigned char *byte) { *byte = 1; }
++
++int filled(void) { fill((unsigned char *)&flag); return flag; }
++
++int as_int(void) { return flag; }
++long as_long(void) { return flag; }
++unsigned as_unsigned(void) { return flag; }
++unsigned long as_unsigned_long(void) { return flag; }
++unsigned char as_byte(void) { return flag; }
++short as_short(void) { return flag; }
++```
++
++```click
++verifying "known_byte.c";
++
++void fill(uint8* byte) {
++    owns byte[0..1];
++    ensures byte[0] == 1u8;
++}
++
++int32 filled() {
++    owns (&flag as (uint8 *))[0..1];
++    ensures result == 1;
++}
++
++int32 as_int() {
++    views flag;
++    requires (&flag as (uint8 *))[0] == 1u8;
++    ensures result == 1;
++    ensures 1 <= result;
++}
++
++int64 as_long() {
++    views flag;
++    requires (&flag as (uint8 *))[0] == 1u8;
++    ensures result == (1 as int64);
++}
++
++uint32 as_unsigned() {
++    views flag;
++    requires (&flag as (uint8 *))[0] == 1u8;
++    ensures result == (1 as uint32);
++}
++
++uint64 as_unsigned_long() {
++    views flag;
++    requires (&flag as (uint8 *))[0] == 1u8;
++    ensures result == (1 as uint64);
++}
++
++uint8 as_byte() {
++    views flag;
++    requires (&flag as (uint8 *))[0] == 1u8;
++    ensures result == 1u8;
++}
++
++int16 as_short() {
++    views flag;
++    requires (&flag as (uint8 *))[0] == 1u8;
++    ensures result == (1 as int16);
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_converted_boolean_of_literals_computes.md b/mdtests/a_converted_boolean_of_literals_computes.md
+new file mode 100644
+index 0000000000..9f68520773
+--- /dev/null
++++ b/mdtests/a_converted_boolean_of_literals_computes.md
+@@ -0,0 +1,24 @@
++# A converted Boolean of literals computes
++
++`close()` computes an integer converted from a Boolean when the guard compares
++literals, written plainly or negated. No fact and no search is needed. When the
++selected arm is itself a Boolean, a fact about that arm still decides the claim.
++
++```click
++theorem converted_booleans() {
++    ensures ((if 1u8 == 0u8 { false } else { true }) as int32) == 1 by { close(); }
++    ensures ((if 0u8 == 0u8 { false } else { true }) as int32) == 0 by { close(); }
++    ensures ((if 1u8 == 0u8 { false } else { true }) as int64) == (1 as int64) by { close(); }
++    ensures ((if 1u8 == 0u8 { false } else { true }) as uint64) == (1 as uint64) by { close(); }
++    ensures 1 <= ((if 1u8 == 0u8 { false } else { true }) as int32) by { close(); }
++}
++
++theorem selected_boolean_arm(a: Bool, b: Bool) {
++    requires b;
++    ensures ((if 1u8 == 0u8 { a } else { b }) as int32) == 1 by { close(); }
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_false_converted_boolean_of_literals_is_refused.md b/mdtests/a_false_converted_boolean_of_literals_is_refused.md
+new file mode 100644
+index 0000000000..48964d3b80
+--- /dev/null
++++ b/mdtests/a_false_converted_boolean_of_literals_is_refused.md
+@@ -0,0 +1,14 @@
++# A false converted Boolean of literals is refused
++
++`0u8 == 0u8` selects `false`, which converts to 0, so the claim that the
++conversion is 1 does not hold.
++
++```click
++theorem converted_boolean() {
++    ensures ((if 0u8 == 0u8 { false } else { true }) as int32) == 1 by { close(); }
++}
++```
++
++```expect
++fail: could not establish
++```
+diff --git a/src/kernel/proof/fact_reasoning/computation.rs b/src/kernel/proof/fact_reasoning/computation.rs
+index faa8fb6493..42d402062b 100644
+--- a/src/kernel/proof/fact_reasoning/computation.rs
++++ b/src/kernel/proof/fact_reasoning/computation.rs
+@@ -602,6 +602,9 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
+         if let Some(value) = retained_integer_conversion_comparison(format, relation, operands) {
+             return Some(value);
+         }
++        if let Some(value) = literal_boolean_cast_comparison(format, relation, operands) {
++            return Some(value);
++        }
+         if let Some(value) =
+             machine_affine_equality(format, relation, operands, retained_affine_atom_key)
+         {
+@@ -627,6 +630,52 @@ fn literal_at(
+     operand.written_literal()?.constant_at(format)
+ }
+ 
++/// A Boolean converted to an integer is 1 or 0 at every format. Its value is
++/// read only from a guard that compares literals, or from the literal arm such
++/// a guard selects, which is how a negated comparison is written.
++fn literal_boolean_cast(operand: MachineOperandView<'_>) -> Option<bool> {
++    let (_, guard) = operand.boolean_conversion()?;
++    crate::instrumentation::record_deterministic_work(1);
++    let guard = guard.producer_view();
++    match guard.conditional() {
++        Some([test, yes, no]) => {
++            let arm = if literal_value_if_guard(test)? {
++                yes
++            } else {
++                no
++            };
++            arm.constant()
++        }
++        None => literal_value_if_guard(guard),
++    }
++}
++
++/// Compare such a cast with a literal, or with another one. Wide equality
++/// accepts a literal of either signedness, so an equality can read its bits.
++fn literal_boolean_cast_comparison(
++    format: MachineIntegerType,
++    relation: CompareRelation,
++    operands: [MachineOperandView<'_>; 2],
++) -> Option<bool> {
++    let casts = operands.map(literal_boolean_cast);
++    if casts == [None, None] {
++        return None;
++    }
++    let value = |index: usize| {
++        if let Some(truth) = casts[index] {
++            return Some(num_bigint::BigInt::from(u8::from(truth)));
++        }
++        literal_at(format, operands[index])
++            .map(|literal| literal.to_integer())
++            .or_else(|| {
++                (relation == CompareRelation::Equal)
++                    .then(|| literal_word_bits(operands[index], format.bits()))?
++                    .map(num_bigint::BigInt::from)
++            })
++    };
++    Some(relation.holds(value(0)?, value(1)?))
++}
++
+ /// The comparison rules read from the condition's operand views.
+ fn operand_comparison_value(
+     condition: &StoredConditionTerm,
+diff --git a/src/scaling_tests/kernel/proof/fact_reasoning/computation/tests.rs b/src/scaling_tests/kernel/proof/fact_reasoning/computation/tests.rs
+index 9ad768243a..ba1a81b577 100644
+--- a/src/scaling_tests/kernel/proof/fact_reasoning/computation/tests.rs
++++ b/src/scaling_tests/kernel/proof/fact_reasoning/computation/tests.rs
+@@ -108,6 +108,67 @@ fn literal_conditional_computation_skips_the_dormant_arm() {
+     }
+ }
+ 
++/// A cast Boolean is read from its literal guard and the arm that selects.
++/// A dormant arm is not walked, and a guard that is not literal decides nothing.
++#[test]
++fn literal_boolean_cast_computation_skips_what_it_does_not_select() {
++    let _session = VerificationSession::enter();
++    let byte = |value| KernelTerm::written_machine_literal(MachineIntegerType::UInt8, value);
++    let equal = |format, operands: [&KernelTerm; 2]| {
++        StoredConditionTerm::written_machine_comparison(
++            format,
++            CompareRelation::Equal,
++            operands.map(MachineOperandView::Shared),
++        )
++    };
++    let test = |value| equal(MachineIntegerType::UInt8, [&byte(1), &byte(value)]).kernel_operand();
++    let one = KernelTerm::int32_literal(1);
++    let mut chain = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(991011));
++    let mut depth = 0;
++    let mut baselines = [None; 2];
++    for size in [16, 64, 256] {
++        for _ in depth..size {
++            chain = KernelTerm::machine_binary_shared(
++                MachineIntegerType::Int32,
++                MachineBinaryOp::Add,
++                [chain, one.clone()],
++            );
++        }
++        depth = size;
++        let symbolic = equal(MachineIntegerType::Int32, [&chain, &one]).kernel_operand();
++        let literal = KernelTerm::boolean_literal;
++        for (guard, truth) in [
++            (
++                KernelTerm::boolean_if([test(0), symbolic.clone(), literal(true)]),
++                Some(true),
++            ),
++            (
++                KernelTerm::boolean_if([test(1), literal(false), symbolic.clone()]),
++                Some(false),
++            ),
++            (
++                KernelTerm::boolean_if([symbolic.clone(), literal(false), literal(true)]),
++                None,
++            ),
++            (symbolic, None),
++        ] {
++            for (index, format) in [MachineIntegerType::Int32, MachineIntegerType::Int64]
++                .into_iter()
++                .enumerate()
++            {
++                let cast = KernelTerm::boolean_cast(format, guard.clone());
++                let claim = equal(format, [&cast, &KernelTerm::machine_word(format, 1)]);
++                let (value, work) =
++                    crate::instrumentation::measure_deterministic_work(|| condition_value(&claim));
++                assert_eq!(value, truth);
++                if truth.is_some() {
++                    assert_eq!(work, *baselines[index].get_or_insert(work), "{size}");
++                }
++            }
++        }
++    }
++}
++
+ #[test]
+ fn selected_constructor_payload_check_scales_with_written_fields() {
+     let types = [
+diff --git a/src/surface/proof/smart_closures/machine_bridges.rs b/src/surface/proof/smart_closures/machine_bridges.rs
+index 6c9300b46e..e159077c15 100644
+--- a/src/surface/proof/smart_closures/machine_bridges.rs
++++ b/src/surface/proof/smart_closures/machine_bridges.rs
+@@ -1055,9 +1055,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
+                         sources.push(equality);
+                         return Ok(Some((equation, sources)));
+                     }
+-                    let rewritten = equation
+-                        .driver()
+-                        .apply_step(ProofStep::Rewrite(equality.spelling.clone()))?;
++                    // A Boolean conditional equated with a literal arm lowers to
++                    // its bare guard, which may be no equation to rewrite by.
++                    let Some(rewritten) = attempt::candidate_outcome(
++                        equation
++                            .driver()
++                            .apply_step(ProofStep::Rewrite(equality.spelling.clone())),
++                    )?
++                    else {
++                        continue;
++                    };
+                     if rewritten.goal() == proof.goal() {
+                         continue;
+                     }
+-- 
+2.43.0
+
