@@ -42,6 +42,34 @@ int32 compare_keys(int32 a, int32 b, uint32* calls) {
 }
 
 #[test]
+fn unfolding_over_a_constructor_searches_from_the_goal_replay_reaches() {
+    // The recorded definition of `entry` over `Cons` keeps its `match`, and
+    // the written one lowers to the arm. Searching from the former chose a
+    // rewrite of `xs`, absent from the goal, only because it reduced the
+    // `match`; replay then refused that rewrite.
+    let source = r#"import click::list;
+function entry(xs: List<Integer>, i: Integer) -> Integer
+    decreases xs
+{
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, tail) => if i == 0 { x } else { entry(tail, i - 1) },
+    }
+}
+theorem second(xs: List<Integer>, a: Integer, b: Integer) {
+    requires xs == List<Integer>::Cons(5 + a, List<Integer>::Cons(5 + b, List<Integer>::Nil));
+    ensures entry(xs, 1) == 5 + b by {
+        rewrite(xs, List<Integer>::Cons(5 + a, List<Integer>::Cons(5 + b, List<Integer>::Nil)));
+        close();
+    }
+}
+"#;
+    let claim = crate::surface::claim_labels::claim(source, &[], "ensures entry(xs, 1)");
+    let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
+    replay_expanded_theorem(source, &expanded, &claim).unwrap();
+}
+
+#[test]
 fn expanded_rewrite_preserves_the_signed_byte_view_of_an_allocation() {
     let sources = [(
         "cast.c",

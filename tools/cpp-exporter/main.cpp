@@ -1401,13 +1401,14 @@ private:
   std::optional<Json> lower_parameter(
       const clang::ParmVarDecl *parameter,
       const clang::FunctionDecl *opaque = nullptr) {
-    // An unnamed opaque parameter has no Clang USR and cannot be used by a
+    // An unnamed parameter has no Clang USR and cannot be used by a
     // body. Its declaration and argument slot still give it a stable identity.
     auto parameter_metadata = [&] {
       llvm::json::Object result;
-      if (opaque != nullptr && parameter->getName().empty()) {
+      if (const auto *owner = llvm::dyn_cast<clang::FunctionDecl>(parameter->getDeclContext());
+          owner != nullptr && parameter->getName().empty()) {
         const std::string slot = std::to_string(parameter->getFunctionScopeIndex());
-        result["declaration_id"] = declaration_id(opaque) + "@argument" + slot;
+        result["declaration_id"] = declaration_id(owner) + "@argument" + slot;
       } else {
         result["declaration_id"] = declaration_id(parameter);
       }

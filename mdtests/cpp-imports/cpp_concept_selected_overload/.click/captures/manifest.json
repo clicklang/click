@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "policy.cpp": {
+              "compilation_database_sha256": "097774d19d03e4d69e901037cefdbd4f97a8acee02342e8cec9ac1726cbdc05d",
+              "dependencies": {},
+              "logical_source_sha256": "b7a04002a2d5e114082c5d8a5d3eda813f227b9f54344f8e49c76c4a17cc683a",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fno-exceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "policy.cpp",
+                  "-o",
+                  "policy.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "policy.cpp",
+                "exceptions": false,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "b7a04002a2d5e114082c5d8a5d3eda813f227b9f54344f8e49c76c4a17cc683a"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "51c3885986555be5dec0b181e2d107fdeae84d1f6854a4315edadbe463b7c6fc",
+          "name": "clang"
+        },
+        "sources": {
+          "policy.cpp": {
+            "artifact": {
+              "bytes": 36006,
+              "path": ".click/captures/fixture/policy.cpp.click-cpp.json",
+              "sha256": "ea7c30a3ac9af3f7e385ba3f59452787631c3dd15d4f712db7ca97617ccddd36"
+            },
+            "identity": "b51135441b4f5ca269cd046eb63f1881a311806609152d067cc41b2af4d8663c",
+            "inputs": {
+              "$unit/policy.cpp": "b7a04002a2d5e114082c5d8a5d3eda813f227b9f54344f8e49c76c4a17cc683a"
+            }
+          }
+        },
+        "unit": "2bbb8ed4a6228dd15f1e23e2774e1a1c944d29094bf2d5b3bb7ad7162197928f"
+      }
+    }
+  }
+}

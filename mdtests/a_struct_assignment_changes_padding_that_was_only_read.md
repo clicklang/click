@@ -27,5 +27,5 @@ int32 f(struct s* d, struct s* e, const uint8* q) {
 ```
 
 ```expect
-fail: `ensures result == 1` failed
+fail: read of uninitialized storage
 ```

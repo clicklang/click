@@ -7357,6 +7357,47 @@ fn loop_with_break_exits_work(exits: usize, c_branches: bool) -> usize {
     work
 }
 
+/// Checking a written claim at a single unchanged exit must not index
+/// that exit's invariants a second time.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies six single-exit loops at increasing invariant counts"]
+fn a_single_loop_exit_reuses_the_joined_fact_indexes() {
+    let c = "void paint(int32 k) { while (true) { break; } }";
+    let indexed = |size, claim| {
+        let invariants = (0..size)
+            .map(|i| format!("invariant k < {i} implies k < {i};\n"))
+            .collect::<String>();
+        let proof = format!(
+            "verifying \"paint.c\";
+void paint(int32 k) {{ ensures 1 == 1; }} by {{
+    loop {{
+        decreases 0;
+        {invariants}
+        initialize by close();
+        maintain by {{ {claim} step(); }}
+    }}
+    step();
+    close();
+}}"
+        );
+        crate::kernel::proof::take_fact_entry_counts();
+        verify_c_sources(&proof, &[("paint.c", c)])
+            .unwrap_or_else(|error| panic!("single exit: {}", error.message()));
+        crate::kernel::proof::take_fact_entry_counts().0
+    };
+    let samples = [1, 4, 12].map(|size| {
+        let without = indexed(size, "");
+        let with = indexed(size, "have k == k by close();");
+        (size, without, with.saturating_sub(without))
+    });
+    assert!(samples[2].1 > samples[0].1, "{samples:?}");
+    assert!(
+        samples[2].2 <= samples[0].2 + 3,
+        "a claim reindexed the joined facts: (invariants, base, extra) {samples:?}"
+    );
+}
+
 /// A loop exit fact that one exit states and the next does not stops at that
 /// next exit, so checking it builds the scopes of those exits only: the work
 /// the claim adds is the same however many exits the loop has.
