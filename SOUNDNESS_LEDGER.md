@@ -458,6 +458,7 @@ local libc++ copy, which is not included.
 | 352 | 26 | a buffer linked by the same offset on both sides (`requires a + i == o[0] + i; owns a[0..2];`): a call un-writes `o[0]`, the function returns `a` as written; plain `a == o[0]` is refused. Master 86c7faf888, 443d0b9f7a, and with lane 4's first patch | unwritten storage looked up by whole-pointer names | OPEN, lane 4 with 347 |
 | 353 | 4 | padding nobody wrote is read when the struct is owned or viewed at a place entry can't evaluate yet (`owns o[k][0..1]` with a variable k; also `oo == o; owns oo[0][0..1]`): no caller yet | `mark_uninitialized_resource_memory` skips the clause silently (`Err(_) => continue`); left over from #7917 | OPEN, lane 4 after 347 |
 | 354 | 27 | a function with `owns uninitialized(p[0..1])` lets an extern take and return the bytes unwritten; it verifies, and its caller still reads `*p` as written | needs an `extern`; lending as uninitialized is assumed to keep initialization | on master f2cd06594b | probably DUPLICATE of 335 (extern form), lane 3 confirms |
+| 355 | 11 | SEVERE, closed safe Rust `0 == 1`: a promise added in an instance's trait block (`trait Keep<i32>`) is never checked against a generic `impl<T> Keep<T> for Echo`, but callers rely on it (static and dyn) | with a concrete impl it is refused | on master 7cd2653e01 and aeb20f2746 | OPEN, lane 11 finding the cause |
 
 ## Large findings
 
@@ -2619,3 +2620,4 @@ generated in resource bodies. Speed not measured.
 - 11:43 (real, 12-25): memory growth fix ready 64ef1cc618 on claude/soundness-10-constant-range (pr-large-run.md; own gate running) -> next USER list, cost: one have. p==z+10 access: direction 1 held (d818b01e3c local), direction 2 = 200-300 line design, USER later. 7938 cost fixed: fold back to master's units; lane 9 final head pending gate.
 - 11:46 (real, 12-25): #7948 repair confirmed by lane 11 (17/45 variants no longer crash, nothing lost). #7907 GitHub green at 35e395b245. Lane 11 hunts new trait code.
 - 11:47 (real, 12-25): design D ready 05c946b54d local lane 2, +42/-26, nightly 15,326/15,340 (13 on master, 1 random) -> USER list, now EIGHT. Lane 2 maps master's 13 nightly failures to pending fixes; 2 examples tests unassigned.
+- 11:48 (real, 12-25): row 355 filed (lane 11, severe).
