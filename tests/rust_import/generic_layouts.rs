@@ -207,6 +207,69 @@ fn a_rust_capture_without_field_offsets_asks_to_be_made_again() {
     assert!(error.contains("with `click capture`"), "{error}");
 }
 
+/// rustc puts `last` at byte 5 of `Trio<u32>`, and at byte 4 when the source
+/// has it before `first`. A contract proved for one is not one of the other,
+/// also where only a box in another struct names it.
+#[test]
+fn a_rust_contract_is_not_imported_for_a_struct_of_another_layout() {
+    let trio = "pub struct Trio<T> { pub first: u8, pub last: u8, pub value: T }";
+    let moved = "pub struct Trio<T> { pub last: u8, pub first: u8, pub value: T }";
+    let in_order = "#[repr(C)] pub struct Trio<T> { pub first: u8, pub last: u8, pub value: T }";
+    for (other, field, byte, same) in [
+        (trio, "trio", 4, true),
+        (moved, "trio", 4, false),
+        (in_order, "trio", 4, false),
+        (trio, "outer", 0, true),
+        (moved, "outer", 0, false),
+    ] {
+        let (ty, last) = match field {
+            "trio" => ("Trio<u32>", "last"),
+            _ => ("Outer<u32>", "count"),
+        };
+        let source = |declared: &str| {
+            format!(
+                "{declared}
+pub struct Outer<T> {{ pub inner: Box<Trio<T>>, pub count: u8 }}
+pub fn put(p: &mut {ty}) {{ p.{last} = 1; }}
+pub fn via(p: &mut {ty}) {{ put(p); }}
+"
+            )
+        };
+        let p = Project::isolated(&source(other));
+        fs::write(p.root.join("one.rs"), source(trio)).unwrap();
+        let unit = |file: &str| {
+            serde_json::json!({"language": "rust", "sources": {file: {}},
+                "crate": {"name": "k", "edition": "2024", "features": [],
+                    "roots": ["k::put", "k::via"], "files": [file]}})
+        };
+        let units = serde_json::json!({"units": {
+            "one": unit("one.rs"), "borrow": unit("borrow.rs")}});
+        fs::write(p.project_file(), units.to_string()).unwrap();
+        p.refresh().unwrap();
+        let claim =
+            format!("owns *p; ensures (p as (uint8 *))[{byte}] == old((p as (uint8 *))[{byte}]);");
+        fs::write(
+            p.root.join("one.click"),
+            format!("verifying \"one.rs\";\nfn k::put(p: &mut k::{ty}) {{ {claim} }}\n"),
+        )
+        .unwrap();
+        fs::write(
+            p.root.join("borrow.click"),
+            format!(
+                "import \"one.click\";\nverifying \"borrow.rs\";\nfn k::via(p: &mut k::{ty}) {{ {claim} }}\n"
+            ),
+        )
+        .unwrap();
+        let output = p.cli(&["verify"]);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), same, "{field} of {other}: {error}");
+        if !same {
+            let differs = "the two sidecars' sources declare `k::Trio<u32>` differently";
+            assert!(error.contains(differs), "{field} of {other}: {error}");
+        }
+    }
+}
+
 /// Finding an instance's layout costs the length of the type that names it,
 /// however many other instances the capture records.
 #[test]

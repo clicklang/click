@@ -121,6 +121,7 @@ pub fn via(p: &mut TYPE, q: TYPE) { put(p, q); }
         ("K", 4, "#[repr(align(8192))] ", false),
         ("Option<K>", 8, "", true),
         ("Option<K>", 8, "#[repr(u32)] ", false),
+        ("Option<Option<K>>", 8, "#[repr(u32)] ", false),
     ] {
         let source = source.replace("TYPE", ty);
         let p = Project::isolated(&format!("{attribute}{source}"));
