@@ -5,6 +5,9 @@ other. The two literals may share storage, so the resource and the range are not
 two separate members. Were they separate, `run` would verify as returning 0; GCC
 and Clang return 1.
 
+A function only views its literals, so the fold is refused before the separation
+claim is reached.
+
 ```c filename=a_folded_string_literal_is_not_separate_from_part_of_another.c
 int same(const unsigned char *s, const unsigned char *r) { return s == r; }
 int run(void) { const unsigned char *p = (const unsigned char *)"ab"; const unsigned char *q = (const unsigned char *)"ab"; return same(p, q); }
@@ -39,5 +42,5 @@ int32 run() { ensures result == 0; } by {
 ```
 
 ```expect
-fail: could not establish `separate(lit(p), memory(q[0..1]))`
+fail: missing resource fact `owns
 ```
