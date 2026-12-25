@@ -408,7 +408,7 @@ struct LibraryModule {
 pub(in crate::surface) struct LibrarySelection {
     pub(in crate::surface) file: ClickFile,
     /// No local proof ordinals escape the checked library.
-    exported_bounds: Arc<bounds::Catalog>,
+    pub(in crate::surface) exported_bounds: Arc<bounds::Catalog>,
     theorem_index: BTreeMap<String, usize>,
     theorem_conclusions: planning::theorems::TheoremConclusionIndex,
     next_resource_field_variable: u64,
