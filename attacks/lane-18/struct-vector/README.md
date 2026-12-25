@@ -24,6 +24,7 @@ with the `click` binary `BIN` named in `lib.py`'s directory `S`.
 - `s.py`: neighbouring types (nested vectors, tuples, arrays, `String`, `Rc`,
   enums, single-file units). `bv.py`: a struct with a box and a vector.
   `gg.py`, `gd.py`: generic drops, `Option` methods, generic `Drop`.
+- `rf.py`: the `fold` for a `Result` field. `pr-text.md`: the pull request text.
 - `n.py`, `o.py`, `q.py`: lengths, indexes, loops, and boxes in vectors.
 - `z.py`, `q2.py`, `reuse.c`: Click proves that a new box differs from a freed
   one, which an allocator that reuses addresses makes false. Rust programs
