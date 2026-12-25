@@ -1303,6 +1303,8 @@ struct Parser {
     local_bindings: std::sync::Arc<SourceBindingIndex>,
     string_literal_values: std::sync::Arc<BTreeMap<crate::kernel::StringLiteralId, ProgramValue>>,
     string_literal_owners: std::sync::Arc<BTreeMap<String, BTreeSet<Option<String>>>>,
+    /// The string literals named so far in the function block being read.
+    named_string_literals: BTreeSet<crate::kernel::StringLiteralId>,
     /// The loop clause currently being read, including its phase proofs.
     /// Source-aware parsing can reject unbound values before proof execution.
     loop_name_context: Option<String>,
@@ -2481,6 +2483,7 @@ impl Parser {
             local_bindings: Default::default(),
             string_literal_values: Default::default(),
             string_literal_owners: Default::default(),
+            named_string_literals: BTreeSet::new(),
             rust_object_traits,
             cpp_object_methods,
             object_models: ObjectModels {
@@ -5618,6 +5621,7 @@ impl Parser {
     ) -> Result<FunctionBlock, ClickError> {
         let previous_function_block = std::mem::replace(&mut self.in_function_block, true);
         let first_addressed = self.addressed_names.len();
+        self.named_string_literals.clear();
         if !self.in_contract_definition {
             self.contract_value_parameters.clear();
         }
@@ -6444,6 +6448,7 @@ impl Parser {
         }
         let body_close = self.here();
         self.expect(Token::RBrace)?;
+        let named_string_literals = std::mem::take(&mut self.named_string_literals);
         let grouped_proof_position = self.here();
         let grouped_proof = if self.peek_ident() == Some("by") {
             let proof = self.parse_by_clause()?;
@@ -6772,6 +6777,7 @@ impl Parser {
             constructs,
             ensures,
             exceptional_ensures,
+            named_string_literals: std::sync::Arc::new(named_string_literals),
             ensure_source_clauses,
             grouped_proof: grouped_proof.map(std::sync::Arc::new),
             parameter_struct_casts,
@@ -17852,9 +17858,11 @@ impl Parser {
         let value = self
             .string_literal_values
             .get(&id)
+            .cloned()
             .ok_or_else(|| self.error(format!("unknown string literal `{id}`")))?;
+        self.named_string_literals.insert(id);
         Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            value.clone(),
+            value,
         )))
     }
 

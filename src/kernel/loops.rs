@@ -7204,7 +7204,9 @@ pub(super) fn unabstracted_loop_write(
         }
     }
     // The head forgets values, never that their bytes were initialized.
-    if !state.memory().keeps_initialization_of(head.body.memory()) {
+    if !state.memory().keeps_initialization_of(head.body.memory())
+        || !state.memory().keeps_written_padding_of(head.body.memory())
+    {
         return Some(
             "the loop body leaves memory uninitialized that was initialized at the loop head"
                 .to_owned(),
