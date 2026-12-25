@@ -443,6 +443,7 @@ local libc++ copy, which is not included.
 | 337 | 28 | SEVERE: a whole-struct store may run past the end of a local (`int b=1; int a=1; *(struct q *)(void *)&a = s; return b;`): 1 proved, gcc and clang -O0 return 7; closed, no precondition. Also a[2]/a[3] of `int a[3]`, through a `struct q *` variable; whole-struct READ past a global | whole-struct assignment does not owe the size check a field store owes (inferred) | on 5e1a9ab2; age unknown | OPEN, lane 28 |
 | 338 | 7, 22 | a generic `T` value is counted as 8 bytes when Click asks whether a call left it unchanged: C++ template with `requires sizeof(T) >= 9; requires raw == (&v as (uint8*)) + 8`, `poke(raw)` changes byte 8, `v == old(this->value)` still proved | size of T taken as 8; older than #7930, which closed bytes 1-7 only | on 2af8df7833; no Rust version found | OPEN, lane 22 (one fix with the #7930 regression: Stack<T>::pop) |
 | 339 | 9 | `ensures sizeof(struct b) < 0` verifies for a struct of 2 GiB or more: the contract parser writes the size as an int32 (`src/surface/parser.rs:18482`); also two debug-only panics at such sizes | layout sizes and offsets read signed | also 1c5aa7f82e; no 0 == 1 tried yet | OPEN, lane 9, standing approval if small |
+| 340 | 3 | getting one byte back unwritten overwrites the 4-byte unwritten record at the same address: `init(uint8* a) { consumes uninitialized(a[0..4]); produces a[0..4]; }` writes only a[0] around `take(a)` and verifies; the caller returns a byte nothing wrote | record at the same address replaced by a shorter one | closed, all verified, no extern; on 5e1a9ab2b9 | OPEN, lane 3 (870a069526, one fix with 335, ~240 lines -> USER) |
 
 ## Large findings
 
@@ -2392,3 +2393,4 @@ generated in resource bodies. Speed not measured.
 - 04:41 (real, 12-25): 139 Rust suite clean (lane 11); remaining: lane 29 audit, lane 11 attack rerun on 77caa0f43d. 295 attacks clean on c2a763d6bd; 4 true refused, lane 23 to say which are the approved case.
 - 04:43 (real, 12-25): opened #7950 slice/Adler repair 546c4a6125 (+22/-9); auto-merge OFF: raise-lower lists 1 new fact in its own new test (older gap); ASK USER.
 - 04:46 (real, 12-25): D (#7869): CORRECTION: master already passes the 2 raise-lower cases; D only fixes observe scaling (744/792/984 -> 722 flat) + 8-11% at 128 owners; ASK USER again. #7929 in queue ~04:45.
+- 04:49 (real, 12-25): row 340 NEW (334 found, 298 fixed, 1 documented).
