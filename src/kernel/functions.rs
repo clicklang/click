@@ -9045,7 +9045,7 @@ pub(crate) fn storage_writes_outside_owned_footprint(
         }
     };
     let mut outside = Vec::new();
-    let joined = JoinedFootprint::new(&owned);
+    let joined = JoinedFootprint::new(&owned, entry.memory());
     for (pointer, write_extent) in storage_writes {
         let within = match write_extent {
             crate::kernel::AccessExtent::Bytes(write_bytes) => {
@@ -9086,21 +9086,30 @@ pub(crate) fn storage_writes_outside_owned_footprint(
     Ok(Some(outside))
 }
 
-/// The union of a footprint's ranges, one for each block a range names or the
-/// facts place it in, as a parameter equal to a global is: separate objects
-/// do not join, whatever addresses the facts give them, since no pointer into
-/// one reaches the other. Most writes fit one range, so it is built only when
-/// one crosses adjacent fields; it grants no new resources.
+/// The union of a footprint's ranges, one for each object: separate objects do
+/// not join, whatever addresses the facts give them, since no pointer into one
+/// reaches the other. Most writes fit one range, so it is built only when one
+/// crosses adjacent fields; it grants no new resources.
 pub(in crate::kernel) struct JoinedFootprint<'a> {
     ranges: &'a [MemoryRange],
-    joined: std::cell::OnceCell<std::collections::BTreeMap<AddressBase, ResourceContext>>,
+    memory: &'a SymbolicMemory,
+    /// The ranges written from one base.
+    spelled: std::cell::OnceCell<JoinedRanges>,
+    /// The ranges the facts place in one block, as a parameter equal to a
+    /// global is. Another object may start where the block ends, so these
+    /// cover only what the block holds.
+    placed: std::cell::OnceCell<JoinedRanges>,
 }
 
+type JoinedRanges = std::collections::BTreeMap<AddressBase, ResourceContext>;
+
 impl<'a> JoinedFootprint<'a> {
-    pub(in crate::kernel) fn new(ranges: &'a [MemoryRange]) -> Self {
+    pub(in crate::kernel) fn new(ranges: &'a [MemoryRange], memory: &'a SymbolicMemory) -> Self {
         Self {
             ranges,
-            joined: std::cell::OnceCell::new(),
+            memory,
+            spelled: std::cell::OnceCell::new(),
+            placed: std::cell::OnceCell::new(),
         }
     }
 
@@ -9109,33 +9118,55 @@ impl<'a> JoinedFootprint<'a> {
         range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> bool {
-        let block_of = |range: &MemoryRange| {
+        let storage = |range: &MemoryRange| {
             assumptions
                 .equality_graph
                 .storage_address(&range.start_pointer())
-                .base
-                .clone()
         };
-        self.joined
-            .get_or_init(|| {
-                let mut blocks = std::collections::BTreeMap::<_, Vec<_>>::new();
-                for range in self.ranges {
-                    blocks
-                        .entry(block_of(range))
-                        .or_default()
-                        .push(ResourceFact::own_memory(range.clone()));
-                }
-                blocks
-                    .into_iter()
-                    .map(|(block, facts)| {
-                        (block, ResourceContext::new().unchecked_with_facts(facts))
-                    })
-                    .collect()
-            })
-            .get(&block_of(range))
-            .is_some_and(|joined| {
+        let covered = |joined: &JoinedRanges, block: &AddressBase| {
+            joined.get(block).is_some_and(|joined| {
                 joined.satisfies_fact(&ResourceFact::own_memory(range.clone()), assumptions)
             })
+        };
+        let spelled = self
+            .spelled
+            .get_or_init(|| self.joined_by(|range| range.base().base.clone()));
+        if covered(spelled, &range.base().base) {
+            return true;
+        }
+        let start = storage(range);
+        let within_block = start.offset.as_const().is_some_and(|offset| {
+            offset >= 0
+                && range
+                    .constant_byte_count()
+                    .and_then(|bytes| offset.checked_add(i64::from(bytes)))
+                    .zip(
+                        self.memory
+                            .block_allocation_size(&start.base)
+                            .and_then(|size| size.constant_bytes()),
+                    )
+                    .is_some_and(|(end, size)| end <= i64::from(size))
+        });
+        within_block
+            && covered(
+                self.placed
+                    .get_or_init(|| self.joined_by(|range| storage(range).base.clone())),
+                &start.base,
+            )
+    }
+
+    fn joined_by(&self, block_of: impl Fn(&MemoryRange) -> AddressBase) -> JoinedRanges {
+        let mut blocks = std::collections::BTreeMap::<_, Vec<_>>::new();
+        for range in self.ranges {
+            blocks
+                .entry(block_of(range))
+                .or_default()
+                .push(ResourceFact::own_memory(range.clone()));
+        }
+        blocks
+            .into_iter()
+            .map(|(block, facts)| (block, ResourceContext::new().unchecked_with_facts(facts)))
+            .collect()
     }
 }
 

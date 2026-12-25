@@ -7286,7 +7286,7 @@ pub(super) fn unabstracted_loop_write(
     let outside = |pointer: &Address| {
         is_loop_effect_relevant_pointer(pointer) && !recorded.created.contains(&pointer.base)
     };
-    let joined = super::functions::JoinedFootprint::new(forgotten);
+    let joined = super::functions::JoinedFootprint::new(forgotten, head.entry.memory());
     let accesses = recorded
         .accesses
         .iter()
