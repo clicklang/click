@@ -15329,13 +15329,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 continue;
             }
             regions.push(region.clone());
-            let entry = Proposition::MemoryLoadable {
-                memory: footprint.before.clone(),
-                point: footprint.before_point.path_link().clone(),
-                base: base.clone(),
-                bytes: bytes.clone(),
-                wide: *wide,
-            };
+            let entry = Proposition::memory_loadable(
+                &footprint.before,
+                footprint.before_point.path_link().clone(),
+                base.clone(),
+                bytes.clone(),
+                *wide,
+            );
             if !premise_pairs.iter().any(|(premise, _)| premise == &entry) {
                 next_memory = before;
                 continue;

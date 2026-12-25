@@ -849,264 +849,300 @@ fn finish_binary_paths(
             });
         let right_paths =
             evaluate_arithmetic_operand(state, right, operation, &right_assumptions, budget)?;
-        let single_sum = adding && single_left && right_paths.len() == 1;
-        for mut right_path in right_paths {
-            // Match the native binary evaluator: pointer validity uses the
-            // incoming context, while the right expression sees left debts.
-            refuse_freed_pointer(state, &mut right_path, assumptions);
-            let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                &left_path.facts,
-                &left_path.obligations,
-                &right_path.facts,
-                &right_path.obligations,
-                assumptions,
-            ) else {
-                continue;
-            };
-            let ExpressionOutcome::Value(right_value) = right_path.outcome else {
-                paths.push(ExecutionValuePath {
-                    facts,
-                    obligations,
-                    ..right_path
-                });
-                continue;
-            };
-            if let Binary::SliceFromRawParts = operation {
-                paths.push(ExecutionValuePath {
-                    outcome: slice_from_raw_parts(&left_value, right_value),
-                    facts,
-                    obligations,
-                });
-                continue;
-            }
-            if let Binary::CShift(op) = operation {
-                let left_value =
-                    promoted_bool_operand(&left_value).unwrap_or_else(|| left_value.clone());
-                let right_value = promoted_bool_operand(&right_value).unwrap_or(right_value);
-                let operands = left_value.machine().zip(right_value.machine()).and_then(
-                    |((left_format, left), (right_format, right))| {
-                        crate::kernel::spec::ShiftOperands::new(
-                            left_format,
-                            left.into(),
-                            right_format,
-                            right.into(),
-                        )
-                    },
-                );
-                if let Some(operands) = operands {
-                    paths.extend(
-                        c_shift_paths(op, operands, facts, obligations, assumptions)
-                            .into_iter()
-                            .map(|path| path.map_value(ExecutionValue::from)),
-                    );
-                } else {
-                    let apply = if op == Op::ShiftLeft {
-                        apply_program_shift_left
-                    } else {
-                        apply_program_shift_right
-                    };
-                    paths.extend(
-                        apply(
-                            left_value.clone().into_native(),
-                            right_value.into_native(),
-                            facts,
-                            obligations,
-                            assumptions,
-                        )
+        apply_to_right_paths(
+            state,
+            expression,
+            operation,
+            [left_step_width, right_step_width],
+            pointer_result_use,
+            assumptions,
+            &right_assumptions,
+            (&left_value, &left_path.facts, &left_path.obligations),
+            left_result.sum.as_deref(),
+            adding && single_left && right_paths.len() == 1,
+            right_paths,
+            &mut paths,
+            &mut sum,
+        );
+    }
+    budget.check_path_width(paths.len())?;
+    Ok(BinaryPaths { paths, sum })
+}
+
+/// The paths of `operation` on one left value and each path of the right
+/// operand. Evaluating that operand recurses, so the operators' own values
+/// stay off the frame that waits for it.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn apply_to_right_paths(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    operation: Binary,
+    [left_step_width, right_step_width]: [Option<u32>; 2],
+    pointer_result_use: PointerResultUse,
+    assumptions: &PureFactContext,
+    right_assumptions: &PureFactContext,
+    (left_value, left_facts, left_obligations): (
+        &ExecutionValue,
+        &ExecutionFacts,
+        &[ProofObligation],
+    ),
+    left_sum: Option<&ExactSum>,
+    single_sum: bool,
+    right_paths: Vec<ExecutionValuePath>,
+    paths: &mut Vec<ExecutionValuePath>,
+    sum: &mut Option<Box<ExactSum>>,
+) {
+    for mut right_path in right_paths {
+        // Match the native binary evaluator: pointer validity uses the
+        // incoming context, while the right expression sees left debts.
+        refuse_freed_pointer(state, &mut right_path, assumptions);
+        let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
+            left_facts,
+            left_obligations,
+            &right_path.facts,
+            &right_path.obligations,
+            assumptions,
+        ) else {
+            continue;
+        };
+        let ExpressionOutcome::Value(right_value) = right_path.outcome else {
+            paths.push(ExecutionValuePath {
+                facts,
+                obligations,
+                ..right_path
+            });
+            continue;
+        };
+        if let Binary::SliceFromRawParts = operation {
+            paths.push(ExecutionValuePath {
+                outcome: slice_from_raw_parts(left_value, right_value),
+                facts,
+                obligations,
+            });
+            continue;
+        }
+        if let Binary::CShift(op) = operation {
+            let left_value =
+                promoted_bool_operand(left_value).unwrap_or_else(|| left_value.clone());
+            let right_value = promoted_bool_operand(&right_value).unwrap_or(right_value);
+            let operands = left_value.machine().zip(right_value.machine()).and_then(
+                |((left_format, left), (right_format, right))| {
+                    crate::kernel::spec::ShiftOperands::new(
+                        left_format,
+                        left.into(),
+                        right_format,
+                        right.into(),
+                    )
+                },
+            );
+            if let Some(operands) = operands {
+                paths.extend(
+                    c_shift_paths(op, operands, facts, obligations, assumptions)
                         .into_iter()
-                        .map(ExecutionValuePath::from),
-                    );
-                }
-                continue;
-            }
-            if let Binary::RustShift(op) = operation {
-                if let Some((root, required)) =
-                    crate::kernel::spec::execution_rust_shift(op, &left_value, &right_value)
-                {
-                    let mut obligations = obligations;
-                    if retains_written_statement_domains(assumptions) {
-                        obligations.extend(
-                            required
-                                .into_iter()
-                                .map(|obligation| obligation.with_statement_entry_required(true)),
-                        );
-                    } else {
-                        let context = assumptions_with_path_context(assumptions, &facts, &[]);
-                        obligations.extend(required.into_iter().filter(|obligation| {
-                            !crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged(
-                                &context, obligation.proposition(),
-                            )
-                        }));
-                    }
-                    paths.push(ExecutionValuePath {
-                        outcome: ExpressionOutcome::Value(root.into()),
+                        .map(|path| path.map_value(ExecutionValue::from)),
+                );
+            } else {
+                let apply = if op == Op::ShiftLeft {
+                    apply_program_shift_left
+                } else {
+                    apply_program_shift_right
+                };
+                paths.extend(
+                    apply(
+                        left_value.clone().into_native(),
+                        right_value.into_native(),
                         facts,
                         obligations,
-                    });
-                } else {
-                    let apply = if op == Op::ShiftLeft {
-                        apply_rust_shift_left
-                    } else {
-                        apply_rust_shift_right
-                    };
-                    paths.extend(
-                        apply(
-                            left_value.clone().into_native(),
-                            right_value.into_native(),
-                            facts,
-                            obligations,
-                            assumptions,
-                        )
-                        .into_iter()
-                        .map(ExecutionValuePath::from),
-                    );
-                }
-                continue;
+                        assumptions,
+                    )
+                    .into_iter()
+                    .map(ExecutionValuePath::from),
+                );
             }
-            if let Binary::Narrow(format, op) = operation {
-                let outcome = crate::kernel::spec::execution_narrow_binary(
-                    format,
-                    op,
-                    &left_value,
-                    &right_value,
-                )
-                .map(|value| ExpressionOutcome::Value(value.into()))
-                .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch));
+            continue;
+        }
+        if let Binary::RustShift(op) = operation {
+            if let Some((root, required)) =
+                crate::kernel::spec::execution_rust_shift(op, left_value, &right_value)
+            {
+                let mut obligations = obligations;
+                if retains_written_statement_domains(assumptions) {
+                    obligations.extend(
+                        required
+                            .into_iter()
+                            .map(|obligation| obligation.with_statement_entry_required(true)),
+                    );
+                } else {
+                    let context = assumptions_with_path_context(assumptions, &facts, &[]);
+                    obligations.extend(required.into_iter().filter(|obligation| {
+                        !crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged(
+                            &context, obligation.proposition(),
+                        )
+                    }));
+                }
                 paths.push(ExecutionValuePath {
-                    outcome,
+                    outcome: ExpressionOutcome::Value(root.into()),
                     facts,
                     obligations,
                 });
+            } else {
+                let apply = if op == Op::ShiftLeft {
+                    apply_rust_shift_left
+                } else {
+                    apply_rust_shift_right
+                };
+                paths.extend(
+                    apply(
+                        left_value.clone().into_native(),
+                        right_value.into_native(),
+                        facts,
+                        obligations,
+                        assumptions,
+                    )
+                    .into_iter()
+                    .map(ExecutionValuePath::from),
+                );
+            }
+            continue;
+        }
+        if let Binary::Narrow(format, op) = operation {
+            let outcome =
+                crate::kernel::spec::execution_narrow_binary(format, op, left_value, &right_value)
+                    .map(|value| ExpressionOutcome::Value(value.into()))
+                    .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch));
+            paths.push(ExecutionValuePath {
+                outcome,
+                facts,
+                obligations,
+            });
+            continue;
+        }
+        if let Binary::Comparison(operator) | Binary::Equality(operator) = operation {
+            if let Some((_, operands)) = retained_wide_operands(left_value, &right_value) {
+                paths.extend(
+                    super::operators::apply_wide_integer_comparison(
+                        operator,
+                        operands,
+                        facts,
+                        obligations,
+                        assumptions,
+                    )
+                    .into_iter()
+                    .map(ExecutionValuePath::from),
+                );
                 continue;
             }
-            if let Binary::Comparison(operator) | Binary::Equality(operator) = operation {
-                if let Some((_, operands)) = retained_wide_operands(&left_value, &right_value) {
-                    paths.extend(
-                        super::operators::apply_wide_integer_comparison(
-                            operator,
-                            operands,
-                            facts,
-                            obligations,
-                            assumptions,
-                        )
-                        .into_iter()
-                        .map(ExecutionValuePath::from),
-                    );
-                    continue;
-                }
-                let equality = matches!(operation, Binary::Equality(_));
-                let condition = if equality {
-                    retained_match_equality(&left_value, &right_value)
-                } else {
-                    retained_comparison(operator, &left_value, &right_value)
-                };
-                let facts = match condition {
-                    Some(_) => facts,
-                    None => match retained_float_comparison(
+            let equality = matches!(operation, Binary::Equality(_));
+            let condition = if equality {
+                retained_match_equality(left_value, &right_value)
+            } else {
+                retained_comparison(operator, left_value, &right_value)
+            };
+            let facts = match condition {
+                Some(_) => facts,
+                None => match retained_float_comparison(
+                    operator,
+                    left_value,
+                    &right_value,
+                    facts,
+                    &obligations,
+                    assumptions,
+                ) {
+                    Ok(float_paths) => {
+                        paths.extend(float_paths);
+                        continue;
+                    }
+                    Err(facts) => match retained_promoted_integer_comparison(
                         operator,
-                        &left_value,
+                        left_value,
                         &right_value,
                         facts,
                         &obligations,
                         assumptions,
                     ) {
-                        Ok(float_paths) => {
-                            paths.extend(float_paths);
+                        Ok(integer_paths) => {
+                            paths.extend(integer_paths);
                             continue;
                         }
-                        Err(facts) => match retained_promoted_integer_comparison(
-                            operator,
-                            &left_value,
-                            &right_value,
-                            facts,
-                            &obligations,
-                            assumptions,
-                        ) {
-                            Ok(integer_paths) => {
-                                paths.extend(integer_paths);
-                                continue;
-                            }
-                            Err(facts) => facts,
-                        },
+                        Err(facts) => facts,
                     },
-                };
-                let native_paths = if let Some(condition) = condition {
-                    condition_as_program_int32_paths_valued(
-                        condition,
-                        facts,
-                        obligations,
-                        assumptions,
-                        operator == ComparisonOperator::NotEqual,
-                    )
-                } else if equality {
-                    super::operators::apply_program_equality(
-                        state,
-                        operator,
-                        left_value.clone().into_native(),
-                        right_value.into_native(),
-                        facts,
-                        obligations,
-                        assumptions,
-                    )
-                } else {
-                    super::operators::apply_program_comparison(
-                        state,
-                        operator,
-                        left_value.clone().into_native(),
-                        right_value.into_native(),
-                        left_step_width,
-                        right_step_width,
-                        facts,
-                        obligations,
-                        assumptions,
-                    )
-                };
-                paths.extend(native_paths.into_iter().map(ExecutionValuePath::from));
-                continue;
-            }
-            let Binary::Machine(op) = operation else {
-                unreachable!()
+                },
             };
-            // Keep the written operands for the result. A failed checked
-            // addition falls through to the ordinary overflow split.
-            if single_sum
-                && obligations.is_empty()
-                && left_path.obligations.is_empty()
-                && !facts.is_empty()
-                && let Some(extended) = ExactSum::extend(
-                    left_result.sum.as_deref(),
-                    (&left_value, &left_path.facts),
-                    (&right_value, &right_path.facts),
-                    &right_assumptions,
-                )
-                && let Some(written) = retained_binary(op, &left_value, &right_value)
-            {
-                sum = Some(extended);
-                paths.push(ExecutionValuePath {
-                    outcome: ExpressionOutcome::Value(written),
+            let native_paths = if let Some(condition) = condition {
+                condition_as_program_int32_paths_valued(
+                    condition,
                     facts,
                     obligations,
-                });
-                continue;
-            }
-            apply_retained_machine_operator(
-                state,
-                expression,
-                op,
-                left_step_width,
-                right_step_width,
-                pointer_result_use,
-                &left_value,
-                right_value,
+                    assumptions,
+                    operator == ComparisonOperator::NotEqual,
+                )
+            } else if equality {
+                super::operators::apply_program_equality(
+                    state,
+                    operator,
+                    left_value.clone().into_native(),
+                    right_value.into_native(),
+                    facts,
+                    obligations,
+                    assumptions,
+                )
+            } else {
+                super::operators::apply_program_comparison(
+                    state,
+                    operator,
+                    left_value.clone().into_native(),
+                    right_value.into_native(),
+                    left_step_width,
+                    right_step_width,
+                    facts,
+                    obligations,
+                    assumptions,
+                )
+            };
+            paths.extend(native_paths.into_iter().map(ExecutionValuePath::from));
+            continue;
+        }
+        let Binary::Machine(op) = operation else {
+            unreachable!()
+        };
+        // Keep the written operands for the result. A failed checked
+        // addition falls through to the ordinary overflow split.
+        if single_sum
+            && obligations.is_empty()
+            && left_obligations.is_empty()
+            && !facts.is_empty()
+            && let Some(extended) = ExactSum::extend(
+                left_sum,
+                (left_value, left_facts),
+                (&right_value, &right_path.facts),
+                right_assumptions,
+            )
+            && let Some(written) = retained_binary(op, left_value, &right_value)
+        {
+            *sum = Some(extended);
+            paths.push(ExecutionValuePath {
+                outcome: ExpressionOutcome::Value(written),
                 facts,
                 obligations,
-                assumptions,
-                &mut paths,
-            );
+            });
+            continue;
         }
+        apply_retained_machine_operator(
+            state,
+            expression,
+            op,
+            left_step_width,
+            right_step_width,
+            pointer_result_use,
+            left_value,
+            right_value,
+            facts,
+            obligations,
+            assumptions,
+            paths,
+        );
     }
-    budget.check_path_width(paths.len())?;
-    Ok(BinaryPaths { paths, sum })
 }
 
 /// The paths of the machine operator `op` whose result `value`
