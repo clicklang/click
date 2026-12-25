@@ -2636,3 +2636,4 @@ generated in resource bodies. Speed not measured.
 - 12:18 (real, 12-25): 337 36063002f7 attacked by lane 27 (~19,000): nothing new accepted, 2 GiB closed; 224 true need one line, 6 no repair; index 2^64-1 still accepted (master too) -> lane 28. Lane 27 hunts spec language. 335 patch: 38 false refused, 5 true lost.
 - 12:19 (real, 12-25): #7956 1620a0bcbc attacked by lane 18: regression fixed, nothing true lost, 1 gap (listed). Library run + c.md sentence pending. -> USER list TEN.
 - 12:23 (real, 12-25): stack repair READY lane 25 7898ba7f4d local, pr-stack.md -> USER list ELEVEN (land first).
+- 12:26 (real, 12-25): six-way set (7956 1620a0bcbc, 7710, 338, lane5, 7938 270157b1, 295) gate PASS 11,135/11,135; stack 8,180-8,184. #7938 GitHub green. All 4 PRs green.
