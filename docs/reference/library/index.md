@@ -42,6 +42,7 @@ how far it is trusted:
 | [`click::fold`](#clickfold) | `import click::fold;` | specification |
 | [`click::int_range`](#clickint_range) | implicit | specification |
 | [`click::integer`](#clickinteger) | `import click::integer;` | specification |
+| [`click::range`](#clickrange) | `import click::range;` | specification |
 | [`click::float_order`](#floating-point-order) | `import click::float_order;` | specification, with trusted axioms |
 | [`click::permutation`](#clickpermutation) | `import click::permutation;` | specification |
 | [`click::bytes`](#clickbytes) | `import click::bytes;`, or with `click::c::string` | specification |
@@ -1766,6 +1767,60 @@ theorem endpoints_uint128() {
 instance uintn<uint128> {
     law width = int_range::width_uint128;
     law endpoints = int_range::endpoints_uint128;
+}
+```
+
+The native width minimum used by derived signed range proofs is checked here.
+
+```click
+// Every native signed format includes all the signed bytes.
+theorem half_range_minimum(w: Integer) {
+    requires w == 8 or w == 16 or w == 32 or w == 64 or w == 128;
+    ensures 128 <= int_range::half_range(w) by {
+        reveal(int_range::half_range(w));
+        if w == 8 { close(); } else {
+            if w == 16 { close(); } else {
+                if w == 32 { close(); } else {
+                    if w == 64 { close(); } else {
+                        have w == 128;
+                        close();
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+## `click::range`
+
+Source: `library/range.click`, `import click::range;`. It derives results from
+the native interval laws and the ordinary Integer order theorems.
+
+To prove `to_integer((-1 : T)) == -1` for `T: intn`, write
+`apply(range::signed_byte<T>(-1))`.
+
+```click
+import click::int_range;
+import click::integer;
+
+// A signed literal in every native format has its mathematical reading.
+theorem signed_byte<T: intn>(n: Integer) {
+    requires -128 <= n;
+    requires n <= 127;
+    ensures IntRange::value(IntRange::clamp<T>(n)) == n by {
+        apply(intn::width<T>());
+        apply(int_range::half_range_minimum(intn::bits<T>()));
+        apply(intn::endpoints<T>());
+        apply(integer::negate_order(128, int_range::half_range(intn::bits<T>())));
+        have -int_range::half_range(intn::bits<T>()) <= -128;
+        have IntRange::lo<T>() <= n;
+        have 127 <= IntRange::hi<T>();
+        have n <= IntRange::hi<T>();
+        apply(IntRange::read<T>(n));
+        apply(int_range::clip_inside(n, IntRange::lo<T>(), IntRange::hi<T>()));
+        close();
+    }
 }
 ```
 

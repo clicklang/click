@@ -48,6 +48,9 @@ The sealed [signed](intn_endpoints.md) and [unsigned](uintn_endpoints.md) famili
 `intn::bits`, `intn::width`, `intn::endpoints`, `uintn`, `uintn::bits`,
 `uintn::width`, `uintn::endpoints`.
 
+A signed [literal](intn_literal.md) reads back as its mathematical integer at every native signed width.
+`int_range::half_range_minimum`, `range::signed_byte`.
+
 The unsigned arithmetic laws `integer::increment_gt`,
 `integer::add_to_integer`, `integer::add_with_carry`,
 `integer::carry_of_add_lt`, `integer::subtract_to_integer`,
