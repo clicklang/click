@@ -2662,3 +2662,4 @@ generated in resource bodies. Speed not measured.
 - 13:07 (real, 12-25): lane 17 merge with 443d0b9f7a done: instance-moments-on-lane-5.patch at 88e3357180 (claude/soundness-17-allocation), no soundness problem, 7 combined false refused, Bitcoin 15/15 same as master; no conflict with #7956/#7938. USE THIS PATCH if lane 5 lands first.
 - 13:07 (real, 12-25): row 357 filed (lane 28). 337 new head coming (narrowing casts). 339 gate ok on master, merging with 6908dc0935.
 - 13:08 (real, 12-25): row 358 filed (lane 27), severe.
+- 13:08 (real, 12-25): rows-347-353.patch now 723b9ea24e (+301/-80), lane 10's loss mended; remaining cost: store q[i], read q[j] under i==j with offset alias refused; all checks rerunning.
