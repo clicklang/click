@@ -2627,3 +2627,4 @@ generated in resource bodies. Speed not measured.
 - 11:57 (real, 12-25): 7710 repair now e71ce365b7 local (adds +36/-6: globals via hidden pointer, 52/56 back, 9 false refused), gate running. 7938 270157b1 cost gone in six-way (lane 19).
 - 11:58 (real, 12-25): #7956 -> 1620a0bcbc (+128/-30 kernel; join regression fixed, own set taken_static_blocks; gate ok; 469 verdicts same), pushed to PR, body updated. Lanes 18+29 attack, then ask USER.
 - 12:00 (real, 12-25): 328 tightened 890361be9c on 443d0b9f7a (+63/-1 src, tests +160), same verdicts; lane 24 attacks, then USER, lands after lane 5.
+- 12:05 (real, 12-25): 313+346+348 FINAL: instance-moments.patch at 029d936bcf (+597/-98 src), stack back to 8182, 1 checked-in proof line; clean on 7cd2653e01; conflicts with 443d0b9f7a (lane 17 prepares). pr313.md. -> USER list NINE.
