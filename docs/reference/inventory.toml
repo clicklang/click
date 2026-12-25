@@ -2584,6 +2584,86 @@ id = "library.theorem.range::signed_byte"
 path = "reference/library/index.md#clickrange"
 
 [[item]]
+id = "library.theorem.range::observed"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::mod_euclid"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::div_euclid"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::mod_range"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::div_reconstruct"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::residue_cancel"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::shift_range"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::shift_cancel"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::exact_clamp"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::injective"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::checked_add"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::saturating_add"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::exact_add"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::saturating_read"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::outside"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::rotate"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::wrapping_add"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::wrapping_sub"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::rotate_read"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::add_sub_cancel"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
 id = "library.function.integer::bits"
 path = "reference/library/index.md#integerbits"
 
