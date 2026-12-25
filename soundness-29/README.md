@@ -83,5 +83,5 @@ random generator needs `ASAN_OPTIONS=detect_leaks=0`.
 | `7750`, `7750r`, `7750x`, `7750y` | #7750, generic element sizes |
 | `7687/F_ulb`, `7687/F_ulbo` | an address saved as an integer before `realloc` |
 - `bool-choice-rewrite.patch`: fix, on master 86c7faf888, for the internal error
-  on a `_Bool` result with a known byte. Work in progress: gate, Clippy and
-  raise-lower audit not finished when saved.
+  on a `_Bool` result with a known byte. The gate passes, and the lowering and
+  expansion audits of the Boolean mdtests show nothing master does not.
