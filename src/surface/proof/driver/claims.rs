@@ -3960,6 +3960,49 @@ fn prepare_produced_tokens<'a>(
     Ok(())
 }
 
+/// The units of a claimed `n of r(..)` beyond those the outcome holds, when
+/// it holds some of them and both counts are literal.
+fn units_still_to_fold(
+    claimed: &ResourceClause,
+    current: &Proof<'_>,
+    outcome: &FunctionOutcome,
+) -> Option<ResourceClause> {
+    let ResourceClause::Quantified { resource, .. } = claimed else {
+        return None;
+    };
+    let (ProofContext::Execution(context), FunctionOutcome::Return { state, value }) =
+        (current.context.as_ref(), outcome)
+    else {
+        return None;
+    };
+    let lower = |clause| {
+        lower_resource_clause_at_state_with_result(
+            clause,
+            context.parameter_binding(),
+            state,
+            value,
+        )
+        .ok()
+    };
+    let units = |fact: &crate::kernel::ResourceFact| fact.owned_quantity_stored()?.as_const();
+    let held = state
+        .resources()
+        .directly_supporting_fact(&lower(resource)?, current.facts().assumptions())
+        .and_then(units)?;
+    let missing = units(&lower(claimed)?)?
+        .checked_sub(held)
+        .filter(|missing| *missing > 0)?;
+    if missing == 1 {
+        return Some(resource.as_ref().clone());
+    }
+    Some(ResourceClause::Quantified {
+        quantity: SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(
+            u32::try_from(missing).ok()?,
+        )),
+        resource: resource.clone(),
+    })
+}
+
 /// Folds each open resource claim of a returned path whose fold checks on
 /// the path's outcome `Proof`, recording the fold for expansion as a
 /// written `fold` after execution is recorded.
@@ -4010,7 +4053,15 @@ fn fold_produced_resources<'a>(
             continue;
         }
         let before = current.checkpoint();
-        let Ok(folded) = current.driver().apply_step(step) else {
+        // Where the whole count does not fold, the units not yet held may.
+        let rest = units_still_to_fold(resource, current, outcome).map(ProofTactic::FoldResource);
+        let rest = rest
+            .as_ref()
+            .and_then(|rest| SourceContext::PostExecution.leaf_step(rest));
+        let folded = std::iter::once(step)
+            .chain(rest)
+            .find_map(|step| current.driver().apply_step(step).ok());
+        let Some(folded) = folded else {
             check_verification_deadline()?;
             continue;
         };

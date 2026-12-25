@@ -10309,6 +10309,44 @@ impl ResourceContext {
         false
     }
 
+    /// This context without the owned units `other` can supply, and `other`
+    /// without those units. Memory is left alone. The work is the units this
+    /// context holds.
+    pub(in crate::kernel) fn without_shared_units(
+        mut self,
+        mut other: Self,
+        assumptions: &PureFactContext,
+    ) -> (Self, Self) {
+        let units = self
+            .owned_units()
+            .map(|(entry, _)| entry)
+            .collect::<Vec<_>>();
+        for entry in units {
+            // Removing an entry removes what it supports.
+            if self.storage.facts.contains_key(&entry)
+                && let Some(rest) = other
+                    .clone()
+                    .without_fact_incrementally(self.fact(entry), assumptions)
+            {
+                other = rest;
+                self.remove_entry(entry);
+            }
+        }
+        (self, other)
+    }
+
+    /// What this context owns other than memory.
+    pub(in crate::kernel) fn owned_units(
+        &self,
+    ) -> impl Iterator<Item = (ResourceEntryId, &ResourceFact)> {
+        self.storage
+            .facts
+            .iter()
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(|(_, fact)| fact.is_own() && fact.memory_range().is_none())
+            .map(|(entry, fact)| (*entry, fact))
+    }
+
     /// Forget the read authority an owned instance publishes for the cells
     /// its body owns. It is an observation of that instance, derived again
     /// wherever the instance is made, and carries no capability beyond
@@ -15724,6 +15762,34 @@ impl ResourceFact {
         match self {
             Self::Own(_, quantity) => Some(quantity),
             Self::View(_) => None,
+        }
+    }
+
+    /// This piece of one unit's body, as `units` of that unit hold it: a view
+    /// is shared, a count is multiplied. `None` for memory, which has no
+    /// second copy, and for a product with no known value.
+    pub fn in_units(
+        &self,
+        units: &StoredMachineTerm,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        let known = |term: &StoredMachineTerm| {
+            assumptions.signed_constant_known_equal_view(term.operand_view())
+        };
+        match self {
+            Self::Own(resource, each) if known(units) != Some(1) => {
+                if matches!(resource, Resource::Memory(_)) {
+                    return None;
+                }
+                let count = if self.owned_quantity_is_unit() {
+                    units.clone()
+                } else {
+                    let count = known(each)?.checked_mul(known(units)?)?;
+                    StoredMachineTerm::from(i32::try_from(count).ok()? as u32)
+                };
+                Some(Self::own_quantity(resource.clone(), count))
+            }
+            _ => Some(self.clone()),
         }
     }
 

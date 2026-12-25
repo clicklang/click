@@ -3748,6 +3748,7 @@ fn fold_composite_resources_on_outcome_with_facts(
         let mut authority_control_definition = None;
         let mut folded_representation_already_present = false;
         let mut folded_authority_occurrence = None;
+        let mut folded_quantity = None;
         let authority_control_body = composite_body.contains().iter().any(|contained| {
                 matches!(contained, ResourceClause::Declared { name, .. } if name == "authority")
             });
@@ -3764,6 +3765,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 .owned_quantity_stored()
                 .expect("fold requires owned composite authority")
                 .clone();
+            folded_quantity = Some(quantity.clone());
             let name = match population.resource() {
                 Resource::Footprint(_)
                 | Resource::Parameter(_)
@@ -3959,6 +3961,33 @@ fn fold_composite_resources_on_outcome_with_facts(
                 ))
             })?
         };
+        // The children are one instance's; `fold(n of r(..))` takes `n` of each.
+        let units = folded_quantity
+            .as_ref()
+            .filter(|units| units.as_const() != Some(1));
+        // Units already held stand for this one only where its body is not in
+        // hand. Taking an owned body makes a further unit, whose facts and
+        // views the held units do not support.
+        let mut owned_body = guard_children
+            .iter()
+            .filter(|child| child.is_own())
+            .peekable();
+        if folded_representation_already_present
+            && !authority_control_body
+            && owned_body.peek().is_some()
+            && owned_body.all(|child| {
+                let needed = units.map_or_else(
+                    || Some(child.clone()),
+                    |units| child.in_units(units, &body_assumptions),
+                );
+                needed.is_some_and(|needed| {
+                    state.resources().satisfies_fact(&needed, &body_assumptions)
+                })
+            })
+        {
+            folded_representation_already_present = false;
+            opened_owner = None;
+        }
         for lowered in guard_children {
             if lowered.is_view()
                 && state.fold_view_dependency(&lowered, &body_assumptions)
@@ -4304,7 +4333,7 @@ fn fold_composite_resources_on_outcome_with_facts(
         let mut folded_children = Vec::new();
         let mut taken_instances = crate::kernel::TakenInstances::default();
         for (clause, (source, mut lowered)) in contained_clauses.iter().zip(children).enumerate() {
-            let written = instantiate_resource_clause(source, &substitutions).map_err(|message| {
+            let mut written = instantiate_resource_clause(source, &substitutions).map_err(|message| {
                 ClickError::new(format!(
                     "`{claim_label}` path {path_index}: could not instantiate `fold({})`: {message}",
                     describe_resource_clause(resource)
@@ -4314,6 +4343,24 @@ fn fold_composite_resources_on_outcome_with_facts(
             // including when this fold describes them through views.
             if lowered.is_own() {
                 witness_fold_children.push(lowered.clone());
+            }
+            if let Some(units) = units {
+                lowered = lowered.in_units(units, &assumptions).ok_or_else(|| {
+                    ClickError::new(format!(
+                        "`{claim_label}` path {path_index}: `fold({})` needs its body `{}` once for each instance, and no count of it can be stated",
+                        describe_resource_clause(resource),
+                        describe_resource_clause(&written)
+                    ))
+                    .with_proof_refusal(ProofRefusal::IncompleteProof)
+                })?;
+                if lowered.is_own()
+                    && let ResourceClause::Quantified { quantity, .. } = resource
+                {
+                    written = ResourceClause::Quantified {
+                        quantity: quantity.clone(),
+                        resource: Box::new(written),
+                    };
+                }
             }
             if lowered.is_view() {
                 let binding = post_state.fold_view_dependency(&lowered, &assumptions)

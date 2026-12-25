@@ -19312,6 +19312,18 @@ fn construct_composite_resource_body_with_source(
             .unchecked_with_fact(resource_clause_read_supply(&child, &evaluation_assumptions));
         child_facts.push(child);
     }
+    // The clauses are one unit's; `n` units hold `n` of each. Units whose
+    // pieces have no stated count stay folded.
+    if let Some(units) = composite.owned_quantity_stored() {
+        let Some(scaled) = child_facts
+            .iter()
+            .map(|child| child.in_units(units, assumptions))
+            .collect()
+        else {
+            return Ok(CompositeBodyConstruction::opaque(context));
+        };
+        child_facts = scaled;
+    }
     let raw_children = if composite.is_own() {
         child_facts.clone()
     } else {
@@ -20215,6 +20227,17 @@ pub(super) fn resource_context_satisfies_definitional_fact(
 ) -> bool {
     if available.satisfies_fact(required, assumptions) {
         return true;
+    }
+    // One unit's pieces do not make several.
+    if required.owned_quantity_stored().is_some() && !required.owned_quantity_is_unit() {
+        return consume_resource_fact_definitionally(
+            available,
+            required,
+            definitions,
+            at,
+            assumptions,
+        )
+        .is_some();
     }
     let Some(expanded_available) =
         expand_all_composite_resource_facts(available, definitions, at, assumptions)
