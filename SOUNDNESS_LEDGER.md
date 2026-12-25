@@ -2289,3 +2289,4 @@ generated in resource bodies. Speed not measured.
 - 01:34 (real, 12-25): row 320 63fa0969e4 (+193/-97, 2 unit test edits), gate 11,061 + scaling + cJSON/json-c/rbtree ok, no loss; lane 3 second attack pending; USER asked; lane 28 merges master after #7920.
 - 01:41 (real, 12-25): 325 633a4dd789 cJSON 30/30.
 - 01:42 (real, 12-25): #7920 and #7919 MERGED (v115). Closed 285 by count (rows of #7902 not yet marked: lane 21).
+- 01:42 (real, 12-25): 281+311 head 435ccb493e on 56e7021f, final checks; row 328 lane 7 builds (est. 40-100 lines, block size = sizeof(X)), no PR.
