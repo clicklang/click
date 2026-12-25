@@ -2425,3 +2425,4 @@ generated in resource bodies. Speed not measured.
 - 05:23 (real, 12-25): #7918 merged (row 139).
 - 05:25 (real, 12-25): 313: lane 17 found+fixed a hole in its own patch (refolded instance dated wrongly after one step); new patch at dfb6add4bf attacks/lane-17/row-313/instance-moments.patch; full run ~07:05; raise-lower 120 vs 91 to explain. Lane 19: combined set projects clean, gate 05:43.
 - 05:33 (real, 12-25): USER "Yes to each": #7938 at +294/-58, narrow 327 (three gaps, arr[1]/arr[2] cost), #7950 with audit entry, design D (+35/-19) for the speed test; each once checks clean. #7950 auto-merge ON.
+- 05:36 (real, 12-25): expanded_roundtrip_marginal... flaky on master 23ad8152 (2 of 5, counts vary) -> lane 15 work-count fix. Lane 29 next: attack narrow 327.
