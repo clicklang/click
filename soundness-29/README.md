@@ -27,7 +27,7 @@ tests, and not meant to be merged.
 - `global-byte-names.patch`: names a non-static global's bytes in proofs, which
   the rule needs. Base commit f4a36288b0, the head of PR #7918; apply with
   `git am`. `p11/gen.py` holds its cases.
-- `p13/results-7b1901ed.txt` adds the follow-up head 7b1901ed (`u21`), with the `_w` and `T_r` programs on
+- `p13/results-7b1901ed.txt` adds the follow-up head 7b1901ed (`u21`), with the `_w`, `_x`, `_y` and `T_r` programs on
   compared addresses; `p13/cost.py` times long chains of equal pointers.
 - `p13/t.py` (`N_`: correct programs, in `results-correct.txt`): reads of a global after a call took it (row 327). `results.txt`
   compares master f99c31e0 (`mt`) with the fix at fd2b537c (`t21`). `K_` is a

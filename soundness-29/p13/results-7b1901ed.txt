@@ -397,3 +397,73 @@ T_and0 REF REF ok
 T_andi ok ok ok  
 T_tern2 REF REF ok  
 T_ands ok ok ok  
+F_xarm ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:42 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_xarm2 ok ok REF  tactic error: | `t.click:5:36 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:58 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+F_xarm3 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:85 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+K_xarmjoin ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:73 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_xswitch ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:101 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_xarm ok ok ok  
+T_xarmno ok ok ok  
+T_xarmread ok ok ok  
+T_xarmelse ok ok ok  
+F_xdiff ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views t[0..1]` | C operation | return t | C statement at t.c:6:40 | `return t;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_xdiff2 REF REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views t[0..1]` | C operation | return t | C statement at t.c:6:59 | `return t;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_xdiff ok ok ok  
+T_xdiff2 REF REF ok  
+T_xdiff3 ok ok ok  
+T_xdifffield REF REF ok  
+K_xord REF REF ok  
+K_xordarr REF REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `branch` could not evaluate the C condition | undefined behavior | pointer arithmetic left the pointed-to object | operation | `p <= &a[1]` | refused by: implicit step (implicit tail)
+F_xordi ok REF REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 4` | C operation | return a[1] | C statement at t.c:7:60 | `return a[1];` | refused by: implicit step (implicit tail) | tactic: 
+K_xordint REF REF ok  
+K_xsub ok ok ok  
+K_xxor ok ok ok  
+K_xoff1 ok ok ok  
+F_xint ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:112 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+F_xints ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:76 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_xvoid ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:66 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_xchar REF REF REF  syntax error: | failed to parse C source `t.c` | t.c:6 | incompatible C pointer types | retyping object-pointer casts are unsupported; expected `char *`, got `int32 *`
+F_xne ok ok ok <<< ACCEPTED 
+F_xnot ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:51 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_xflag ok ok ok <<< ACCEPTED 
+F_xflag1 ok ok ok <<< ACCEPTED 
+F_xstructp REF REF REF  syntax error: | failed to parse C source `t.c` | t.c:7 | incompatible C pointer types | retyping object-pointer casts are unsupported; expected `int32 *`, got `struct S *`
+T_xint ok ok ok  
+T_xvoid ok ok ok  
+F_xre ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:67 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_xre2 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:67 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_xre3 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:59 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_xre4 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:67 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+F_xre5 ok ok REF  tactic error: | `t.click:5:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:6:59 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+T_xre ok ok ok  
+T_xre2 ok ok ok  
+T_xre3 ok ok ok  
+T_xre4 ok ok ok  
+T_xmemre ok ok ok  
+F_xmemre ok ok REF  tactic error: | `t.click:5:36 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:7:66 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+T_xnone ok ok ok  
+T_xnone2 ok ok ok  
+T_xnone3 ok ok ok  
+T_xnone4 ok ok ok  
+T_xnone5 ok ok ok  
+T_xnone6 ok ok ok  
+T_xnone7 ok ok ok  
+T_xnone8 ok ok ok  
+T_xnone9 ok ok ok  
+T_xnone10 ok ok ok  
+F_ysib REF REF REF  tactic error: | `t.click:5:23 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(old(s[0])) | C statement at t.c:6:34 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | --
+F_ysibflag REF REF REF  tactic error: | `t.click:5:23 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(at(<state A>, s[0])) | where | <state A> is the memory after the store to `e` | C statement at t.c:6:45 | `return 
+F_ysibord REF REF REF  tactic error: | `t.click:5:23 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(old(s[0])) | C statement at t.c:6:45 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | --
+F_ysibsub REF REF REF  tactic error: | `t.click:5:23 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(at(<state A>, s[0])) | where | <state A> is the memory after the store to `y` | C statement at t.c:6:110 | `return
+F_ysiboff REF REF REF  tactic error: | `t.click:5:23 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(at(<state A>, s[0])) | where | <state A> is the memory after the store to `y` | C statement at t.c:6:114 | `return
+T_yknow ok ok ok  
+T_yknowflag REF REF REF <<< lost unsuccessful search: | `ensures result == 7 implies address(p) == address(&s)` failed for `t.click:5:23 (in top)` path 0 | unclosed goal | result == 7 implies address(p) == address(&s) | proof context | case: [(p as uint64 == &s[0] as uint64) as int32 != 0, (p
+T_yknowne REF REF REF <<< lost unsuccessful search: | `ensures result == 7 implies address(p) == address(&s)` failed for `t.click:5:23 (in top)` path 0 | unclosed goal | result == 7 implies address(p) == address(&s) | proof context | case: [(p as uint64 != &s[0] as uint64) as int32 == 0] | 
+T_yknoword REF REF REF <<< lost tactic error: | `t.click:5:23 (in top)` tactic 0 | `branch` could not evaluate the C condition | undefined behavior | pointer arithmetic left the pointed-to object | operation | `p <= &s` | refused by: implicit step (implicit tail)
+T_yknowsub REF REF REF <<< lost unsuccessful search: | `ensures result == 7 implies address(p) == address(&s)` failed for `t.click:5:23 (in top)` path 0 | unclosed goal | result == 7 implies address(p) == address(&s) | proof context | case: [to_integer(p as uint64 - &s[0] as uint64) == 0u64]
+T_yknowoff REF REF REF <<< lost unsuccessful search: | `ensures result == 7 implies address(p) == address(&s)` failed for `t.click:5:23 (in top)` path 0 | unclosed goal | result == 7 implies address(p) == address(&s) | proof context | case: [to_integer(p as uint64 + 4u64) == to_integer(&s[0]
+T_yknowint REF REF REF <<< lost unsuccessful search: | `ensures result == 7 implies address(p) == address(&s)` failed for `t.click:5:23 (in top)` path 0 | unclosed goal | result == 7 implies address(p) == address(&s) | proof context | case: [p as uint64 <= &s[0] as uint64, p as uint64 >= &s[
+K_zplain REF REF REF  tactic error: | `t.click:5:23 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(old(s[0])) | C statement at t.c:6:19 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | --
+K_zflagother REF REF REF  tactic error: | `t.click:5:23 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(at(<state A>, s[0])) | where | <state A> is the memory after the store to `e` | C statement at t.c:6:45 | `return 
+T_zother REF REF REF <<< lost tactic error: | `t.click:5:23 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(old(s[0])) | C statement at t.c:6:34 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | --
+T_zne REF REF REF <<< lost tactic error: | `t.click:5:23 (in top)` tactic 0 | `step()` is missing prerequisite (undefined behavior: read of uninitialized storage) | defined(old(s[0])) | C statement at t.c:6:34 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | --
