@@ -18170,8 +18170,9 @@ impl Parser {
         if self.proof_nesting > 0
             && self.peek_ident() == Some("outer")
             && self.peek_next() == Some(&Token::Dot)
-            // A source record named `outer` still has ordinary field
-            // accesses in proofs, including expanded postconditions.
+            // A record or resource instance named `outer` still has
+            // ordinary field accesses in proofs.
+            && !self.names.resource_bindings.contains_key("outer")
             && self.named_struct("outer").is_none()
             && self.named_struct("&outer").is_none()
             && !self.names.object_declarations.contains_key("outer")
