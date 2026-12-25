@@ -405,6 +405,9 @@ pub(in crate::kernel) use object_padding::{
 };
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
+mod held_since;
+pub(in crate::kernel) use held_since::HeldSince;
+pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
@@ -455,7 +458,7 @@ pub use descriptor_values::{
 mod resource_fields;
 pub(crate) use resource_fields::ResourceFieldRoot;
 pub use resource_fields::StoredResourceField;
-pub use resource_fields::{ResourceFieldValue, ResourceFieldValues};
+pub use resource_fields::{ResourceFieldValue, ResourceFieldValues, ResourceMoment};
 mod resource_algebra;
 pub use resource_algebra::coalesce_written_resource_descriptions;
 #[cfg(any(test, feature = "test-support"))]
@@ -5479,6 +5482,8 @@ pub enum SpecResource {
     Composite {
         name: String,
         arguments: Vec<SpecExpression>,
+        /// The state a footprint read from memory is described in.
+        moment: Option<SpecResourceMoment>,
     },
     Token {
         name: String,
@@ -7141,6 +7146,14 @@ pub struct CompositeResourceDefinition {
     /// definition. Computed when definitions are installed
     /// (`owned_footprint_reach`).
     pub(super) owned_footprint_unnamed: bool,
+    /// Whether what an instance covers is read from memory: the same name and
+    /// arguments can cover other bytes in another state. Computed when
+    /// definitions are installed (`owned_footprint_reach`).
+    pub(super) footprint_reads_memory: bool,
+    /// Whether every cell that footprint is read from is one the instance
+    /// owns, so that nothing can change it while the instance is held folded.
+    /// Computed with `footprint_reads_memory`.
+    pub(super) footprint_reads_only_owned_cells: bool,
     /// Whether a body fact mentions an allocation-liveness claim
     /// (`loadable(...)`, directly or through a predicate). A borrow of the
     /// composite stabilizes its memory and tokens, not the liveness of
@@ -11878,6 +11891,8 @@ pub struct ExecutionState {
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
     /// The views that came out of an owned resource this path opened.
     pub(super) opened_resource_views: OpenedResourceViews,
+    /// Since when the resources held here have covered what they cover now.
+    pub(super) held_since: Option<Arc<HeldSince>>,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12002,6 +12017,8 @@ impl ExecutionState {
             borrow_ledger,
             borrow_participant,
             opened_resource_views,
+            // Selects between descriptions of the same bytes.
+            held_since: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -13926,6 +13943,7 @@ impl Resource {
             _ => return false,
         };
         left.len() == right.len()
+            && left.same_moment(right)
             && left.iter().zip(right.iter()).all(|(a, b)| match (a, b) {
                 (ResourceFieldValue::Program(a), ResourceFieldValue::Program(b)) => {
                     program_matches(a, b)

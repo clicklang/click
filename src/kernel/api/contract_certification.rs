@@ -2763,6 +2763,7 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
                                     fact,
                                     composite_resource_definitions,
                                     point,
+                                    &crate::kernel::StateDescription::at_point(point),
                                     assumptions,
                                 )
                             })
