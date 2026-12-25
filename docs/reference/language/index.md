@@ -3500,7 +3500,11 @@ place and arguments are built from parameters and constants. A place reached
 through memory the function may change, such as `consumes p->data[0..1];`
 with `produces p->data[0..1];` or `consumes list(node->next);` with
 `produces list(node->next);`, is read at entry by `consumes` and at exit by
-`produces`, can name a different object, and stays a pair. Keep the separate
+`produces`, can name a different object, and stays a pair. So does
+`consumes uninitialized(X);` with `produces uninitialized(X);`: unlike
+`owns uninitialized(X);`, it lets the function return bytes unwritten that its
+caller had written
+(`mdtests/a_buffer_consumed_and_produced_uninitialized_may_be_lost.md`). Keep the separate
 verbs for one-way transfers and resource transformations.
 
 A return-side clause is the caller's view, so its arguments are read that way.

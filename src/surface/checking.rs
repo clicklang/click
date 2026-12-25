@@ -326,7 +326,7 @@ pub(super) fn prove_ensure_resource<'e>(
             ) {
                 if uninitialized.starts_with("uninitialized(") {
                     return Err(ClickError::new(format!(
-                        "`{claim_label}` failed on path {path_index}: the function borrows `{uninitialized}`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning"
+                        "`{claim_label}` failed on path {path_index}: the function borrows `{uninitialized}`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning, or say that they may come back unwritten with `consumes {uninitialized}; produces {uninitialized};`"
                     )));
                 }
                 requirement = Some(uninitialized.clone());
