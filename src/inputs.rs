@@ -443,15 +443,190 @@ fn read_click_project_at_root_with_offset(
     let project = ClickProject::new(identity(&entry)?, modules);
     // The project file is the nearest one at or above the sidecar: the
     // sidecar's project root.
-    let directory = entry.parent().expect("a canonical sidecar has a parent");
-    let profile = match crate::project::Project::root_of(directory)? {
-        Some(project_root) => read_c_project_profile(&project_root, &project_root)?,
-        None => None,
+    let project = with_c_project_profile(project, &entry)?;
+    check_imported_targets(&root, &project)?;
+    let projects = (project.modules().iter())
+        .filter_map(|module| {
+            let identity = module.identity();
+            let file = match project_unit_selection(&root.join(identity), module.source()) {
+                Ok(None) => return None,
+                Ok(Some((project, _))) => project.root().to_string_lossy().into_owned(),
+                // An unreadable project file is no other module's.
+                Err(error) => format!("{identity}: {error}"),
+            };
+            Some((identity.to_owned(), file))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let sources = read_imported_c_sources(&root, &project, &projects);
+    let captures = load_imported_captures(&root, &project, &projects);
+    Ok(project
+        .with_imported_c_sources(sources)
+        .with_unit_projects(projects)
+        .with_imported_captures(captures))
+}
+
+/// Loads the captures of the sources each imported module verifies in units
+/// of the entry's project file. An imported module of another project file is
+/// refused without them, and one that verifies the entry's sources needs none.
+fn load_imported_captures(
+    root: &Path,
+    project: &ClickProject,
+    unit_projects: &BTreeMap<String, String>,
+) -> Vec<(String, Result<crate::project::UnitSelection, String>)> {
+    let Some(ours) = unit_projects.get(project.entry()) else {
+        return Vec::new();
     };
-    Ok(match profile {
+    let interfaces = project.interface_candidates();
+    let select = |module: &ClickModuleSource| {
+        project_unit_selection(&root.join(module.identity()), module.source())
+    };
+    let paths = |requested: &[(String, Option<PathBuf>)]| {
+        (requested.iter())
+            .map(|(_, path)| path.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let entry = (project.modules().iter())
+        .find(|module| module.identity() == project.entry())
+        .and_then(|module| select(module).ok().flatten())
+        .map(|(_, requested)| paths(&requested));
+    let mut captures = Vec::new();
+    for module in project.modules() {
+        if module.identity() == project.entry()
+            || unit_projects.get(module.identity()) != Some(ours)
+        {
+            continue;
+        }
+        let capture = select(module).and_then(|selection| {
+            let Some((mut units, requested)) = selection else {
+                return Ok(None);
+            };
+            if Some(paths(&requested)) == entry {
+                return Ok(None);
+            }
+            units.set_interfaces(interfaces.clone());
+            units.prepared_sources(&requested)
+        });
+        if let Some(capture) = capture.transpose() {
+            captures.push((module.identity().to_owned(), capture));
+        }
+    }
+    captures
+}
+
+fn with_c_project_profile(project: ClickProject, sidecar: &Path) -> Result<ClickProject, String> {
+    let directory = sidecar.parent().expect("a canonical sidecar has a parent");
+    Ok(match c_project_profile(directory)? {
         Some(profile) => project.with_c_profile(profile),
         None => project,
     })
+}
+
+fn c_project_profile(directory: &Path) -> Result<Option<CProjectProfile>, String> {
+    match crate::project::Project::root_of(directory)? {
+        Some(project_root) => read_c_project_profile(&project_root, &project_root),
+        None => Ok(None),
+    }
+}
+
+/// Refuses an import that is proved for another target than the entry's. The
+/// target decides the sign of `char` and the size of `long`, so the same text
+/// states something else there. Each module's text is read once: the modules
+/// of one project agree on the target, so a module verified by itself has it
+/// when any module it reaches declares it.
+fn check_imported_targets(root: &Path, project: &ClickProject) -> Result<(), String> {
+    let ours =
+        crate::surface::selected_project_c_target(project).map_err(|error| error.report())?;
+    let mut declared = std::collections::BTreeSet::new();
+    for module in project.modules() {
+        let target = (module.declared_c_target()).map_err(|error| error.report())?;
+        if target.is_some() {
+            declared.insert(module.identity());
+        }
+    }
+    let mut importers = BTreeMap::<&str, Vec<&str>>::new();
+    for module in project.modules() {
+        for import in module.imports() {
+            (importers.entry(import).or_default()).push(module.identity());
+        }
+    }
+    let mut pending = declared.iter().copied().collect::<Vec<_>>();
+    while let Some(module) = pending.pop() {
+        for importer in importers.get(module).into_iter().flatten() {
+            crate::instrumentation::record_deterministic_work(1);
+            if declared.insert(importer) {
+                pending.push(importer);
+            }
+        }
+    }
+    let mut configured = BTreeMap::new();
+    for module in project.modules() {
+        if module.identity() == project.entry() {
+            continue;
+        }
+        let sidecar = root.join(module.identity());
+        let directory = sidecar.parent().expect("a module has a parent");
+        let configured = match configured.get(directory) {
+            Some(configured) => *configured,
+            None => {
+                let profile = c_project_profile(directory)?.and_then(|profile| profile.target);
+                configured.insert(directory.to_owned(), profile);
+                profile
+            }
+        };
+        let theirs = configured.unwrap_or(if declared.contains(module.identity()) {
+            ours
+        } else {
+            crate::languages::c::target::CTarget::SUPPORTED
+        });
+        if theirs != ours {
+            return Err(format!(
+                "`{}` is verified for the C target `{}`, so `{}`, which is verified for `{}`, cannot import it",
+                module.identity(),
+                theirs.name(),
+                project.entry(),
+                ours.name()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Reads the C sources the imported modules verify, with their local
+/// headers. One that cannot be read, or that a project unit compiles with
+/// its own flags, is left out: the verifier then refuses a contract that
+/// depends on it.
+fn read_imported_c_sources(
+    root: &Path,
+    project: &ClickProject,
+    unit_projects: &BTreeMap<String, String>,
+) -> Vec<(String, String)> {
+    let Ok(target) = crate::surface::selected_project_c_target(project) else {
+        return Vec::new();
+    };
+    let mut roots = std::collections::BTreeSet::new();
+    for module in project.modules() {
+        if module.identity() == project.entry() || unit_projects.contains_key(module.identity()) {
+            continue;
+        }
+        for source in module.verifying_source_paths().unwrap_or_default() {
+            roots.insert(crate::surface::project_relative_source(
+                module.identity(),
+                source,
+            ));
+        }
+    }
+    let read = |name: &str| fs::read_to_string(root.join(name)).map_err(|error| error.to_string());
+    roots
+        .into_iter()
+        .filter_map(|source| {
+            let is_symlink = |name: &str| root.join(name).is_symlink();
+            load_c_source_bundle(vec![source], target, read, is_symlink, |error| {
+                error.to_string()
+            })
+            .ok()
+        })
+        .flatten()
+        .collect()
 }
 
 fn load_click_module(
@@ -1602,3 +1777,8 @@ pub fn looks_like_mdtest(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("scaling_tests/inputs.rs");
+}
