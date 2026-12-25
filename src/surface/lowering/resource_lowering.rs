@@ -521,7 +521,9 @@ pub(in crate::surface) fn initial_call_state(
         Some(spec_definitions),
     )?;
     let mut state = crate::kernel::execution_state_with_assumed_mutex_inputs(
-        state.with_resource_context(resources),
+        state
+            .with_resource_context(resources)
+            .recording_unwritten_holdings(),
     );
     if !aggregate_parameters.is_empty() {
         state = crate::kernel::with_resource_keyed_aggregate_proof_inputs(state, function);

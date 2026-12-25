@@ -5418,6 +5418,14 @@ impl SymbolicMemory {
         self
     }
 
+    /// Where the unwritten objects of unknown length start.
+    fn unwritten_starts_of_unknown_length(&self) -> impl Iterator<Item = &Address> {
+        let objects = self.heap.uninitialized_objects.iter();
+        objects
+            .filter(|(_, size)| **size == Self::UNBOUNDED_UNWRITTEN_SPAN)
+            .map(|(start, _)| start)
+    }
+
     /// Drops the evidence that the `size` bytes at `pointer` were written: a
     /// call took them, so a read needs a store, a produced clause or `defined`
     /// evidence after it. Evidence at an offset of the same object that is not
@@ -13392,8 +13400,24 @@ impl ExecutionState {
     }
 
     pub fn with_resource_context(mut self, resources: ResourceContext) -> Self {
-        self.resources = resources;
+        self.resources = resources.keeping_unwritten_holdings_of(&self.resources);
         self
+    }
+
+    /// Records what a function holds as its body starts, where a clause of
+    /// unknown length left memory unwritten.
+    pub fn recording_unwritten_holdings(mut self) -> Self {
+        let starts = self.memory().unwritten_starts_of_unknown_length().cloned();
+        let starts = starts.collect::<Vec<_>>();
+        self.record_unwritten_holdings(starts);
+        self
+    }
+
+    /// The same for objects of unknown length that begin at `starts` now.
+    pub(in crate::kernel) fn record_unwritten_holdings(&mut self, starts: Vec<Address>) {
+        if !starts.is_empty() {
+            self.resources = self.resources.clone().recording_unwritten_holdings(starts);
+        }
     }
 
     /// Replace resource representation and install checked dependencies for

@@ -3201,6 +3201,7 @@ impl ResourceContext {
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
             withheld: self.storage.withheld.clone(),
+            held_when_unwritten: self.storage.held_when_unwritten.clone(),
             facts: self.storage.facts.with_inserted(entry, fact.clone()),
             next_entry_id,
             occurrence_by_entry: self
@@ -3487,6 +3488,7 @@ impl ResourceContext {
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
             withheld: self.storage.withheld.clone(),
+            held_when_unwritten: self.storage.held_when_unwritten.clone(),
             facts: self.storage.facts.without_key(&entry),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.without_key(&entry),
@@ -3569,6 +3571,7 @@ impl ResourceContext {
     ) {
         self.storage = std::sync::Arc::new(ResourceContextStorage {
             withheld: self.storage.withheld.clone(),
+            held_when_unwritten: self.storage.held_when_unwritten.clone(),
             facts: self.storage.facts.clone(),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
@@ -3689,6 +3692,7 @@ impl ResourceContext {
         }
         self.storage = std::sync::Arc::new(ResourceContextStorage {
             withheld: self.storage.withheld.clone(),
+            held_when_unwritten: self.storage.held_when_unwritten.clone(),
             facts: replacement_facts,
             next_entry_id,
             occurrence_by_entry: replacement_occurrences,
@@ -8369,6 +8373,77 @@ impl ResourceContext {
         self
     }
 
+    /// What is held now, as the record of an unwritten object keeps it.
+    fn unwritten_holdings(&self) -> std::sync::Arc<Self> {
+        let mut held = self.clone();
+        std::sync::Arc::make_mut(&mut held.storage).held_when_unwritten = PersistentMap::default();
+        std::sync::Arc::new(held)
+    }
+
+    /// Records what is held as clauses leave objects of unknown length
+    /// unwritten, before any of it is split or given up.
+    pub(in crate::kernel) fn recording_unwritten_holdings(mut self, starts: Vec<Address>) -> Self {
+        let held = self.unwritten_holdings();
+        let recorded = &mut std::sync::Arc::make_mut(&mut self.storage).held_when_unwritten;
+        for start in starts {
+            let again = recorded.contains_key(&start);
+            recorded.insert(start, (!again).then(|| held.clone()));
+        }
+        self
+    }
+
+    pub(in crate::kernel) fn records_unwritten_holdings_of(&self, start: &Address) -> bool {
+        self.storage.held_when_unwritten.contains_key(start)
+    }
+
+    /// Records, for each object a call left unwritten, what its caller holds as
+    /// the call returns. `after` is the call's own state, where they were noted.
+    pub(in crate::kernel) fn retake_unwritten_holdings(&mut self, before: &Self, after: &Self) {
+        let (before, after) = [before, after]
+            .map(|state| &state.storage.held_when_unwritten)
+            .into();
+        let mut held = None;
+        for (start, _, noted) in before.changed_entries(after) {
+            let Some(noted) = noted else { continue };
+            let held = held.get_or_insert_with(|| self.unwritten_holdings());
+            let held = noted.is_some().then(|| held.clone());
+            std::sync::Arc::make_mut(&mut self.storage)
+                .held_when_unwritten
+                .insert(start.clone(), held);
+        }
+    }
+
+    /// That record is of the past: it stays however a state's resources are
+    /// rebuilt since.
+    pub(in crate::kernel) fn keeping_unwritten_holdings_of(mut self, before: &Self) -> Self {
+        let recorded = &before.storage.held_when_unwritten;
+        if self.storage.held_when_unwritten.is_empty() && !recorded.is_empty() {
+            std::sync::Arc::make_mut(&mut self.storage).held_when_unwritten = recorded.clone();
+        }
+        self
+    }
+
+    /// Adds what another arm of a join recorded. An object only one arm left
+    /// unwritten is unwritten on that arm's path alone, which its record is of.
+    pub(in crate::kernel) fn join_unwritten_holdings(&mut self, arm: &Self) {
+        let mut joined = self.storage.held_when_unwritten.clone();
+        let recorded = &arm.storage.held_when_unwritten;
+        for (start, ours, theirs) in self.storage.held_when_unwritten.changed_entries(recorded) {
+            let Some(theirs) = theirs else { continue };
+            let held = match (ours, theirs) {
+                (None, _) => theirs.clone(),
+                (Some(Some(ours)), Some(theirs)) if std::sync::Arc::ptr_eq(ours, theirs) => {
+                    continue;
+                }
+                _ => None,
+            };
+            joined.insert(start.clone(), held);
+        }
+        if !joined.shares_root_with(&self.storage.held_when_unwritten) {
+            std::sync::Arc::make_mut(&mut self.storage).held_when_unwritten = joined;
+        }
+    }
+
     /// The independent entry an entry's bytes come from. What an owner lets
     /// one observe is that owner's own bytes.
     fn source_entry(&self, entry: ResourceEntryId) -> Option<ResourceEntryId> {
@@ -8405,14 +8480,11 @@ impl ResourceContext {
         })
     }
 
-    /// Every owner written from the pointer of an object of unknown length, if
-    /// they hold it from its start on with no gap. A missing piece may be held
-    /// under another name, and so may the rest of one that ends at a constant.
-    /// Two index lookups, and two order queries for each owner found.
-    fn owners_from_object(
+    /// Every independent owner written from an object's own pointer: two index
+    /// lookups. Few clauses share a base, and a longer list is left undecided.
+    fn owners_written_from(
         &self,
         object: &Address,
-        assumptions: &PureFactContext,
     ) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
         let root = object.object_base();
         let mut owners = Vec::new();
@@ -8420,25 +8492,28 @@ impl ResourceContext {
             let Some(entries) = self.storage.index.memory_by_base.get(base) else {
                 continue;
             };
-            // Few clauses share a base. A longer list is left undecided.
             if entries.len() > 4 {
                 return None;
             }
-            owners.extend(entries.iter().filter_map(|entry| {
+            for entry in entries.iter() {
                 crate::instrumentation::record_deterministic_work(1);
-                Some((*entry, self.fact(*entry).memory_own_range()?))
-            }));
+                if let Some(range) = self.fact(*entry).memory_own_range() {
+                    owners.push((self.source_entry(*entry).filter(|own| own == entry)?, range));
+                }
+            }
         }
+        Some(owners)
+    }
+
+    /// The same for an allocation of unknown length, if they hold it from its
+    /// start on with no gap. A missing piece may be held under another name.
+    fn owners_from_object(&self, object: &Address) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
+        let owners = self.owners_written_from(object)?;
         let starting_at = |at: &Address| {
             let starts = |(_, range): &&(_, &MemoryRange)| range.start_pointer() == *at;
             owners.iter().find(starts).map(|(_, range)| *range)
         };
-        // A written prefix and the unwritten rest may be one owner.
-        let around = || {
-            let mut ranges = owners.iter().map(|(_, range)| *range);
-            ranges.find(|range| range.is_known_around(object, assumptions))
-        };
-        let mut last = starting_at(object).or_else(around)?;
+        let mut last = starting_at(object)?;
         for _ in 1..owners.len() {
             let Some(next) = starting_at(&last.end_pointer()) else {
                 break;
@@ -8446,6 +8521,59 @@ impl ResourceContext {
             last = next;
         }
         (!last.ends_at_a_constant()).then_some(owners)
+    }
+
+    /// Whether an entry holds none of an object that a clause of unknown length
+    /// left unwritten. No piece held later shows where that clause ended, so
+    /// what was held then decides: another clause supplied this entry, or it
+    /// came later and the clause is still held whole.
+    fn is_apart_from_unwritten_clause(
+        &self,
+        source: ResourceEntryId,
+        object: &Address,
+        assumptions: &PureFactContext,
+        may_share: impl Fn(&MemoryRange) -> bool,
+    ) -> Option<bool> {
+        let entry = self.storage.held_when_unwritten.get(object)?.as_deref()?;
+        let owners = entry.owners_written_from(object)?;
+        // The clause that left the object unwritten has to be one of them. A
+        // written prefix and the unwritten rest may be one owner.
+        owners.iter().find(|(_, range)| {
+            range.start_pointer() == *object
+                || range.base() == object
+                || range.is_known_around(object, assumptions)
+        })?;
+        let held = self.fact(source);
+        let range = held.memory_range().or_else(|| held.memory_view_range());
+        let exact = |frame: &Self, fact: &ResourceFact| {
+            frame.storage.index.exact.get(fact)?.iter().next().copied()
+        };
+        let supplier = exact(entry, held)
+            .or_else(|| Some(entry.designated_input(range?, assumptions).supplier?.1));
+        if let Some(supplier) = supplier {
+            let supplier = entry.source_entry(supplier)?;
+            return Some(owners.iter().all(|(owner, _)| *owner != supplier));
+        }
+        let mut frame = Some(self);
+        while let Some(held) = frame {
+            let whole = |(_, owned): &(_, &MemoryRange)| {
+                exact(held, &ResourceFact::own_memory((*owned).clone()))
+            };
+            if let Some(whole) = owners.iter().map(whole).collect::<Option<Vec<_>>>() {
+                // The frame around a loop may keep the owner of a copied scalar.
+                let kept =
+                    range.and_then(|range| exact(held, &ResourceFact::own_memory(range.clone())));
+                return Some(whole.iter().zip(&owners).all(|(whole, (_, owned))| {
+                    held.source_entry(*whole) == Some(*whole)
+                        && match kept {
+                            Some(kept) => held.source_entry(kept).is_some_and(|own| own != *whole),
+                            None => !may_share(owned),
+                        }
+                }));
+            }
+            frame = held.storage.withheld.as_deref();
+        }
+        None
     }
 
     /// The independent owners that together hold the `size` bytes at
@@ -8461,8 +8589,7 @@ impl ResourceContext {
             (self.source_entry(owner) == Some(owner)).then_some((owner, range))
         };
         if size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN {
-            let owners = self.owners_from_object(object, assumptions)?;
-            return owners.into_iter().map(independent).collect();
+            return self.owners_from_object(object);
         }
         let whole = self
             .owner_written_at_object(object, size, assumptions)
@@ -8504,7 +8631,11 @@ impl ResourceContext {
                 .collect(),
             None => {
                 let own = ResourceFact::own_memory(range.clone());
-                let entry = *self.storage.index.exact.get(&own)?.iter().next()?;
+                let exact = self.storage.index.exact.get(&own);
+                let entry = match exact.and_then(|entries| entries.iter().next()) {
+                    Some(entry) => *entry,
+                    None => self.designated_input(range, assumptions).supplier?.1,
+                };
                 vec![(entry, self.fact(entry).memory_own_range()?)]
             }
         };
@@ -8550,6 +8681,13 @@ impl ResourceContext {
         // body, such a view may be of what the enclosing frame kept.
         let lent = self.borrow_dependency(self.occurrence(source)).is_some();
         let borrowed = !read.is_own() && (lent || self.storage.withheld.is_none());
+        if size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN
+            && object.base == AddressBase::ExternalArgument
+        {
+            let may_share = |owned: &_| !(read.is_own() || borrowed || stated(owned));
+            return self.is_apart_from_unwritten_clause(source, object, assumptions, may_share)
+                == Some(true);
+        }
         if let Some(owners) = self.owners_of_object(object, size, assumptions) {
             return owners.into_iter().all(|(owner, owned)| {
                 source != owner && (read.is_own() || borrowed || stated(owned))

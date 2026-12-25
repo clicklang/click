@@ -4108,6 +4108,7 @@ impl CheckedProofCaseJoin {
         let mut resources = joined_state.resources().clone();
         for (arm, _) in &arms[1..] {
             resources.meet_structural_witnesses(arm.reached_state().resources());
+            resources.join_unwritten_holdings(arm.reached_state().resources());
         }
         joined_state = joined_state.with_resource_context(resources);
         Ok(Self {
@@ -4235,6 +4236,9 @@ impl CheckedProofCaseJoin {
             .structural_witnesses
             .clone();
         resources.meet_structural_witnesses(arm_cores[1].reached_state().resources());
+        for arm in arm_cores {
+            resources.join_unwritten_holdings(arm.reached_state().resources());
+        }
         let constructed_state = constructed_state.with_resource_context(resources);
         let joined_state = &constructed_state;
         let conditional_heap_frees = conditional_heap_frees(

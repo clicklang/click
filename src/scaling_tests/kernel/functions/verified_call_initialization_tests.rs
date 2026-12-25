@@ -394,11 +394,13 @@ fn unknown_length_work(objects: u32, beside: u32) -> [usize; 2] {
         &KernelTerm::int32_literal(4),
     );
     let mut memory = SymbolicMemory::new();
+    let mut starts = Vec::new();
     let mut held = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_memory(lent.clone()))
         .unchecked_with_fact(ResourceFact::own_memory(first.clone()));
     for index in 0..objects {
         let object = parameter_address(1_000_000 + u64::from(index));
+        starts.push(object.clone());
         memory = memory
             .with_uninitialized_object(object.clone(), SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
         held = held.unchecked_with_fact(ResourceFact::own_memory(range(&object, 0, &length)));
@@ -408,6 +410,7 @@ fn unknown_length_work(objects: u32, beside: u32) -> [usize; 2] {
             held = held.unchecked_with_fact(ResourceFact::own_memory(cell));
         }
     }
+    let held = held.recording_unwritten_holdings(starts);
     let assumptions = PureFactContext::new();
     // A pointer with many clauses is left undecided, at no greater cost.
     let undecided = beside >= 4;
@@ -458,11 +461,12 @@ fn stated_length_work(unrelated: u32) -> [usize; 2] {
     let unknown = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
     let mut memory =
         SymbolicMemory::new().with_uninitialized_object(buffer.base().offset_by_bytes(4), unknown);
+    let mut starts = vec![buffer.base().offset_by_bytes(4)];
     let mut held = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_memory(buffer.clone()))
         .unchecked_with_fact(ResourceFact::own_memory(cell.clone()));
     let at_most = |left: &KernelTerm, right: &KernelTerm| {
-        KernelTerm::int32_less_equal(left.clone(), right.clone())
+        crate::kernel::test_terms::root_condition::signed_less_equal(left.clone(), right.clone())
     };
     let mut assumptions = PureFactContext::new().assume_condition(at_most(&four, &length), true);
     for index in 0..u64::from(unrelated) {
@@ -471,10 +475,12 @@ fn stated_length_work(unrelated: u32) -> [usize; 2] {
             &variable(2_000_000 + index),
         );
         memory = memory.with_uninitialized_object(other.base().clone(), unknown);
+        starts.push(other.base().clone());
         assumptions =
             assumptions.assume_condition(at_most(&four, &variable(2_000_000 + index)), true);
         held = held.unchecked_with_fact(ResourceFact::own_memory(other));
     }
+    let held = held.recording_unwritten_holdings(starts);
     let (meets, read) = crate::instrumentation::measure_deterministic_work(|| {
         let authority = held.designated_memory_read(cell.base(), None, 4, &assumptions);
         super::read_may_meet_unwritten_object(&memory, cell.base(), 4, authority, &assumptions)

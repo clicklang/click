@@ -5712,6 +5712,10 @@ fn execute_verified_function_applications_with_suspension(
             &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
+        // What the caller holds beside the unwritten ranges the call returned.
+        return_state
+            .resources
+            .retake_unwritten_holdings(caller_state.resources(), post_state.resources());
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
@@ -14791,6 +14795,7 @@ fn initialize_produced_memory(
     let mut symbolic_initialized_bytes = Vec::new();
     // Every range whose initialization this sets, conservatively.
     let mut produced_ranges = Vec::new();
+    let mut unwritten_starts = Vec::new();
     // Unwritten ranges first: one of unknown length also drops what a written
     // clause of the same call establishes past its end.
     for resource in [true, false].into_iter().flat_map(|unwritten| {
@@ -14876,6 +14881,12 @@ fn initialize_produced_memory(
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
             }
+            // An unwritten range handed back as taken is the object it was.
+            let same = consumed_footprint.contains(range)
+                && post_state.resources().records_unwritten_holdings_of(&start);
+            if byte_span.is_none() && !same {
+                unwritten_starts.push(start.clone());
+            }
             memory = memory.with_uninitialized_object(start, span);
             continue;
         }
@@ -14923,6 +14934,7 @@ fn initialize_produced_memory(
     // effects; the call's exit takes both, and the produced words' equations
     // are made there.
     post_state.stage_memory(memory);
+    post_state.record_unwritten_holdings(unwritten_starts);
     Ok(Ok((
         symbolic_initialized_bytes,
         word_outputs,

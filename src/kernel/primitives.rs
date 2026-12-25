@@ -13123,6 +13123,10 @@ pub(super) struct ResourceContextStorage {
     /// and ordering: it says only that those bytes are not the body's. A loop
     /// exit rebuilds the enclosing frame's own context, without it.
     pub(super) withheld: Option<std::sync::Arc<ResourceContext>>,
+    /// For each unwritten object of unknown length, what was held when a clause
+    /// left it unwritten, or `None` where more than one did. Like `withheld`,
+    /// it grants nothing and takes no part in equality, hashing or ordering.
+    pub(super) held_when_unwritten: PersistentMap<Address, Option<std::sync::Arc<ResourceContext>>>,
     /// Legacy callers that explicitly enumerate every fact pay the
     /// output-sized materialization once per immutable state.
     pub(super) materialized: std::sync::OnceLock<Vec<ResourceFact>>,
