@@ -467,14 +467,13 @@ fn reading_storage_named_by_a_neighbour_visits_only_its_own_line() {
         let _session = crate::kernel::VerificationSession::enter();
         let buffer = AddressBase::from("local:buffer");
         let at = |offset| Address::new(buffer.clone(), AddressOffset::constant(offset));
-        let state = ExecutionState::new()
-            .with_memory(SymbolicMemory::new().with_block("local:buffer", 4));
+        let state =
+            ExecutionState::new().with_memory(SymbolicMemory::new().with_block("local:buffer", 4));
         let equal = |assumptions: PureFactContext, left: &Address, right: &Address| {
             assumptions
                 .assume_condition_field(StoredConditionTerm::address_equal(left, right), true)
         };
-        let mut assumptions =
-            equal(PureFactContext::new(), &pointer.offset_by_bytes(2), &at(2));
+        let mut assumptions = equal(PureFactContext::new(), &pointer.offset_by_bytes(2), &at(2));
         for index in 0..nearby {
             let other = parameter_address(1_000_000 + u64::from(index));
             assumptions = equal(assumptions, &pointer.offset_by_bytes(8 + index), &other);
