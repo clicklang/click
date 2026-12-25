@@ -432,6 +432,7 @@ local libc++ copy, which is not included.
 | 326 | 9, 3 | SEVERE: a sum on a CONVERTED member address claims no bound: `requires defined(&q->a) and i == 9; ensures defined((&q->a as (int8*)) + i);` accepted though `a` has 4 bytes | older, also before #7886 | OPEN, lane 9 now; also proves 0 == 1 across a call: `ensures defined((y as (uint8*)) + i)` proved in f (object unknown), false at call `f(&gx, 1000000)`; came with #7886 |
 | 327 | 3 | a global that a call consumed and left unwritten may still be read by the caller (reading a global needs no permission outside threaded mode): `f(){mess(g);}` with `consumes g[0..4]`, then `return g[0]`; valgrind reports the read; no false VALUE is proved | old, also 1c5aa7f82e; extern used, verified f | OPEN, follow-up to #7902 (lane 21) |
 | 328 | 29, 7 | Rust: a borrowed local or parameter whose size is unknown gets a storage block of 8 bytes: `viewable((p as (uint8 *))[2..3])` is proved for an `Option<T>` with `sizeof(Option<T>) == 2`; not turned into a false contract or a bad read so far | also on master 54e171eb | OPEN, lane 7 after 281+311 |
+| 329 | 21, 5 | NEW with user's #7917: `copied_padding` looks for unwritten memory only under the source's own name, so memcpy into a padded struct from `s` with `s == r; owns uninitialized(r[0..8])` is accepted and unwritten bytes are returned; before #7917 refused | regression in #7917 bfcdfb6dd5 | OPEN, told its author 00:53; lane 21 fixes in #7902's merge |
 
 ## Large findings
 
@@ -2249,3 +2250,4 @@ generated in resource bodies. Speed not measured.
 - 00:48 (real, 12-25): 281+311 attack at 44c138a1ca: no hole in fix; viewable(p[0..8]) for borrowed unknown-size param false but unusable (name in PR text or size by sizeof); 2 small losses with &T.
 - 00:49 (real, 12-25): lane 26 FINAL on #7902 dd5dc0e0: clean (1,680 programs); random part undone. Revert branch on #7917 v115, gate ~01:20.
 - 00:50 (real, 12-25): 328 NEW. Holes found 322.
+- 00:53 (real, 12-25): 329 NEW (323 found). Row 155 leftover: source two stored names away. 305+323+chain head 3a600eea09 (+149/-29), conflicts with #7917 in 6 files.
