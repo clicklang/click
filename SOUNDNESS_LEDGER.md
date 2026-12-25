@@ -2282,3 +2282,4 @@ generated in resource bodies. Speed not measured.
 - 01:29 (real, 12-25): 332 NEW (326 found). 325 = NEW FINAL 633a4dd789 (+246/-49, 16 mdtests, gate 11,045+5 ok; loses `not defined(&g1 - &g2)`) replaces 2a9f49b6ab: rerun lanes 3, 1, 19; lane 9 merges master, v116; USER to be re-asked.
 - 01:28 (real, 12-25): lane 15 representation raise fix 48aa0247e9 (8 lines) READY for USER (gate ok; raise-lower 146->117). NEW non-soundness: nightly test expanded_roundtrip_marginal_and_per_source_byte_work... fails at random (4 of 8 on 492694f3; work count differs every run; passed once at 985b124f before #7808) -> lane 15 investigates.
 - 01:29 (real, 12-25): #7920 CI GREEN, auto-merge ON v115 (standing approval, 149 lines).
+- 01:29 (real, 12-25): #7920 IN QUEUE 01:29:22. 325 final confirmed = 633a4dd789 (not the exact-ranges branch); lane 9 audits + merge + v116 + body.
