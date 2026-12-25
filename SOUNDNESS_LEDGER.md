@@ -2376,3 +2376,4 @@ generated in resource bodies. Speed not measured.
 - 04:00 (real, 12-25): #7918 pushed fb27a0cd53 = f4a36288b0 + one line (surface_synthesis, names external global bytes) + mdtest: closes lane 11's loss. 340 src lines. Draft; waits lane 29 gate, 11 Rust, 19, 1 timing.
 - 04:03 (real, 12-25): #7907 (295) READY c2a763d6bd v117; body set. Waits lanes 1 cJSON, 19 projects, 11 Rust, 3+24 attacks. Then remerge at its number. Extra test edit settling_loaded_ranges (2 lines, assertions same): told USER.
 - 04:05 (real, 12-25): row 337 NEW SEVERE (331 found, 297 fixed, 1 documented). 336: lane 28 has 14-line fix, vs follow-up 888542b24a join-within-block; compare. Edited #7927 mdtest passes (lane 19).
+- 04:08 (real, 12-25): lane 6 on #7938: member >= 2 GiB width read signed -> defined() false (master too); part of 325; lane 9 fixes on top of 230d0de701. #7927 in queue ~04:17.
