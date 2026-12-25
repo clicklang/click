@@ -1,6 +1,6 @@
 diff --git a/mdtests/a_byte_stored_at_an_index_of_an_equal_pointer_reads_back.md b/mdtests/a_byte_stored_at_an_index_of_an_equal_pointer_reads_back.md
 new file mode 100644
-index 00000000..d5848db8
+index 000000000..d5848db82
 --- /dev/null
 +++ b/mdtests/a_byte_stored_at_an_index_of_an_equal_pointer_reads_back.md
 @@ -0,0 +1,39 @@
@@ -45,7 +45,7 @@ index 00000000..d5848db8
 +```
 diff --git a/mdtests/a_byte_stored_at_one_index_leaves_another_unwritten.md b/mdtests/a_byte_stored_at_one_index_leaves_another_unwritten.md
 new file mode 100644
-index 00000000..a674a5eb
+index 000000000..a674a5ebc
 --- /dev/null
 +++ b/mdtests/a_byte_stored_at_one_index_leaves_another_unwritten.md
 @@ -0,0 +1,38 @@
@@ -89,7 +89,7 @@ index 00000000..a674a5eb
 +```
 diff --git a/mdtests/a_copy_from_a_pointer_loaded_twice_leaves_padding_unwritten.md b/mdtests/a_copy_from_a_pointer_loaded_twice_leaves_padding_unwritten.md
 new file mode 100644
-index 00000000..2fe46831
+index 000000000..2fe468310
 --- /dev/null
 +++ b/mdtests/a_copy_from_a_pointer_loaded_twice_leaves_padding_unwritten.md
 @@ -0,0 +1,33 @@
@@ -128,7 +128,7 @@ index 00000000..2fe46831
 +```
 diff --git a/mdtests/bytes_written_again_are_returned_under_a_name_equal_at_one_offset.md b/mdtests/bytes_written_again_are_returned_under_a_name_equal_at_one_offset.md
 new file mode 100644
-index 00000000..45f9ec2b
+index 000000000..45f9ec2ba
 --- /dev/null
 +++ b/mdtests/bytes_written_again_are_returned_under_a_name_equal_at_one_offset.md
 @@ -0,0 +1,30 @@
@@ -164,7 +164,7 @@ index 00000000..45f9ec2b
 +```
 diff --git a/mdtests/padding_is_unwritten_through_a_pointer_loaded_twice.md b/mdtests/padding_is_unwritten_through_a_pointer_loaded_twice.md
 new file mode 100644
-index 00000000..3c4e29ba
+index 000000000..3c4e29ba5
 --- /dev/null
 +++ b/mdtests/padding_is_unwritten_through_a_pointer_loaded_twice.md
 @@ -0,0 +1,39 @@
@@ -209,7 +209,7 @@ index 00000000..3c4e29ba
 +```
 diff --git a/mdtests/padding_owned_through_a_stored_pointer_is_unwritten_under_an_equal_load.md b/mdtests/padding_owned_through_a_stored_pointer_is_unwritten_under_an_equal_load.md
 new file mode 100644
-index 00000000..d8a0d033
+index 000000000..d8a0d0339
 --- /dev/null
 +++ b/mdtests/padding_owned_through_a_stored_pointer_is_unwritten_under_an_equal_load.md
 @@ -0,0 +1,28 @@
@@ -243,7 +243,7 @@ index 00000000..d8a0d033
 +```
 diff --git a/mdtests/padding_owned_through_a_stored_pointer_reads_what_an_equal_load_wrote.md b/mdtests/padding_owned_through_a_stored_pointer_reads_what_an_equal_load_wrote.md
 new file mode 100644
-index 00000000..d54c087c
+index 000000000..d54c087ce
 --- /dev/null
 +++ b/mdtests/padding_owned_through_a_stored_pointer_reads_what_an_equal_load_wrote.md
 @@ -0,0 +1,44 @@
@@ -293,7 +293,7 @@ index 00000000..d54c087c
 +```
 diff --git a/mdtests/padding_owned_through_an_indexed_pointer_reads_what_was_written.md b/mdtests/padding_owned_through_an_indexed_pointer_reads_what_was_written.md
 new file mode 100644
-index 00000000..efd4180d
+index 000000000..efd4180d2
 --- /dev/null
 +++ b/mdtests/padding_owned_through_an_indexed_pointer_reads_what_was_written.md
 @@ -0,0 +1,39 @@
@@ -338,7 +338,7 @@ index 00000000..efd4180d
 +```
 diff --git a/mdtests/padding_owned_through_an_indexed_pointer_starts_unwritten.md b/mdtests/padding_owned_through_an_indexed_pointer_starts_unwritten.md
 new file mode 100644
-index 00000000..88568ff6
+index 000000000..88568ff6f
 --- /dev/null
 +++ b/mdtests/padding_owned_through_an_indexed_pointer_starts_unwritten.md
 @@ -0,0 +1,38 @@
@@ -382,7 +382,7 @@ index 00000000..88568ff6
 +```
 diff --git a/mdtests/padding_written_through_an_equal_pointer_reads_through_one_loaded_twice.md b/mdtests/padding_written_through_an_equal_pointer_reads_through_one_loaded_twice.md
 new file mode 100644
-index 00000000..191ed06d
+index 000000000..191ed06dc
 --- /dev/null
 +++ b/mdtests/padding_written_through_an_equal_pointer_reads_through_one_loaded_twice.md
 @@ -0,0 +1,43 @@
@@ -431,7 +431,7 @@ index 00000000..191ed06d
 +```
 diff --git a/mdtests/unwritten_bytes_are_not_returned_under_a_name_equal_at_one_offset.md b/mdtests/unwritten_bytes_are_not_returned_under_a_name_equal_at_one_offset.md
 new file mode 100644
-index 00000000..ff906c2c
+index 000000000..ff906c2cd
 --- /dev/null
 +++ b/mdtests/unwritten_bytes_are_not_returned_under_a_name_equal_at_one_offset.md
 @@ -0,0 +1,29 @@
@@ -465,7 +465,7 @@ index 00000000..ff906c2c
 +fail: has not initialized every byte of it
 +```
 diff --git a/src/kernel/assumptions.rs b/src/kernel/assumptions.rs
-index b0a186dd..38f68d07 100644
+index b0a186dde..5df48d749 100644
 --- a/src/kernel/assumptions.rs
 +++ b/src/kernel/assumptions.rs
 @@ -3741,6 +3741,9 @@ impl PureFactContext {
@@ -478,7 +478,7 @@ index b0a186dd..38f68d07 100644
              let aliases = self
                  .equality_graph
                  .admitted
-@@ -4623,6 +4626,22 @@ impl PureFactContext {
+@@ -4623,6 +4626,30 @@ impl PureFactContext {
          self.equality_graph.aliased_pointers_on_line_of(pointer)
      }
  
@@ -498,11 +498,19 @@ index b0a186dd..38f68d07 100644
 +        }
 +    }
 +
++    /// Files the padded objects `state` holds under their names in this
++    /// context, as a lookup of one does. What a lookup files in a clone is lost
++    /// with it, so a context kept from step to step asks for it itself.
++    pub fn file_padded_objects(&self, state: &ExecutionState) {
++        self.equality_graph
++            .file_padded_starts(&state.memory().heap.padded_objects);
++    }
++
      pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
          self.equality_graph.exact_pointer_aliases(pointer)
      }
 diff --git a/src/kernel/equality_graph.rs b/src/kernel/equality_graph.rs
-index a0c4a407..7b1ec6f2 100644
+index a0c4a4073..7b1ec6f20 100644
 --- a/src/kernel/equality_graph.rs
 +++ b/src/kernel/equality_graph.rs
 @@ -2304,6 +2304,48 @@ impl EqualityGraph {
@@ -564,7 +572,7 @@ index a0c4a407..7b1ec6f2 100644
          let mut endpoints: Vec<_> = endpoints.iter().cloned().collect();
          endpoints.sort_by(|a, b| {
 diff --git a/src/kernel/equality_graph/terms.rs b/src/kernel/equality_graph/terms.rs
-index e9653ede..02f0d91a 100644
+index e9653edee..02f0d91a4 100644
 --- a/src/kernel/equality_graph/terms.rs
 +++ b/src/kernel/equality_graph/terms.rs
 @@ -7,6 +7,7 @@
@@ -737,7 +745,7 @@ index e9653ede..02f0d91a 100644
                  let mut kept_addresses = self
                      .addresses_by_offset
 diff --git a/src/kernel/eval.rs b/src/kernel/eval.rs
-index abe327ad..3efd0032 100644
+index abe327ad6..3efd0032f 100644
 --- a/src/kernel/eval.rs
 +++ b/src/kernel/eval.rs
 @@ -189,6 +189,7 @@ pub use memory_loads::registered_load_kind_for_variable;
@@ -749,7 +757,7 @@ index abe327ad..3efd0032 100644
  pub use memory_loads::with_load_variable_registry_capacity;
  pub(in crate::kernel) use memory_loads::with_read_over_write_operand;
 diff --git a/src/kernel/eval/memory_loads.rs b/src/kernel/eval/memory_loads.rs
-index 6d94da8c..6e59c3aa 100644
+index 6d94da8cf..6e59c3aa3 100644
 --- a/src/kernel/eval/memory_loads.rs
 +++ b/src/kernel/eval/memory_loads.rs
 @@ -1265,7 +1265,10 @@ fn holds_its_own_read(stored: &ProgramValue, pointer: &Address) -> bool {
@@ -765,7 +773,7 @@ index 6d94da8c..6e59c3aa 100644
      let own_address = |read: WrittenMachineRead| read.written_read_parts().1 == pointer;
      let Some(root) = value.shared() else {
 diff --git a/src/kernel/functions/unwritten_overlap.rs b/src/kernel/functions/unwritten_overlap.rs
-index 86a6672d..89b4c5b0 100644
+index 86a6672d3..89b4c5b06 100644
 --- a/src/kernel/functions/unwritten_overlap.rs
 +++ b/src/kernel/functions/unwritten_overlap.rs
 @@ -8,7 +8,9 @@
@@ -902,7 +910,7 @@ index 86a6672d..89b4c5b0 100644
  }
  
 diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
-index 969569f4..f25323d4 100644
+index 969569f4a..f25323d49 100644
 --- a/src/kernel/primitives/memory_state.rs
 +++ b/src/kernel/primitives/memory_state.rs
 @@ -7489,9 +7489,11 @@ impl SymbolicMemory {
@@ -930,7 +938,7 @@ index 969569f4..f25323d4 100644
          for name in &names {
              self.open_padding(name, Some(1), padding);
 diff --git a/src/kernel/primitives/object_padding.rs b/src/kernel/primitives/object_padding.rs
-index 7f4ddc94..d7f39ac2 100644
+index 7f4ddc946..6ab26fc5e 100644
 --- a/src/kernel/primitives/object_padding.rs
 +++ b/src/kernel/primitives/object_padding.rs
 @@ -542,6 +542,21 @@ fn intersection(left: &[(i64, i64)], right: &[(i64, i64)]) -> Arc<[(i64, i64)]>
@@ -955,17 +963,25 @@ index 7f4ddc94..d7f39ac2 100644
      /// Opens clauses over padded objects a rewrite exposes here. No program
      /// memory changes, so the state stays at its point.
      pub(in crate::kernel) fn opening_object_padding(
-@@ -862,7 +877,7 @@ impl SymbolicMemory {
+@@ -862,7 +877,15 @@ impl SymbolicMemory {
          if self.heap.padded_objects.is_empty() {
              return;
          }
 -        for name in crate::kernel::functions::padded_object_spellings(pointer, assumptions) {
++        // With no pointer stated, a local's fixed bytes have their own name
++        // alone. A write missed here only leaves its byte refused.
++        if pointer.base.is_local_block()
++            && pointer.offset.as_const().is_some()
++            && !assumptions.equality_graph.has_stated_pointers()
++        {
++            return self.write_padding(pointer, width);
++        }
 +        for name in crate::kernel::functions::padded_object_spellings(self, pointer, assumptions) {
              self.write_padding(&name, width);
          }
      }
 diff --git a/src/scaling_tests/kernel/equality_graph/storage_tests.rs b/src/scaling_tests/kernel/equality_graph/storage_tests.rs
-index 9ced6b76..7448e703 100644
+index 9ced6b763..7448e703d 100644
 --- a/src/scaling_tests/kernel/equality_graph/storage_tests.rs
 +++ b/src/scaling_tests/kernel/equality_graph/storage_tests.rs
 @@ -93,3 +93,54 @@ fn declared_alignment_lookup_does_not_walk_alias_history() {
@@ -1023,8 +1039,61 @@ index 9ced6b76..7448e703 100644
 +        "growing a class moved its larger side: {merges:?}"
 +    );
 +}
+diff --git a/src/scaling_tests/surface/tests/tactic_tests/statement_steps.rs b/src/scaling_tests/surface/tests/tactic_tests/statement_steps.rs
+index 87e93f017..1ba98de6c 100644
+--- a/src/scaling_tests/surface/tests/tactic_tests/statement_steps.rs
++++ b/src/scaling_tests/surface/tests/tactic_tests/statement_steps.rs
+@@ -1499,3 +1499,48 @@ fn repeated_outcome_folds_keep_the_checked_cell() {
+         previous = Some(work);
+     }
+ }
++
++/// Padded objects are filed under their names once for a proof, not again by
++/// each statement that reads or stores beside them.
++#[test]
++fn a_statement_does_not_file_the_padded_objects_again() {
++    let work = |objects: usize| {
++        let parameters = |star: &str| {
++            (0..objects)
++                .map(|i| format!("struct s{star}p{i}, "))
++                .collect::<String>()
++        };
++        let owned: String = (0..objects).map(|i| format!("owns p{i}[0..1]; ")).collect();
++        let c = format!(
++            "struct s {{ char a; int b; }};\n\
++             void f({}struct s *z) {{ int t; {} }}",
++            parameters(" *"),
++            "t = z->b; ".repeat(4)
++        );
++        let click = format!(
++            "verifying \"p.c\";\nvoid f({}struct s* z) {{ requires z == p0; {owned} }}",
++            parameters("* ")
++        );
++        let (result, events) =
++            crate::instrumentation::collect(|| verify_c_sources(&click, &[("p.c", &c)]));
++        result.unwrap_or_else(|error| panic!("{objects}: {error}"));
++        let work: Vec<_> = events
++            .iter()
++            .filter_map(|event| match event {
++                crate::instrumentation::VerificationEvent::OperationFinished {
++                    name, work, ..
++                } if name == "verification statement: assign" => Some(*work),
++                _ => None,
++            })
++            .collect();
++        assert_eq!(work.len(), 4, "{work:?}");
++        work
++    };
++    let few = work(2);
++    for objects in [8, 32] {
++        let many = work(objects);
++        for (few, many) in few.iter().zip(&many) {
++            assert!(*many <= few + 12, "{objects}: {few} then {many}");
++        }
++    }
++}
 diff --git a/src/surface/lowering/resource_lowering.rs b/src/surface/lowering/resource_lowering.rs
-index 3653c264..ffce2c76 100644
+index 3653c2645..ffce2c76f 100644
 --- a/src/surface/lowering/resource_lowering.rs
 +++ b/src/surface/lowering/resource_lowering.rs
 @@ -501,7 +501,8 @@ pub(in crate::surface) fn initial_call_state(
@@ -1207,3 +1276,16 @@ index 3653c264..ffce2c76 100644
              lowering_state = lowering_state.with_resource_context(context.clone());
          }
      }
+diff --git a/src/surface/proof/checked_drivers/statement_step.rs b/src/surface/proof/checked_drivers/statement_step.rs
+index 13c0c7809..4568bf9c2 100644
+--- a/src/surface/proof/checked_drivers/statement_step.rs
++++ b/src/surface/proof/checked_drivers/statement_step.rs
+@@ -29,6 +29,8 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
+     let state = &*incoming_state;
+     execution.core.materialize_original_entry();
+     let assumptions = requirement_pure_facts.assumptions();
++    // Before the step extends a clone of it, so the next step finds it done.
++    assumptions.file_padded_objects(state);
+     // A bare `step()` executes in the whole proof context: prerequisites
+     // are proved from it, and nothing is transported per step because the
+     // kernel keeps cell names it can prove unwritten from that context.
