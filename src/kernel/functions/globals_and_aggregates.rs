@@ -801,6 +801,15 @@ fn aggregate_read_refusal(
             },
         ));
     }
+    // No path carries an obligation from here, so the bounds must be known.
+    if !matches!(
+        crate::kernel::eval::aggregate_copy_bounds_duty(state, source, layout, false, assumptions),
+        Ok(None)
+    ) {
+        return Some(FunctionOutcome::UndefinedBehavior(
+            UndefinedBehavior::InvalidMemory,
+        ));
+    }
     aggregate_copy_meets_unwritten_storage(
         state.memory(),
         state.path_link(),
