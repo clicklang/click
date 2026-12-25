@@ -213,6 +213,112 @@ fn byte_output_initializes_the_concrete_storage_held_through_an_alias() {
     }
 }
 
+/// `t: T` is written. A call takes some bytes of it and hands them back
+/// unwritten through its result, which the facts state equal to `&t`.
+#[test]
+fn unwritten_bytes_returned_through_a_result_leave_the_taken_value_partial() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let algebraic_type = crate::kernel::AlgebraicType::parameter("T".into());
+    let ty = ProgramType::Parameter(crate::kernel::TypeParameterName::of(&algebraic_type));
+    let start = SymbolicMemory::local_pointer("whole");
+    let result = Address::symbolic(Variable(987_100));
+    let size = crate::kernel::test_terms::int32_var(Variable(987_101));
+    let whole =
+        MemoryRange::new_with_element_width(start.clone(), &KernelTerm::int32_literal(0), &size, 1);
+    let equal = PureFactContext::new()
+        .assume_condition_field(StoredConditionTerm::address_equal(&result, &start), true);
+    let mut wrong = Vec::new();
+    for (at, end) in [(0, 8), (0, 1), (3, 4), (8, 16), (100, 101)] {
+        for (stated, assumptions) in [(true, equal.clone()), (false, PureFactContext::new())] {
+            for returned_as in ["p", "result"] {
+                let memory = SymbolicMemory::new()
+                    .with_classed_scalar_block(
+                        start.base.clone(),
+                        crate::kernel::ABSTRACT_VALUE_WIDTH,
+                        ty,
+                        None,
+                    )
+                    .with_initialized_object(&start, 8);
+                let segment = |name: &str| {
+                    MemorySegment::new(
+                        crate::kernel::program_expression::variable(name),
+                        crate::kernel::program_expression::int32_literal(at),
+                        crate::kernel::program_expression::int32_literal(end),
+                    )
+                    .with_element_width(1)
+                };
+                let function = program_function(
+                    ProgramType::Void,
+                    "give",
+                    vec![
+                        program_parameter("p", ProgramType::UInt8.ptr()),
+                        program_parameter("result", ProgramType::UInt8.ptr()),
+                    ],
+                    ProgramStatement::Skip,
+                )
+                .with_resource_summary(
+                    vec![
+                        ResourceSpec::owned_memory(segment("p"))
+                            .with_role(ResourceTransferRole::Consume),
+                    ],
+                    vec![
+                        ResourceSpec::owned_memory(segment(returned_as).with_uninitialized(true))
+                            .with_role(ResourceTransferRole::Produce),
+                    ],
+                );
+                let state = ExecutionState::new()
+                    .with_memory(memory)
+                    .with_local(
+                        "p",
+                        ProgramValue::typed_pointer(start.clone(), ProgramType::UInt8.ptr()),
+                    )
+                    .with_local(
+                        "result",
+                        ProgramValue::typed_pointer(result.clone(), ProgramType::UInt8.ptr()),
+                    );
+                let taken = MemoryRange::new_with_element_width(
+                    start.clone(),
+                    &KernelTerm::int32_literal(at),
+                    &KernelTerm::int32_literal(end),
+                    1,
+                );
+                let mut budget = ExecutionBudget::new();
+                budget.install_program_byte_order(ByteOrder::Little);
+                let mut post_state = state.clone();
+                let _ = initialize_produced_memory(
+                    &state,
+                    &state,
+                    function.contract_interface(),
+                    &[taken],
+                    &mut post_state,
+                    &assumptions,
+                    &mut budget,
+                    false,
+                )
+                .unwrap()
+                .unwrap();
+                post_state.complete_staged_memory();
+                // The caller may learn the equality after the call.
+                for (learned, now) in [(false, &assumptions), (true, &equal)] {
+                    if call_initialization::memory_range_is_initialized(
+                        post_state.memory(),
+                        &post_state.memory_point(),
+                        &whole,
+                        None,
+                        None,
+                        now,
+                    ) {
+                        wrong.push(format!(
+                            "{at}..{end} as {returned_as}, equality stated: {stated}, learned: {learned}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "still counted as written: {wrong:#?}");
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/functions/verified_call_initialization_tests.rs");

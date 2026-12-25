@@ -10685,6 +10685,15 @@ impl SymbolicMemory {
                 .is_some_and(|block| block.declared_scalar_type == Some(ty))
     }
 
+    /// Whether `pointer` is in a block declared for one value of a type of
+    /// unknown size.
+    pub(in crate::kernel) fn is_part_of_a_whole_value(&self, pointer: &Address) -> bool {
+        self.blocks.get(&pointer.base).is_some_and(|block| {
+            matches!(block.declared_scalar_type, Some(ProgramType::Parameter(parameter))
+                if parameter.has_abstract_size())
+        })
+    }
+
     /// Whether the block at `start` was declared for one value of a type whose
     /// size is not known, and holds one. A store writes such a value whole, and
     /// the record of it covers its first bytes. A call can leave any part of it
