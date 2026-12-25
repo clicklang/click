@@ -2877,3 +2877,4 @@ generated in resource bodies. Speed not measured.
 - 20:54 (real, 12-25): #7983 MERGED (359).
 - 20:54 (real, 12-25): #7992 cJSON 33/33, +0.14% (max +3.8% row). Waits lane 19 attack+projects.
 - 21:00 (real, 12-25): #7992 lane 19 attack: 0 false in 10,000+; NEW PANIC result.rs:761 + lost int32/int64 mixed if + 2 messages -> lane 27 repairs locally (push needs user word). LATER: defined() ignores zero divisor in fold start/bounds/let.
+- 21:04 (real, 12-25): 46/95 head 3a3e48a452 (lane 13; 4 holes closed on branch; Charon tests owed). Lane 13 idle, lane 21 RESUMED to attack it.
