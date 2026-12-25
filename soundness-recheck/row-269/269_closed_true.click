@@ -1,0 +1,6 @@
+verifying "269_closed_true.c";
+resource hold(p: int32*) { owns *p; }
+resource cells(p: int32*, n: int32) { if n > 0 { owns *p; owns cells(p, n - 1); } }
+void take(int32* p) { consumes *p; produces hold(p); } by { fold(hold(p)); step_until(function.exit); close(); }
+void give(int32* p) { consumes hold(p); produces cells(p, 1); } by { unfold(hold(p)); step(); fold(cells(p, 0)); fold(cells(p, 1)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; } by { step(); step(); step(); step(); unfold(cells(&y, 1)); step_until(function.exit); close(); }
