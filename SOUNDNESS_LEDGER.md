@@ -457,7 +457,7 @@ local libc++ copy, which is not included.
 | 351 | A contract's `requires q == n->z` lets the callee form pointers across all of `z` (`q + 6`), though naming `n->z` claims nothing about the block: malloc(4) verifies (UB pointer only; no read, no defined(), no 0 == 1). Low. Masters 2af8df7833, 9e636dcb2b | OPEN, lane 6 after 350 |
 | 352 | 26 | a buffer linked by the same offset on both sides (`requires a + i == o[0] + i; owns a[0..2];`): a call un-writes `o[0]`, the function returns `a` as written; plain `a == o[0]` is refused. Master 86c7faf888, 443d0b9f7a, and with lane 4's first patch | unwritten storage looked up by whole-pointer names | OPEN, lane 4 with 347 |
 | 353 | 4 | padding nobody wrote is read when the struct is owned or viewed at a place entry can't evaluate yet (`owns o[k][0..1]` with a variable k; also `oo == o; owns oo[0][0..1]`): no caller yet | `mark_uninitialized_resource_memory` skips the clause silently (`Err(_) => continue`); left over from #7917 | OPEN, lane 4 after 347 |
-| 354 | 27 | a function with `owns uninitialized(p[0..1])` lets an extern take and return the bytes unwritten; it verifies, and its caller still reads `*p` as written | needs an `extern`; lending as uninitialized is assumed to keep initialization | on master f2cd06594b | OPEN, lane 21 with 319 |
+| 354 | 27 | a function with `owns uninitialized(p[0..1])` lets an extern take and return the bytes unwritten; it verifies, and its caller still reads `*p` as written | needs an `extern`; lending as uninitialized is assumed to keep initialization | on master f2cd06594b | probably DUPLICATE of 335 (extern form), lane 3 confirms |
 
 ## Large findings
 
@@ -2601,3 +2601,4 @@ generated in resource bodies. Speed not measured.
 - 10:31 (real, 12-25): C++ by-value record internal error repaired: 750af6d450 on claude/soundness-22-record-parameter-names, +16 lowering.rs, 0 lost, 9 gained -> next USER list. Lane 22 attacks 46/95 from C++.
 - 10:34 (real, 12-25): 46/95 branch 3871d01981 has a CLOSED FALSE PROOF (lane 27: iterated clause compare omits uninitialized); also refuses size_t vectors, memset+fold; lane 13 repairs. Stack repair measured: 2,854 KiB free (lane 25). Row 354 filed.
 - 10:35 (real, 12-25): #7938 WITHDRAWN from USER's list (SEVEN open: 7956, work-count, 7710, expand, 338, lane5, test wording): exact_int32_end doubles per-range cost, x2 on folds with many buffers; lane 9 fixes on PR head + scaling test.
+- 10:36 (real, 12-25): row 335 fixed locally 234a908232 on 443d0b9f7a (lane 3): +313/-34, 0 lost of ~4,370 wide; losses around memset after a drop, one with no repair (variable n); 1 test contract corrected. -> USER after lane 26 attack. 307 final 37a2fcdbc1 gating (+58/-7 kernel).
