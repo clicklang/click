@@ -2541,3 +2541,4 @@ generated in resource bodies. Speed not measured.
 - 08:23 (real, 12-25): row 295 a0e97895a4: lane 24 clean (777 new + 1,193 old; +8 gained, 0 lost of old). THIRD small loss (place under A or B / not(..) / c+1==2); in pr295.md; check with lane 23 that 'and' is followed. Lanes 11, 19 left.
 - 08:24 (real, 12-25): row 349 found and fixed by the user's session, PR #7966 (theirs, not ours to touch). Found 347, fixed 303.
 - 08:24 (real, 12-25): row 338 cJSON cost clean: ALL own checks done; waits lane 25 combined, lane 22 trial with #7966, USER.
+- 08:24 (real, 12-25): row 295 a0e97895a4 withdrawn as final: loses true claims with or/not/arithmetic conditions; lane 23 inverts the list (leave out only resource/count/lock reads), merge with master local, new head to come.
