@@ -692,7 +692,31 @@ pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError>
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&empty)?,
-    );
+    )
+    .with_bounds(&validation::full_library()?.file);
+    let library = &validation::full_library()?.file;
+    let functions = click_function_definitions
+        .iter()
+        .map(|f| (f.name(), f))
+        .collect();
+    let independent =
+        memory_independent_click_functions(&click_function_definitions, MemoryScan::Reads);
+    bounds::check_parents(
+        library,
+        library,
+        click_function_environment
+            .datatypes()
+            .map_err(ClickError::new)?,
+    )?;
+    bounds::validate_functions(library, library, &functions, &independent)?;
+    bounds::check_implementation_cycles(&library.bounds, &functions)?;
+    bounds::validate_laws(
+        library,
+        library,
+        SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
+        &independent,
+        library.theorem_definitions().iter(),
+    )?;
     let function_source_registry = Arc::new(FunctionSourceRegistry::from_function_blocks(
         &combined_external_function_blocks(&empty)?,
     )?);
@@ -5676,20 +5700,53 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
         }
     }
     if entry_storage == ProgramEntryStorage::Build {
-        attach_callee_static_storage(&mut functions);
+        attach_callee_static_storage(file, &mut functions);
     }
     Ok(functions)
 }
 
 /// Gives each imported function the static storage of the functions its body
 /// calls directly, beyond its own: its entry installs that storage with its
-/// own in one region, so none of its calls has storage to install.
+/// own in one region, so none of its calls has storage to install. A callee's
+/// contract can name another function's string literal, which the caller then
+/// reads, so that literal is installed too.
 fn attach_callee_static_storage(
+    file: &ClickFile,
     functions: &mut BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
 ) {
     let storage = functions
         .iter()
         .map(|(name, (_, function))| (name.clone(), function.kernel_static_storage()))
+        .collect::<BTreeMap<_, _>>();
+    let blocks = file
+        .function_blocks()
+        .iter()
+        .filter(|block| !block.named_string_literals().is_empty())
+        .map(|block| (block.signature().name(), block.named_string_literals()))
+        .collect::<BTreeMap<_, _>>();
+    let literals = if blocks.is_empty() {
+        BTreeMap::new()
+    } else {
+        storage
+            .values()
+            .flat_map(|function| function.string_literals())
+            .map(|literal| (literal.identity(), literal))
+            .collect::<BTreeMap<_, _>>()
+    };
+    // The literals a function's contract names beyond its own, by the
+    // function's name.
+    let named = functions
+        .iter()
+        .filter_map(|(name, (_, function))| {
+            let named = blocks
+                .get(function.source_name())?
+                .iter()
+                .filter_map(|identity| literals.get(identity).copied())
+                .cloned()
+                .collect::<Vec<_>>();
+            let named = crate::kernel::ProgramFunction::string_literal_storage(name, named);
+            Some((name.clone(), named.static_storage_beyond(&storage[name])?))
+        })
         .collect::<BTreeMap<_, _>>();
     for (name, (_, function)) in functions.iter_mut() {
         let callees = match function.prelowered_kernel_function() {
@@ -5700,7 +5757,8 @@ fn attach_callee_static_storage(
         let additional = callees
             .iter()
             .filter(|callee| *callee != name)
-            .filter_map(|callee| storage.get(callee)?.static_storage_beyond(own))
+            .flat_map(|callee| [storage.get(callee), named.get(callee)])
+            .filter_map(|callee| callee?.static_storage_beyond(own))
             .collect();
         function.set_callee_static_storage(additional);
     }
@@ -8032,9 +8090,10 @@ fn resource_clause_to_resource_spec_with_metadata(
                 )
                 .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
                 .with_uninitialized(segment.is_uninitialized())
-                .with_value_runs(
-                    crate::surface::lowering::contract_segment_value_runs(parameters, segment),
-                ),
+                .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
+                    parameters, segment,
+                ))
+                .with_padding(crate::surface::lowering::contract_segment_padding(segment)),
                 if matches!(resource, ResourceClause::ViewMemory(_)) {
                     KernelResourceAccessMode::View
                 } else {

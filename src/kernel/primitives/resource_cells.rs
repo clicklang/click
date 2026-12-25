@@ -9,6 +9,8 @@ pub struct ResourceCellLayout {
     pub field_count: Option<u32>,
     pub fields: Option<Arc<[(u32, ProgramType, u32)]>>,
     pub plain_integer: bool,
+    /// The gaps in each element, which the clause does not promise written.
+    pub padding: Option<ObjectPadding>,
 }
 
 /// Names one cell of an opened body. Naming is not a write: a cell whose bytes
@@ -34,7 +36,22 @@ fn name_cell(
 }
 
 impl ResourceCellLayout {
+    /// `memory` with the clause's cells named and its padding unwritten.
     pub fn name_range(
+        &self,
+        memory: SymbolicMemory,
+        naming_point: &ProgramPoint,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> SymbolicMemory {
+        let memory = match &self.padding {
+            Some(padding) => memory.with_range_padding(range, padding),
+            None => memory,
+        };
+        self.name_cells(memory, naming_point, range, assumptions)
+    }
+
+    fn name_cells(
         &self,
         mut memory: SymbolicMemory,
         naming_point: &ProgramPoint,
@@ -248,6 +265,12 @@ impl ExecutionState {
             crate::instrumentation::record_deterministic_work(1);
             memory = layout.name_range(memory, point, range, assumptions);
         }
+        self.viewing_memory_at_point(memory)
+    }
+
+    /// This state seeing `memory`, which records more about the same program
+    /// memory, at the point where it stands.
+    pub(super) fn viewing_memory_at_point(&self, mut memory: SymbolicMemory) -> Self {
         let mut state = self.clone();
         let source = super::intern_memory_ref(self.memory());
         let view = super::intern_memory_ref(&memory);
@@ -293,6 +316,7 @@ mod tests {
             field_count: Some(1),
             fields: None,
             plain_integer: false,
+            padding: None,
         };
         assert_eq!(range.parameter_object(), Some(parameter));
         let named = layout.name_range(memory, &point, &range, &PureFactContext::new());
@@ -334,6 +358,7 @@ mod tests {
             field_count: None,
             fields: None,
             plain_integer: false,
+            padding: None,
         };
         layout.name_range(memory.clone(), point, &range, assumptions)
     }

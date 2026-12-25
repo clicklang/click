@@ -2241,10 +2241,14 @@ impl<'a> Proof<'a> {
             (outcomes, execution_evidence.into(), outcome_evidence.into())
         };
         let mut execution = parent_execution.clone();
-        // Only a C branch owns a bounded arm. Logical splits and call
-        // outcomes pass private transfers through to their enclosing branch.
-        let consumed = usize::from(execution_arms.is_some());
-        for arm in &arms {
+        // An empty C arm written as the shared suffix crosses only its own
+        // boundary. An arm written with `finish()` transfers to the enclosing
+        // goal, so every C arm around it is written with one too. Logical
+        // splits and call outcomes own no bounded arm.
+        for (index, arm) in arms.iter().enumerate() {
+            let consumed = usize::from(
+                execution_arms.is_some_and(|kinds| kinds[index] == ExecutionArm::Continuation),
+            );
             let remaining = arm
                 .execution
                 .presentation
@@ -3221,11 +3225,16 @@ impl<'a> Proof<'a> {
         )?;
         let mut execution = view.execution.clone();
         self.install_parent_frontier_after_decided(&mut execution, record)?;
-        execution.presentation.private_arm_depth = record
-            .parent_execution
-            .presentation
-            .private_arm_depth
-            .max(execution.presentation.private_arm_depth.saturating_sub(1));
+        // As in a terminal join, an arm that returned privately is written
+        // with `finish()`, which the enclosing arms then need too.
+        let consumed = usize::from(!view.execution.core.frontier.is_at_function_exit());
+        execution.presentation.private_arm_depth =
+            record.parent_execution.presentation.private_arm_depth.max(
+                execution
+                    .presentation
+                    .private_arm_depth
+                    .saturating_sub(consumed),
+            );
         execution.presentation.branch_path =
             record.parent_execution.presentation.branch_path.clone();
         execution.core.has_empty_execution_branch_leaf = true;

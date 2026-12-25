@@ -395,11 +395,19 @@ mod cell_version_intervals;
 mod derivations;
 mod heap_effective_types;
 mod initialized_bytes;
+mod object_padding;
 mod observed_population_families;
 pub(crate) use heap_effective_types::HeapEffectiveTypes;
 pub(crate) use initialized_bytes::InitializedBytes;
+pub use object_padding::ObjectPadding;
+pub(in crate::kernel) use object_padding::{
+    PaddedObjectMap, map_padded_objects, padded_starts, padded_starts_entering,
+};
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
+mod held_since;
+pub(in crate::kernel) use held_since::HeldSince;
+pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
@@ -450,7 +458,7 @@ pub use descriptor_values::{
 mod resource_fields;
 pub(crate) use resource_fields::ResourceFieldRoot;
 pub use resource_fields::StoredResourceField;
-pub use resource_fields::{ResourceFieldValue, ResourceFieldValues};
+pub use resource_fields::{ResourceFieldValue, ResourceFieldValues, ResourceMoment};
 mod resource_algebra;
 pub use resource_algebra::coalesce_written_resource_descriptions;
 #[cfg(any(test, feature = "test-support"))]
@@ -5474,6 +5482,8 @@ pub enum SpecResource {
     Composite {
         name: String,
         arguments: Vec<SpecExpression>,
+        /// The state a footprint read from memory is described in.
+        moment: Option<SpecResourceMoment>,
     },
     Token {
         name: String,
@@ -5954,7 +5964,12 @@ pub struct MemorySegment {
 /// two segments that differ only here are the same clause: an override's
 /// `views *this` is its interface's.
 #[derive(Clone, Debug, Default)]
-pub struct SegmentValueRuns(pub(super) Option<std::sync::Arc<[(u32, u32)]>>);
+pub struct SegmentValueRuns {
+    pub(super) runs: Option<std::sync::Arc<[(u32, u32)]>>,
+    /// The gaps those runs leave in each element, known whatever the number
+    /// of elements.
+    pub(super) padding: Option<ObjectPadding>,
+}
 
 impl PartialEq for SegmentValueRuns {
     fn eq(&self, _: &Self) -> bool {
@@ -7131,6 +7146,14 @@ pub struct CompositeResourceDefinition {
     /// definition. Computed when definitions are installed
     /// (`owned_footprint_reach`).
     pub(super) owned_footprint_unnamed: bool,
+    /// Whether what an instance covers is read from memory: the same name and
+    /// arguments can cover other bytes in another state. Computed when
+    /// definitions are installed (`owned_footprint_reach`).
+    pub(super) footprint_reads_memory: bool,
+    /// Whether every cell that footprint is read from is one the instance
+    /// owns, so that nothing can change it while the instance is held folded.
+    /// Computed with `footprint_reads_memory`.
+    pub(super) footprint_reads_only_owned_cells: bool,
     /// Whether a body fact mentions an allocation-liveness claim
     /// (`loadable(...)`, directly or through a predicate). A borrow of the
     /// composite stabilizes its memory and tokens, not the liveness of
@@ -7737,6 +7760,18 @@ pub(super) enum CallInitialization {
         bytes: u32,
     },
     Forget(Vec<(Address, u32)>),
+    /// A copy initializes this span but for the bytes of its source's padding
+    /// nothing wrote, given as offsets and lengths.
+    WrittenBut {
+        destination: Address,
+        bytes: u32,
+        unwritten: Vec<(u32, u32)>,
+    },
+    /// The callee returns padded objects, whose padding it may have changed.
+    Padding {
+        objects: Vec<(Address, Option<u32>, ObjectPadding)>,
+        rest: Option<Box<CallInitialization>>,
+    },
 }
 
 /// An exact byte span of a checked representation copy whose source may
@@ -10040,6 +10075,9 @@ pub(super) struct HeapMemory {
     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
     /// allocations these carry neither freshness nor deallocation authority.
     pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+    /// The padding of objects a clause names, unwritten until a store meets
+    /// it; see [`object_padding`].
+    pub(super) padded_objects: PaddedObjectMap,
     /// Bytes of storage with an initialization history — fresh heap
     /// allocations and automatic (`local:`) objects — that a C store has
     /// initialized, whether or not their cached value survives. A store the
@@ -10099,6 +10137,10 @@ impl std::hash::Hash for HeapMemory {
             "uninitialized_objects".hash(state);
             self.uninitialized_objects.hash(state);
         }
+        if !self.padded_objects.is_empty() {
+            "padded_objects".hash(state);
+            self.padded_objects.hash(state);
+        }
     }
 }
 
@@ -10125,6 +10167,9 @@ impl HeapMemory {
             && self
                 .uninitialized_objects
                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
+            && self
+                .padded_objects
+                .eq_relative_to(&other.padded_objects, &base.padded_objects)
             && self
                 .initialized
                 .eq_relative_to(&other.initialized, &base.initialized)
@@ -11854,6 +11899,8 @@ pub struct ExecutionState {
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
     /// The views that came out of an owned resource this path opened.
     pub(super) opened_resource_views: OpenedResourceViews,
+    /// Since when the resources held here have covered what they cover now.
+    pub(super) held_since: Option<Arc<HeldSince>>,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -11978,6 +12025,8 @@ impl ExecutionState {
             borrow_ledger,
             borrow_participant,
             opened_resource_views,
+            // Selects between descriptions of the same bytes.
+            held_since: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -13902,6 +13951,7 @@ impl Resource {
             _ => return false,
         };
         left.len() == right.len()
+            && left.same_moment(right)
             && left.iter().zip(right.iter()).all(|(a, b)| match (a, b) {
                 (ResourceFieldValue::Program(a), ResourceFieldValue::Program(b)) => {
                     program_matches(a, b)
