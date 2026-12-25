@@ -1,0 +1,424 @@
+From 3628458dd73b11bc0ffb8372e221bfbc4d81b09c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 14:30:21 +0000
+Subject: [PATCH 1/3] Name the fields of a second matched call result apart
+ from the first's
+
+A Rust `match` of a call's result splits into a proof `match` whose arms
+bind `field_some_0`. The name was made fresh only against the program's
+locals, so a function matching two calls' results was refused with "match
+binding `field_some_0` is already in scope". It is now also made fresh
+against the values the proof has bound, where the step reports the split.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43KwaSstHYDR4cum3d4
+---
+ src/surface/proof/cursor_execution.rs         | 23 +++++--
+ .../proof_object/execution_statements.rs      | 10 ++-
+ src/surface/proof/proof_object/match_cases.rs | 41 +++++++++++-
+ tests/rust_import.rs                          | 66 +++++++++++++++++++
+ 4 files changed, 131 insertions(+), 9 deletions(-)
+
+diff --git a/src/surface/proof/cursor_execution.rs b/src/surface/proof/cursor_execution.rs
+index 99efed8a12..0ba9b08c2e 100644
+--- a/src/surface/proof/cursor_execution.rs
++++ b/src/surface/proof/cursor_execution.rs
+@@ -619,12 +619,7 @@ pub(super) fn execute_branch_step_from_frontier_position(
+     // its own proof arm: a proof `match` on the value names the fields its
+     // arm learns, which a proof `if` on the test could not.
+     if let Some(split) = enum_switch_proof_match(&statement, &current_state, context) {
+-        return Err(ClickError::new(format!(
+-            "`{claim_label}` tactic {tactic_index}: `{tactic_name}` reached a Rust `match` of `{}`, whose variant is not known here; each variant is its own proof arm. Write `{}` here, or end the script here and let its implicit tail split it",
+-            split.describe_scrutinee(),
+-            split.outline(),
+-        ))
+-        .with_path_case_match(split));
++        return Err(enum_match_split_error(proof_context, tactic_name, split));
+     }
+     let ProgramStatement::If {
+         condition,
+@@ -4239,6 +4234,22 @@ pub(super) fn condition_path_case_split_condition(
+     path_case_split_condition(&cases, available, state, proof_context)
+ }
+ 
++/// The refusal of a step at a Rust `match` that `split` separates.
++pub(super) fn enum_match_split_error(
++    proof_context: &ExecutionProofContext<'_>,
++    tactic_name: &str,
++    split: ProofMatch,
++) -> ClickError {
++    let claim_label = proof_context.claim_label;
++    let tactic_index = proof_context.tactic_index;
++    ClickError::new(format!(
++        "`{claim_label}` tactic {tactic_index}: `{tactic_name}` reached a Rust `match` of `{}`, whose variant is not known here; each variant is its own proof arm. Write `{}` here, or end the script here and let its implicit tail split it",
++        split.describe_scrutinee(),
++        split.outline(),
++    ))
++    .with_path_case_match(split)
++}
++
+ /// The proof `match` that separates a Rust `match` of an enum local: one arm
+ /// per variant, each field bound as `<local>_<variant>_<index>` with the
+ /// variant in snake case, made fresh against the function's locals. Every
+diff --git a/src/surface/proof/proof_object/execution_statements.rs b/src/surface/proof/proof_object/execution_statements.rs
+index d6a8cf5885..80f55377a7 100644
+--- a/src/surface/proof/proof_object/execution_statements.rs
++++ b/src/surface/proof/proof_object/execution_statements.rs
+@@ -1021,7 +1021,15 @@ impl<'a> Proof<'a> {
+             context,
+             self.facts(),
+             prerequisite_policy,
+-        )?;
++        )
++        .map_err(|error| {
++            let state = &self
++                .execution()
++                .expect("a step's proof has a state")
++                .core
++                .state;
++            self.with_fresh_match_bindings(error, context, state.locals())
++        })?;
+         if let ProofStep::StepCall(transport) = &step {
+             checked.execution.core.state = with_call_map_source_names(
+                 (*checked.execution.core.state).clone(),
+diff --git a/src/surface/proof/proof_object/match_cases.rs b/src/surface/proof/proof_object/match_cases.rs
+index dc209833c7..35f4556e33 100644
+--- a/src/surface/proof/proof_object/match_cases.rs
++++ b/src/surface/proof/proof_object/match_cases.rs
+@@ -377,6 +377,44 @@ impl<'a> Proof<'a> {
+         )
+     }
+ 
++    /// Whether an execution proof already reads `name` as one of its own
++    /// values or as a program local.
++    fn names_execution_value(
++        &self,
++        name: &str,
++        frontier_locals: &crate::kernel::LocalEnvironment,
++    ) -> bool {
++        self.state.locals().values.contains_key(name) || frontier_locals.contains_name(name)
++    }
++
++    /// `error` with each field its proof `match` binds named apart from the
++    /// values an enclosing `match` bound: two calls' results split in one
++    /// function are both `field`.
++    pub(super) fn with_fresh_match_bindings(
++        &self,
++        error: ClickError,
++        context: &ExecutionProofContext<'_>,
++        frontier_locals: &crate::kernel::LocalEnvironment,
++    ) -> ClickError {
++        let taken = |name: &str| self.names_execution_value(name, frontier_locals);
++        let Some(split) = error.path_case_match().filter(|split| {
++            let mut bindings = split.arms.iter().flat_map(|arm| &arm.bindings);
++            bindings.any(|name| taken(name))
++        }) else {
++            return error;
++        };
++        let mut split = split.clone();
++        for arm in &mut split.arms {
++            let mut used = BTreeSet::new();
++            for binding in &mut arm.bindings {
++                while taken(binding) || !used.insert(binding.clone()) {
++                    binding.push('_');
++                }
++            }
++        }
++        enum_match_split_error(context, "step", split)
++    }
++
+     /// The constructor each written arm of `source` stands for, by index in
+     /// the scrutinee's datatype. Every constructor has exactly one arm, with
+     /// one fresh binder per field.
+@@ -422,8 +460,7 @@ impl<'a> Proof<'a> {
+             for name in &arm.bindings {
+                 if name == "result"
+                     || !names.insert(name)
+-                    || self.state.locals().values.contains_key(name)
+-                    || frontier_locals.contains_name(name)
++                    || self.names_execution_value(name, frontier_locals)
+                 {
+                     return Err(
+                         self.step_error(format!("match binding `{name}` is already in scope"))
+diff --git a/tests/rust_import.rs b/tests/rust_import.rs
+index 02fcc3ff87..868a9a20d1 100644
+--- a/tests/rust_import.rs
++++ b/tests/rust_import.rs
+@@ -4423,6 +4423,72 @@ fn charon_option_references_read_and_write_through_borrows() {
+     }
+ }
+ 
++// Two calls whose `Option`s one function matches bind their fields apart, in
++// sequence, in one arm of the other, or under `if let`.
++#[test]
++#[cfg(not(feature = "fast-gate"))]
++#[ignore = "nightly: Charon import"]
++fn charon_matches_of_two_call_results_bind_their_fields_apart() {
++    let p = Project::new(
++        "pub fn over(x: u32) -> Option<u32> { if x > 3 { Some(x) } else { None } }
++pub fn two(x: u32) -> u32 {
++    let a = match over(x) { Some(v) => v, None => 0 };
++    let b = match over(x) { Some(v) => v, None => 0 };
++    a & b
++}
++pub fn inner(x: u32) -> u32 {
++    match over(x) {
++        Some(v) => match over(v) { Some(w) => w, None => 0 },
++        None => 0,
++    }
++}
++pub fn both(x: u32) -> u32 {
++    if let Some(v) = over(x) {
++        if let Some(w) = over(v) {
++            return w;
++        }
++    }
++    0
++}
++",
++    );
++    let sidecar = "verifying \"borrow.rs\";
++fn borrow::over(x: u32) -> Option<u32> {
++    ensures result == Option<u32>::None or result == Option<u32>::Some(x);
++}
++fn borrow::two(x: u32) -> u32 { ensures 0u32 <= result; }
++fn borrow::inner(x: u32) -> u32 { ensures result == 0u32 or result == x; }
++fn borrow::both(x: u32) -> u32 { ensures result == 0u32 or result == x; }
++";
++    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
++    let prepared = p.prepared().unwrap();
++    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
++        .unwrap_or_else(|error| panic!("{error:?}"));
++    for claim in [
++        "fn borrow::two(x: u32) -> u32 { ‸ensures",
++        "fn borrow::inner(x: u32) -> u32 { ‸ensures",
++    ] {
++        let expanded = click::surface::expand_program_prepared_claim_source_by_label(
++            sidecar,
++            &prepared,
++            &claims::claim_prepared(sidecar, &prepared, claim),
++        )
++        .unwrap_or_else(|error| panic!("{error:?}"));
++        assert!(
++            expanded.contains("Option::Some(field_some_0_) =>"),
++            "{expanded}"
++        );
++        ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
++            .unwrap_or_else(|error| panic!("{error:?}\n{expanded}"));
++    }
++    for function in ["inner", "both"] {
++        let claim = format!("fn borrow::{function}(x: u32) -> u32 {{ ensures result == ");
++        let invalid = sidecar.replacen(&format!("{claim}0u32 or"), &format!("{claim}1u32 or"), 1);
++        assert_ne!(invalid, sidecar);
++        assert!(ProgramVerificationSession::new_program_prepared(&invalid, &prepared).is_err());
++    }
++}
++
+ const HELD_VALUE_SIDECAR: &str = include_str!("../design/charon-trial/held-values/held.click");
+ 
+ // A borrowed `Option` local's value after a call writes through the borrow
+-- 
+2.43.0
+
+
+From b28e98b346a1604ffe078ff566cb00a2c918f53f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 15:07:40 +0000
+Subject: [PATCH 2/3] Name the value `if let` matches by the call that returned
+ it
+
+`if let Some(y) = o(x)` keeps the call's result in a compiler temporary,
+so the proof `match` that separates its variants was written `match
+<temporary storage>`, which `click expand` could not read back. The
+split now names the value by its origin, `statement(0).call(o, 0).result`.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43KwaSstHYDR4cum3d4
+---
+ src/surface/proof/cursor_execution.rs | 25 ++++++++++++++++++++++++-
+ tests/rust_import.rs                  | 18 ++++++++++++++++--
+ 2 files changed, 40 insertions(+), 3 deletions(-)
+
+diff --git a/src/surface/proof/cursor_execution.rs b/src/surface/proof/cursor_execution.rs
+index 0ba9b08c2e..a6cad8ecc4 100644
+--- a/src/surface/proof/cursor_execution.rs
++++ b/src/surface/proof/cursor_execution.rs
+@@ -618,7 +618,13 @@ pub(super) fn execute_branch_step_from_frontier_position(
+     // successor per variant, as an undecided C condition has two. Each is
+     // its own proof arm: a proof `match` on the value names the fields its
+     // arm learns, which a proof `if` on the test could not.
+-    if let Some(split) = enum_switch_proof_match(&statement, &current_state, context) {
++    if let Some(split) = enum_switch_proof_match(
++        &statement,
++        parameter_binding,
++        &current_state,
++        &execution.presentation.recorded_states,
++        context,
++    ) {
+         return Err(enum_match_split_error(proof_context, tactic_name, split));
+     }
+     let ProgramStatement::If {
+@@ -4256,7 +4262,9 @@ pub(super) fn enum_match_split_error(
+ /// arm's binders differ, so all stay bound after the implicit tail finishes.
+ fn enum_switch_proof_match(
+     statement: &ProgramStatement,
++    parameters: ParameterBinding<'_>,
+     state: &ExecutionState,
++    recorded_states: &RecordedStates,
+     facts: Option<&PureFactContext>,
+ ) -> Option<ProofMatch> {
+     let ProgramStatement::If { condition, .. } = statement else {
+@@ -4270,6 +4278,21 @@ fn enum_switch_proof_match(
+         return None;
+     };
+     let (scrutinee, name, value) = match value.as_ref() {
++        // The temporary `if let` keeps a call's result in has no name: the
++        // proof names the value by where it came from.
++        ProgramExpression::Variable(name)
++            if name.local_id().is_some_and(|id| id.is_temporary()) =>
++        {
++            let value = state.locals().get(name)?;
++            let _points =
++                super::surface_synthesis::SynthesisRecordedPointsScope::enter(recorded_states);
++            let scrutinee = super::surface_synthesis::synthesize_surface_value(
++                &value.native(),
++                parameters,
++                state,
++            )?;
++            (scrutinee, "field".into(), value)
++        }
+         ProgramExpression::Variable(name) => (
+             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone())),
+             name.to_string(),
+diff --git a/tests/rust_import.rs b/tests/rust_import.rs
+index 868a9a20d1..f7a63c85ba 100644
+--- a/tests/rust_import.rs
++++ b/tests/rust_import.rs
+@@ -4461,17 +4461,31 @@ fn borrow::inner(x: u32) -> u32 { ensures result == 0u32 or result == x; }
+ fn borrow::both(x: u32) -> u32 { ensures result == 0u32 or result == x; }
+ ";
+     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
++    fs::write(
++        p.project_file(),
++        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
++            "crate": {"name": "borrow", "edition": "2024", "features": [],
++                "roots": ["borrow::two", "borrow::inner", "borrow::both"],
++                "files": ["borrow.rs"]}}}}"#,
++    )
++    .unwrap();
++    p.refresh().unwrap();
+     let prepared = p.prepared().unwrap();
+     ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+         .unwrap_or_else(|error| panic!("{error:?}"));
++    let bounds = sidecar.replace(
++        "ensures result == 0u32 or result == x;",
++        "ensures 0u32 <= result;",
++    );
+     for claim in [
+         "fn borrow::two(x: u32) -> u32 { ‸ensures",
+         "fn borrow::inner(x: u32) -> u32 { ‸ensures",
++        "fn borrow::both(x: u32) -> u32 { ‸ensures",
+     ] {
+         let expanded = click::surface::expand_program_prepared_claim_source_by_label(
+-            sidecar,
++            &bounds,
+             &prepared,
+-            &claims::claim_prepared(sidecar, &prepared, claim),
++            &claims::claim_prepared(&bounds, &prepared, claim),
+         )
+         .unwrap_or_else(|error| panic!("{error:?}"));
+         assert!(
+-- 
+2.43.0
+
+
+From 351f0e2b60eeb99cf9c386b4a8d140c39a26f107 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 17:36:51 +0000
+Subject: [PATCH 3/3] State a goal about `result` as written when closing it
+
+The search states a goal it proves at the last recorded program point,
+`at(region(7).entry, ...)`. No point before the return can name `result`,
+so `click expand` wrote text it could not read back for a claim such as
+`result == 0 or result == x` in a function with a `match`. A goal that
+names `result` is now stated as written. The check for that name knew only
+the written `result`, not the binding a raised goal reads it by, so the
+search's existing guards missed such goals too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43KwaSstHYDR4cum3d4
+---
+ src/surface.rs                             | 9 +++++----
+ src/surface/proof/smart_closures/search.rs | 7 ++++++-
+ tests/rust_import.rs                       | 8 ++------
+ 3 files changed, 13 insertions(+), 11 deletions(-)
+
+diff --git a/src/surface.rs b/src/surface.rs
+index 61e63633d7..38ace5d62e 100644
+--- a/src/surface.rs
++++ b/src/surface.rs
+@@ -9987,11 +9987,12 @@ pub(crate) fn proposition_current_names(proposition: &SyntaxProposition) -> BTre
+     names
+ }
+ 
+-/// Whether `result` occurs in a proposition outside any nested state.
++/// Whether `result` occurs in a proposition: the name as written outside any
++/// nested state, or anywhere the binding a raised goal reads it by.
+ pub(crate) fn proposition_names_result(proposition: &SyntaxProposition) -> bool {
+-    let mut names = BTreeSet::new();
+-    collect_current_proposition_variables(proposition, &mut names);
+-    names.contains("result")
++    proposition_current_names(proposition).contains("result")
++        || lowering::click_proposition_read_bindings(proposition)
++            .contains(&crate::kernel::BindingName::ContractResult)
+ }
+ 
+ #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+diff --git a/src/surface/proof/smart_closures/search.rs b/src/surface/proof/smart_closures/search.rs
+index 11bca67c54..840c1a65ba 100644
+--- a/src/surface/proof/smart_closures/search.rs
++++ b/src/surface/proof/smart_closures/search.rs
+@@ -3995,8 +3995,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
+         if let Some(execution) = search_input.execution()
+             && let Some(anchor) = frontier_premise_anchor(execution)
+             && let Some(surface_goal) = goal_spelling.as_ref()
+-            && let Ok(source) =
++            // `result` exists only at the function's exit, where such a goal
++            // is already stated: no earlier point can name it.
++            && let Ok(source) = if crate::surface::proposition_names_result(surface_goal) {
++                Ok(surface_goal.clone())
++            } else {
+                 surface_at_program_point(surface_goal, &ProgramPointSelector::ProgramPoint(anchor))
++            }
+             && let Ok(proof) = Self::publish_selected_fact(search_input, &(source))
+             && proof.is_complete()
+         {
+diff --git a/tests/rust_import.rs b/tests/rust_import.rs
+index f7a63c85ba..d31ebef244 100644
+--- a/tests/rust_import.rs
++++ b/tests/rust_import.rs
+@@ -4473,19 +4473,15 @@ fn borrow::both(x: u32) -> u32 { ensures result == 0u32 or result == x; }
+     let prepared = p.prepared().unwrap();
+     ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+         .unwrap_or_else(|error| panic!("{error:?}"));
+-    let bounds = sidecar.replace(
+-        "ensures result == 0u32 or result == x;",
+-        "ensures 0u32 <= result;",
+-    );
+     for claim in [
+         "fn borrow::two(x: u32) -> u32 { ‸ensures",
+         "fn borrow::inner(x: u32) -> u32 { ‸ensures",
+         "fn borrow::both(x: u32) -> u32 { ‸ensures",
+     ] {
+         let expanded = click::surface::expand_program_prepared_claim_source_by_label(
+-            &bounds,
++            sidecar,
+             &prepared,
+-            &claims::claim_prepared(&bounds, &prepared, claim),
++            &claims::claim_prepared(sidecar, &prepared, claim),
+         )
+         .unwrap_or_else(|error| panic!("{error:?}"));
+         assert!(
+-- 
+2.43.0
+
