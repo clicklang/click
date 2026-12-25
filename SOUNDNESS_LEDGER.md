@@ -2772,3 +2772,4 @@ generated in resource bodies. Speed not measured.
 - 17:14 (real, 12-25): rows 364, 365 filed (UB pointer arithmetic, no value consequence).
 - 17:17 (real, 12-25): lane 18 vector-field-facts fix.patch at cbb3d74886 (11 lines, gate 11,121), 356 patch cleaned there. NEXT list.
 - 17:18 (real, 12-25): number 10 head cad0f7f92e, mdtests pass, +756/-75 src; lanes 15 (gate, audits), 1 (cJSON), 4, 3 (merged), 26 (attack), 12 (with 313, commit from lane 5).
+- 17:18 (real, 12-25): 337 head f643b35419 (+213/-6, 14 mdtests, 6 messages + 1 unit test change; gate, cJSON, json-c, rbtree ok). 339: +52/-11, sizeof(B)<0 in C, C++, Rust; standing approval if clean. 357 prototype 4 lines, 2 messages change -> USER.
