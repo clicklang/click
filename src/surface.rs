@@ -357,6 +357,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "type",
     "type_of",
     "uint8",
+    "intn",
     "uintn",
     "unfold",
     "unpack",

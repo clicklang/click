@@ -713,6 +713,18 @@ pub(super) fn parse_file_items(source: &str) -> Result<ClickFile, ClickError> {
     parser.parse_file_items(&[])
 }
 
+/// The bare item parser skips declaration expansion. A test that validates
+/// or verifies the resulting file needs the standard bound catalog too.
+#[cfg(test)]
+pub(super) fn parse_file_items_with_library(source: &str) -> Result<ClickFile, ClickError> {
+    let mut file = parse_file_items(source)?;
+    let standard = super::validation::file_library(&file)?
+        .exported_bounds
+        .clone();
+    std::sync::Arc::make_mut(&mut file.bounds).attach_standard_for_test(standard);
+    Ok(file)
+}
+
 /// Parses file items as a library module reads them, for tests that state a
 /// library declaration: its arithmetic keeps its native reading, which is the
 /// one its kernel axiom states.

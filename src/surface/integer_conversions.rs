@@ -5,6 +5,7 @@ use crate::kernel::machine_integer::uintn::Operator as UnsignedOp;
 /// The public names of the primitive unsigned queries and conversions.
 const UNSIGNED_PRIMITIVES: &[(&str, UnsignedOp)] = &[
     ("click::integer::bits", UnsignedOp::Bits),
+    ("uintn::bits", UnsignedOp::Bits),
     ("click::integer::modulus", UnsignedOp::Modulus),
     ("click::integer::max", UnsignedOp::Max),
     ("click::integer::from_integer", UnsignedOp::Exact),
