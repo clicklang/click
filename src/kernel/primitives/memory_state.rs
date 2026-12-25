@@ -4783,7 +4783,7 @@ fn call_write_set_marker(
     kept_ranges: Option<&CallKeptRanges>,
 ) -> AddressBase {
     let mut marker = format!(
-        "call-write-set:{variable}:{}",
+        "{CALL_WRITE_SET_BLOCK_PREFIX}{variable}:{}",
         memory_havoc_write_set_identity(mutable_ranges)
     );
     if let Some(kept_ranges) = kept_ranges {
@@ -10526,6 +10526,16 @@ impl SymbolicMemory {
 
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
         self.forgotten.ended_local_blocks.contains(block)
+    }
+
+    /// Whether this memory and `other` declare the same storage: the same
+    /// blocks and the same allocations, whatever each records of the writes
+    /// it has seen. Only the block entries on which the two differ are visited.
+    pub(in crate::kernel) fn declares_same_storage_as(&self, other: &Self) -> bool {
+        self.blocks.diff(&other.blocks).all(|change| {
+            crate::instrumentation::record_deterministic_work(1);
+            change.key().is_memory_history_marker()
+        }) && self.heap.has_same_allocations_as(&other.heap)
     }
 
     /// Whether this memory and `other` are the same outside `blocks`: every
