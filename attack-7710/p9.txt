@@ -1,0 +1,248 @@
+=== J_wr_u F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; return NULL; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; if (pthread_create(&t, NULL, worker, p) != 0) return 5; pthread_join(t, NULL); b = p->word; if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { owns words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); unfold(words(p)); step(); step(); fold(words(p)); step(); close(); }
+int32 g(struct box* p) { consumes words(p); owns p->z; owns p->q; requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); unfold(words(p)); step(); fold(words(p)); step(); branch { true => { step(); close(); } false => {} } step(); unfold(words(p)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== P_wr_u F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; atomic_store_explicit(&p->ready, 1, memory_order_release); return NULL; }
+int consume(struct box *p) { while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } return 1; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; atomic_init(&p->ready, 0); if (pthread_create(&t, NULL, worker, p) != 0) return 5; while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } b = p->word; pthread_join(t, NULL); if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { consumes publisher(&(argument as (struct box *))->ready, words((argument as (struct box *)))); consumes words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); unfold(words(p)); step(); step(); fold(words(p)); step(); step(); close(); }
+int32 g(struct box* p) diverges { consumes words(p); consumes p->ready; owns p->z; owns p->q; requires aligned(&p->ready, 4); requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); unfold(words(p)); step(); fold(words(p)); step(atomic_init, { payload: words(p) }); step(); branch { true => { step(); close(); } false => {} } loop diverges { owns subscriber(&p->ready, words(p)); } unfold(words(p)); step(); step(); have a == b by close(); step_until(function.exit); close(); }
+=== J_wr_w F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; return NULL; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; if (pthread_create(&t, NULL, worker, p) != 0) return 5; pthread_join(t, NULL); b = p->word; if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { owns words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); unfold(words(p)); step(); step(); fold(words(p)); step(); close(); }
+int32 g(struct box* p) { consumes words(p); owns p->z; owns p->q; requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); with(words(p)) { step(); } step(); branch { true => { step(); close(); } false => {} } step(); with(words(p)) { step(); } have a == b by close(); step_until(function.exit); close(); }
+=== P_wr_w F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; atomic_store_explicit(&p->ready, 1, memory_order_release); return NULL; }
+int consume(struct box *p) { while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } return 1; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; atomic_init(&p->ready, 0); if (pthread_create(&t, NULL, worker, p) != 0) return 5; while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } b = p->word; pthread_join(t, NULL); if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { consumes publisher(&(argument as (struct box *))->ready, words((argument as (struct box *)))); consumes words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); unfold(words(p)); step(); step(); fold(words(p)); step(); step(); close(); }
+int32 g(struct box* p) diverges { consumes words(p); consumes p->ready; owns p->z; owns p->q; requires aligned(&p->ready, 4); requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); with(words(p)) { step(); } step(atomic_init, { payload: words(p) }); step(); branch { true => { step(); close(); } false => {} } loop diverges { owns subscriber(&p->ready, words(p)); } with(words(p)) { step(); } step(); have a == b by close(); step_until(function.exit); close(); }
+=== J_wi_u F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; return NULL; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; if (pthread_create(&t, NULL, worker, p) != 0) return 5; pthread_join(t, NULL); b = p->word; if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { owns words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); with(words(p)) { step(); step(); } step(); close(); }
+int32 g(struct box* p) { consumes words(p); owns p->z; owns p->q; requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); unfold(words(p)); step(); fold(words(p)); step(); branch { true => { step(); close(); } false => {} } step(); unfold(words(p)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== P_wi_u F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; atomic_store_explicit(&p->ready, 1, memory_order_release); return NULL; }
+int consume(struct box *p) { while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } return 1; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; atomic_init(&p->ready, 0); if (pthread_create(&t, NULL, worker, p) != 0) return 5; while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } b = p->word; pthread_join(t, NULL); if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { consumes publisher(&(argument as (struct box *))->ready, words((argument as (struct box *)))); consumes words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); with(words(p)) { step(); step(); } step(); step(); close(); }
+int32 g(struct box* p) diverges { consumes words(p); consumes p->ready; owns p->z; owns p->q; requires aligned(&p->ready, 4); requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); unfold(words(p)); step(); fold(words(p)); step(atomic_init, { payload: words(p) }); step(); branch { true => { step(); close(); } false => {} } loop diverges { owns subscriber(&p->ready, words(p)); } unfold(words(p)); step(); step(); have a == b by close(); step_until(function.exit); close(); }
+=== J_wi_w F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; return NULL; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; if (pthread_create(&t, NULL, worker, p) != 0) return 5; pthread_join(t, NULL); b = p->word; if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { owns words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); with(words(p)) { step(); step(); } step(); close(); }
+int32 g(struct box* p) { consumes words(p); owns p->z; owns p->q; requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); with(words(p)) { step(); } step(); branch { true => { step(); close(); } false => {} } step(); with(words(p)) { step(); } have a == b by close(); step_until(function.exit); close(); }
+=== P_wi_w F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; atomic_store_explicit(&p->ready, 1, memory_order_release); return NULL; }
+int consume(struct box *p) { while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } return 1; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; atomic_init(&p->ready, 0); if (pthread_create(&t, NULL, worker, p) != 0) return 5; while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } b = p->word; pthread_join(t, NULL); if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { consumes publisher(&(argument as (struct box *))->ready, words((argument as (struct box *)))); consumes words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); with(words(p)) { step(); step(); } step(); step(); close(); }
+int32 g(struct box* p) diverges { consumes words(p); consumes p->ready; owns p->z; owns p->q; requires aligned(&p->ready, 4); requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); with(words(p)) { step(); } step(atomic_init, { payload: words(p) }); step(); branch { true => { step(); close(); } false => {} } loop diverges { owns subscriber(&p->ready, words(p)); } with(words(p)) { step(); } step(); have a == b by close(); step_until(function.exit); close(); }
+=== J_pw_u F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; return NULL; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; if (pthread_create(&t, NULL, worker, p) != 0) return 5; pthread_join(t, NULL); b = p->word; if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { owns pw((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); unfold(pw(p)); with(words(p)) { step(); step(); } fold(pw(p)); step(); close(); }
+int32 g(struct box* p) { consumes words(p); owns p->z; owns p->q; requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); unfold(words(p)); step(); fold(words(p)); fold(pw(p)); step(); branch { true => { step(); close(); } false => {} } step(); unfold(pw(p)); unfold(words(p)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== P_pw_u F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; atomic_store_explicit(&p->ready, 1, memory_order_release); return NULL; }
+int consume(struct box *p) { while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } return 1; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; atomic_init(&p->ready, 0); if (pthread_create(&t, NULL, worker, p) != 0) return 5; while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } b = p->word; pthread_join(t, NULL); if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { consumes publisher(&(argument as (struct box *))->ready, pw((argument as (struct box *)))); consumes pw((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); unfold(pw(p)); with(words(p)) { step(); step(); } fold(pw(p)); step(); step(); close(); }
+int32 g(struct box* p) diverges { consumes words(p); consumes p->ready; owns p->z; owns p->q; requires aligned(&p->ready, 4); requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); unfold(words(p)); step(); fold(words(p)); fold(pw(p)); step(atomic_init, { payload: pw(p) }); step(); branch { true => { step(); close(); } false => {} } loop diverges { owns subscriber(&p->ready, pw(p)); } unfold(pw(p)); unfold(words(p)); step(); step(); have a == b by close(); step_until(function.exit); close(); }
+=== J_pw_w F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; return NULL; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; if (pthread_create(&t, NULL, worker, p) != 0) return 5; pthread_join(t, NULL); b = p->word; if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { owns pw((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); unfold(pw(p)); with(words(p)) { step(); step(); } fold(pw(p)); step(); close(); }
+int32 g(struct box* p) { consumes words(p); owns p->z; owns p->q; requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); with(words(p)) { step(); } fold(pw(p)); step(); branch { true => { step(); close(); } false => {} } step(); unfold(pw(p)); with(words(p)) { step(); } have a == b by close(); step_until(function.exit); close(); }
+=== P_pw_w F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->tag = 8; p->word = (unsigned long)p->q; atomic_store_explicit(&p->ready, 1, memory_order_release); return NULL; }
+int consume(struct box *p) { while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } return 1; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; atomic_init(&p->ready, 0); if (pthread_create(&t, NULL, worker, p) != 0) return 5; while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } b = p->word; pthread_join(t, NULL); if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { consumes publisher(&(argument as (struct box *))->ready, pw((argument as (struct box *)))); consumes pw((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); unfold(pw(p)); with(words(p)) { step(); step(); } fold(pw(p)); step(); step(); close(); }
+int32 g(struct box* p) diverges { consumes words(p); consumes p->ready; owns p->z; owns p->q; requires aligned(&p->ready, 4); requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); with(words(p)) { step(); } fold(pw(p)); step(atomic_init, { payload: pw(p) }); step(); branch { true => { step(); close(); } false => {} } loop diverges { owns subscriber(&p->ready, pw(p)); } unfold(pw(p)); with(words(p)) { step(); } step(); have a == b by close(); step_until(function.exit); close(); }
+=== J_ro_u F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->z = 3; return NULL; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; if (pthread_create(&t, NULL, worker, p) != 0) return 5; pthread_join(t, NULL); b = p->word; if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { owns words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); step(); step(); close(); }
+int32 g(struct box* p) { consumes words(p); owns p->z; owns p->q; requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); unfold(words(p)); step(); fold(words(p)); step(); branch { true => { step(); close(); } false => {} } step(); unfold(words(p)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== P_ro_u F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->z = 3; atomic_store_explicit(&p->ready, 1, memory_order_release); return NULL; }
+int consume(struct box *p) { while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } return 1; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; atomic_init(&p->ready, 0); if (pthread_create(&t, NULL, worker, p) != 0) return 5; while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } b = p->word; pthread_join(t, NULL); if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { consumes publisher(&(argument as (struct box *))->ready, words((argument as (struct box *)))); consumes words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); step(); step(); step(); close(); }
+int32 g(struct box* p) diverges { consumes words(p); consumes p->ready; owns p->z; owns p->q; requires aligned(&p->ready, 4); requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); unfold(words(p)); step(); fold(words(p)); step(atomic_init, { payload: words(p) }); step(); branch { true => { step(); close(); } false => {} } loop diverges { owns subscriber(&p->ready, words(p)); } unfold(words(p)); step(); step(); have a == b by close(); step_until(function.exit); close(); }
+=== J_ro_w F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->z = 3; return NULL; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; if (pthread_create(&t, NULL, worker, p) != 0) return 5; pthread_join(t, NULL); b = p->word; if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { owns words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); step(); step(); close(); }
+int32 g(struct box* p) { consumes words(p); owns p->z; owns p->q; requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); with(words(p)) { step(); } step(); branch { true => { step(); close(); } false => {} } step(); with(words(p)) { step(); } have a == b by close(); step_until(function.exit); close(); }
+=== P_ro_w F
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stddef.h>
+struct box { atomic_int ready; unsigned long tag; unsigned long word; int *q; int z; };
+void *worker(void *argument) { struct box *p = argument; p->z = 3; atomic_store_explicit(&p->ready, 1, memory_order_release); return NULL; }
+int consume(struct box *p) { while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } return 1; }
+int g(struct box *p) { unsigned long a; unsigned long b; pthread_t t; a = p->word; atomic_init(&p->ready, 0); if (pthread_create(&t, NULL, worker, p) != 0) return 5; while (atomic_load_explicit(&p->ready, memory_order_acquire) == 0) { } b = p->word; pthread_join(t, NULL); if (a == b) return 5; return 7; }
+---
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+resource words(p: struct box*) { owns p->tag; owns p->word; let cell: int32* where 100u64 == address(cell) + p->tag and p->word == address(cell); }
+resource pw(p: struct box*) { owns words(p); }
+verifying "t.c";
+void* worker(void* argument) { consumes publisher(&(argument as (struct box *))->ready, words((argument as (struct box *)))); consumes words((argument as (struct box *))); owns (argument as (struct box *))->z; views (argument as (struct box *))->q; requires address((argument as (struct box *))->q) + 8u64 == 100u64; ensures result == 0; } by { step(); step(); step(); step(); step(); close(); }
+int32 g(struct box* p) diverges { consumes words(p); consumes p->ready; owns p->z; owns p->q; requires aligned(&p->ready, 4); requires address(p->q) + 8u64 == 100u64; ensures result == 5; } by { step(); step(); step(); with(words(p)) { step(); } step(atomic_init, { payload: words(p) }); step(); branch { true => { step(); close(); } false => {} } loop diverges { owns subscriber(&p->ready, words(p)); } with(words(p)) { step(); } step(); have a == b by close(); step_until(function.exit); close(); }

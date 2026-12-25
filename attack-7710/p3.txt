@@ -1,0 +1,584 @@
+=== hz_vo_plain F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hz(p); owns hz(p); ensures result == 7; } by { step(); close(); }
+=== hz_vo_ne F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hz(p); owns hz(p); ensures result == 7; } by { have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_vo_unf F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hz(p); owns hz(p); ensures result == 7; } by { unfold(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_vo_unf2 F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hz(p); owns hz(p); ensures result == 7; } by { unfold(hz(p)); unfold(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_vo_obs F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hz(p); owns hz(p); ensures result == 7; } by { observe(hz(p)); observe(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_vo_ref ?
+int peek(int *p);
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+contract int32 Peek(int32* p) { owns hz(p); ensures result == 7; }
+extern int32 peek(int32* p) { views hz(p); owns hz(p); ensures result == 7; }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== hz_vo_call ?
+int peek(int *p); int top(int *p) { return peek(p); }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+extern int32 peek(int32* p) { views hz(p); owns hz(p); ensures result == 7; }
+int32 top(int32* p) { owns hz(p); ensures result == 7; }
+=== hz_ov_plain F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hz(p); views hz(p); ensures result == 7; } by { step(); close(); }
+=== hz_ov_ne F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hz(p); views hz(p); ensures result == 7; } by { have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_ov_unf F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hz(p); views hz(p); ensures result == 7; } by { unfold(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_ov_unf2 F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hz(p); views hz(p); ensures result == 7; } by { unfold(hz(p)); unfold(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_ov_obs F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hz(p); views hz(p); ensures result == 7; } by { observe(hz(p)); observe(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_ov_ref ?
+int peek(int *p);
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+contract int32 Peek(int32* p) { owns hz(p); ensures result == 7; }
+extern int32 peek(int32* p) { owns hz(p); views hz(p); ensures result == 7; }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== hz_ov_call ?
+int peek(int *p); int top(int *p) { return peek(p); }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+extern int32 peek(int32* p) { owns hz(p); views hz(p); ensures result == 7; }
+int32 top(int32* p) { owns hz(p); ensures result == 7; }
+=== hz_oo_plain F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hz(p); owns hz(p); ensures result == 7; } by { step(); close(); }
+=== hz_oo_ne F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hz(p); owns hz(p); ensures result == 7; } by { have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_oo_unf F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hz(p); owns hz(p); ensures result == 7; } by { unfold(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_oo_unf2 F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hz(p); owns hz(p); ensures result == 7; } by { unfold(hz(p)); unfold(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_oo_obs F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hz(p); owns hz(p); ensures result == 7; } by { observe(hz(p)); observe(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_oo_ref ?
+int peek(int *p);
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+contract int32 Peek(int32* p) { owns hz(p); ensures result == 7; }
+extern int32 peek(int32* p) { owns hz(p); owns hz(p); ensures result == 7; }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== hz_oo_call ?
+int peek(int *p); int top(int *p) { return peek(p); }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+extern int32 peek(int32* p) { owns hz(p); owns hz(p); ensures result == 7; }
+int32 top(int32* p) { owns hz(p); ensures result == 7; }
+=== hz_vv_plain F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hz(p); views hz(p); ensures result == 7; } by { step(); close(); }
+=== hz_vv_ne F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hz(p); views hz(p); ensures result == 7; } by { have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_vv_unf F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hz(p); views hz(p); ensures result == 7; } by { unfold(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_vv_unf2 F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hz(p); views hz(p); ensures result == 7; } by { unfold(hz(p)); unfold(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_vv_obs F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hz(p); views hz(p); ensures result == 7; } by { observe(hz(p)); observe(hz(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hz_vv_ref ?
+int peek(int *p);
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+contract int32 Peek(int32* p) { owns hz(p); ensures result == 7; }
+extern int32 peek(int32* p) { views hz(p); views hz(p); ensures result == 7; }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== hz_vv_call ?
+int peek(int *p); int top(int *p) { return peek(p); }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+extern int32 peek(int32* p) { views hz(p); views hz(p); ensures result == 7; }
+int32 top(int32* p) { owns hz(p); ensures result == 7; }
+=== hv_vo_plain F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hv(p); owns hv(p); ensures result == 7; } by { step(); close(); }
+=== hv_vo_ne F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hv(p); owns hv(p); ensures result == 7; } by { have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_vo_unf F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hv(p); owns hv(p); ensures result == 7; } by { unfold(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_vo_unf2 F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hv(p); owns hv(p); ensures result == 7; } by { unfold(hv(p)); unfold(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_vo_obs F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hv(p); owns hv(p); ensures result == 7; } by { observe(hv(p)); observe(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_vo_ref ?
+int peek(int *p);
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+contract int32 Peek(int32* p) { owns hv(p); ensures result == 7; }
+extern int32 peek(int32* p) { views hv(p); owns hv(p); ensures result == 7; }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== hv_vo_call ?
+int peek(int *p); int top(int *p) { return peek(p); }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+extern int32 peek(int32* p) { views hv(p); owns hv(p); ensures result == 7; }
+int32 top(int32* p) { owns hv(p); ensures result == 7; }
+=== hv_ov_plain F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hv(p); views hv(p); ensures result == 7; } by { step(); close(); }
+=== hv_ov_ne F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hv(p); views hv(p); ensures result == 7; } by { have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_ov_unf F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hv(p); views hv(p); ensures result == 7; } by { unfold(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_ov_unf2 F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hv(p); views hv(p); ensures result == 7; } by { unfold(hv(p)); unfold(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_ov_obs F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hv(p); views hv(p); ensures result == 7; } by { observe(hv(p)); observe(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_ov_ref ?
+int peek(int *p);
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+contract int32 Peek(int32* p) { owns hv(p); ensures result == 7; }
+extern int32 peek(int32* p) { owns hv(p); views hv(p); ensures result == 7; }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== hv_ov_call ?
+int peek(int *p); int top(int *p) { return peek(p); }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+extern int32 peek(int32* p) { owns hv(p); views hv(p); ensures result == 7; }
+int32 top(int32* p) { owns hv(p); ensures result == 7; }
+=== hv_oo_plain F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hv(p); owns hv(p); ensures result == 7; } by { step(); close(); }
+=== hv_oo_ne F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hv(p); owns hv(p); ensures result == 7; } by { have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_oo_unf F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hv(p); owns hv(p); ensures result == 7; } by { unfold(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_oo_unf2 F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hv(p); owns hv(p); ensures result == 7; } by { unfold(hv(p)); unfold(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_oo_obs F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { owns hv(p); owns hv(p); ensures result == 7; } by { observe(hv(p)); observe(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_oo_ref ?
+int peek(int *p);
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+contract int32 Peek(int32* p) { owns hv(p); ensures result == 7; }
+extern int32 peek(int32* p) { owns hv(p); owns hv(p); ensures result == 7; }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== hv_oo_call ?
+int peek(int *p); int top(int *p) { return peek(p); }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+extern int32 peek(int32* p) { owns hv(p); owns hv(p); ensures result == 7; }
+int32 top(int32* p) { owns hv(p); ensures result == 7; }
+=== hv_vv_plain F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hv(p); views hv(p); ensures result == 7; } by { step(); close(); }
+=== hv_vv_ne F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hv(p); views hv(p); ensures result == 7; } by { have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_vv_unf F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hv(p); views hv(p); ensures result == 7; } by { unfold(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_vv_unf2 F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hv(p); views hv(p); ensures result == 7; } by { unfold(hv(p)); unfold(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_vv_obs F
+int peek(int *p) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 peek(int32* p) { views hv(p); views hv(p); ensures result == 7; } by { observe(hv(p)); observe(hv(p)); have separate(memory(*p), memory(*p)) by close(); apply(ne(p, p)); step(); close(); }
+=== hv_vv_ref ?
+int peek(int *p);
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+contract int32 Peek(int32* p) { owns hv(p); ensures result == 7; }
+extern int32 peek(int32* p) { views hv(p); views hv(p); ensures result == 7; }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== hv_vv_call ?
+int peek(int *p); int top(int *p) { return peek(p); }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource hz(p: int32*) { let q: int32* where 0 == 0; owns cell(q); owns *p; }
+resource hv(p: int32*) { let q: int32* where 0 == 0; owns *p; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+extern int32 peek(int32* p) { views hv(p); views hv(p); ensures result == 7; }
+int32 top(int32* p) { owns hv(p); ensures result == 7; }

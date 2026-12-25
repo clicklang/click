@@ -1,0 +1,148 @@
+=== c_none T cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word;  unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_oth T cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+void other(int* z) noexcept;
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; other(z); unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern void other(int32* z) { owns *z; }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_set F cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+void set(P* n, unsigned long w) noexcept;
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; set(n, w); unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern void set(P* n, uint64 w) { owns h(n, w); }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_thr0 F cpp g 
+struct P { unsigned long tag; unsigned long word; };
+int sett(P* n, unsigned long w);
+int g(P* n, unsigned long w, int* z)  { unsigned long a = n->word; try { sett(n, w); } catch (int c) { } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern int32 sett(P* n, uint64 w) throws int32 { owns h(n, w); }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); outcomes ensuring { owns h(n, w); owns *z; } { returned => { } threw => { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_thr1 F cpp g 
+struct P { unsigned long tag; unsigned long word; };
+int sett(P* n, unsigned long w);
+int g(P* n, unsigned long w, int* z)  { unsigned long a = n->word; try { sett(n, w); } catch (int c) { } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern int32 sett(P* n, uint64 w) throws int32 { owns h(n, w); }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); outcomes { returned => { } threw => { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_thr2 F cpp g 
+struct P { unsigned long tag; unsigned long word; };
+int sett(P* n, unsigned long w);
+int g(P* n, unsigned long w, int* z)  { unsigned long a = n->word; try { sett(n, w); } catch (int c) { } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern int32 sett(P* n, uint64 w) throws int32 { owns h(n, w); }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_thrT0 T cpp g 
+struct P { unsigned long tag; unsigned long word; };
+int ot(int* z);
+int g(P* n, unsigned long w, int* z)  { unsigned long a = n->word; try { ot(z); } catch (int c) { } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern int32 ot(int32* z) throws int32 { owns *z; }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); outcomes ensuring { owns h(n, w); owns *z; } { returned => { } threw => { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_thrT1 T cpp g 
+struct P { unsigned long tag; unsigned long word; };
+int ot(int* z);
+int g(P* n, unsigned long w, int* z)  { unsigned long a = n->word; try { ot(z); } catch (int c) { } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern int32 ot(int32* z) throws int32 { owns *z; }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); outcomes { returned => { } threw => { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_thr_ret F cpp g x
+struct P { unsigned long tag; unsigned long word; };
+int sett(P* n, unsigned long w);
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; try { sett(n, w); return 5; } catch (int c) { } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern int32 sett(P* n, uint64 w) throws int32 { owns h(n, w); }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); outcomes { returned => { step_until(function.exit); close(); } threw => { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_dt F cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+struct S { P* n; unsigned long w; explicit S(P* a, unsigned long b) noexcept; ~S() noexcept; void m() noexcept; };
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; { S s(n, w); } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern S::S(P* a, uint64 b) { produces this->n; produces this->w; ensures this->n == a; ensures this->w == b; }
+extern S::~S() { consumes this->n; consumes this->w; owns h(this->n, this->w); }
+extern void S::m() { views this->n; views this->w; owns h(this->n, this->w); }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_dt2 F cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+struct S { P* n; unsigned long w; explicit S(P* a, unsigned long b) noexcept; ~S() noexcept; void m() noexcept; };
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; { S s(n, w); } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern S::S(P* a, uint64 b) { produces this->n; produces this->w; ensures this->n == a; ensures this->w == b; }
+extern S::~S() { consumes this->n; consumes this->w; owns h(this->n, this->w); }
+extern void S::m() { views this->n; views this->w; owns h(this->n, this->w); }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_dt1 F cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+struct S { P* n; unsigned long w; explicit S(P* a, unsigned long b) noexcept; ~S() noexcept; void m() noexcept; };
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; { S s(n, w); } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern S::S(P* a, uint64 b) { produces this->n; produces this->w; ensures this->n == a; ensures this->w == b; }
+extern S::~S() { consumes this->n; consumes this->w; owns h(this->n, this->w); }
+extern void S::m() { views this->n; views this->w; owns h(this->n, this->w); }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_dtT T cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+struct S { P* n; unsigned long w; explicit S(P* a, unsigned long b) noexcept; ~S() noexcept; void m() noexcept; };
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; { S s(n, w); } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern S::S(P* a, uint64 b) { produces this->n; produces this->w; ensures this->n == a; ensures this->w == b; }
+extern S::~S() { consumes this->n; consumes this->w;  }
+extern void S::m() { views this->n; views this->w;  }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_dtT1 T cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+struct S { P* n; unsigned long w; explicit S(P* a, unsigned long b) noexcept; ~S() noexcept; void m() noexcept; };
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; { S s(n, w); } unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern S::S(P* a, uint64 b) { produces this->n; produces this->w; ensures this->n == a; ensures this->w == b; }
+extern S::~S() { consumes this->n; consumes this->w;  }
+extern void S::m() { views this->n; views this->w;  }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_me F cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+struct S { P* n; unsigned long w; explicit S(P* a, unsigned long b) noexcept; ~S() noexcept; void m() noexcept; };
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; S s(n, w); s.m(); unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern S::S(P* a, uint64 b) { produces this->n; produces this->w; ensures this->n == a; ensures this->w == b; }
+extern S::~S() { consumes this->n; consumes this->w;  }
+extern void S::m() { views this->n; views this->w; owns h(this->n, this->w);  }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_ref F cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+void sr(P& n, unsigned long w) noexcept;
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; sr(*n, w); unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern void sr(P& n, uint64 w) { owns h(&n, w); }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== c_lam F cpp g noexc
+struct P { unsigned long tag; unsigned long word; };
+void set(P* n, unsigned long w) noexcept;
+int g(P* n, unsigned long w, int* z) noexcept { unsigned long a = n->word; auto f = [n, w]() noexcept { set(n, w); }; f(); unsigned long b = n->word; if (a == b) { return 5; } return 7; }
+---
+resource h(n: P*, w: uint64) { owns n->tag; owns n->word; let cell: int32* where w == address(cell) + n->tag and n->word == address(cell); }
+extern void set(P* n, uint64 w) { owns h(n, w); }
+int32 g(P* n, uint64 w, int32* z) { consumes h(n, w); owns *z; ensures result == 5; } by { unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }

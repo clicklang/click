@@ -1,0 +1,577 @@
+=== t0 T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); let { q: y } = unfold(r(0)); have y == a by close();  step_until(function.exit); close(); }
+=== t_sw F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+tactic sw(b: int32*) { owns r(0); consumes cell(b); } by { let { q: x } = unfold(r(0)); fold(bx(x)); fold(r(0)); }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); fold(cell(b)); sw(b); let { q: y } = unfold(r(0)); have y == a by close();  step_until(function.exit); close(); }
+=== t_swr F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+tactic swr(b: int32*) { owns rr(0); consumes cell(b); } by { unfold(rr(0)); let { q: x } = unfold(r(0)); fold(bx(x)); fold(r(0)); fold(rr(0)); }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); fold(rr(0)); fold(cell(b)); swr(b); unfold(rr(0)); let { q: y } = unfold(r(0)); have y == a by close();  step_until(function.exit); close(); }
+=== t_swn F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+tactic swn(b: int32*) { owns s: r(0); consumes cell(b); } by { let { q: x } = unfold(s); fold(bx(x)); let s = fold(r(0)); }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); let s = fold(r(0)); fold(cell(b)); swn(b, { s: s }); let { q: y } = unfold(s); have y == a by close();  step_until(function.exit); close(); }
+=== t_swB T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+tactic sw(b: int32*) { owns r(0); consumes cell(b); } by { let { q: x } = unfold(r(0)); fold(bx(x)); fold(r(0)); }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); fold(cell(b)); sw(b);  step_until(function.exit); close(); }
+=== t_nop T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+tactic nop(b: int32*) { owns cell(b); } by { close(); }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); fold(cell(b)); nop(b); let { q: y } = unfold(r(0)); have y == a by close();  step_until(function.exit); close(); }
+=== t_nopr F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+tactic nopr(b: int32*) { owns r(0); } by { close(); }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); fold(cell(b)); nopr(b); let { q: y } = unfold(r(0)); have y == a by close();  step_until(function.exit); close(); }
+=== t_vw T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+tactic vw(b: int32*) { views r(0); } by { close(); }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); fold(cell(b)); vw(b); let { q: y } = unfold(r(0)); have y == a by close();  step_until(function.exit); close(); }
+=== sl_T T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sl(0); consumes t: sl(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); unfold(t); let { q: y } = unfold(r(0));  step_until(function.exit); close(); }
+=== sl_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sl(0); consumes t: sl(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); unfold(t); let { q: y } = unfold(r(0)); have x == y by close();  step_until(function.exit); close(); }
+=== sl_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sl(0); consumes t: sl(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { have contains(s, s) by { apply(separation::contains_refl(s)); close(); }  step_until(function.exit); close(); }
+=== sl_sep2 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sl(0); consumes t: sl(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { apply(separation::contains_refl(s));  step_until(function.exit); close(); }
+=== sl_sep3 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sl(0); consumes t: sl(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { have separate(s, t) by close();  step_until(function.exit); close(); }
+=== sl_a2 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sl(0); consumes t: sl(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; consumes *b; } by { have separate(s, memory(*b)) by close();  step_until(function.exit); close(); }
+=== sl_rf F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sl(0); consumes t: sl(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); fold(r(0)); let s = fold(sl(0), { m: Slot::Full(1) }); unfold(t); let { q: y } = unfold(r(0)); unfold(s); let { q: z } = unfold(r(0)); have z == y by close();  step_until(function.exit); close(); }
+=== sl_rfT T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sl(0); consumes t: sl(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); fold(r(0)); let s = fold(sl(0), { m: Slot::Full(1) }); unfold(s); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== sn_T T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sn(0); consumes t: sn(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { let { c: d } = unfold(s); let { q: x } = unfold(d); let { c: d } = unfold(t); let { q: y } = unfold(d);  step_until(function.exit); close(); }
+=== sn_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sn(0); consumes t: sn(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { let { c: d } = unfold(s); let { q: x } = unfold(d); let { c: d } = unfold(t); let { q: y } = unfold(d); have x == y by close();  step_until(function.exit); close(); }
+=== sn_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sn(0); consumes t: sn(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { have contains(s, s) by { apply(separation::contains_refl(s)); close(); }  step_until(function.exit); close(); }
+=== sn_sep2 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sn(0); consumes t: sn(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { apply(separation::contains_refl(s));  step_until(function.exit); close(); }
+=== sn_sep3 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sn(0); consumes t: sn(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { have separate(s, t) by close();  step_until(function.exit); close(); }
+=== sn_a2 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sn(0); consumes t: sn(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; consumes *b; } by { have separate(s, memory(*b)) by close();  step_until(function.exit); close(); }
+=== sn_rf F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sn(0); consumes t: sn(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { let { c: d } = unfold(s); let { q: x } = unfold(d); let e = fold(rf(0), { j: 1 }); let s = fold(sn(0), { m: Slot::Full(1), c: e }); let { c: d } = unfold(t); let { q: y } = unfold(d); let { c: d } = unfold(s); let { q: z } = unfold(d); have z == y by close();  step_until(function.exit); close(); }
+=== sn_rfT T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes s: sn(0); consumes t: sn(0); requires s.m == Slot::Full(1); requires t.m == Slot::Full(1); ensures result == 1; } by { let { c: d } = unfold(s); let { q: x } = unfold(d); let e = fold(rf(0), { j: 1 }); let s = fold(sn(0), { m: Slot::Full(1), c: e }); let { c: d } = unfold(s); let { q: z } = unfold(d); have z == x by close();  step_until(function.exit); close(); }
+=== ap0 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); apply(separation::contains_refl(r(0)));  step_until(function.exit); close(); }
+=== ap1 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); apply(separation::separate_emp(r(0)));  step_until(function.exit); close(); }
+=== ap2 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); apply(separation::contains_left(r(0), memory(*b)));  step_until(function.exit); close(); }
+=== ap3 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); apply(separation::contains_right(memory(*b), r(0)));  step_until(function.exit); close(); }
+=== ap4 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); apply(separation::separate_symm(memory(*b), r(0)));  step_until(function.exit); close(); }
+=== ap5 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); apply(separation::viewable_star(r(0), memory(*b)));  step_until(function.exit); close(); }
+=== ap6 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); apply(separation::viewable_restrict(r(0), memory(*b)));  step_until(function.exit); close(); }
+=== ap7 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); apply(separation::contains_trans(r(0), r(0), r(0)));  step_until(function.exit); close(); }
+=== pr0 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); have viewable(r(0)) by close();  step_until(function.exit); close(); }
+=== pr1 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); have viewable(rr(0)) by close();  step_until(function.exit); close(); }
+=== pr2 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); have separate(emp, r(0)) by close();  step_until(function.exit); close(); }
+=== pr3 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); have r(0) == r(0) by close();  step_until(function.exit); close(); }
+=== pr4 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); have contains(at(function.entry, r(0)), memory(*b)) by close();  step_until(function.exit); close(); }
+=== pr5 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource bx(p: int32*) { owns cell(p); }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rf(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource rr(k: int32) { owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource sn(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns c: rf(a); fact c.j == v; }, } }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+verifying "t.c";
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 1; } by { fold(cell(a)); fold(r(0)); have separate(footprint(step), r(0)) by close();  step_until(function.exit); close(); }

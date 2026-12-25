@@ -1,0 +1,120 @@
+=== unnamed_child T
+int f(int *a, int *b, int c) { return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rn(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource pf(k: int32) { field j: int32; owns r(k); }
+resource pn(k: int32) { field j: int32; owns c: rn(k); fact c.j == j; }
+resource p0(k: int32) { owns c: rn(k); }
+resource vp(k: int32, p: int32*) { field j: int32; owns cell(p); }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: pf(0); ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); fold(r(0)); let u = fold(pf(0), { j: 1 }); unfold(u); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== untouched T
+int f(int *a, int *b, int c) { return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rn(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource pf(k: int32) { field j: int32; owns r(k); }
+resource pn(k: int32) { field j: int32; owns c: rn(k); fact c.j == j; }
+resource p0(k: int32) { owns c: rn(k); }
+resource vp(k: int32, p: int32*) { field j: int32; owns cell(p); }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: pf(0); ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); fold(r(0)); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== named_child T
+int f(int *a, int *b, int c) { return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rn(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource pf(k: int32) { field j: int32; owns r(k); }
+resource pn(k: int32) { field j: int32; owns c: rn(k); fact c.j == j; }
+resource p0(k: int32) { owns c: rn(k); }
+resource vp(k: int32, p: int32*) { field j: int32; owns cell(p); }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: pn(0); ensures result == 1; } by { let { c: d } = unfold(s); let { q: x } = unfold(d); let d2 = fold(rn(0), { j: 1 }); let u = fold(pn(0), { j: 1, c: d2 }); let { c: d3 } = unfold(u); let { q: z } = unfold(d3); have z == x by close();  step_until(function.exit); close(); }
+=== named_same T
+int f(int *a, int *b, int c) { return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rn(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource pf(k: int32) { field j: int32; owns r(k); }
+resource pn(k: int32) { field j: int32; owns c: rn(k); fact c.j == j; }
+resource p0(k: int32) { owns c: rn(k); }
+resource vp(k: int32, p: int32*) { field j: int32; owns cell(p); }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: pn(0); ensures result == 1; } by { let { c: d } = unfold(s); let { q: x } = unfold(d); let d2 = fold(rn(0), { j: 1 }); let { q: z } = unfold(d2); have z == x by close();  step_until(function.exit); close(); }
+=== keepfold T
+int f(int *a, int *b, int c) { return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rn(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource pf(k: int32) { field j: int32; owns r(k); }
+resource pn(k: int32) { field j: int32; owns c: rn(k); fact c.j == j; }
+resource p0(k: int32) { owns c: rn(k); }
+resource vp(k: int32, p: int32*) { field j: int32; owns cell(p); }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: pf(0); ensures result == 1; } by { let { j: jj } = unfold(s); let { q: x } = unfold(r(0)); fold(r(0)); let u = fold(pf(0), { j: 1 }); let { q: z } = unfold(r(0));  step_until(function.exit); close(); }
+=== leaf_field T
+int f(int *a, int *b, int c) { return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rn(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource pf(k: int32) { field j: int32; owns r(k); }
+resource pn(k: int32) { field j: int32; owns c: rn(k); fact c.j == j; }
+resource p0(k: int32) { owns c: rn(k); }
+resource vp(k: int32, p: int32*) { field j: int32; owns cell(p); }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: rn(0); ensures result == 1; } by { let { q: x } = unfold(s); let u = fold(rn(0), { j: 1 }); let { q: z } = unfold(u); have z == x by close();  step_until(function.exit); close(); }
+=== fresh_named T
+int f(int *a, int *b, int c) { return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rn(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource pf(k: int32) { field j: int32; owns r(k); }
+resource pn(k: int32) { field j: int32; owns c: rn(k); fact c.j == j; }
+resource p0(k: int32) { owns c: rn(k); }
+resource vp(k: int32, p: int32*) { field j: int32; owns cell(p); }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes *a; ensures result == 1; } by { fold(cell(a)); let u = fold(rn(0), { j: 1 }); let { q: z } = unfold(u); have z == a by close();  step_until(function.exit); close(); }
+=== fresh_unnamed T
+int f(int *a, int *b, int c) { return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rn(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource pf(k: int32) { field j: int32; owns r(k); }
+resource pn(k: int32) { field j: int32; owns c: rn(k); fact c.j == j; }
+resource p0(k: int32) { owns c: rn(k); }
+resource vp(k: int32, p: int32*) { field j: int32; owns cell(p); }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes *a; ensures result == 1; } by { fold(cell(a)); fold(r(0)); let { q: z } = unfold(r(0)); have z == a by close();  step_until(function.exit); close(); }
+=== openonly T
+int f(int *a, int *b, int c) { return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rn(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource pf(k: int32) { field j: int32; owns r(k); }
+resource pn(k: int32) { field j: int32; owns c: rn(k); fact c.j == j; }
+resource p0(k: int32) { owns c: rn(k); }
+resource vp(k: int32, p: int32*) { field j: int32; owns cell(p); }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: pf(0); ensures result == 1; } by { unfold(s); let u = fold(pf(0), { j: 1 }); unfold(u); let { q: x } = unfold(r(0));  step_until(function.exit); close(); }
+=== wk T
+int f(int *a, int *b, int c) { *b = 1; return 1; }
+---
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rn(k: int32) { field j: int32; let q: int32* where 0 == 0; owns cell(q); }
+resource pf(k: int32) { field j: int32; owns r(k); }
+resource pn(k: int32) { field j: int32; owns c: rn(k); fact c.j == j; }
+resource p0(k: int32) { owns c: rn(k); }
+resource vp(k: int32, p: int32*) { field j: int32; owns cell(p); }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: pf(0); owns *b; ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); fold(r(0)); step(); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }

@@ -1,0 +1,38 @@
+=== none T rust g
+pub fn g(z: &mut i32) -> i32 { *z = 1; 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+resource rr(k: i32) { owns r(k); }
+
+fn g(z: &mut i32) -> i32 { consumes r(0); requires 0 == 0; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== sw F rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(z: &mut i32) -> i32 { sw(0); *z = 1; 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+resource rr(k: i32) { owns r(k); }
+extern fn sw(k: i32) -> i32 { owns r(0); }
+fn g(z: &mut i32) -> i32 { consumes r(0); requires 0 == 0; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== sw2 F rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(z: &mut i32) -> i32 { let a = sw(0); *z = 1; 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+resource rr(k: i32) { owns r(k); }
+fn sw(k: i32) -> i32 { owns r(0); }
+fn g(z: &mut i32) -> i32 { consumes r(0); requires 0 == 0; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== nsw T rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(z: &mut i32) -> i32 { let a = sw(0); *z = 1; 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+resource rr(k: i32) { owns r(k); }
+fn sw(k: i32) -> i32 { ensures result == k; }
+fn g(z: &mut i32) -> i32 { consumes r(0); requires 0 == 0; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== two F rust g
+pub fn g(z: &mut i32) -> i32 { 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+resource rr(k: i32) { owns r(k); }
+
+fn g(z: &mut i32) -> i32 { consumes r(0); consumes r(0); requires 0 == 0; ensures result == 7; } by { let { q: x } = unfold(r(0)); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }

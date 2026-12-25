@@ -1,0 +1,251 @@
+=== th0_0 F cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(0); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { owns r(0); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes ensuring { owns r(0); owns z; } { returned => { } threw => { step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== thT0_0 T cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(0); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes ensuring { owns r(0); owns z; } { returned => { } threw => { step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== th0_1 F cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { owns r(0); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes ensuring { owns r(0); owns z; } { returned => { } threw => { step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== thT0_1 T cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes ensuring { owns r(0); owns z; } { returned => { } threw => { step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== th1_0 F cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(0); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { owns r(0); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes { returned => { } threw => { step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== thT1_0 T cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(0); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes { returned => { } threw => { step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== th1_1 F cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { owns r(0); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes { returned => { } threw => { step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== thT1_1 T cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes { returned => { } threw => { step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== th2_0 F cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(0); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { owns r(0); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes { returned => { step_until(function.exit); close(); } threw => { step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close();  } } }
+=== thT2_0 T cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(0); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes { returned => { step_until(function.exit); close(); } threw => { step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close();  } } }
+=== th2_1 F cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { owns r(0); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes { returned => { step_until(function.exit); close(); } threw => { step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close();  } } }
+=== thT2_1 T cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+int g(int& z) { try { sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); outcomes { returned => { step_until(function.exit); close(); } threw => { step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close();  } } }
+=== dtF0 F cpp g noexc
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) noexcept { { S s(&z); } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+extern S::~S() { owns this->p; owns this->p[0..1]; owns r(0); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== duF0 F cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) { try { S s(&z); sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+extern S::~S() { owns this->p; owns this->p[0..1]; owns r(0); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); outcomes { returned => { step(); } threw => { step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== dtF1 F cpp g noexc
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) noexcept { { S s(&z); } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+extern S::~S() { owns this->p; owns this->p[0..1]; owns r(0); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== duF1 F cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) { try { S s(&z); sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+extern S::~S() { owns this->p; owns this->p[0..1]; owns r(0); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); outcomes { returned => { step(); step(); } threw => { step(); step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== dtF2 F cpp g noexc
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) noexcept { { S s(&z); } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+extern S::~S() { owns this->p; owns this->p[0..1]; owns r(0); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); step(); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== duF2 F cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) { try { S s(&z); sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+extern S::~S() { owns this->p; owns this->p[0..1]; owns r(0); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); outcomes { returned => { step(); step(); step(); } threw => { step(); step(); step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== dtT0 T cpp g noexc
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) noexcept { { S s(&z); } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+S::~S() { owns this->p; owns this->p[0..1]; requires separate(memory(*this), memory(this->p[0..1])); ensures this->p == old(this->p); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== duT0 T cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) { try { S s(&z); sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+S::~S() { owns this->p; owns this->p[0..1]; requires separate(memory(*this), memory(this->p[0..1])); ensures this->p == old(this->p); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); outcomes { returned => { step(); } threw => { step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== dtT1 T cpp g noexc
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) noexcept { { S s(&z); } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+S::~S() { owns this->p; owns this->p[0..1]; requires separate(memory(*this), memory(this->p[0..1])); ensures this->p == old(this->p); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== duT1 T cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) { try { S s(&z); sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+S::~S() { owns this->p; owns this->p[0..1]; requires separate(memory(*this), memory(this->p[0..1])); ensures this->p == old(this->p); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); outcomes { returned => { step(); step(); } threw => { step(); step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== dtT2 T cpp g noexc
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) noexcept { { S s(&z); } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+S::~S() { owns this->p; owns this->p[0..1]; requires separate(memory(*this), memory(this->p[0..1])); ensures this->p == old(this->p); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); step(); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== duT2 T cpp g scalar
+int sw(int k) { if (k == 1) { throw 7; } return 7; }
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) { try { S s(&z); sw(1); } catch (int c) { } return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+S::~S() { owns this->p; owns this->p[0..1]; requires separate(memory(*this), memory(this->p[0..1])); ensures this->p == old(this->p); }
+extern int32 sw(int32 k) throws int32 { ensures 0 == 0; }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); outcomes { returned => { step(); step(); step(); } threw => { step(); step(); step(); } } let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }
+=== sv F cpp g noexc
+struct S { int* p; explicit S(int* a) noexcept : p(a) { } ~S() noexcept { *p = 3; } };
+void sv(int k) noexcept;
+int g(int& z) noexcept { sv(0); return 7; }
+---
+resource r(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource rr(k: int32) { owns r(k); }
+S::S(int32* a) { owns this->p; ensures this->p == a; }
+extern void sv(int32 k) { owns r(0); }
+S::~S() { owns this->p; owns this->p[0..1]; requires separate(memory(*this), memory(this->p[0..1])); ensures this->p == old(this->p); }
+int32 g(int32& z) { consumes r(0); owns z; ensures result == 7; } by { let { q: x } = unfold(r(0)); fold(r(0)); step(); let { q: y } = unfold(r(0)); have x == y by close(); step_until(function.exit); close(); }

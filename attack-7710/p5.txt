@@ -1,0 +1,264 @@
+=== nd_sep_call F
+void sw(int k, int *b); int f(int *a, int *b) { sw(0, b); return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+extern void sw(int32 k, int32* b) { owns h: nd(k); consumes *b; ensures h.q == b; }
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, memory(*b)) by close(); step(); have contains(h, memory(*b)) by close(); apply(ne2(h, b, b));  step_until(function.exit); close(); }
+=== nd_sep_refold F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, memory(*b)) by close(); unfold(h); let h = fold(nd(0), { q: b }); have contains(h, memory(*b)) by close(); apply(ne2(h, b, b));  step_until(function.exit); close(); }
+=== nd_sep_refold2 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, memory(*b)) by close(); unfold(h); let g = fold(nd(0), { q: b }); have contains(g, memory(*b)) by close(); apply(ne2(g, b, b));  step_until(function.exit); close(); }
+=== nd_sep_at F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, memory(*b)) by close(); unfold(h); have separate(memory(*a), memory(*b)) by close(); have contains(h, memory(*b)) by close(); apply(ne2(h, b, b));  step_until(function.exit); close(); }
+=== nd_sep_loop F
+void sw(int k, int *b); int f(int *a, int *b) { int i = 0; while (i < 1) { sw(0, b); i = i + 1; } return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+extern void sw(int32 k, int32* b) { owns h: nd(k); }
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, memory(*b)) by close(); step(); step(); loop { decreases 1 - i; invariant 0 <= i and i <= 1; owns h: nd(0); initialize by { close(); } maintain by { step(); step(); close(); } } have h.q == a by close();  step_until(function.exit); close(); }
+=== nd_sepc_call F
+void sw(int k, int *b); int f(int *a, int *b) { sw(0, b); return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+extern void sw(int32 k, int32* b) { owns h: nd(k); consumes *b; ensures h.q == b; }
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, cell(b)) by close(); step(); have separate(memory(*b), memory(*b)) by close(); apply(ne(b, b));  step_until(function.exit); close(); }
+=== nd_sepc_refold F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, cell(b)) by close(); unfold(h); let h = fold(nd(0), { q: b }); have separate(memory(*b), memory(*b)) by close(); apply(ne(b, b));  step_until(function.exit); close(); }
+=== nd_sepc_refold2 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, cell(b)) by close(); unfold(h); let g = fold(nd(0), { q: b }); have separate(memory(*b), memory(*b)) by close(); apply(ne(b, b));  step_until(function.exit); close(); }
+=== nd_sepc_at F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, cell(b)) by close(); unfold(h); have separate(memory(*a), memory(*b)) by close(); have separate(memory(*b), memory(*b)) by close(); apply(ne(b, b));  step_until(function.exit); close(); }
+=== nd_sepc_loop F
+void sw(int k, int *b); int f(int *a, int *b) { int i = 0; while (i < 1) { sw(0, b); i = i + 1; } return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+extern void sw(int32 k, int32* b) { owns h: nd(k); }
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, cell(b)) by close(); step(); step(); loop { decreases 1 - i; invariant 0 <= i and i <= 1; owns h: nd(0); initialize by { close(); } maintain by { step(); step(); close(); } } have h.q == a by close();  step_until(function.exit); close(); }
+=== nd_con_call F
+void sw(int k, int *b); int f(int *a, int *b) { sw(0, b); return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+extern void sw(int32 k, int32* b) { owns h: nd(k); consumes *b; ensures h.q == b; }
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have contains(h, memory(*a)) by close(); step(); have separate(h, memory(*a)) by close(); apply(ne2(h, a, a));  step_until(function.exit); close(); }
+=== nd_con_refold F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have contains(h, memory(*a)) by close(); unfold(h); let h = fold(nd(0), { q: b }); have separate(h, memory(*a)) by close(); apply(ne2(h, a, a));  step_until(function.exit); close(); }
+=== nd_con_refold2 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have contains(h, memory(*a)) by close(); unfold(h); let g = fold(nd(0), { q: b }); have separate(g, memory(*a)) by close(); apply(ne2(g, a, a));  step_until(function.exit); close(); }
+=== nd_con_at F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have contains(h, memory(*a)) by close(); unfold(h); have separate(memory(*a), memory(*b)) by close(); have separate(h, memory(*a)) by close(); apply(ne2(h, a, a));  step_until(function.exit); close(); }
+=== nd_con_loop F
+void sw(int k, int *b); int f(int *a, int *b) { int i = 0; while (i < 1) { sw(0, b); i = i + 1; } return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+extern void sw(int32 k, int32* b) { owns h: nd(k); }
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have contains(h, memory(*a)) by close(); step(); step(); loop { decreases 1 - i; invariant 0 <= i and i <= 1; owns h: nd(0); initialize by { close(); } maintain by { step(); step(); close(); } } have h.q == a by close();  step_until(function.exit); close(); }
+=== nd_none_call F
+void sw(int k, int *b); int f(int *a, int *b) { sw(0, b); return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+extern void sw(int32 k, int32* b) { owns h: nd(k); consumes *b; ensures h.q == b; }
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); step(); have h.q == a by close();  step_until(function.exit); close(); }
+=== nd_none_refold F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); unfold(h); let h = fold(nd(0), { q: b }); have h.q == a by close();  step_until(function.exit); close(); }
+=== nd_none_refold2 F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); unfold(h); let g = fold(nd(0), { q: b }); have g.q == a by close();  step_until(function.exit); close(); }
+=== nd_none_at F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); unfold(h); have separate(memory(*a), memory(*b)) by close(); have h.q == a by close();  step_until(function.exit); close(); }
+=== nd_none_loop F
+void sw(int k, int *b); int f(int *a, int *b) { int i = 0; while (i < 1) { sw(0, b); i = i + 1; } return 1; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+extern void sw(int32 k, int32* b) { owns h: nd(k); }
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); step(); step(); loop { decreases 1 - i; invariant 0 <= i and i <= 1; owns h: nd(0); initialize by { close(); } maintain by { step(); step(); close(); } } have h.q == a by close();  step_until(function.exit); close(); }
+=== nd_T_sep T
+int f(int *a, int *b) { return 7; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); have separate(h, memory(*b)) by close(); have contains(h, memory(*a)) by close();  step_until(function.exit); close(); }
+=== nd_T_eq T
+void sw(int k, int *b); int f(int *a, int *b) { sw(0, b); return 7; }
+---
+import click::separation;
+verifying "t.c";
+resource cell(p: int32*) { owns *p; }
+resource nd(k: int32) { field q: int32*; owns *q; }
+resource an(k: int32) { let q: int32* where 0 == 0; owns *q; }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+theorem ne2(A: Resource, a: int32*, b: int32*) { requires separate(A, memory(*b)); requires contains(A, memory(*a)); ensures a != b by { apply(separation::contains_refl(memory(*b))); apply(separation::separate_restrict(A, memory(*b), memory(*a), memory(*b))); apply(ne(a, b)); close(); } }
+extern void sw(int32 k, int32* b) { owns h: nd(k); consumes *b; ensures h.q == b; }
+int32 f(int32* a, int32* b) { consumes *a; consumes *b; ensures result == 7; } by { let h = fold(nd(0), { q: a }); step(); have h.q == b by close();  step_until(function.exit); close(); }

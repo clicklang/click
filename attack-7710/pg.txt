@@ -1,0 +1,156 @@
+=== nm_m T
+int f(int *a, int *b, int c) { return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: sl(0); requires s.m == Slot::Full(1); ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); fold(r(0)); let s = fold(sl(0), { m: Slot::Full(1) }); unfold(s); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== nm_m2 T
+int f(int *a, int *b, int c) { return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: sl(0); requires s.m == Slot::Full(1); ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); fold(r(0)); let u = fold(sl(0), { m: Slot::Full(1) }); unfold(u); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== nm_fac T
+int f(int *a, int *b, int c) { return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: sl(0); requires s.m == Slot::Full(1); ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); fold(r(0)); let u = fold(sl(0), { m: Slot::Full(1) }); have u.m == Slot::Full(1) by close(); unfold(u); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== nm_s2 T
+int f(int *a, int *b, int c) { return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: s2(0); requires s.m == Slot::Full(1); ensures result == 1; } by { unfold(s); unfold(rp(0)); let { q: x } = unfold(r(0)); fold(r(0)); fold(rp(0)); let u = fold(s2(0), { m: Slot::Full(1) }); unfold(u); unfold(rp(0)); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== nm_f T
+int f(int *a, int *b, int c) { return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes s: rf(0); ensures result == 1; } by { unfold(s); let { q: x } = unfold(r(0)); fold(r(0)); let u = fold(rf(0), { j: 1 }); unfold(u); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== un_p T
+int f(int *a, int *b, int c) { return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes rp(0); ensures result == 1; } by { unfold(rp(0)); let { q: x } = unfold(r(0)); fold(r(0)); fold(rp(0)); unfold(rp(0)); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== un_r T
+int f(int *a, int *b, int c) { return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes r(0); ensures result == 1; } by { let { q: x } = unfold(r(0)); fold(r(0)); let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== fr_m T
+int f(int *a, int *b, int c) { return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes *a; ensures result == 1; } by { fold(cell(a)); fold(r(0)); let u = fold(sl(0), { m: Slot::Full(1) }); unfold(u); let { q: z } = unfold(r(0)); have z == a by close();  step_until(function.exit); close(); }
+=== fr_f T
+int f(int *a, int *b, int c) { return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes *a; ensures result == 1; } by { fold(cell(a)); fold(r(0)); let u = fold(rf(0), { j: 1 }); unfold(u); let { q: z } = unfold(r(0)); have z == a by close();  step_until(function.exit); close(); }
+=== br_ens T
+int f(int *a, int *b, int c) { if (c) { *b = 1; } return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes r(0); owns *b; ensures result == 1; } by { let { q: x } = unfold(r(0)); fold(r(0)); branch ensuring { owns r(0); owns *b; } { true => { step(); } false => { } } let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== br_no T
+int f(int *a, int *b, int c) { if (c) { *b = 1; } return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes r(0); owns *b; ensures result == 1; } by { let { q: x } = unfold(r(0)); fold(r(0)); branch { true => { step(); } false => { } } let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== br_ef T
+int f(int *a, int *b, int c) { if (c) { *b = 1; } return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes r(0); owns *b; ensures result == 1; } by { let { q: x } = unfold(r(0)); fold(r(0)); branch ensuring { owns *b; } { true => { step(); } false => { } } let { q: z } = unfold(r(0)); have z == x by close();  step_until(function.exit); close(); }
+=== br_open T
+int f(int *a, int *b, int c) { if (c) { *b = 1; } return 1; }
+---
+spec enum Slot { Empty, Full(int32), }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource rp(k: int32) { owns r(k); }
+resource rf(k: int32) { field j: int32; owns r(k); }
+resource sl(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns r(a); }, } }
+resource s2(a: int32) { field m: Slot; match m { Slot::Empty => { }, Slot::Full(v) => { owns rp(a); }, } }
+verifying "t.c";
+int32 f(int32* a, int32* b, int32 c) { consumes r(0); owns *b; ensures result == 1; } by { let { q: x } = unfold(r(0)); branch ensuring { owns cell(x); owns *b; } { true => { step(); } false => { } } fold(r(0));  step_until(function.exit); close(); }

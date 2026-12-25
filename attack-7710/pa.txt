@@ -1,0 +1,516 @@
+=== ifo_ok T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 <= k { let q: int32* where 0 == 0; owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== ifo_un T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 <= k { let q: int32* where 0 == 0; owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { unfold(r(1));  step_until(function.exit); close(); }
+=== ifo_name T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 <= k { let q: int32* where 0 == 0; owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1));  step_until(function.exit); close(); }
+=== ifo_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 <= k { let q: int32* where 0 == 0; owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1)); let { q: y } = unfold(r(1)); have x == y by close();  step_until(function.exit); close(); }
+=== ifo_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 <= k { let q: int32* where 0 == 0; owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { have contains(r(1), r(1)) by { apply(separation::contains_refl(r(1))); close(); }  step_until(function.exit); close(); }
+=== ifo_dup F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 <= k { let q: int32* where 0 == 0; owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); produces 2 of r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== ift_ok T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32* where 0 == 0; if 0 <= k { owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== ift_un T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32* where 0 == 0; if 0 <= k { owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { unfold(r(1));  step_until(function.exit); close(); }
+=== ift_name T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32* where 0 == 0; if 0 <= k { owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1));  step_until(function.exit); close(); }
+=== ift_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32* where 0 == 0; if 0 <= k { owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1)); let { q: y } = unfold(r(1)); have x == y by close();  step_until(function.exit); close(); }
+=== ift_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32* where 0 == 0; if 0 <= k { owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { have contains(r(1), r(1)) by { apply(separation::contains_refl(r(1))); close(); }  step_until(function.exit); close(); }
+=== ift_dup F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32* where 0 == 0; if 0 <= k { owns *q; } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); produces 2 of r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== mt_ok T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(m: Sh) { match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns r0(Sh::A(k)); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== mt_un T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(m: Sh) { match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns r0(Sh::A(k)); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { unfold(r(1));  step_until(function.exit); close(); }
+=== mt_name T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(m: Sh) { match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns r0(Sh::A(k)); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1));  step_until(function.exit); close(); }
+=== mt_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(m: Sh) { match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns r0(Sh::A(k)); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1)); let { q: y } = unfold(r(1)); have x == y by close();  step_until(function.exit); close(); }
+=== mt_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(m: Sh) { match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns r0(Sh::A(k)); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { have contains(r(1), r(1)) by { apply(separation::contains_refl(r(1))); close(); }  step_until(function.exit); close(); }
+=== mt_dup F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(m: Sh) { match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns r0(Sh::A(k)); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); produces 2 of r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== mf_ok T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns h: r0(k); fact h.m == Sh::A(k); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== mf_un T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns h: r0(k); fact h.m == Sh::A(k); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { unfold(r(1));  step_until(function.exit); close(); }
+=== mf_name T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns h: r0(k); fact h.m == Sh::A(k); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1));  step_until(function.exit); close(); }
+=== mf_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns h: r0(k); fact h.m == Sh::A(k); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1)); let { q: y } = unfold(r(1)); have x == y by close();  step_until(function.exit); close(); }
+=== mf_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns h: r0(k); fact h.m == Sh::A(k); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { have contains(r(1), r(1)) by { apply(separation::contains_refl(r(1))); close(); }  step_until(function.exit); close(); }
+=== mf_dup F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r0(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+resource r(k: int32) { owns h: r0(k); fact h.m == Sh::A(k); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); produces 2 of r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== mf2_ok T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== mf2_un T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { unfold(r(1));  step_until(function.exit); close(); }
+=== mf2_name T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1));  step_until(function.exit); close(); }
+=== mf2_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1)); let { q: y } = unfold(r(1)); have x == y by close();  step_until(function.exit); close(); }
+=== mf2_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { have contains(r(1), r(1)) by { apply(separation::contains_refl(r(1))); close(); }  step_until(function.exit); close(); }
+=== mf2_dup F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+enum Sh { A(int32), B }
+resource r(k: int32) { field m: Sh; match m { Sh::A(j) => { let q: int32* where 0 == 0; owns *q; }, Sh::B => { } } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); produces 2 of r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== rec_ok T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 < k { let q: int32* where 0 == 0; owns *q; owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== rec_un T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 < k { let q: int32* where 0 == 0; owns *q; owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { unfold(r(1));  step_until(function.exit); close(); }
+=== rec_name T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 < k { let q: int32* where 0 == 0; owns *q; owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1));  step_until(function.exit); close(); }
+=== rec_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 < k { let q: int32* where 0 == 0; owns *q; owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1)); let { q: y } = unfold(r(1)); have x == y by close();  step_until(function.exit); close(); }
+=== rec_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 < k { let q: int32* where 0 == 0; owns *q; owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { have contains(r(1), r(1)) by { apply(separation::contains_refl(r(1))); close(); }  step_until(function.exit); close(); }
+=== rec_dup F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { if 0 < k { let q: int32* where 0 == 0; owns *q; owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); produces 2 of r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== rect_ok T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource cl(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource r(k: int32) { if 0 < k { owns cl(k); owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== rect_un T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource cl(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource r(k: int32) { if 0 < k { owns cl(k); owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { unfold(r(1));  step_until(function.exit); close(); }
+=== rect_name T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource cl(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource r(k: int32) { if 0 < k { owns cl(k); owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1));  step_until(function.exit); close(); }
+=== rect_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource cl(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource r(k: int32) { if 0 < k { owns cl(k); owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1)); let { q: y } = unfold(r(1)); have x == y by close();  step_until(function.exit); close(); }
+=== rect_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource cl(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource r(k: int32) { if 0 < k { owns cl(k); owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { have contains(r(1), r(1)) by { apply(separation::contains_refl(r(1))); close(); }  step_until(function.exit); close(); }
+=== rect_dup F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource cl(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource r(k: int32) { if 0 < k { owns cl(k); owns r(k - 1); } }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); produces 2 of r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== gen_ok T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: void* where 0 == 0; owns *(q as int32*); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== gen_un T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: void* where 0 == 0; owns *(q as int32*); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { unfold(r(1));  step_until(function.exit); close(); }
+=== gen_name T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: void* where 0 == 0; owns *(q as int32*); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1));  step_until(function.exit); close(); }
+=== gen_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: void* where 0 == 0; owns *(q as int32*); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1)); let { q: y } = unfold(r(1)); have x == y by close();  step_until(function.exit); close(); }
+=== gen_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: void* where 0 == 0; owns *(q as int32*); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { have contains(r(1), r(1)) by { apply(separation::contains_refl(r(1))); close(); }  step_until(function.exit); close(); }
+=== gen_dup F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: void* where 0 == 0; owns *(q as int32*); }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); produces 2 of r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== pp_ok T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32** where 0 == 0; owns *q; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== pp_un T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32** where 0 == 0; owns *q; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { unfold(r(1));  step_until(function.exit); close(); }
+=== pp_name T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32** where 0 == 0; owns *q; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1));  step_until(function.exit); close(); }
+=== pp_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32** where 0 == 0; owns *q; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1)); let { q: y } = unfold(r(1)); have x == y by close();  step_until(function.exit); close(); }
+=== pp_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32** where 0 == 0; owns *q; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { have contains(r(1), r(1)) by { apply(separation::contains_refl(r(1))); close(); }  step_until(function.exit); close(); }
+=== pp_dup F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: int32** where 0 == 0; owns *q; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); produces 2 of r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== int_ok T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: uint64 where 0 == 0; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by {  step_until(function.exit); close(); }
+=== int_un T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: uint64 where 0 == 0; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { unfold(r(1));  step_until(function.exit); close(); }
+=== int_name T
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: uint64 where 0 == 0; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1));  step_until(function.exit); close(); }
+=== int_eq F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: uint64 where 0 == 0; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); consumes r(1); ensures result == 1; } by { let { q: x } = unfold(r(1)); let { q: y } = unfold(r(1)); have x == y by close();  step_until(function.exit); close(); }
+=== int_sep F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: uint64 where 0 == 0; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); ensures result == 1; } by { have contains(r(1), r(1)) by { apply(separation::contains_refl(r(1))); close(); }  step_until(function.exit); close(); }
+=== int_dup F
+int f(int *a, int *b) { return 1; }
+---
+import click::separation;
+resource r(k: int32) { let q: uint64 where 0 == 0; }
+verifying "t.c";
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(int32* a, int32* b) { consumes r(1); produces 2 of r(1); ensures result == 1; } by {  step_until(function.exit); close(); }

@@ -1,0 +1,1989 @@
+=== fp_sw_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c, void (*fp)(unsigned long *, unsigned long)) { unsigned long a; unsigned long b; a = n[1]; fp(n, w); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c, void (*fp)(uint64*, uint64)) { requires SW(fp); consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== fp_sw_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c, void (*fp)(unsigned long *, unsigned long)) { unsigned long a; unsigned long b; a = n[1]; fp(n, w); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c, void (*fp)(uint64*, uint64)) { requires SW(fp); consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== fp_si_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c, int (*fp)(unsigned long *, unsigned long)) { unsigned long a; unsigned long b; a = n[1]; fp(n, w); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c, int32 (*fp)(uint64*, uint64)) { requires SI(fp); consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== fp_si_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c, int (*fp)(unsigned long *, unsigned long)) { unsigned long a; unsigned long b; a = n[1]; fp(n, w); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c, int32 (*fp)(uint64*, uint64)) { requires SI(fp); consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== fp_ph_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c, void (*fp)(unsigned long *, unsigned long)) { unsigned long a; unsigned long b; a = n[1]; fp(n, w); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c, void (*fp)(uint64*, uint64)) { requires SP(fp); consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); fold(ph(n, w)); step(); unfold(ph(n, w)); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== fp_ot_0 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c, void (*fp)(int *)) { unsigned long a; unsigned long b; a = n[1]; fp(z); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c, void (*fp)(int32*)) { requires OT(fp); consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== fp_ot_1 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c, void (*fp)(int *)) { unsigned long a; unsigned long b; a = n[1]; fp(z); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c, void (*fp)(int32*)) { requires OT(fp); consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== goto_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c) goto out; set(n, w); out: ; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => {  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== goto_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c) goto out; set(n, w); out: ; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => {  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== goto_2 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c) goto out; set(n, w); out: ; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== goto_3 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c) goto out; set(n, w); out: ; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== gotoT_0 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c) goto out; other(z); out: ; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => {  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== gotoT_1 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c) goto out; other(z); out: ; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => {  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== gotoT_2 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c) goto out; other(z); out: ; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== gotoT_3 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c) goto out; other(z); out: ; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_2 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_3 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_4 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_5 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_6 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_7 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_8 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_9 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_10 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_11 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_12 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step(); step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_13 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step(); step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_14 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step(); step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== tern_15 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? seti(n, w) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step(); step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_0 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_1 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_2 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_3 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_4 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_5 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_6 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_7 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_8 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_9 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_10 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_11 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_12 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step(); step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_13 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step(); step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_14 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step(); step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ternT_15 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = c ? oi(z) : 2; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step(); step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_2 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_3 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_4 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_5 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_6 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_7 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_8 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_9 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_10 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_11 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_12 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_13 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_14 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== and_15 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_0 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_1 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_2 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_3 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => {  } } step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_4 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_5 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_6 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_7 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step();  } false => { step();  } } step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_8 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_9 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_10 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_11 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => {  } } step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_12 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_13 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_14 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== andT_15 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (c && oi(z)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { true => { step(); step();  } false => { step();  } } step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== asg_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = seti(n, w); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== asg_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = seti(n, w); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== asg_2 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = seti(n, w); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== asgT_0 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = oi(z); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== asgT_1 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = oi(z); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== asgT_2 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = oi(z); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== arg_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = seti(n, w) + 1; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== arg_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = seti(n, w) + 1; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== arg_2 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = seti(n, w) + 1; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== arg_3 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = seti(n, w) + 1; b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== blk_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; { int t = 1; set(n, w); } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== blk_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; { int t = 1; set(n, w); } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== blk_2 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; { int t = 1; set(n, w); } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== blkT_0 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; { int t = 1; *z = t; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== blkT_1 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; { int t = 1; *z = t; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== blkT_2 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; { int t = 1; *z = t; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ifc_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ifc_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== ifc_2 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; if (seti(n, w)) { *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); step(); branch { true => { step();  } false => {  } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== comma_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = (set(n, w), 1); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== comma_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = (set(n, w), 1); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== comma_2 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; c = (set(n, w), 1); b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); step(); step(); step(); unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== sw_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; switch (c) { case 1: set(n, w); break; default: *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { case 1 => { step(); } default => { } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== sw_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; switch (c) { case 1: set(n, w); break; default: *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { case 1 => { step(); } default => { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== sw_2 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; switch (c) { case 1: set(n, w); break; default: *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { case 1 => { step(); step(); } default => { } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== sw_3 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; switch (c) { case 1: set(n, w); break; default: *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { case 1 => { step(); step(); } default => { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== sw_4 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; switch (c) { case 1: set(n, w); break; default: *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { 1 => { step(); } default => { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== sw_5 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; switch (c) { case 1: set(n, w); break; default: *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { 1 => { step(); } default => { step(); step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== sw_6 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; switch (c) { case 1: set(n, w); break; default: *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { 1 => { step(); step(); } default => { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== sw_7 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; switch (c) { case 1: set(n, w); break; default: *z = 1; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); branch { 1 => { step(); step(); } default => { step(); step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== brk_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; while (1) { if (c) { set(n, w); } break; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); loop { decreases 1; owns h(n, w); owns *z; maintain by { branch { true => { step();  } false => {  } } step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== brk_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; while (1) { if (c) { set(n, w); } break; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); loop { decreases 1; owns h(n, w); owns *z; maintain by { step(); branch { true => { step();  } false => {  } } step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== brk1_0 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; while (1) { set(n, w); break; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); loop { decreases 1; owns h(n, w); owns *z; maintain by { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== brk1_1 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; while (1) { set(n, w); break; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); loop { decreases 1; owns h(n, w); owns *z; maintain by { step(); step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== brk1_2 F
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; while (1) { set(n, w); break; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); loop { decreases 1; owns h(n, w); owns *z; maintain by { step(); step(); step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== brkT_0 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; while (1) { *z = 1; break; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); loop { decreases 1; owns *z; maintain by { step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== brkT_1 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; while (1) { *z = 1; break; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); loop { decreases 1; owns *z; maintain by { step(); step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }
+=== brkT_2 T
+void set(unsigned long *n, unsigned long w); int seti(unsigned long *n, unsigned long w); void other(int *z); int oi(int *z);
+int g(unsigned long *n, unsigned long w, int *z, int c) { unsigned long a; unsigned long b; a = n[1]; while (1) { *z = 1; break; } b = n[1]; if (a == b) return 5; return 7; }
+---
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+resource ph(n: uint64*, w: uint64) { owns h(n, w); }
+contract void SW(uint64* n, uint64 w) { owns h(n, w); }
+contract int32 SI(uint64* n, uint64 w) { owns h(n, w); }
+contract void SP(uint64* n, uint64 w) { owns ph(n, w); }
+contract void OT(int32* z) { owns *z; }
+contract int32 OI(int32* z) { owns *z; }
+verifying "t.c";
+extern void set(uint64* n, uint64 w) { owns h(n, w); }
+extern int32 seti(uint64* n, uint64 w) { owns h(n, w); }
+extern void other(int32* z) { owns *z; }
+extern int32 oi(int32* z) { owns *z; }
+int32 g(uint64* n, uint64 w, int32* z, int32 c) { consumes h(n, w); owns *z; ensures result == 5; } by { step(); step(); unfold(h(n, w)); step(); fold(h(n, w)); loop { decreases 1; owns *z; maintain by { step(); step(); step(); } } unfold(h(n, w)); step(); have a == b by close(); step_until(function.exit); close(); }

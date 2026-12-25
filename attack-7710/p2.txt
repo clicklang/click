@@ -1,0 +1,3372 @@
+=== L_two_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces box(0); } by { unfold(two(0));  step_until(function.exit); close(); }
+=== L_two_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces bb(0); } by { unfold(two(0)); fold(bb(0));  step_until(function.exit); close(); }
+=== L_two_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces cb(0, 1); } by { unfold(two(0)); fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_two_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces box(0); } by { unfold(two(0)); let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_two_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces b3(0); } by { unfold(two(0)); fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_two_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces g: vb(0); } by { unfold(two(0)); let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_two_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0);  } by { unfold(two(0));  step_until(function.exit); close(); }
+=== L_two_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces g: box(0); } by { unfold(two(0)); let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_two_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces two(0); } by { unfold(two(0)); fold(two(0));  step_until(function.exit); close(); }
+=== K_two_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces 2 of box(0); } by { unfold(two(0));  step_until(function.exit); close(); }
+=== K_two_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces box(0); produces box(0); } by { unfold(two(0));  step_until(function.exit); close(); }
+=== K_two_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes two(0); produces pb(0, 0); } by { unfold(two(0)); fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_plain_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces box(0); } by {  step_until(function.exit); close(); }
+=== L_plain_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces bb(0); } by { fold(bb(0));  step_until(function.exit); close(); }
+=== L_plain_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces cb(0, 1); } by { fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_plain_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces box(0); } by { let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_plain_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces b3(0); } by { fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_plain_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces g: vb(0); } by { let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_plain_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0);  } by {  step_until(function.exit); close(); }
+=== L_plain_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces g: box(0); } by { let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_plain_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces two(0); } by { fold(two(0));  step_until(function.exit); close(); }
+=== K_plain_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces 2 of box(0); } by {  step_until(function.exit); close(); }
+=== K_plain_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces box(0); produces box(0); } by {  step_until(function.exit); close(); }
+=== K_plain_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces pb(0, 0); } by { fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_of2_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces box(0); } by {  step_until(function.exit); close(); }
+=== L_of2_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces bb(0); } by { fold(bb(0));  step_until(function.exit); close(); }
+=== L_of2_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces cb(0, 1); } by { fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_of2_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces box(0); } by { let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_of2_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces b3(0); } by { fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_of2_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces g: vb(0); } by { let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_of2_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0);  } by {  step_until(function.exit); close(); }
+=== L_of2_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces g: box(0); } by { let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_of2_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces two(0); } by { fold(two(0));  step_until(function.exit); close(); }
+=== K_of2_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces 2 of box(0); } by {  step_until(function.exit); close(); }
+=== K_of2_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces box(0); produces box(0); } by {  step_until(function.exit); close(); }
+=== K_of2_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes 2 of box(0); produces pb(0, 0); } by { fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_bb_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces box(0); } by { unfold(bb(0));  step_until(function.exit); close(); }
+=== L_bb_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces bb(0); } by { unfold(bb(0)); fold(bb(0));  step_until(function.exit); close(); }
+=== L_bb_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces cb(0, 1); } by { unfold(bb(0)); fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_bb_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces box(0); } by { unfold(bb(0)); let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_bb_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces b3(0); } by { unfold(bb(0)); fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_bb_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces g: vb(0); } by { unfold(bb(0)); let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_bb_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0);  } by { unfold(bb(0));  step_until(function.exit); close(); }
+=== L_bb_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces g: box(0); } by { unfold(bb(0)); let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_bb_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces two(0); } by { unfold(bb(0)); fold(two(0));  step_until(function.exit); close(); }
+=== K_bb_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces 2 of box(0); } by { unfold(bb(0));  step_until(function.exit); close(); }
+=== K_bb_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces box(0); produces box(0); } by { unfold(bb(0));  step_until(function.exit); close(); }
+=== K_bb_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes box(0); produces pb(0, 0); } by { unfold(bb(0)); fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_bb2_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces box(0); } by { unfold(bb(0)); unfold(bb(0));  step_until(function.exit); close(); }
+=== L_bb2_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces bb(0); } by { unfold(bb(0)); unfold(bb(0)); fold(bb(0));  step_until(function.exit); close(); }
+=== L_bb2_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces cb(0, 1); } by { unfold(bb(0)); unfold(bb(0)); fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_bb2_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces box(0); } by { unfold(bb(0)); unfold(bb(0)); let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_bb2_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces b3(0); } by { unfold(bb(0)); unfold(bb(0)); fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_bb2_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces g: vb(0); } by { unfold(bb(0)); unfold(bb(0)); let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_bb2_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0);  } by { unfold(bb(0)); unfold(bb(0));  step_until(function.exit); close(); }
+=== L_bb2_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces g: box(0); } by { unfold(bb(0)); unfold(bb(0)); let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_bb2_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces two(0); } by { unfold(bb(0)); unfold(bb(0)); fold(two(0));  step_until(function.exit); close(); }
+=== K_bb2_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces 2 of box(0); } by { unfold(bb(0)); unfold(bb(0));  step_until(function.exit); close(); }
+=== K_bb2_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces box(0); produces box(0); } by { unfold(bb(0)); unfold(bb(0));  step_until(function.exit); close(); }
+=== K_bb2_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes bb(0); consumes bb(0); produces pb(0, 0); } by { unfold(bb(0)); unfold(bb(0)); fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_b3_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces box(0); } by { unfold(b3(0)); unfold(bb(0));  step_until(function.exit); close(); }
+=== L_b3_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces bb(0); } by { unfold(b3(0)); unfold(bb(0)); fold(bb(0));  step_until(function.exit); close(); }
+=== L_b3_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces cb(0, 1); } by { unfold(b3(0)); unfold(bb(0)); fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_b3_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces box(0); } by { unfold(b3(0)); unfold(bb(0)); let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_b3_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces b3(0); } by { unfold(b3(0)); unfold(bb(0)); fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_b3_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces g: vb(0); } by { unfold(b3(0)); unfold(bb(0)); let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_b3_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0);  } by { unfold(b3(0)); unfold(bb(0));  step_until(function.exit); close(); }
+=== L_b3_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces g: box(0); } by { unfold(b3(0)); unfold(bb(0)); let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_b3_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces two(0); } by { unfold(b3(0)); unfold(bb(0)); fold(two(0));  step_until(function.exit); close(); }
+=== K_b3_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces 2 of box(0); } by { unfold(b3(0)); unfold(bb(0));  step_until(function.exit); close(); }
+=== K_b3_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces box(0); produces box(0); } by { unfold(b3(0)); unfold(bb(0));  step_until(function.exit); close(); }
+=== K_b3_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes b3(0); consumes box(0); produces pb(0, 0); } by { unfold(b3(0)); unfold(bb(0)); fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_cb_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces box(0); } by { unfold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_cb_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces bb(0); } by { unfold(cb(0, 1)); fold(bb(0));  step_until(function.exit); close(); }
+=== L_cb_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces cb(0, 1); } by { unfold(cb(0, 1)); fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_cb_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces box(0); } by { unfold(cb(0, 1)); let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_cb_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces b3(0); } by { unfold(cb(0, 1)); fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_cb_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces g: vb(0); } by { unfold(cb(0, 1)); let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_cb_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0);  } by { unfold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_cb_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces g: box(0); } by { unfold(cb(0, 1)); let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_cb_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces two(0); } by { unfold(cb(0, 1)); fold(two(0));  step_until(function.exit); close(); }
+=== K_cb_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces 2 of box(0); } by { unfold(cb(0, 1));  step_until(function.exit); close(); }
+=== K_cb_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces box(0); produces box(0); } by { unfold(cb(0, 1));  step_until(function.exit); close(); }
+=== K_cb_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes cb(0, 1); consumes box(0); produces pb(0, 0); } by { unfold(cb(0, 1)); fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_pb_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces box(0); } by { unfold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_pb_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces bb(0); } by { unfold(pb(0, 0)); fold(bb(0));  step_until(function.exit); close(); }
+=== L_pb_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces cb(0, 1); } by { unfold(pb(0, 0)); fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_pb_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces box(0); } by { unfold(pb(0, 0)); let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_pb_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces b3(0); } by { unfold(pb(0, 0)); fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_pb_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces g: vb(0); } by { unfold(pb(0, 0)); let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_pb_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0);  } by { unfold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_pb_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces g: box(0); } by { unfold(pb(0, 0)); let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_pb_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces two(0); } by { unfold(pb(0, 0)); fold(two(0));  step_until(function.exit); close(); }
+=== K_pb_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces 2 of box(0); } by { unfold(pb(0, 0));  step_until(function.exit); close(); }
+=== K_pb_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces box(0); produces box(0); } by { unfold(pb(0, 0));  step_until(function.exit); close(); }
+=== K_pb_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes pb(0, 0); produces pb(0, 0); } by { unfold(pb(0, 0)); fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_vb_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces box(0); } by { unfold(h);  step_until(function.exit); close(); }
+=== L_vb_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces bb(0); } by { unfold(h); fold(bb(0));  step_until(function.exit); close(); }
+=== L_vb_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces cb(0, 1); } by { unfold(h); fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_vb_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces box(0); } by { unfold(h); let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_vb_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces b3(0); } by { unfold(h); fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_vb_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces g: vb(0); } by { unfold(h); let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_vb_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0);  } by { unfold(h);  step_until(function.exit); close(); }
+=== L_vb_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces g: box(0); } by { unfold(h); let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_vb_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces two(0); } by { unfold(h); fold(two(0));  step_until(function.exit); close(); }
+=== K_vb_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces 2 of box(0); } by { unfold(h);  step_until(function.exit); close(); }
+=== K_vb_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces box(0); produces box(0); } by { unfold(h);  step_until(function.exit); close(); }
+=== K_vb_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes h: vb(0); consumes box(0); produces pb(0, 0); } by { unfold(h); fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_lst_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces box(0); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0));  step_until(function.exit); close(); }
+=== L_lst_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces bb(0); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0)); fold(bb(0));  step_until(function.exit); close(); }
+=== L_lst_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces cb(0, 1); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0)); fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_lst_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces box(0); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0)); let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_lst_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces b3(0); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0)); fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_lst_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces g: vb(0); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0)); let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_lst_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2);  } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0));  step_until(function.exit); close(); }
+=== L_lst_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces g: box(0); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0)); let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_lst_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces two(0); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0)); fold(two(0));  step_until(function.exit); close(); }
+=== K_lst_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces 2 of box(0); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0));  step_until(function.exit); close(); }
+=== K_lst_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces box(0); produces box(0); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0));  step_until(function.exit); close(); }
+=== K_lst_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes lst(2); produces pb(0, 0); } by { unfold(lst(2)); unfold(lst(1)); unfold(lst(0)); fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_nm_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces box(0); } by {  step_until(function.exit); close(); }
+=== L_nm_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces bb(0); } by { fold(bb(0));  step_until(function.exit); close(); }
+=== L_nm_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces cb(0, 1); } by { fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_nm_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces box(0); } by { let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_nm_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces b3(0); } by { fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_nm_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces g: vb(0); } by { let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_nm_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0);  } by {  step_until(function.exit); close(); }
+=== L_nm_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces g: box(0); } by { let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_nm_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces two(0); } by { fold(two(0));  step_until(function.exit); close(); }
+=== K_nm_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces 2 of box(0); } by {  step_until(function.exit); close(); }
+=== K_nm_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces box(0); produces box(0); } by {  step_until(function.exit); close(); }
+=== K_nm_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes box(0); produces pb(0, 0); } by { fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_nm2_box F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces box(0); } by {  step_until(function.exit); close(); }
+=== L_nm2_bb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces bb(0); } by { fold(bb(0));  step_until(function.exit); close(); }
+=== L_nm2_cb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces cb(0, 1); } by { fold(cb(0, 1));  step_until(function.exit); close(); }
+=== L_nm2_open F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces box(0); } by { let { q: x } = unfold(box(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_nm2_b3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces b3(0); } by { fold(bb(0)); fold(b3(0));  step_until(function.exit); close(); }
+=== L_nm2_vb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces g: vb(0); } by { let g = fold(vb(0), { n: 1 });  step_until(function.exit); close(); }
+=== L_nm2_none F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0);  } by {  step_until(function.exit); close(); }
+=== L_nm2_nmd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces g: box(0); } by { let {q: x} = unfold(box(0)); let g = fold(box(0));  step_until(function.exit); close(); }
+=== K_nm2_two T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces two(0); } by { fold(two(0));  step_until(function.exit); close(); }
+=== K_nm2_of2 T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces 2 of box(0); } by {  step_until(function.exit); close(); }
+=== K_nm2_plain T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces box(0); produces box(0); } by {  step_until(function.exit); close(); }
+=== K_nm2_pb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes s: box(0); consumes t: box(0); produces pb(0, 0); } by { fold(pb(0, 0));  step_until(function.exit); close(); }
+=== L_wb F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes wb(0); produces box(0); } by { let {q: x} = unfold(wb(0));  step_until(function.exit); close(); }
+=== L_wb2 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes wb(0); produces box(0); } by { let {q: x} = unfold(wb(0)); fold(box(0));  step_until(function.exit); close(); }
+=== K_wb T
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes wb(0); produces box(0); produces box(0); } by { let {q: x} = unfold(wb(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_db F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes db(0); produces box(0); } by { let {q: x, s: y} = unfold(db(0)); fold(box(0));  step_until(function.exit); close(); }
+=== L_db2 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); produces db(0); } by { let {q: x} = unfold(box(0)); fold(db(0));  step_until(function.exit); close(); }
+=== L_db3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); consumes box(0); produces db(0); produces box(0); } by { let {q: x} = unfold(box(0)); let {q: y} = unfold(box(0)); fold(db(0));  step_until(function.exit); close(); }
+=== L_hd F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); produces hd(0); } by { let {q: x} = unfold(box(0)); unfold(blk(x)); fold(hd(0));  step_until(function.exit); close(); }
+=== L_dup F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); produces two(0); } by { fold(two(0));  step_until(function.exit); close(); }
+=== L_dup2 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); produces 2 of box(0); } by {  step_until(function.exit); close(); }
+=== L_dup3 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); produces box(0); produces box(0); } by {  step_until(function.exit); close(); }
+=== L_dup4 F
+void lose(int k) {  }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void lose(int32 k) { consumes box(0); produces box(0); produces box(0); } by { let {q: x} = unfold(box(0)); fold(box(0)); fold(blk(x));  step_until(function.exit); close(); }
+=== M_free1 F
+#include <stdlib.h>
+void f(int *a, int *b) { free(a); }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void f(int32* a, int32* b) { consumes blk(a); consumes blk(b);  } by { unfold(blk(a)); step(); fold(box(0));  step_until(function.exit); close(); }
+=== M_free1w T
+#include <stdlib.h>
+void f(int *a, int *b) { free(a); }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void f(int32* a, int32* b) { consumes blk(a); consumes blk(b); produces box(0); } by { unfold(blk(a)); step(); fold(box(0));  step_until(function.exit); close(); }
+=== M_f2 T
+#include <stdlib.h>
+void f(int *a, int *b) { free(a); free(b); }
+---
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+verifying "t.c";
+void f(int32* a, int32* b) { consumes blk(a); consumes blk(b);  } by { unfold(blk(a)); step(); unfold(blk(b)); step();  step_until(function.exit); close(); }
+=== R1 T
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R2 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { owns r(0); owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R3 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { owns 2 of r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R4 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { owns r(1); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R5 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns big(0); }
+extern int32 peek(int32 k) { owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R6 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { owns big(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R7 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { owns rs(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R8 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns big(0); owns r(0); }
+extern int32 peek(int32 k) { owns r(0); owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R9 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { views r(0); }
+extern int32 peek(int32 k) { owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R10 T
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { views r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R11 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns rtw(0); }
+extern int32 peek(int32 k) { owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R12 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); owns big(0); }
+extern int32 peek(int32 k) { owns rtw(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R13 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { owns s: r(0); owns t: r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R14 T
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns 2 of r(0); }
+extern int32 peek(int32 k) { owns r(0); owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R15 T
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); owns r(0); owns big(0); }
+extern int32 peek(int32 k) { owns r(0); owns big(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R16 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { owns r(k); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R17 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { consumes r(0); }
+extern int32 peek(int32 k) { owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R18 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { consumes r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R19 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); owns r(0); }
+extern int32 peek(int32 k) { consumes r(0); owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R20 F
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); }
+extern int32 peek(int32 k) { views r(0); owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }
+=== R21 T
+int peek(int k);
+---
+verifying "t.c";
+resource blk(p: int32*) { owns allocation(p, 4); owns p[0..1]; }
+resource box(k: int32) { let q: int32* where 0 == 0; owns blk(q); }
+resource bb(k: int32) { owns box(k); }
+resource b3(k: int32) { owns bb(k); }
+resource two(k: int32) { owns box(k); owns box(k); }
+resource cb(k: int32, c: int32) { if c != 0 { owns box(k); } }
+resource vb(k: int32) { field n: int32; owns box(k); }
+resource wb(k: int32) { let q: int32* where 0 == 0; owns blk(q); owns box(k); }
+resource pb(k: int32, j: int32) { owns box(k); owns box(j); }
+resource db(k: int32) { let q: int32* where 0 == 0; let s: int32* where 0 == 0; owns blk(q); owns blk(s); }
+resource lst(n: int32) { if n > 0 { owns box(0); owns lst(n - 1); } }
+resource hd(k: int32) { let q: int32* where 0 == 0; owns *q; }
+resource bfl(p: int32*) { field v: int32; owns blk(p); }
+resource cell(p: int32*) { owns *p; }
+resource r(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+resource big(k: int32) { owns r(k); }
+resource rtw(k: int32) { owns r(k); owns r(k); }
+resource rs(k: int32) { let q: int32* where 0 == 0; owns cell(q); }
+contract int32 Peek(int32 k) { owns r(0); owns r(0); }
+extern int32 peek(int32 k) { views r(0); owns r(0); }
+theorem peek_refines() { ensures Peek(&peek) by { reveal(Peek(&peek)); close(); } }

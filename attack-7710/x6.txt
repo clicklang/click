@@ -1,0 +1,84 @@
+=== plain_ow_7 T rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+extern fn sw(k: i32) -> i32 { owns r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { owns r(k); ensures result == 7; }
+=== id_ow_7_1 F rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+extern fn sw(k: i32) -> i32 { owns r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { consumes r(k); ensures result == 7; } by { let { q: x } = unfold(r(k)); fold(r(k)); step(); let { q: y } = unfold(r(k)); have x == y by close(); step_until(function.exit); close(); }
+=== id_ow_7_2 F rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+extern fn sw(k: i32) -> i32 { owns r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { consumes r(k); ensures result == 7; } by { let { q: x } = unfold(r(k)); fold(r(k)); step(); step(); let { q: y } = unfold(r(k)); have x == y by close(); step_until(function.exit); close(); }
+=== plain_ow_0 T rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+fn sw(k: i32) -> i32 { owns r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { owns r(k); ensures result == 7; }
+=== id_ow_0_1 F rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+fn sw(k: i32) -> i32 { owns r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { consumes r(k); ensures result == 7; } by { let { q: x } = unfold(r(k)); fold(r(k)); step(); let { q: y } = unfold(r(k)); have x == y by close(); step_until(function.exit); close(); }
+=== id_ow_0_2 F rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+fn sw(k: i32) -> i32 { owns r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { consumes r(k); ensures result == 7; } by { let { q: x } = unfold(r(k)); fold(r(k)); step(); step(); let { q: y } = unfold(r(k)); have x == y by close(); step_until(function.exit); close(); }
+=== plain_cp_7 T rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+extern fn sw(k: i32) -> i32 { consumes r(k); produces r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { owns r(k); ensures result == 7; }
+=== id_cp_7_1 F rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+extern fn sw(k: i32) -> i32 { consumes r(k); produces r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { consumes r(k); ensures result == 7; } by { let { q: x } = unfold(r(k)); fold(r(k)); step(); let { q: y } = unfold(r(k)); have x == y by close(); step_until(function.exit); close(); }
+=== id_cp_7_2 F rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+extern fn sw(k: i32) -> i32 { consumes r(k); produces r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { consumes r(k); ensures result == 7; } by { let { q: x } = unfold(r(k)); fold(r(k)); step(); step(); let { q: y } = unfold(r(k)); have x == y by close(); step_until(function.exit); close(); }
+=== plain_cp_0 T rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+fn sw(k: i32) -> i32 { consumes r(k); produces r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { owns r(k); ensures result == 7; }
+=== id_cp_0_1 F rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+fn sw(k: i32) -> i32 { consumes r(k); produces r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { consumes r(k); ensures result == 7; } by { let { q: x } = unfold(r(k)); fold(r(k)); step(); let { q: y } = unfold(r(k)); have x == y by close(); step_until(function.exit); close(); }
+=== id_cp_0_2 F rust g
+pub fn sw(k: i32) -> i32 { k }
+pub fn g(k: i32) -> i32 { let a = sw(k); 7 }
+---
+resource r(k: i32) { let q: *mut i32 where 0 == 0; owns *q; }
+fn sw(k: i32) -> i32 { consumes r(k); produces r(k); ensures 0 == 0; }
+fn g(k: i32) -> i32 { consumes r(k); ensures result == 7; } by { let { q: x } = unfold(r(k)); fold(r(k)); step(); step(); let { q: y } = unfold(r(k)); have x == y by close(); step_until(function.exit); close(); }
