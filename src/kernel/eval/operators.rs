@@ -7526,15 +7526,37 @@ fn subobject_bounds_guards(
             assumptions_with_path_context(assumptions, facts, obligations)
                 .exact_byte_offset_from_base(pointer, bounds.start())
         })?;
+    let start = PointerFormationGuard {
+        condition: crate::kernel::assumptions::index_comparison(
+            CompareRelation::LessEqual,
+            MachineOperandView::Shared(&int32_literal(0)),
+            offset.operand_view(),
+        ),
+        value: true,
+    };
+    // Sizes are unsigned: a member may have up to 4 GiB. From 2 GiB on, the
+    // 32-bit sum and comparison below would read them as negative, so the
+    // greatest offset is computed exactly instead.
+    let width = MachineOperandView::Shared(bounds.width()).word32_constant();
+    if width.is_some_and(|width| i32::try_from(width).is_err()) || i32::try_from(bytes).is_err() {
+        let Some(last) = width?.checked_sub(bytes) else {
+            return Some(vec![never_formed()]);
+        };
+        let last = int32_literal(last.min(i32::MAX as u32));
+        return Some(vec![
+            start,
+            PointerFormationGuard {
+                condition: crate::kernel::assumptions::index_comparison(
+                    CompareRelation::LessEqual,
+                    offset.operand_view(),
+                    MachineOperandView::Shared(&last),
+                ),
+                value: true,
+            },
+        ]);
+    }
     Some(vec![
-        PointerFormationGuard {
-            condition: crate::kernel::assumptions::index_comparison(
-                CompareRelation::LessEqual,
-                MachineOperandView::Shared(&int32_literal(0)),
-                offset.operand_view(),
-            ),
-            value: true,
-        },
+        start,
         PointerFormationGuard {
             condition: crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessEqual,
@@ -7811,7 +7833,8 @@ fn subobject_position_guards(
     let shift = shift.checked_sub(start_shift)?;
     let width = MachineOperandView::Shared(bounds.width());
     if let Some(width) = width.word32_constant() {
-        let width = i64::from(width as i32) - i64::from(bytes);
+        // A width is unsigned: a member may have up to 4 GiB.
+        let width = i64::from(width) - i64::from(bytes);
         match atoms.as_slice() {
             [] => {
                 return Some(if (0..=width).contains(&shift) {
@@ -7839,7 +7862,7 @@ fn subobject_position_guards(
     let first = end(shift)?;
     let last = end(shift.checked_add(i64::from(bytes))?)?;
     let width = width
-        .retain(MachineIntegerType::Int32)
+        .retain(MachineIntegerType::UInt32)
         .checking_cast_operand(MachineIntegerType::Int64);
     let zero = int64_literal(0);
     guards.extend(
