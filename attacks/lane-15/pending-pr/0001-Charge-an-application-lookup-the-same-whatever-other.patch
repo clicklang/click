@@ -1,0 +1,112 @@
+From 63898e66b00f5c587e3bbe7cf93355112a016647 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 06:34:25 +0000
+Subject: [PATCH] Charge an application lookup the same whatever other threads
+ hold
+
+The table of pure applications is shared by the process. When a live equal
+entry came from another thread, comparing its algebraic argument key walked
+the whole key and charged a unit per node; with no such entry, or one from
+this thread, the lookup charged nothing for it. The deterministic work of
+one proof therefore depended on what other threads were verifying.
+
+The comparison no longer charges. Building the key still does.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43JeFsc2U5V19o1K6V8
+---
+ src/kernel/primitives/integer.rs              | 10 +++-
+ .../kernel/primitives/integer/tests.rs        | 52 +++++++++++++++++++
+ 2 files changed, 61 insertions(+), 1 deletion(-)
+
+diff --git a/src/kernel/primitives/integer.rs b/src/kernel/primitives/integer.rs
+index 838eb94613..ef96d169da 100644
+--- a/src/kernel/primitives/integer.rs
++++ b/src/kernel/primitives/integer.rs
+@@ -524,6 +524,10 @@ impl PureApplicationInterner {
+         )
+     }
+ 
++    /// Building the keys and their fingerprint charged for reading them.
++    /// Comparing them with an entry charges nothing: which entries are live,
++    /// and whether a match is one pointer comparison or a walk of a key that
++    /// another thread built, depends on what else the process interned.
+     fn intern_identity(
+         &mut self,
+         name: &str,
+@@ -564,7 +568,11 @@ impl PureApplicationInterner {
+                         // not walk an old session's argument tree just because
+                         // bounded cleanup has not reached this bucket yet.
+                         let live = identity.upgrade()?;
+-                        (old_name == name && old_arguments == &argument_keys).then_some(live)
++                        (old_name == name
++                            && crate::instrumentation::without_charging(|| {
++                                old_arguments == &argument_keys
++                            }))
++                        .then_some(live)
+                     })
+             })
+             .unwrap_or_else(|| {
+diff --git a/src/scaling_tests/kernel/primitives/integer/tests.rs b/src/scaling_tests/kernel/primitives/integer/tests.rs
+index f993a521d9..b6aacc0c60 100644
+--- a/src/scaling_tests/kernel/primitives/integer/tests.rs
++++ b/src/scaling_tests/kernel/primitives/integer/tests.rs
+@@ -509,3 +509,55 @@ fn wide_call_observation_uses_the_declared_result() {
+         assert!(samples.windows(2).all(|p| p[0] == p[1]), "{samples:?}");
+     }
+ }
++
++/// Interning an application charges for its own arguments. It charges the
++/// same when another thread already holds an equal application, whose
++/// argument key can then only be compared node by node.
++#[test]
++fn interning_an_application_charges_the_same_when_another_thread_holds_it() {
++    use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue};
++    use crate::kernel::{AlgebraicValueType, AlgebraicVariantType};
++
++    fn chain(depth: usize) -> SharedPureApplication {
++        let nominal = AlgebraicValueType::application("HeldChain".into(), vec![]);
++        let ty = AlgebraicType::test_definition(
++            nominal.clone(),
++            vec![
++                AlgebraicVariantType {
++                    name: "Empty".into(),
++                    fields: vec![],
++                },
++                AlgebraicVariantType {
++                    name: "Node".into(),
++                    fields: vec![nominal],
++                },
++            ]
++            .into(),
++        );
++        let constructor = |variant: &str, fields| AlgebraicTerm {
++            algebraic_type: ty.clone(),
++            node: AlgebraicTermNode::Constructor {
++                variant: variant.into(),
++                fields,
++            },
++        };
++        let mut value = constructor("Empty", vec![]);
++        for _ in 0..depth {
++            value = constructor("Node", vec![AlgebraicValue::Algebraic(value)]);
++        }
++        SharedPureApplication::intern(
++            format!("held_chain_{depth}"),
++            vec![PureFunctionArgument::Algebraic(value.into())],
++        )
++    }
++
++    for depth in [8usize, 32, 128] {
++        // The first call fills this thread's key memos.
++        drop(chain(depth));
++        let (_, alone) = crate::instrumentation::measure_deterministic_work(|| chain(depth));
++        let held = std::thread::spawn(move || chain(depth)).join().unwrap();
++        let (found, work) = crate::instrumentation::measure_deterministic_work(|| chain(depth));
++        assert_eq!(found.id(), held.id());
++        assert_eq!(work, alone, "depth {depth}");
++    }
++}
+-- 
+2.43.0
+
