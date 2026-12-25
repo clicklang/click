@@ -3320,13 +3320,25 @@ Unfolding never uses it, since two pointers can have one address
 Folding a resource and unfolding it again finds the same witness
 (`mdtests/a_witness_stays_the_same_until_the_resource_is_replaced.md`). The
 witness is a new pointer after anything that could have replaced the resource: a
-call whose contract transfers a resource, a lock, a thread's join, a loop, or a
-branch with an arm that folded it with another witness
+call whose contract transfers a resource, a lock, a thread's join, or a
+branch with an arm that folded a resource that binds a witness
 (`mdtests/a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md`).
+It is also new after three constructs that need not have replaced it:
+
+- any loop, even one that does not own the resource;
+- a `branch` whose `ensuring` lists the resource, even when no arm folded it;
+- a `with` block on any resource, even an empty block, for the resources nested in
+  the one it opens and for every other one folded before it.
+
+To keep the witness, unfold the resource before the loop or the branch, own what
+it holds across, and fold it afterwards. Instead of `with(p) { ... }`, unfold `p`
+and fold it again.
 
 Resources that bind a witness are separate instances even when their arguments
 are equal: each `r(0)` has its own pointer, and folding one inside another
-resource keeps it (`mdtests/two_instances_with_equal_arguments_each_keep_their_pointer.md`).
+resource keeps it (`mdtests/two_instances_with_equal_arguments_each_keep_their_pointer.md`),
+unless that resource has a `field`: unfolding one with a field gives each
+resource nested in it a new pointer.
 Two of them never have equal witnesses by their arguments alone
 (`mdtests/two_instances_received_with_equal_arguments_hide_different_pointers_rejected.md`).
 `unfold(r(0))` opens the last one folded or received
