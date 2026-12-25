@@ -150,7 +150,7 @@ fn a_pointer_equal_to_a_literal_finds_its_view_past_other_literals() {
             )
         };
         let (returned, owned) = (external(0), external(1));
-        let facts = PureFactContext::new().assume_proposition(&Proposition::condition_is(
+        let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
             StoredConditionTerm::address_equal(&returned, &first),
             true,
         ));
