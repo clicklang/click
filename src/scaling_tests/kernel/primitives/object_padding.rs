@@ -43,3 +43,48 @@ fn padding_work_is_independent_of_array_length_and_unrelated_clauses() {
         }
     }
 }
+
+#[test]
+fn an_indexed_local_costs_the_same_beside_any_other_storage() {
+    let work = |unrelated: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let local = |name: String| SymbolicMemory::local_pointer(name.as_str());
+        let start = local("a".to_owned());
+        let mut memory = SymbolicMemory::new();
+        let initialized = &mut Arc::make_mut(&mut memory.heap).initialized;
+        for other in 0..unrelated {
+            initialized.record(&local(format!("b{other}")), 8);
+            initialized.record(&indexed(&local(format!("b{other}")), 8), 8);
+        }
+        initialized.record(&start, 16);
+        let at = indexed(&start, 8);
+        crate::instrumentation::measure_deterministic_work(|| {
+            memory.with_object_padding(&at, Some(1), &record())
+        })
+        .1
+    };
+    let expected = work(1);
+    for unrelated in [16, 256] {
+        assert_eq!(work(unrelated), expected, "{unrelated}");
+    }
+}
+
+#[test]
+fn placing_a_written_index_is_bounded() {
+    // Each sum uses the last one twice: 2^40 paths over 40 terms.
+    let work = |depth: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (memory, start) = opened(None);
+        let mut index = crate::kernel::test_terms::int32_variable(74_000);
+        for _ in 0..depth {
+            index = crate::kernel::test_terms::int32_add(index.clone(), index);
+        }
+        let at = start.offset_by_elements(MachineOperandView::Shared(&index), 1);
+        let _ = meets(&memory, &at, 1);
+        crate::instrumentation::measure_deterministic_work(|| meets(&memory, &at, 1)).1
+    };
+    let expected = work(10);
+    for depth in [20, 40] {
+        assert_eq!(work(depth), expected, "{depth}");
+    }
+}

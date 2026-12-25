@@ -7641,6 +7641,7 @@ impl SymbolicMemory {
         mut self,
         destination: &Address,
         bytes: u32,
+        padding: &ObjectPadding,
         context: &PureFactContext,
     ) -> Self {
         let base = intern_derivation_base(&mut self);
@@ -7652,8 +7653,9 @@ impl SymbolicMemory {
             }
             self = prepared;
         }
-        // An unspecified value is still a value: bytes that were initialized
-        // stay so. Only the known bits of a partly written byte are lost.
+        // Assignment supplies no padding bits: the source's may never have
+        // been written, and compilers do copy them.
+        self.open_padding(destination, Some(1), padding);
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized

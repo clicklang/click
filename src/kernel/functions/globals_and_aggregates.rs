@@ -1260,12 +1260,12 @@ pub(super) fn copy_aggregate_fields_from(
     // after ordinary destination fields have been stored.
     let source_memory = memory.clone();
     let source_point = naming.unwrap_or(site);
-    // The copy may leave any value in the padding. One write of the whole
+    // The copy leaves the padding unwritten. One write of the whole
     // object says so, and the fields are stored over it.
     if let Some(size) = layout.size().bytes()
-        && !padding_gaps(layout).is_empty()
+        && let Some(padding) = ObjectPadding::of_gaps(size, padding_gaps(layout))
     {
-        memory = memory.forget_object_values(destination, size, assumptions);
+        memory = memory.forget_object_values(destination, size, &padding, assumptions);
     }
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {

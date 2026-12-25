@@ -45,6 +45,15 @@ impl ObjectPadding {
         })
     }
 
+    /// The gaps of one object of `stride` bytes, as [`Self::outside_runs`]
+    /// orders them. `None` when there are none.
+    pub(in crate::kernel) fn of_gaps(stride: u32, gaps: Vec<(u32, u32)>) -> Option<Self> {
+        (!gaps.is_empty()).then(|| Self {
+            stride,
+            gaps: gaps.into(),
+        })
+    }
+
     /// The number of objects in `range`, when its length is a constant.
     pub(in crate::kernel) fn count_in(&self, range: &MemoryRange) -> Option<u32> {
         range
@@ -97,21 +106,39 @@ impl PaddedObjects {
         pointer: &Address,
         assumptions: Option<&PureFactContext>,
     ) -> Option<(i64, i64)> {
-        let displacement = pointer.offset_from_base(&self.start)?;
-        let (atoms, constant) = offset_atoms_and_constant(&displacement);
         let stride = i64::from(self.padding.stride);
+        let (atoms, constant) = match pointer.offset_from_base(&self.start) {
+            Some(displacement) => offset_atoms_and_constant(&displacement),
+            // An index in the start alone moves it by whole objects or not.
+            None => {
+                let (from, start) = offset_atoms_and_constant(&self.start.offset);
+                let (mut atoms, at) = offset_atoms_and_constant(&pointer.offset);
+                let mut moves = Vec::new();
+                for atom in from {
+                    match atoms.iter().position(|held| *held == atom) {
+                        Some(shared) => {
+                            atoms.remove(shared);
+                        }
+                        None => moves.push(atom),
+                    }
+                }
+                let whole = |atom: &AddressOffset| {
+                    index_scale(atom).is_some_and(|scale| scale % stride == 0)
+                };
+                if pointer.base != self.start.base || !moves.iter().all(whole) {
+                    return None;
+                }
+                (atoms, at.checked_sub(start)?)
+            }
+        };
         let mut placed = (constant, constant);
         for atom in &atoms {
             crate::instrumentation::record_deterministic_work(1);
-            let scale = match atom.view() {
-                OffsetView::Int32Scaled { byte_width, .. }
-                | OffsetView::Int64Scaled { byte_width, .. } => byte_width,
-                _ => return None,
-            };
+            let scale = index_scale(atom)?;
             if scale % stride == 0 {
                 continue;
             }
-            let (low, high) = super::memory_state::scaled_index_bounds(atom, assumptions?)?;
+            let (low, high) = placed_index(atom, stride, assumptions?)?;
             placed = (placed.0.checked_add(low)?, placed.1.checked_add(high)?);
         }
         Some(placed)
@@ -218,10 +245,163 @@ impl PaddedObjects {
             .collect();
     }
 
+    /// The gaps these objects may have at each place an index in their start
+    /// can put them, repeated as often as it moves. `None` when the places
+    /// overlap, or nothing is known of them.
+    fn repeated_where_it_may_start(&self) -> Option<Self> {
+        let (atoms, _) = offset_atoms_and_constant(&self.start.offset);
+        let mut period = 0;
+        for atom in &atoms {
+            let scale = index_scale(atom)?;
+            period = gcd(period, scale);
+        }
+        let stride = i64::from(self.padding.stride);
+        let padding = if period % stride == 0 {
+            self.padding.clone()
+        } else {
+            let bytes = i64::from(self.count?) * stride;
+            if bytes > period {
+                return None;
+            }
+            let gaps = self
+                .gaps_in(0, u32::try_from(bytes).ok()?)?
+                .map(|(from, to)| (from as u32, (to - from) as u32))
+                .collect();
+            ObjectPadding::of_gaps(u32::try_from(period).ok()?, gaps)?
+        };
+        Some(Self {
+            count: None,
+            padding,
+            ..self.clone()
+        })
+    }
+
+    /// The gaps, as offsets from `at` and lengths, that `width` bytes at `at`
+    /// may meet; `repeated` is [`Self::repeated_where_it_may_start`]. `None`
+    /// is all of the bytes.
+    fn gaps_met_by(
+        &self,
+        repeated: Option<&Self>,
+        at: &Address,
+        width: u32,
+    ) -> Option<Vec<(u32, u32)>> {
+        crate::instrumentation::record_deterministic_work(1);
+        let (objects, from) = match self.constant_offset(at) {
+            Some(offset) => (self, offset),
+            None => {
+                let repeated = repeated?;
+                let (from, to) = repeated.placed(at, None)?;
+                if from != to {
+                    return None;
+                }
+                (
+                    repeated,
+                    from.rem_euclid(i64::from(repeated.padding.stride)),
+                )
+            }
+        };
+        let gaps = objects.gaps_in(from, width)?;
+        Some(
+            gaps.map(|(start, end)| ((start - from) as u32, (end - start) as u32))
+                .collect(),
+        )
+    }
+
     /// The same objects, whatever has been written to them.
     fn names_the_objects_of(&self, other: &Self) -> bool {
         self.start == other.start && self.count == other.count && self.padding == other.padding
     }
+}
+
+/// The least and greatest byte offsets one scaled index gives, up to whole
+/// objects of `stride` bytes. `p[8 * i + 4]` is byte 4 of an 8-byte object
+/// whatever `i` is: an index is its written sum up to a multiple of 2^32,
+/// which is whole objects when `stride` is a power of two.
+fn placed_index(
+    atom: &AddressOffset,
+    stride: i64,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
+    let whole = super::memory_state::scaled_index_bounds(atom, assumptions);
+    let written = match atom.view() {
+        OffsetView::Int32Scaled { index, byte_width }
+            if stride.count_ones() == 1 && stride <= 1 << 31 =>
+        {
+            written_index(index.operand_view(), stride, assumptions, &mut 16).and_then(
+                |(low, high)| {
+                    let ends = (low.checked_mul(byte_width)?, high.checked_mul(byte_width)?);
+                    (byte_width > 0).then_some(ends)
+                },
+            )
+        }
+        _ => None,
+    };
+    let span = |bounds: &(i64, i64)| i128::from(bounds.1) - i128::from(bounds.0);
+    [whole, written].into_iter().flatten().min_by_key(span)
+}
+
+/// Bounds on a 32-bit index up to a multiple of `modulus`, a power of two,
+/// from the sums and constant products it is written with. `nodes` bounds the
+/// walk, which could otherwise visit a shared operand again and again.
+fn written_index(
+    index: MachineOperandView<'_>,
+    modulus: i64,
+    assumptions: &PureFactContext,
+    nodes: &mut u32,
+) -> Option<(i64, i64)> {
+    *nodes = nodes.checked_sub(1)?;
+    crate::instrumentation::record_deterministic_work(1);
+    let constant =
+        |term: MachineOperandView<'_>| term.word32_constant().map(|value| i64::from(value as i32));
+    if let Some(value) = constant(index) {
+        return Some((value, value));
+    }
+    if let Some((MachineIntegerType::Int32, operator, [left, right])) = index.binary() {
+        match operator {
+            MachineBinaryOp::Add | MachineBinaryOp::Subtract => {
+                let left = written_index(left, modulus, assumptions, nodes)?;
+                let right = written_index(right, modulus, assumptions, nodes)?;
+                return if operator == MachineBinaryOp::Add {
+                    Some((left.0.checked_add(right.0)?, left.1.checked_add(right.1)?))
+                } else {
+                    Some((left.0.checked_sub(right.1)?, left.1.checked_sub(right.0)?))
+                };
+            }
+            MachineBinaryOp::Multiply => {
+                let (factor, other) = match (constant(left), constant(right)) {
+                    (Some(factor), _) => (factor, right),
+                    (None, Some(factor)) => (factor, left),
+                    (None, None) => return assumptions.signed_interval_view(index),
+                };
+                if factor % modulus == 0 {
+                    return Some((0, 0));
+                }
+                let (low, high) = written_index(other, modulus, assumptions, nodes)?;
+                let ends = (low.checked_mul(factor)?, high.checked_mul(factor)?);
+                return Some((ends.0.min(ends.1), ends.0.max(ends.1)));
+            }
+            _ => {}
+        }
+    }
+    assumptions.signed_interval_view(index)
+}
+
+/// The bytes one step of a scaled index moves an address.
+fn index_scale(atom: &AddressOffset) -> Option<i64> {
+    match atom.view() {
+        OffsetView::Int32Scaled { byte_width, .. } | OffsetView::Int64Scaled { byte_width, .. } => {
+            Some(byte_width)
+        }
+        _ => None,
+    }
+}
+
+fn gcd(left: i64, right: i64) -> i64 {
+    let (mut left, mut right) = (left.abs(), right.abs());
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    left
 }
 
 /// Every padded object the memory's clauses name, by the pointer each start
@@ -387,31 +567,55 @@ impl SymbolicMemory {
             written: Arc::from([]),
         };
         let mut changed = false;
-        if let Some(offset) = start.offset.as_const() {
-            let end = count.map_or(i64::MAX, |count| {
-                offset.saturating_add(i64::from(count) * i64::from(padding.stride))
+        let own_block = start.base.is_local_block() || matches!(start.base, AddressBase::Heap(_));
+        let constant = start.offset.as_const();
+        if constant.is_some() || own_block {
+            let repeated = objects.repeated_where_it_may_start();
+            // An index may put the objects anywhere in the block.
+            let (first, end) = constant.map_or((0, i64::MAX), |offset| {
+                let end = count.map_or(i64::MAX, |count| {
+                    offset.saturating_add(i64::from(count) * i64::from(padding.stride))
+                });
+                (offset, end)
             });
-            let stale = self
-                .heap
-                .initialized
-                .runs_meeting(start, offset, end)
-                .filter_map(|(from, to)| {
-                    let width = u32::try_from(to - from).ok()?;
-                    Some(objects.gaps_in(from - offset, width).map_or_else(
-                        || vec![(from, width)],
-                        |gaps| {
-                            gaps.map(|(from, to)| (offset + from, (to - from) as u32))
-                                .collect()
-                        },
-                    ))
-                })
+            let initialized = &self.heap.initialized;
+            let at_constants =
+                initialized
+                    .runs_meeting(start, first, end)
+                    .filter_map(|(from, to)| {
+                        let at = start.with_offset(AddressOffset::constant(from));
+                        Some((at, u32::try_from(to - from).ok()?))
+                    });
+            let at_indices = own_block
+                .then(|| initialized.indexed_runs(&start.base))
+                .into_iter()
                 .flatten()
+                .map(|(at, width)| (at.clone(), width));
+            let stale = at_constants
+                .chain(at_indices)
+                .filter_map(|(at, width)| {
+                    let gaps = objects.gaps_met_by(repeated.as_ref(), &at, width);
+                    (gaps.as_ref().is_none_or(|gaps| !gaps.is_empty()))
+                        .then(|| (at, width, gaps.unwrap_or_else(|| vec![(0, width)])))
+                })
                 .collect::<Vec<_>>();
             if !stale.is_empty() {
                 changed = true;
                 let record = &mut Arc::make_mut(&mut self.heap).initialized;
-                for (at, width) in stale {
-                    record.forget(&start.with_offset(AddressOffset::constant(at)), width);
+                for (at, width, gaps) in stale {
+                    if at.offset.as_const().is_some() {
+                        for (from, length) in gaps {
+                            record.forget(&at.offset_by_bytes(from), length);
+                        }
+                        continue;
+                    }
+                    // A run at an index is one entry: keep what is between.
+                    record.forget(&at, width);
+                    let mut kept = 0;
+                    for (from, length) in gaps.into_iter().chain([(width, 0)]) {
+                        record.record(&at.offset_by_bytes(kept), from - kept);
+                        kept = from + length;
+                    }
                 }
             }
         }
@@ -422,6 +626,35 @@ impl SymbolicMemory {
         let held = self.heap.padded_objects.get(&key);
         if held.is_some_and(|held| held.contains(&objects)) {
             return changed;
+        }
+        // Objects inside ones already named only lose what was written.
+        let inside = |held: &PaddedObjects, bytes: i64| {
+            let stride = i64::from(padding.stride);
+            held.padding == *padding
+                && held.constant_offset(start).is_some_and(|from| {
+                    from >= 0
+                        && from % stride == 0
+                        && held
+                            .count
+                            .is_none_or(|held| from + bytes <= i64::from(held) * stride)
+                })
+        };
+        if let Some(bytes) = count.map(|count| i64::from(count) * i64::from(padding.stride))
+            && let Some(held) = held.filter(|held| held.iter().any(|held| inside(held, bytes)))
+        {
+            let mut entries = held.to_vec();
+            for held in &mut entries {
+                if let Some(offset) = held.constant_offset(start) {
+                    held.unwrite(offset, offset + bytes);
+                }
+            }
+            if entries[..] == held[..] {
+                return changed;
+            }
+            Arc::make_mut(&mut self.heap)
+                .padded_objects
+                .insert(key, entries.into());
+            return true;
         }
         let mut entries = held.map_or_else(Vec::new, |held| held.to_vec());
         entries.retain(|held| !held.names_the_objects_of(&objects));
@@ -472,6 +705,53 @@ impl SymbolicMemory {
                         && objects
                             .placed(start, None)
                             .is_some_and(|(low, _)| low % i64::from(padding.stride) == 0)
+                })
+            })
+    }
+
+    /// Whether every gap this memory records there lies in a gap of objects
+    /// laid out as `padding` from `start` on: a member's padding is padding of
+    /// the struct it is in.
+    pub(in crate::kernel) fn padding_lies_in(
+        &self,
+        start: &Address,
+        padding: &ObjectPadding,
+    ) -> bool {
+        let outer = PaddedObjects {
+            start: start.clone(),
+            count: None,
+            padding: padding.clone(),
+            written: Arc::from([]),
+        };
+        let stride = i64::from(padding.stride);
+        self.heap
+            .padded_objects
+            .get(&start.object_base())
+            .is_none_or(|held| {
+                held.iter().all(|objects| {
+                    let Some((at, to)) = outer.placed(&objects.start, None) else {
+                        return false;
+                    };
+                    if at != to {
+                        return false;
+                    }
+                    if objects.padding == *padding && at % stride == 0 {
+                        return true;
+                    }
+                    objects
+                        .count
+                        .and_then(|count| count.checked_mul(objects.padding.stride))
+                        .and_then(|bytes| objects.gaps_in(0, bytes))
+                        .is_some_and(|mut gaps| {
+                            gaps.all(|(from, to)| {
+                                let (from, length) = ((at + from).rem_euclid(stride), to - from);
+                                padding.gaps.iter().any(|&(gap, bytes)| {
+                                    crate::instrumentation::record_deterministic_work(1);
+                                    let (gap, bytes) = (i64::from(gap), i64::from(bytes));
+                                    gap <= from && from + length <= gap + bytes
+                                })
+                            })
+                        })
                 })
             })
     }
@@ -598,28 +878,49 @@ impl SymbolicMemory {
         padded_starts_entering(&base.heap.padded_objects, &self.heap.padded_objects)
     }
 
-    /// Whether every padding byte `earlier` records as written still is.
-    pub(in crate::kernel) fn keeps_written_padding_of(&self, earlier: &Self) -> bool {
+    /// The padded objects held differently than in `earlier`, by the key of
+    /// each: the ones a loop body opened, wrote or left unwritten.
+    pub(in crate::kernel) fn padded_objects_changed_since<'a>(
+        &'a self,
+        earlier: &'a Self,
+    ) -> impl Iterator<Item = &'a PaddedObjects> + 'a {
         let (before, after) = (&earlier.heap.padded_objects, &self.heap.padded_objects);
-        before.diff(after).all(|change| {
-            crate::instrumentation::record_deterministic_work(1);
-            let Some(objects) = before.get(change.key()) else {
-                return true;
-            };
-            objects.iter().all(|earlier| {
-                after
-                    .get(change.key())
-                    .into_iter()
-                    .flat_map(|objects| objects.iter())
-                    .filter(|later| later.names_the_objects_of(earlier))
-                    .all(|later| {
-                        earlier
-                            .written
-                            .iter()
-                            .all(|&(start, end)| later.written_over(start, end))
-                    })
+        before
+            .diff(after)
+            .filter_map(|change| {
+                crate::instrumentation::record_deterministic_work(1);
+                after.get(change.key())
             })
-        })
+            .flat_map(|held| held.iter())
+    }
+
+    /// Whether the memory names padded objects under `start` that line up with
+    /// `objects` and have had nothing written to their padding.
+    pub(in crate::kernel) fn leaves_padding_of_unwritten(
+        &self,
+        start: &Address,
+        objects: &PaddedObjects,
+    ) -> bool {
+        self.heap
+            .padded_objects
+            .get(&start.object_base())
+            .is_some_and(|held| held.iter().all(|held| held.written.is_empty()))
+            && self.padding_lines_up(start, &objects.padding)
+    }
+}
+
+impl PaddedObjects {
+    /// The padding still unwritten in the `bytes` bytes `offset` bytes from
+    /// the start, as intervals from the start. `None` when it cannot be listed.
+    pub(in crate::kernel) fn unwritten_gaps_in(
+        &self,
+        offset: i64,
+        bytes: u32,
+    ) -> Option<impl Iterator<Item = (i64, i64)> + '_> {
+        Some(
+            self.gaps_in(offset, bytes)?
+                .filter(|&(start, end)| !self.written_over(start, end)),
+        )
     }
 }
 

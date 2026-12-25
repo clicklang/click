@@ -532,7 +532,7 @@ fn padding_is_initialized(
         .iter()
         .filter(|start| memory.names_padded_objects(start))
         .all(|start| {
-            if padding.is_some_and(|padding| memory.padding_lines_up(start, padding)) {
+            if padding.is_some_and(|padding| memory.padding_lies_in(start, padding)) {
                 return true;
             }
             let initialized = |start: &Address, bytes: u32| {

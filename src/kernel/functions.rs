@@ -9027,10 +9027,12 @@ pub(crate) fn storage_writes_outside_owned_footprint(
         }
     };
     let mut outside = Vec::new();
+    let joined = JoinedFootprint::new(&owned);
     for (pointer, write_extent) in storage_writes {
         let within = match write_extent {
             crate::kernel::AccessExtent::Bytes(write_bytes) => {
                 storage_write_within_owned_footprint(pointer, *write_bytes, &owned, assumptions)
+                    || joined.covers(&MemoryRange::of_access(pointer, *write_extent), assumptions)
             }
             // A whole object of abstract size lies in an owned range that
             // covers it.
@@ -9051,9 +9053,6 @@ pub(crate) fn storage_writes_outside_owned_footprint(
             });
         }
     }
-    // Most writes fit one declared range. Build the indexed union only when
-    // a summary crosses adjacent owned fields; it grants no new resources.
-    let joined_owned = std::cell::OnceCell::new();
     for range in storage_summaries {
         if !owned.iter().any(|parent| {
             super::assumptions::memory_range_shallowly_contained_with_facts(
@@ -9061,17 +9060,41 @@ pub(crate) fn storage_writes_outside_owned_footprint(
                 parent,
                 assumptions,
             )
-        }) && !joined_owned
-            .get_or_init(|| {
-                ResourceContext::new()
-                    .unchecked_with_facts(owned.iter().cloned().map(ResourceFact::own_memory))
-            })
-            .satisfies_fact(&ResourceFact::own_memory(range.clone()), assumptions)
+        }) && !joined.covers(range, assumptions)
         {
             outside.push(StorageWriteOutsideFootprint::Range(range.clone()));
         }
     }
     Ok(Some(outside))
+}
+
+/// The union of a footprint's ranges. Most writes fit one range, so it is
+/// built only when one crosses adjacent fields; it grants no new resources.
+pub(in crate::kernel) struct JoinedFootprint<'a> {
+    ranges: &'a [MemoryRange],
+    joined: std::cell::OnceCell<ResourceContext>,
+}
+
+impl<'a> JoinedFootprint<'a> {
+    pub(in crate::kernel) fn new(ranges: &'a [MemoryRange]) -> Self {
+        Self {
+            ranges,
+            joined: std::cell::OnceCell::new(),
+        }
+    }
+
+    pub(in crate::kernel) fn covers(
+        &self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.joined
+            .get_or_init(|| {
+                ResourceContext::new()
+                    .unchecked_with_facts(self.ranges.iter().cloned().map(ResourceFact::own_memory))
+            })
+            .satisfies_fact(&ResourceFact::own_memory(range.clone()), assumptions)
+    }
 }
 
 fn storage_write_within_owned_footprint(
@@ -25721,8 +25744,9 @@ pub(super) use call_initialization::bind_raw_outputs;
 pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
-    cell_is_unwritten_through_an_alias, read_may_meet_unwritten_object,
-    read_may_meet_unwritten_padding, read_meets_unwritten_storage_through_an_alias,
+    cell_is_unwritten_through_an_alias, loop_body_loses_written_padding,
+    read_may_meet_unwritten_object, read_may_meet_unwritten_padding,
+    read_meets_unwritten_storage_through_an_alias,
 };
 
 #[cfg(test)]
