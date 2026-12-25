@@ -9,7 +9,7 @@ names are fixed, so a reader learns them once; this page lists them all.
 |---|---|---|
 | `result` | the function's return value | postconditions, and proof steps once the function returns |
 | `iterations` | the `Integer` count of passes a loop has completed | that loop's clauses and phases |
-| `loop(i).iterations` | that count where loop `i` was left | after loop `i` exits, on a path that left it |
+| `loop(i).iterations` | that count where loop `i` was left | at the false-guard exit in `otherwise` and on paths past loop `i` |
 | `iter` | the iterator a Rust `for` loop advances | that loop's clauses and phases |
 | `loop(i).iter` | the iterator of Rust loop `i` | anywhere loop `i` is in scope |
 
@@ -31,7 +31,9 @@ load in a Rust function whose tail expression is `b.value` and whose box
 Inside a loop's clauses and phases, `iterations` is the mathematical `Integer`
 count of completed passes: `0` when the invariants are first checked, and one
 more at each back edge. A `break` leaves during a pass, which does not count.
-Past the loop, `loop(i).iterations` names the count the exit facts state over.
+In `otherwise`, `iterations` and `loop(i).iterations` both name the count in
+loop `i`'s invariants at the false-guard exit. After `finish()` or past the
+loop, use `loop(i).iterations` for that count.
 See [loop transitions](tactics/index.md#loop-transitions).
 
 ## `iter`
