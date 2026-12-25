@@ -3910,6 +3910,11 @@ pub(super) fn prepare_indexed_entry_value(
         width,
         false.into(),
         assumptions,
+    ) || crate::kernel::functions::read_may_meet_unwritten_padding(
+        state.memory(),
+        &address,
+        width,
+        assumptions,
     ) || effective_type_refusal(state.memory(), &address, &lvalue).is_some()
     {
         return Ok(None);

@@ -4931,9 +4931,22 @@ fn synthesize_surface_atomic_proposition(
         // A saved-memory range keeps its pointer read's selector inside its
         // base and takes the memory it is viewable in from an outer
         // selector: at this point that is the state holding the fact's
-        // memory, when this state does not.
+        // memory, when this state does not. A state that views its point's
+        // memory with more cells named, or with padding opened, quotes the
+        // point's own memory, as lowering does.
+        let quotes_memory_here = || {
+            holds(state)
+                || (current_point
+                    && Proposition::memory_loadable(
+                        state.memory(),
+                        state.memory_point(),
+                        base.clone(),
+                        bytes.clone(),
+                        *wide,
+                    ) == *proposition)
+        };
         let historical = match historical {
-            None if !holds(state)
+            None if !quotes_memory_here()
                 && matches!(
                     loadable,
                     SyntaxProposition::ResourceViewable {
