@@ -1442,6 +1442,19 @@ pub(crate) fn program_function_contract_entry_with_refusal(
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
 ) -> Result<ContractEntry, ContractEntryRefusal> {
+    // A proof of consumption alone does not prove that the transferred
+    // allocations and their contents survived. Only an assumed interface
+    // can make that additional promise.
+    if function
+        .resource_requires()
+        .iter()
+        .chain(function.resource_ensures())
+        .any(|resource| resource.intact_transfer)
+    {
+        return Err(ContractEntryRefusal::Unsupported(
+            "moves_in and moves_out require an assumed function interface".into(),
+        ));
+    }
     let (assumptions, facts, resources) =
         program_function_contract_entry_facts(caller_state, function, arguments)?;
     let predicate_bodies = (0..function.contract_requires().len())

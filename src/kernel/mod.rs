@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
 /// artifacts.  This is deliberately separate from source and compiler
 /// identities: changing the authority interpretation must invalidate an old
 /// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 115;
+pub const RESOURCE_SEMANTICS_VERSION: u32 = 118;
 
 pub mod assumptions;
 mod difference_graph;
@@ -47,6 +47,7 @@ mod functions;
 mod integer_exclusions;
 pub use functions::call_supplier_selection;
 mod owned_footprint_reach;
+pub use owned_footprint_reach::strongly_connected_components;
 mod pointer_provenance;
 mod population_access;
 // Population authority: checked anchor lifetimes, registrations and the C
@@ -61,7 +62,6 @@ pub use functions::ResourceBodyClauseRecord;
 pub use functions::check_produced_view_source;
 pub use functions::containment_can_be_stated;
 pub use functions::interface_join_instance_fields;
-pub use functions::memory_range_is_initialized;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::rewrite_resource_instance_selecting_children;
@@ -75,6 +75,7 @@ pub use functions::{
     lower_composite_resource_condition, lower_composite_resource_contained,
     lower_composite_resource_required_facts, resource_hides_pointer, select_opened_instance,
 };
+pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;
 mod iterated;

@@ -13,19 +13,33 @@
 // `isize::MAX` elements), so a proof that meets this requirement is sound
 // only up to Rust's allocation limit, which aborts rather than returns.
 
+// One opaque owner covers the backing storage and the resources T(x)
+// of exactly the initialized elements, including zero-sized elements.
+// Reallocation replaces the storage inside this owner. No operation
+// exposes a separate owner for spare capacity or for a shared read.
+type Vec<T> {
+    abstract;
+}
+
 fn Vec::new<T>() -> Vec<T> {
+    produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
 }
 
 // The capacity is outside the model: the vector is empty.
 fn Vec::with_capacity<T>(capacity: usize) -> Vec<T> {
+    produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
 }
 
-// The new value, and what the library's axioms say of it, so a caller
-// reads the length and elements without citing them.
+// The vector may reallocate. The incoming element moves intact, so a
+// box it contains keeps its allocation and the data at that address.
+// Give the length and element facts directly as well as the new value.
 fn Vec::push<T>(v: &mut Vec<T>, x: T) {
     owns *v;
+    consumes Vec<T>(*v);
+    moves_in T(x);
+    produces Vec<T>(*v);
     requires click::rust::vec::len(*v) < 18446744073709551615u64;
     ensures *v == click::rust::vec::push(old(*v), x);
     ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) + 1;
@@ -33,14 +47,30 @@ fn Vec::push<T>(v: &mut Vec<T>, x: T) {
     ensures forall (k: usize) { k < click::rust::vec::len(old(*v)) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
 
+// Move the last live element to the result, leaving the shortened
+// prefix in the vector. An empty pop transfers no element.
+fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces Vec<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::vec::len(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::vec::len(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies result == Option<T>::Some(click::rust::vec::get(old(*v), click::rust::vec::len(*v)));
+    ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+}
+
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
+    views Vec<T>(*v);
     ensures result == click::rust::vec::len(old(*v));
 }
 
 // Rust panics unless the index is in bounds.
 fn Vec::index<T>(v: &Vec<T>, i: usize) -> T {
     views *v;
+    views Vec<T>(*v);
     requires i < click::rust::vec::len(*v);
     ensures result == click::rust::vec::get(old(*v), i);
 }
@@ -81,16 +111,16 @@ fn slice::split_at_mut<T>(s: &mut [T], mid: usize) -> (&mut [T], &mut [T]) {
 // panic alone and is not passed. The successful call moves the option's
 // active payload to the result, including its type resource.
 fn Option::unwrap<T>(o: Option<T>) -> T {
-    consumes Option<T>(o);
-    produces T(result);
+    moves_in Option<T>(o);
+    moves_out T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
     ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 
 fn Option::expect<T>(o: Option<T>) -> T {
-    consumes Option<T>(o);
-    produces T(result);
+    moves_in Option<T>(o);
+    moves_out T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
     ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };

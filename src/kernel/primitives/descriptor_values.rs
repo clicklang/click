@@ -3124,6 +3124,13 @@ impl std::fmt::Debug for StoredProgramValue {
         {
             return root.fmt(f);
         }
+        // A machine word may have no native value to print.
+        if self.program_type() == ProgramType::UInt64
+            && let Some(root) = self.root()
+            && self.value().clone().try_into_native().is_err()
+        {
+            return root.fmt(f);
+        }
         self.old_form().fmt(f)
     }
 }
@@ -3155,17 +3162,10 @@ impl Ord for StoredProgramValue {
 }
 impl std::hash::Hash for StoredProgramValue {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        // Preserve the native protocol hash wherever it exists. A pointer
-        // choice has no selected native address. Its storage key keeps both
-        // complete arms and the guard, just as equality does.
-        if self
-            .root()
-            .is_some_and(|root| root.pointer_choice_type().is_some())
-        {
-            self.0.storage_key().hash(state);
-        } else {
-            self.old_form().hash(state);
-        }
+        // Equal values have equal storage keys, whichever form holds them. A
+        // native value does not exist for every argument: a `uint64` sum with
+        // a `match` operand has none, nor has a pointer choice.
+        self.0.storage_key().hash(state);
     }
 }
 impl std::fmt::Debug for StoredIntegerTerm {
@@ -3532,11 +3532,16 @@ mod protocol_value_tests {
         ];
         for value in &values {
             let stored = StoredProgramValue::from(value.clone());
-            assert_eq!(hash(&stored), hash(value));
+            if let Some(root) = stored.producer_root() {
+                let shared = StoredProgramValue::from(ExecutionValue::Shared(root));
+                assert_eq!(shared, stored);
+                assert_eq!(hash(&shared), hash(&stored));
+            }
             assert_eq!(format!("{stored:?}"), format!("{value:?}"));
             for other in &values {
                 let other_stored = StoredProgramValue::from(other.clone());
                 assert_eq!(stored == other_stored, value == other);
+                assert_eq!(hash(&stored) == hash(&other_stored), value == other);
                 assert_eq!(stored.cmp(&other_stored), value.cmp(other));
             }
         }

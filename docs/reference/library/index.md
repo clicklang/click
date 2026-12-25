@@ -9811,7 +9811,15 @@ contracts are stated with these operations
 type Vec<T>;
 ```
 
-A Rust vector's values: a finite sequence of fewer than 2^64 values of `T`. It is a primitive type, like `uint32`: it has no constructors, so a `match`, a proof `match` and `induct` refuse it, and the kernel reads each instance, `Vec<uint32>`, as a rigid type of its own. Its meaning is the four operations below and the axioms that relate them; two vectors that hold the same values are equal by `vec::extensionality`. A `spec enum` field cannot hold a `Vec` yet.
+A Rust vector holds a finite sequence of fewer than 2^64 values of `T`.
+Each instance, such as `Vec<uint32>`, is a rigid primitive type without
+constructors. The four operations below and their axioms describe the
+sequence. Two vectors that hold the same values are equal by
+`vec::extensionality`. A [`spec enum` field](https://github.com/clicklang/click/blob/master/mdtests/a_spec_enum_holds_a_primitive_value.md)
+can hold a vector directly or through a type parameter. A `match` can
+recover it from the outer constructor. A `match`, proof `match` or
+`induct` on the vector itself still fails. A value storing a vector
+cannot be packed into `any`.
 
 ### `vec::len`
 
@@ -10164,40 +10172,74 @@ core-method contracts are in [Rust integer methods](#rust-integer-methods).
 ### `Vec<T>` methods
 
 ```click
+type Vec<T> {
+    abstract;
+}
 fn Vec::new<T>() -> Vec<T> {
+    produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
 }
 fn Vec::with_capacity<T>(capacity: usize) -> Vec<T> {
+    produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
 }
 fn Vec::push<T>(v: &mut Vec<T>, x: T) {
     owns *v;
+    consumes Vec<T>(*v);
+    moves_in T(x);
+    produces Vec<T>(*v);
     requires click::rust::vec::len(*v) < 18446744073709551615u64;
     ensures *v == click::rust::vec::push(old(*v), x);
     ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) + 1;
     ensures click::rust::vec::get(*v, click::rust::vec::len(old(*v))) == x;
     ensures forall (k: usize) { k < click::rust::vec::len(old(*v)) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
+fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces Vec<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::vec::len(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::vec::len(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies result == Option<T>::Some(click::rust::vec::get(old(*v), click::rust::vec::len(*v)));
+    ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+}
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
+    views Vec<T>(*v);
     ensures result == click::rust::vec::len(old(*v));
 }
 fn Vec::index<T>(v: &Vec<T>, i: usize) -> T {
     views *v;
+    views Vec<T>(*v);
     requires i < click::rust::vec::len(*v);
     ensures result == click::rust::vec::get(old(*v), i);
 }
 ```
 
-**Meaning:** Each call's effect on the library's `Vec<T>` value
-([`click::rust::vec`](#clickrustvec)). The capacity is outside the model.
-`v[i]` requires `i` in bounds, as Rust panics otherwise. A vector holds at
-most `u64::MAX` elements, and `push` requires room below it; Rust's own
-allocation limit is smaller and aborts rather than returns.
+**Meaning:** Each vector owns its backing storage and the resources of its
+initialized elements. The [logical sequence](#rust-vectors) determines
+length and element values. Sequence equality alone gives no ownership.
+A push moves in the new element's resource. A pop moves the last
+element's resource through `Some` and leaves the shorter vector with the
+caller. Popping an empty vector returns `None`. Drop consumes the remaining
+vector, including any elements still in it. Shared borrows grant a view.
+An index read requires an in-bounds index and a supported scalar element.
+The [intact transfers](../language/index.md#read-and-write-resources) on
+push and pop preserve an element's owned cells and their allocations.
+The vector can reallocate its own storage independently.
 
-**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+**Kind:** Each contract is a trusted Rust core assumption. Capacity and the
+backing address are private. The model assumes successful allocation on
+normal return and requires room below `u64::MAX` before a push.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/vec-values/vecs.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.rs) in `charon_vec_values_read_as_the_library_vec`, and refuses each claim mutated false and an index not shown in bounds.
+**Verified use:** [The vector tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs)
+check [scalar reads](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.rs)
+in `charon_vec_values_read_as_the_library_vec` and
+[generic owners](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.rs)
+in `charon_vectors_transfer_each_element_once`. They reject an unchecked
+index, a mutation with only slot ownership and duplicate element transfers.
 
 ### `Box<T>`
 
@@ -10366,15 +10408,15 @@ checks that a generic caller can take twice and recover the original payload.
 
 ```click
 fn Option::unwrap<T>(o: Option<T>) -> T {
-    consumes Option<T>(o);
-    produces T(result);
+    moves_in Option<T>(o);
+    moves_out T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
     ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 fn Option::expect<T>(o: Option<T>) -> T {
-    consumes Option<T>(o);
-    produces T(result);
+    moves_in Option<T>(o);
+    moves_out T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
     ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
@@ -10415,6 +10457,8 @@ fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
 otherwise, and return its payload; `expect`'s message serves the panic alone
 and is not passed. `unwrap_or` is the library's `option::unwrap_or` or
 `result::unwrap_or`. The receiver transfers its active payload's resource.
+An option's `unwrap` and `expect` transfer the contents of an owner
+intact, including the allocation inside a nested `Some(Some(b))`.
 `unwrap_or` also consumes the default. Only the selected result returns
 its type resource. The equality with `old(v)` preserves the payload's
 value across the call, including the cell of a box. When the default

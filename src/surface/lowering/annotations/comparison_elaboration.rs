@@ -176,7 +176,7 @@ impl Elaborator<'_> {
                     .flatten();
                 let body = match &scope {
                     Some(scope) => self.elaborate_clause(proposition, &typing.over(&**scope)),
-                    None => self.elaborate_clause(proposition, typing),
+                    None => self.elaborate_clause(proposition, &typing.at_call(selector)),
                 };
                 SurfaceProposition::At {
                     selector: selector.clone(),
@@ -369,7 +369,7 @@ impl Elaborator<'_> {
                     .flatten();
                 let body = match &scope {
                     Some(scope) => self.elaborate_proposition_value(value, &typing.over(&**scope)),
-                    None => self.elaborate_proposition_value(value, typing),
+                    None => self.elaborate_proposition_value(value, &typing.at_call(selector)),
                 }?;
                 return Some(SurfaceProposition::At {
                     selector: selector.clone(),
@@ -2953,7 +2953,8 @@ impl AnnotationLowerer<'_> {
 /// refused as an internal error: no checked clause reaches one.
 impl Elaborator<'_> {
     /// Use the selected scope when available. Otherwise keep the current
-    /// typing and let lowering resolve the state reference itself.
+    /// typing, with call results read at the selected point, and let lowering
+    /// resolve the state reference itself.
     fn state_surface_term(
         &self,
         selector: Option<crate::surface::ProgramPointSelector>,
@@ -2967,7 +2968,10 @@ impl Elaborator<'_> {
         };
         let operand = Box::new(match &scope {
             Some(scope) => elaborate(self, expression, &typing.over(&**scope)),
-            None => elaborate(self, expression, typing),
+            None => match &selector {
+                Some(point) => elaborate(self, expression, &typing.at_call(point)),
+                None => elaborate(self, expression, typing),
+            },
         });
         match selector {
             Some(selector) => SurfaceTerm::At { selector, operand },
@@ -3418,7 +3422,10 @@ impl Elaborator<'_> {
             }
             _ => return None,
         };
-        (self.definitions.type_bounds.get(&name) == Some(&TypeBound::Uintn))
+        self.definitions
+            .type_bounds
+            .get(&name)
+            .is_some_and(|set| set.contains("uintn"))
             .then(|| crate::kernel::TypeParameterName::intern(&name))
     }
 
@@ -4759,7 +4766,7 @@ impl Elaborator<'_> {
                     .flatten();
                 let (array, element) = match &scope {
                     Some(scope) => self.memory_or_pointer_array(expression, &typing.over(&**scope)),
-                    None => self.memory_or_pointer_array(expression, typing),
+                    None => self.memory_or_pointer_array(expression, &typing.at_call(selector)),
                 }?;
                 Some((
                     SurfaceArray::At {
@@ -5454,7 +5461,7 @@ impl Elaborator<'_> {
                     .flatten();
                 let array = match &scope {
                     Some(scope) => self.surface_array_ref(expression, &typing.over(&**scope)),
-                    None => self.surface_array_ref(expression, typing),
+                    None => self.surface_array_ref(expression, &typing.at_call(selector)),
                 }?;
                 Some(SurfaceArrayRef {
                     element_type: array.element_type,
@@ -5644,9 +5651,10 @@ impl Elaborator<'_> {
         if definition.parameters().len() != arguments.len() {
             return None;
         }
-        let definition = self
-            .instantiate_predicate_for_call(definition, arguments, typing)
-            .ok()?;
+        let definition = match self.instantiate_predicate_for_call(definition, arguments, typing)? {
+            Ok(definition) => definition,
+            Err(message) => return Some(SurfaceProposition::Refused { message }),
+        };
         // A slice carries an address and a count, but no memory version.
         // Elaborate the body at the call so reads through its data pointer
         // acquire their array read points here. A deferred value-only
@@ -5910,7 +5918,7 @@ impl Elaborator<'_> {
                     .flatten();
                 let resource = match &scope {
                     Some(scope) => self.surface_resource(resource, &typing.over(&**scope)),
-                    None => self.surface_resource(resource, typing),
+                    None => self.surface_resource(resource, &typing.at_call(selector)),
                 }?;
                 R::At {
                     selector: selector.clone(),
@@ -6404,7 +6412,12 @@ impl Elaborator<'_> {
             return value;
         }
         if let SyntaxTerm::MachineContext(ty @ InterfaceType::Parameter(p), value) = term {
-            if self.definitions.type_bounds.get(p.name()) != Some(&TypeBound::Uintn) {
+            if !self
+                .definitions
+                .type_bounds
+                .get(p.name())
+                .is_some_and(|set| set.contains("uintn"))
+            {
                 return SurfaceTerm::Refused {
                     message: format!("arithmetic requires the bound `{}: uintn`", p.name()),
                 };
@@ -6658,7 +6671,7 @@ impl Elaborator<'_> {
                 .flatten();
             let operand = match &scope {
                 Some(scope) => self.algebraic_surface_term(*expression, &typing.over(&**scope)),
-                None => self.algebraic_surface_term(*expression, typing),
+                None => self.algebraic_surface_term(*expression, &typing.at_call(&selector)),
             };
             return SurfaceTerm::At {
                 selector,
@@ -6978,6 +6991,9 @@ impl Elaborator<'_> {
                 .is_none()
                 .then(|| format!("unknown function `{name}`"));
         };
+        if let Some(message) = self.unmet_function_bound(definition, arguments, typing) {
+            return Some(message);
+        }
         if !AnnotationLowerer::is_slice_operation(name)
             && matches!(lambdas::specialize_call(definition, arguments), Ok(None))
             && arguments.len() != definition.parameters().len()

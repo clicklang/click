@@ -6450,6 +6450,9 @@ fn loop_body_resource_context(
         assumptions,
         Some(entry_state),
     );
+    if top_state.memory().has_unwritten_objects() {
+        body_resources = body_resources.with_withheld(withheld);
+    }
     // Only bindings attached to newly produced views are listed here. The
     // inherited map is shared, not scanned or reconstructed from contexts.
     let mut body_bindings = top_state.borrow_bindings();
@@ -7525,6 +7528,18 @@ pub(super) fn evaluate_loop_effect_segment(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<MemoryRange, ValueRefusal>> {
+    // The evaluated range keeps the coverage of the members its place selects
+    // (`formation_coverage`), and whoever holds the range is told it. So an
+    // established clause, at entry or an unfold, assumes that coverage, and
+    // every other evaluation, a call's or a fold's included, shows it. A caller
+    // that assembles a required composite from pieces is folding it, and says
+    // so with `owe_clause_places`.
+    let assumptions =
+        &if assumptions.should_assume_entry_clause_spans() && !assumptions.owes_clause_places() {
+            assumptions.clone().assume_clause_places()
+        } else {
+            assumptions.clone().owe_clause_places()
+        };
     Ok(
         evaluate_loop_effect_segment_with_facts(state, segment, assumptions, budget)?.map(
             |(mut segment, facts)| {
@@ -7882,12 +7897,16 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
                 "{label} could not establish that the memory location contains an initialized value"
             ))))
         }
-        ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-            Ok(Err(ValueRefusal::from(format!(
+        ExpressionOutcome::UndefinedBehavior(undefined_behavior) => Ok(Err(ValueRefusal {
+            message: format!(
                 "{label} produced undefined behavior: {}",
                 undefined_behavior.description()
-            ))))
-        }
+            ),
+            undefined_behavior: matches!(
+                undefined_behavior,
+                UndefinedBehavior::SubobjectAccess { .. }
+            ),
+        })),
         ExpressionOutcome::RuntimeError(error) => {
             if let RuntimeError::MissingResource { resource } = &error {
                 crate::kernel::functions::record_resource_dependency(*resource.clone());

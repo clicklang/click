@@ -57,7 +57,7 @@ mod planned_steps;
 pub(in crate::surface) use planned_steps::PlannedStep;
 pub(in crate::surface) mod program_termination;
 mod pure_theorems;
-pub(in crate::surface) use pure_theorems::kernel_law_index_types;
+pub(in crate::surface) use pure_theorems::{kernel_law_index_types, same_law_statement};
 mod raise_lower_audit;
 #[cfg(test)]
 pub(in crate::surface) use raise_lower_audit::capture as capture_raise_lower_audit;

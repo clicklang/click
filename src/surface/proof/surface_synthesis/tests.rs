@@ -216,6 +216,19 @@ fn parameter_naming_uses_the_selected_algebraic_variable() {
         diagnostics::describe_contract_expression(&raised),
         "selected"
     );
+    let new_value = crate::kernel::AlgebraicTerm {
+        algebraic_type: term.algebraic_type.clone(),
+        node: AlgebraicTermNode::Variable(Variable(985_225)),
+    };
+    let reassigned =
+        ExecutionState::new().with_local("selected", ProgramValue::Parameter(Box::new(new_value)));
+    let initial = synthesize_surface_algebraic(
+        &term,
+        ParameterBinding::new(&parameters, &arguments),
+        &reassigned,
+        &BTreeMap::new(),
+    );
+    assert_eq!(initial, Some(SyntaxTerm::Old(Box::new(raised))));
     assert_eq!(KernelTermExport::algebraic_export_count(), count);
     assert!(!compound.has_cached_native_argument());
     assert!(!variable.has_cached_native_argument());

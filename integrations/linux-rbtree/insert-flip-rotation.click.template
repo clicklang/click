@@ -76,7 +76,7 @@ $flip_helpers
 // A red focus is nonempty on entry and every back edge. Empty records
 // completion, when the resource owns the entire repaired tree instead.
 resource turn_at(root: struct rb_root*) {
-    field root_node: int32*;
+    field root_node: struct rb_node*;
     field chain: SizedFlipChain;
     field plan: TurnPlan;
     field repaired: SizedTree;
@@ -105,7 +105,7 @@ resource turn_at(root: struct rb_root*) {
 function sized_flip_chain_node(node: struct rb_node*) -> int32 { 1 }
 
 resource sized_flip_chain_grand_word(p: struct rb_node*) {
-    field up: int32*;
+    field up: struct rb_node*;
     field word: uint64;
     owns p->__rb_parent_color;
     fact p->__rb_parent_color == word;

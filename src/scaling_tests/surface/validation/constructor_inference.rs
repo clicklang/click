@@ -314,9 +314,13 @@ fn unsigned_calculations_retain_their_bound_in_a_saved_scope() {
     let ty = ClickType::Parameter("U".to_owned());
     let mut costs = Vec::new();
     for size in [4, 16, 64, 256] {
-        let mut bounds = TypeBounds::from([("U".to_owned(), TypeBound::Uintn)]);
+        let mut bounds =
+            TypeBounds::from([("U".to_owned(), TypeBound::from(["uintn".to_owned()]))]);
         for i in 0..size {
-            bounds.insert(format!("Unused{i}"), TypeBound::Packable);
+            bounds.insert(
+                format!("Unused{i}"),
+                TypeBound::from(["Packable".to_owned()]),
+            );
         }
         types.enter_declaration([("x".to_owned(), ty.clone())], &bounds);
         let saved = types.snapshot();
@@ -371,9 +375,13 @@ fn unsigned_word_operators_use_each_prepared_child_once() {
     let ty = ClickType::Parameter("U".to_owned());
     let mut work = Vec::new();
     for size in [4, 16, 64, 256] {
-        let mut bounds = TypeBounds::from([("U".to_owned(), TypeBound::Uintn)]);
+        let mut bounds =
+            TypeBounds::from([("U".to_owned(), TypeBound::from(["uintn".to_owned()]))]);
         for i in 0..size {
-            bounds.insert(format!("Unused{i}"), TypeBound::Packable);
+            bounds.insert(
+                format!("Unused{i}"),
+                TypeBound::from(["Packable".to_owned()]),
+            );
         }
         types.enter_declaration([("x".to_owned(), ty.clone())], &bounds);
         let cost = |length| {

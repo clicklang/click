@@ -81,8 +81,7 @@ pub(super) fn borrowed_outputs(
             borrowed,
             environment,
             assumptions,
-        )
-        .map(|range| range.map(CallInitialization::Copy));
+        );
     }
     let memory = state.memory();
     let raw_outputs = &interface.resource_transfer_rule.raw_outputs;
@@ -127,9 +126,11 @@ pub(super) fn borrowed_outputs(
     Ok((!forgotten.is_empty()).then_some(CallInitialization::Forget(forgotten)))
 }
 
-/// Either the source is initialized, so an ordinary call transition can
-/// keep old destination initialization, or the transition replaces it using
-/// the exact copied span. Unknown placement cannot establish either rule.
+/// A source with every copied byte written initializes a local destination,
+/// whose declaration fixes the type its bytes are read at.
+/// Another source that counts as initialized lets an ordinary call transition
+/// keep old destination initialization. Otherwise the transition replaces it
+/// using the exact copied span. Unknown placement cannot establish that rule.
 fn representation_copy_initialization(
     state: &ExecutionState,
     values: &[ProgramValue],
@@ -137,7 +138,7 @@ fn representation_copy_initialization(
     inputs: &[CheckedResourceFact],
     environment: &ExecutionEnvironment,
     assumptions: &PureFactContext,
-) -> Result<Option<RepresentationCopyRange>, RuntimeError> {
+) -> Result<Option<CallInitialization>, RuntimeError> {
     let memory = state.memory();
     let refusal = || {
         RuntimeError::FunctionContract("representation copy with a possibly uninitialized source needs an exact raw output or a known span in automatic or heap storage".into())
@@ -152,6 +153,24 @@ fn representation_copy_initialization(
     // bytes represent a valid Boolean. A zero-byte copy above writes none.
     if memory.has_boolean_cell_type(destination) {
         return Err(RuntimeError::TypeMismatch);
+    }
+    // Ask for evidence of each byte. A source with no initialization history
+    // counts as initialized below, but its padding may never have been written.
+    // Heap storage has no declared type: it takes the source's (C11 6.5p6), so
+    // copied bytes alone do not make a typed read of it valid.
+    if destination.base.is_local_block()
+        && let Some(bytes) = bytes.and_then(|bytes| u32::try_from(bytes).ok())
+        && destination
+            .offset
+            .as_const()
+            .and_then(|start| start.checked_add(i64::from(bytes)))
+            .is_some()
+        && bytes_are_initialized(memory, &state.memory_point(), source, bytes, 1, assumptions)
+    {
+        return Ok(Some(CallInitialization::Written {
+            destination: destination.clone(),
+            bytes,
+        }));
     }
     // A plain view already has an input initialization obligation.
     let Some(source_index) = effect.raw_source_input else {
@@ -194,11 +213,11 @@ fn representation_copy_initialization(
             .and_then(|start| start.checked_add(i64::from(bytes)))
             .ok_or_else(refusal)?;
     }
-    Ok(Some(RepresentationCopyRange {
+    Ok(Some(CallInitialization::Copy(RepresentationCopyRange {
         destination: destination.clone(),
         source: source.clone(),
         bytes,
-    }))
+    })))
 }
 
 /// Check plain memory inputs, deferring symbolic byte ranges to a checked
@@ -298,7 +317,37 @@ pub fn memory_range_is_initialized(
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, value_runs, assumptions, false)
+    check_range_initialization(memory, point, range, value_runs, assumptions, Asked::Lent)
+}
+
+/// The same for a range a function hands back at `state`. What it owns there
+/// or owned at `entry` tells unwritten memory of another block apart from it.
+pub fn returned_range_is_initialized(
+    entry: &ExecutionState,
+    state: &ExecutionState,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    assumptions: &PureFactContext,
+) -> bool {
+    check_range_initialization(
+        state.memory(),
+        &state.memory_point(),
+        range,
+        value_runs,
+        assumptions,
+        Asked::Returned([state.resources(), entry.resources()]),
+    )
+}
+
+/// What a range is asked about for.
+#[derive(Clone, Copy)]
+enum Asked<'a> {
+    Lent,
+    /// Handed back by a function that holds the first resources and held the
+    /// second at its entry.
+    Returned([&'a ResourceContext; 2]),
+    /// The source of a copy, unwritten bytes included.
+    Copied,
 }
 
 /// A copy can turn previously written bytes into unwritten bytes. Before
@@ -310,7 +359,7 @@ fn representation_copy_source_is_initialized(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, None, assumptions, true)
+    check_range_initialization(memory, point, range, None, assumptions, Asked::Copied)
 }
 
 fn check_range_initialization(
@@ -319,11 +368,11 @@ fn check_range_initialization(
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
-    check_whole_span: bool,
+    asked: Asked<'_>,
 ) -> bool {
     let start = range.start_pointer();
     let bytes = range.constant_byte_count();
-    let tracked_width = if check_whole_span {
+    let tracked_width = if matches!(asked, Asked::Copied) {
         bytes.unwrap_or(u32::MAX)
     } else {
         1
@@ -338,13 +387,30 @@ fn check_range_initialization(
         u32::MAX - offset.unwrap_or(0)
     });
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || memory.may_read_uninitialized_object(&start, tracked_width)
+        || if let Asked::Returned(held) = asked {
+            super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+                memory,
+                held,
+                range,
+                assumptions,
+            )
+        } else if bytes.is_none() && start.base == AddressBase::ExternalArgument {
+            // The range question below places the objects of this block.
+            memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
+        } else {
+            memory.may_read_uninitialized_object(&start, tracked_width)
+        }
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
         || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
         || super::unwritten_overlap::base_spellings(&start, assumptions)
             .iter()
             .skip(1)
-            .any(|alias| memory.written_storage_may_be_uninitialized(alias, heap_width));
+            .any(|alias| {
+                // The question above placed the objects of the range's block.
+                memory.written_block_may_be_uninitialized(alias, heap_width)
+                    || (alias.base != start.base
+                        && memory.written_storage_may_be_uninitialized(alias, heap_width))
+            });
     if !tracked {
         return true;
     }
@@ -438,7 +504,9 @@ fn elements_are_initialized(
     }
     (0..bytes / width).all(|index| {
         let element = start.offset_by_bytes(index * width);
+        let names = || super::unwritten_overlap::base_spellings(&element, assumptions);
         written(memory, &element, width, assumptions)
+            || super::unwritten_overlap::bytes_are_written(memory, &names(), width, assumptions)
             || element_types_of_width(width).iter().any(|value_type| {
                 assumptions.has_memory_read_defined_evidence(memory, point, &element, *value_type)
             })
@@ -454,19 +522,24 @@ pub(super) fn aggregate_copy_meets_unwritten_storage(
     point: &crate::kernel::program_point::PathLink,
     source: &Address,
     layout: &AggregateLayout,
+    resources: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> bool {
     use super::unwritten_overlap::{base_spellings, read_may_meet_unwritten_object};
     let aliases = base_spellings(source, assumptions);
+    let is_contract_text = assumptions.should_allow_symbolic_contract_loads()
+        && !assumptions.should_require_owned_expression_loads();
+    let authority = |at: &Address, bytes: u32| match resources {
+        _ if !memory.has_unwritten_objects() => false.into(),
+        _ if is_contract_text => ReadAuthority::contract_text(),
+        Some(resources) => resources.designated_memory_read(at, None, bytes, assumptions),
+        None => false.into(),
+    };
     let tracked = |offset: LayoutOffset, bytes: u32| {
+        let at = source.offset_by_layout(offset);
         aliases.iter().skip(1).any(|alias| {
             memory.written_storage_may_be_uninitialized(&alias.offset_by_layout(offset), bytes)
-        }) || read_may_meet_unwritten_object(
-            memory,
-            &source.offset_by_layout(offset),
-            bytes,
-            assumptions,
-        )
+        }) || read_may_meet_unwritten_object(memory, &at, bytes, authority(&at, bytes), assumptions)
     };
     // One question for the whole object settles nearly every copy.
     if let LayoutSize::Bytes(size) = layout.size()
