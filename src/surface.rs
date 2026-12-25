@@ -10365,6 +10365,7 @@ pub(crate) struct ParameterNaming {
     /// word applies.
     predicate_sources: BTreeMap<ScalarStorageKey, Vec<usize>>,
     float_sources: BTreeMap<(ProgramType, Variable), usize>,
+    boolean_sources: BTreeMap<Variable, usize>,
 }
 
 impl ParameterNaming {
@@ -10395,6 +10396,7 @@ impl ParameterNaming {
         let mut machine_sources = BTreeMap::<_, Vec<_>>::new();
         let mut machine_producers = BTreeMap::new();
         let mut float_sources = BTreeMap::new();
+        let mut boolean_sources = BTreeMap::new();
         for (index, argument) in arguments.iter().enumerate() {
             match argument {
                 ProgramExpression::Value(value)
@@ -10457,6 +10459,14 @@ impl ParameterNaming {
                         .entry((value.program_type(), variable))
                         .or_insert(index);
                 }
+                ProgramExpression::Value(value)
+                    if value.program_type() == ProgramType::Bool
+                        && let ProgramValue::Bool(word) = value.old_form()
+                        && let crate::kernel::KernelTermNode::Variable(variable) =
+                            word.truth().node() =>
+                {
+                    boolean_sources.entry(*variable).or_insert(index);
+                }
                 _ => {}
             }
         }
@@ -10471,6 +10481,7 @@ impl ParameterNaming {
             machine_producers,
             predicate_sources,
             float_sources,
+            boolean_sources,
         }
     }
 
@@ -10523,6 +10534,13 @@ impl ParameterNaming {
             .into_iter()
             .flatten()
             .map(|&index| (&self.parameters[index], &self.arguments[index]))
+    }
+
+    /// The Boolean parameter that was passed exactly this variable.
+    pub(crate) fn boolean_source(&self, variable: Variable) -> Option<&str> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = *self.boolean_sources.get(&variable)?;
+        Some(self.parameters.get(index)?.name())
     }
 
     pub(crate) fn float_source(

@@ -15,13 +15,14 @@ pub(in crate::kernel::primitives) struct RetainedArithmeticWord {
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 enum Key {
     // Order binary keys by operation, carrier and the two stored operands.
-    // A unary key follows every binary key.
+    // Any other source, such as a unary operator or a conditional under a
+    // cast, follows every binary key.
     Binary(
         MachineBinaryOp,
         MachineIntegerType,
         [StoredBinaryOperand; 2],
     ),
-    Unary(ScalarStorageKey),
+    Stored(ScalarStorageKey),
 }
 
 impl RetainedArithmeticWord {
@@ -87,7 +88,9 @@ impl RetainedArithmeticWord {
                 *format,
                 arguments.clone().map(StoredBinaryOperand::new),
             ),
-            KernelTermNode::MachineUnary { .. } => Key::Unary(root.scalar_storage_key()),
+            KernelTermNode::MachineUnary { .. }
+            | KernelTermNode::If { .. }
+            | KernelTermNode::BoolCast { .. } => Key::Stored(root.scalar_storage_key()),
             _ => return Err(root),
         };
         Ok(Self { root, key })
@@ -104,7 +107,7 @@ impl RetainedArithmeticWord {
     pub(in crate::kernel::primitives) fn rank(&self) -> isize {
         match self.key {
             Key::Binary(..) => 2,
-            Key::Unary(_) => 3,
+            Key::Stored(_) => 3,
         }
     }
 }
@@ -227,7 +230,7 @@ impl Hash for RetainedArithmeticWord {
                 left.hash(state);
                 right.hash(state);
             }
-            Key::Unary(key) => key.hash(state),
+            Key::Stored(key) => key.hash(state),
         }
     }
 }

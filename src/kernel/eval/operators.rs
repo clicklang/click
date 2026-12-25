@@ -128,18 +128,32 @@ pub(super) fn split_on_undefined_behavior<V>(
                 obligations.push(requirement);
                 return defined(facts, obligations);
             }
+            // Adding a side's fact can decide a condition left open above. A
+            // side it contradicts is not reached.
             let mut defined_facts = facts.clone();
-            add_arithmetic_branch_fact(&mut defined_facts, assumptions, undefined.clone(), false)
-                .expect("an undecided undefined-behavior condition should be consistent");
             let mut undefined_facts = facts;
-            add_arithmetic_branch_fact(&mut undefined_facts, assumptions, undefined, true)
-                .expect("an undecided undefined-behavior condition should be consistent");
-            let mut paths = defined(defined_facts, obligations.clone());
-            paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::UndefinedBehavior(behavior),
-                facts: undefined_facts,
-                obligations,
-            });
+            let reaches_defined = add_arithmetic_branch_fact(
+                &mut defined_facts,
+                assumptions,
+                undefined.clone(),
+                false,
+            )
+            .is_some();
+            let reaches_undefined =
+                add_arithmetic_branch_fact(&mut undefined_facts, assumptions, undefined, true)
+                    .is_some();
+            let mut paths = if reaches_defined {
+                defined(defined_facts, obligations.clone())
+            } else {
+                Vec::new()
+            };
+            if reaches_undefined || !reaches_defined {
+                paths.push(ExpressionPath {
+                    outcome: ExpressionOutcome::UndefinedBehavior(behavior),
+                    facts: undefined_facts,
+                    obligations,
+                });
+            }
             paths
         }
     }

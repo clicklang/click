@@ -4139,7 +4139,11 @@ fn synthesize_surface_bool_unaudited(
             crate::kernel::StoredConditionTerm::variable(*variable).kernel_operand(),
         )
         .expect("a logical variable");
-        return synthesize_boolean_byte_holding(&byte, parameter_binding, state);
+        return synthesize_boolean_byte_holding(&byte, parameter_binding, state).or_else(|| {
+            // A reassigned parameter's passed value.
+            let name = parameter_binding.naming?.boolean_source(*variable)?;
+            Some(parameter_value_spelling(name.to_owned(), state))
+        });
     }
     if let Some((format, operation, operands)) = view.overflow() {
         return synthesize_written_overflow_bool(

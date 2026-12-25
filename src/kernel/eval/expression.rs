@@ -5232,13 +5232,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
                 "internal error: a truth test of a slice is refused before it is tested"
             );
             let is_null = pointer_is_null_condition(pointer.address().clone());
-            truthiness_from_zero_test(
-                is_null,
-                facts,
-                obligations,
-                assumptions,
-                "unknown pointer truthiness fact should be consistent",
-            )
+            truthiness_from_zero(is_null, facts, obligations, assumptions)
         }
     }
 }
@@ -5293,22 +5287,6 @@ fn truthiness_from_zero(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<TruthinessPath> {
-    truthiness_from_zero_test(
-        is_zero,
-        facts,
-        obligations,
-        assumptions,
-        "unknown truthiness fact should be consistent",
-    )
-}
-
-fn truthiness_from_zero_test(
-    is_zero: StoredConditionTerm,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    inconsistent_fact: &str,
-) -> Vec<TruthinessPath> {
     match decide_stored_with_facts(assumptions, &facts, &is_zero) {
         Some(is_zero) => vec![TruthinessPath {
             is_true: !is_zero,
@@ -5316,24 +5294,31 @@ fn truthiness_from_zero_test(
             obligations,
         }],
         None => {
+            // Adding a side's fact can decide a test left open above. A side
+            // it contradicts is not reached; contradictory facts keep both.
             let mut true_facts = facts.clone();
-            add_condition_path_fact(&mut true_facts, assumptions, is_zero.clone(), false)
-                .expect(inconsistent_fact);
+            let reaches_true =
+                add_condition_path_fact(&mut true_facts, assumptions, is_zero.clone(), false)
+                    .is_some();
             let mut false_facts = facts;
-            add_condition_path_fact(&mut false_facts, assumptions, is_zero, true)
-                .expect(inconsistent_fact);
-            vec![
-                TruthinessPath {
+            let reaches_false =
+                add_condition_path_fact(&mut false_facts, assumptions, is_zero, true).is_some();
+            let mut paths = Vec::with_capacity(2);
+            if reaches_true || !reaches_false {
+                paths.push(TruthinessPath {
                     is_true: true,
                     facts: true_facts,
                     obligations: obligations.clone(),
-                },
-                TruthinessPath {
+                });
+            }
+            if reaches_false || !reaches_true {
+                paths.push(TruthinessPath {
                     is_true: false,
                     facts: false_facts,
                     obligations,
-                },
-            ]
+                });
+            }
+            paths
         }
     }
 }

@@ -468,7 +468,10 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
     if !casts.is_empty()
         && matches!(
             root.node(),
-            KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+            KernelTermNode::MachineBinary { .. }
+                | KernelTermNode::MachineUnary { .. }
+                | KernelTermNode::If { .. }
+                | KernelTermNode::BoolCast { .. }
         )
     {
         let leaf =
