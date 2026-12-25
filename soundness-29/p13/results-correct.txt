@@ -1,0 +1,18 @@
+N_head ok ok  
+N_headtake REF REF  type error: | `head[0..1]` has no element type | its base does not point to an integer, float or pointer, so the range names no cells (a function pointer points to code); name the pointer's own cell, as in `memory(s->f)`, or cast the base to a typed pointer
+N_slots REF REF  syntax error: | failed to parse C source `t.c` | t.c:5 | array of struct values are only supported through field access
+N_slotsother REF REF  syntax error: | failed to parse C source `t.c` | t.c:4 | array of struct values are only supported through field access
+N_state ok REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views g.busy` | C operation | return load<int32>(g) | C statement at t.c:4:32 | `return g.busy;` | refused by: implicit step (implicit tail) | tact
+N_stateown ok ok  
+N_buf ok ok  
+N_bufhalf ok REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&buf + 7` | C operation | return buf[7] | C statement at t.c:3:28 | `return buf[7];` | refused by: implicit step (implicit tail) | ta
+N_ensval ok REF  tactic error: | `t.click:3:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:24 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+N_wrote ok REF  tactic error: | `t.click:3:27 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:24 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requi
+N_wroteown ok ok  
+N_onlyread ok REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views s[0..1]` | C operation | return s | C statement at t.c:3:24 | `return s;` | refused by: implicit step (implicit tail) | tactic: step | requir
+N_ptrval ok ok  
+N_ptrvalx ok ok  
+N_ptreqother ok REF  tactic error: | `t.click:3:7 (in top)` tactic 0 | `step()` could not verify C operation | missing resource fact `views (char *)&a + 12` | C operation | return a[3] | C statement at t.c:3:28 | `return a[3];` | refused by: implicit step (implicit tail) | tactic:
+N_loopcount REF REF  tactic error: | `top.implicit_effect` failed on path 0 | write to `&s` is outside the mutable footprint | refused by: implicit step (contract closing) | --> t.click:4:1 | 4 | int32 top() { ensures 0 == 0; } by { step_until(loop(0).entry); loop { decreases 3 - 
+N_loopread REF REF  tactic error: | `top.implicit_effect` failed on path 0 | write range `s[0..1]` is outside the mutable footprint | refused by: implicit step (contract closing) | --> t.click:4:1 | 4 | int32 top() { ensures 0 == 0; } by { step_until(loop(0).entry); loop { decrea
+N_static ok ok  

@@ -304,6 +304,28 @@ case('T_cb1','int s;\nint top(int (*h)(int *)) { h(&s); return s; }\n',CB+'int32
 case('F_cb2','int s;\nint top(int (*h)(int *), int *p) { h(p); return s; }\n',CB+'int32 top(int32 (*h)(int32*), int32* p) { requires Takes(h); requires p == &s; consumes *p; }\n')
 CX='int32 k() { ensures 0 == 0; }\n'
 case('F_cbfold','int s;\nint top(int (*h)(int *)) { h(&s); return s; }\n','resource cell(o: int32*) { owns *o; }\ncontract int32 TakesF(int32* o) { consumes cell(o); }\nint32 top(int32 (*h)(int32*)) { requires TakesF(h); consumes cell(&s); }\n')
+
+# correct programs, no unwritten byte: which are newly refused?
+P='struct N { int v; struct N *next; };\nstruct N *head;\nint count;\n'
+case('N_head',P+'void use(struct N *n) { n->v = 1; }\nint top(void) { if (head) { count = 1; } return count; }\n','void use(struct N* n) { owns n->v; }\nint32 top() { owns count; }\n')
+case('N_headtake',P+'void drop(struct N *n);\nint top(void) { drop(head); if (head) return 1; return 0; }\n','extern void drop(struct N* n) { consumes *n; }\nint32 top() { requires head != 0; consumes *head; }\n')
+case('N_slots','struct N { int v; int w; };\nstruct N slots[4];\nint used;\nvoid drop(struct N *n);\nint top(void) { drop(&slots[0]); used = 1; return used; }\n','extern void drop(struct N* n) { consumes *n; }\nint32 top() { consumes slots[0]; owns used; }\n')
+case('N_slotsother','struct N { int v; int w; };\nstruct N slots[4];\nvoid drop(struct N *n);\nint top(void) { drop(&slots[0]); return slots[1].v; }\n','extern void drop(struct N* n) { consumes *n; }\nint32 top() { consumes slots[0]; }\n')
+case('N_state','struct G { int busy; int data; };\nstruct G g;\nvoid send(int *d);\nint top(void) { send(&g.data); return g.busy; }\n','extern void send(int32* d) { consumes *d; }\nint32 top() { consumes g.data; }\n')
+case('N_stateown','struct G { int busy; int data; };\nstruct G g;\nvoid send(int *d);\nint top(void) { send(&g.data); g.busy = 1; return g.busy; }\n','extern void send(int32* d) { consumes *d; }\nint32 top() { consumes g.data; owns g.busy; }\n')
+case('N_buf','unsigned char buf[8];\nint len;\nvoid send(unsigned char *b);\nint top(void) { send(buf); return len; }\n','extern void send(uint8* b) { consumes b[0..8]; }\nint32 top() { consumes buf[0..8]; }\n')
+case('N_bufhalf','unsigned char buf[8];\nvoid send(unsigned char *b);\nint top(void) { send(buf); return buf[7]; }\n','extern void send(uint8* b) { consumes b[0..4]; }\nint32 top() { consumes buf[0..4]; }\n')
+case('N_ensval','int s;\nvoid eat(void);\nint top(void) { eat(); return s; }\n','extern void eat() { consumes s; ensures s == 5; }\nint32 top() { consumes s; ensures result == 5; }\n')
+case('N_wrote','int s;\nvoid put(void) { s = 5; }\nint top(void) { put(); return s; }\n','void put() { consumes s; ensures s == 5; }\nint32 top() { consumes s; ensures result == 5; }\n')
+case('N_wroteown','int s;\nvoid put(void) { s = 5; }\nint top(void) { put(); return s; }\n','void put() { owns s; ensures s == 5; }\nint32 top() { owns s; ensures result == 5; }\n')
+case('N_onlyread','int s;\nint see(void) { return s; }\nint top(void) { see(); return s; }\n','int32 see() { consumes s; }\nint32 top() { consumes s; }\n')
+case('N_ptrval','int x; int *gp;\nvoid drop(int *p);\nint top(void) { drop(gp); return gp == 0; }\n','extern void drop(int32* p) { consumes *p; }\nint32 top() { consumes *gp; }\n')
+case('N_ptrvalx','int x; int *gp;\nvoid drop(int *p);\nint top(void) { drop(gp); return x; }\n','extern void drop(int32* p) { consumes *p; }\nint32 top() { requires separate(memory(gp[0..1]), memory(x)); consumes *gp; }\n')
+case('N_ptreqother','int a[4];\nvoid drop(int *p);\nint top(int *p) { drop(p); return a[3]; }\n','extern void drop(int32* p) { consumes *p; }\nint32 top(int32* p) { requires p == a; consumes *p; }\n')
+LB=' by { step_until(loop(0).entry); loop { decreases 3 - i; %s invariant 0 <= i and i <= 3; } step_until(function.exit); close(); }'
+case('N_loopcount','int s; int n;\nvoid unlock(void); void lock(void);\nint top(void) { int i = 0; while (i < 3) { lock(); s = i; unlock(); i = i + 1; } return n; }\n','extern void unlock() { consumes s; }\nextern void lock() { produces s; }\nint32 top() { ensures 0 == 0; }'+LB%''+'\n')
+case('N_loopread','int s; int n;\nvoid unlock(void); void lock(void);\nint top(void) { int i = 0; int r = 0; while (i < 3) { lock(); r = s; unlock(); i = i + 1; } return r; }\n','extern void unlock() { consumes s; }\nextern void lock() { produces s; }\nint32 top() { ensures 0 == 0; }'+LB%''+'\n')
+case('N_static','int top(void) { static int calls; calls = 1; return calls; }\n','int32 top() { owns calls; }\n')
 def run(b,c):
     n,src,k,files=c; d=f'{HERE}/{n}/{b}'; os.makedirs(d,exist_ok=True)
     fn=files.get('fn')
