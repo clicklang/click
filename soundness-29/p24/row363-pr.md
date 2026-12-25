@@ -45,3 +45,19 @@ Master already refuses the same use of `p`. No checked-in example compared has t
 
 Way round, with no change to the C: do not join the arms. Leave the proof out, or split it on
 the condition (`by { if error == 0 { ... } else { ... } }`). Both were checked and verify.
+
+## Changed message
+
+`returned_allocation_free_invalidates_returned_alias.md` stores through `q[0]` after `free(q)`.
+It is still refused, now at the pointer arithmetic, as master already does when `q` is the
+allocation's own name. A new twin with `*q` keeps the invalid-access check covered.
+
+## Checked
+
+- `scripts/check.sh` with Charon: passes (11,153 unit tests, the mdtests, `examples/`).
+- Clippy on all targets: clean.
+- Fact-stability and raise-lower audits on the 525 mdtests that use `free` or `realloc`: no
+  fact-stability failure. Raise-lower lists 8 differences in 4 files; master lists the same 8.
+- Verdicts on 507 of those mdtests, nightly ones included, before and after: only the new
+  rejection tests differ. This compared an earlier build of the patch, on an earlier base.
+- Not run: the nightly suite, the whole-repository audits, and cJSON and json-c.

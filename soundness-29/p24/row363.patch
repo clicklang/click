@@ -1,45 +1,3 @@
-From 350d45e33b1e3cc4011f1ce9bfcca011cf501593 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Fri, 25 Dec 2026 19:00:16 +0000
-Subject: [PATCH] Refuse a freed pointer used through an equal pointer
-
-A known equality (a call's ensures, a requires, a comparison) now ties a
-pointer to the freed block it points into, so using it after the free is
-refused as using the freed pointer itself already was. gcc returned values
-Click had disproved for such programs.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
----
- docs/concepts/undefined-behavior.md           | 23 +++++-
- ...ee_in_one_branch_is_kept_after_the_join.md | 59 ++++++++++++++
- ...ne_branch_leaves_the_other_branch_alone.md | 60 ++++++++++++++
- ...inter_a_precondition_equates_is_refused.md | 31 ++++++++
- ...ter_equated_in_both_branches_is_refused.md | 42 ++++++++++
- ...eed_pointer_inside_the_block_is_refused.md | 31 ++++++++
- ...d_pointer_returned_by_a_call_is_refused.md | 37 +++++++++
- ..._neighbour_of_a_freed_block_is_compared.md | 31 ++++++++
- ...w_block_at_a_freed_address_stays_usable.md | 46 +++++++++++
- ...equal_to_a_reallocated_block_is_refused.md | 46 +++++++++++
- ..._branch_does_not_free_the_other_pointer.md | 33 ++++++++
- src/kernel/equality_graph.rs                  | 78 +++++++++++++++++++
- src/kernel/equality_graph/terms.rs            | 15 ++++
- src/kernel/eval/expression.rs                 |  7 +-
- src/kernel/primitives/memory_state.rs         | 41 ++++++++++
- src/scaling_tests/kernel/tests/heap_tests.rs  | 60 ++++++++++++++
- .../transition_certification.rs               |  3 +
- 17 files changed, 640 insertions(+), 3 deletions(-)
- create mode 100644 mdtests/a_free_in_one_branch_is_kept_after_the_join.md
- create mode 100644 mdtests/a_free_in_one_branch_leaves_the_other_branch_alone.md
- create mode 100644 mdtests/a_freed_pointer_a_precondition_equates_is_refused.md
- create mode 100644 mdtests/a_freed_pointer_equated_in_both_branches_is_refused.md
- create mode 100644 mdtests/a_freed_pointer_inside_the_block_is_refused.md
- create mode 100644 mdtests/a_freed_pointer_returned_by_a_call_is_refused.md
- create mode 100644 mdtests/a_live_neighbour_of_a_freed_block_is_compared.md
- create mode 100644 mdtests/a_new_block_at_a_freed_address_stays_usable.md
- create mode 100644 mdtests/a_pointer_equal_to_a_reallocated_block_is_refused.md
- create mode 100644 mdtests/an_equality_in_one_branch_does_not_free_the_other_pointer.md
-
 diff --git a/docs/concepts/undefined-behavior.md b/docs/concepts/undefined-behavior.md
 index 8743ab7f90..e724d58a0e 100644
 --- a/docs/concepts/undefined-behavior.md
@@ -511,6 +469,47 @@ index 0000000000..27a398c84f
 +fail: use of a pointer into a freed allocation: its value is indeterminate after the free
 +  operation: `r == 0`
 +```
+diff --git a/mdtests/a_store_through_a_returned_alias_of_a_freed_allocation_is_refused.md b/mdtests/a_store_through_a_returned_alias_of_a_freed_allocation_is_refused.md
+new file mode 100644
+index 0000000000..543af067a0
+--- /dev/null
++++ b/mdtests/a_store_through_a_returned_alias_of_a_freed_allocation_is_refused.md
+@@ -0,0 +1,35 @@
++# A store through a returned alias of a freed allocation is refused
++
++Returning the same allocation transfers its cleanup obligation, but does not
++create another lifetime. `*q` does no pointer
++arithmetic, so the store itself is refused.
++
++```c filename=pass_through.c
++#include <stdlib.h>
++int *pass(int *p) { return p; }
++int caller(void) {
++    int *p = malloc(4);
++    if (p == 0) return 0;
++    int *q = pass(p);
++    free(q);
++    *q = 1;
++    return 1;
++}
++```
++
++```click
++verifying "pass_through.c";
++int32* pass(int32* p) {
++    consumes allocation(p, 4);
++    consumes uninitialized(p[0..1]);
++    ensures result == p;
++    produces allocation(result, 4);
++    produces uninitialized(result[0..1]);
++}
++int32 caller() { ensures result == 0 or result == 1; }
++```
++
++```expect
++fail: undefined behavior: invalid memory access
++  operation: the store through `q`
++```
 diff --git a/mdtests/an_equality_in_one_branch_does_not_free_the_other_pointer.md b/mdtests/an_equality_in_one_branch_does_not_free_the_other_pointer.md
 new file mode 100644
 index 0000000000..672d8e4f9b
@@ -550,6 +549,28 @@ index 0000000000..672d8e4f9b
 +```expect
 +pass
 +```
+diff --git a/mdtests/returned_allocation_free_invalidates_returned_alias.md b/mdtests/returned_allocation_free_invalidates_returned_alias.md
+index 4b92de1225..bd83197fd1 100644
+--- a/mdtests/returned_allocation_free_invalidates_returned_alias.md
++++ b/mdtests/returned_allocation_free_invalidates_returned_alias.md
+@@ -1,7 +1,8 @@
+ # Freeing a returned allocation invalidates its returned alias
+ 
+ Returning the same allocation transfers its cleanup obligation, but does not
+-create another lifetime. A write through `q` after `free(q)` is refused.
++create another lifetime. A write through `q[0]` after `free(q)` is refused at
++the pointer arithmetic, as it is when `q` is the allocation's own name.
+ 
+ ```c filename=pass_through.c
+ #include <stdlib.h>
+@@ -29,5 +30,6 @@ int32 caller() { ensures result == 0 or result == 1; }
+ ```
+ 
+ ```expect
+-fail: undefined behavior: invalid memory access
++fail: use of a pointer into a freed allocation: its value is indeterminate after the free
++  operation: `q + 0`
+ ```
 diff --git a/src/kernel/equality_graph.rs b/src/kernel/equality_graph.rs
 index a0c4a4073f..b7abb1215e 100644
 --- a/src/kernel/equality_graph.rs
@@ -845,6 +866,3 @@ index bb6b79af18..f7751ba34d 100644
      let mut assumptions = context.cloned().unwrap_or_else(|| pure_facts.context());
      if matches!(prerequisite_policy, StatementPrerequisitePolicy::Exact) {
          assumptions = assumptions.defer_non_exact_loadability_obligations();
--- 
-2.43.0
-

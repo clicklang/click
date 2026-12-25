@@ -1,1 +1,1 @@
-Row 363 patch on master c40bee73b0. Work in progress: the gate, Clippy and the audits have not finished on it.
+Row 363: row363.patch applies to master c40bee73b0 with git apply. The gate, Clippy and the audits named in row363-pr.md passed on it.
