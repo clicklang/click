@@ -2799,3 +2799,4 @@ generated in resource bodies. Speed not measured.
 - 17:46 (real, 12-25): cad0f7f92e WITHDRAWN (scaling test reading_beside_unwritten_objects_asks_the_facts_once fails; owns p + consumes y wiped by call lost). Lanes 1, 4, 15 wait for next hash.
 - 17:47 (real, 12-25): #7970 MERGED, master 0c01454451.
 - 17:48 (real, 12-25): lane 12: master loses 317 true separate programs (10 of 327 were rightly refused); lane 17's old patch wins back 143, loses 249 MORE (vector push/set, fill loop, write to *q inside with). #11 stays on HOLD; struct-extents alone first. #7956 merge resolved on queue commit of #7949, pushed as claude/soundness-merge-7956-check.
+- 17:49 (real, 12-25): 328+337 combination clean (lane 24, 3,617 Rust programs, gate ok); C++ generic-struct copies on the merge untested (needs CI). Local-only merge a253f4c3cd.
