@@ -1,0 +1,56 @@
+# Keep viewed cells across a free
+
+```text
+Design check
+- Part: symbolic execution, the `free` step (fast)
+- Why this part: every evaluated pointer use must be checked for undefined behavior, and only
+  this step knows which cells the freed block cannot hold
+- Fast: for each recorded cell the free already visits, one lookup in the access index of the
+  remaining resources, keyed by the cell's address and width. Scaling test
+  `a_free_finds_the_view_of_a_cached_cell_without_reading_the_others`, beside 4, 64 and 1,024
+  other views
+- Slow: none
+- Fact-stable: facts only select the entry holding the cell; the term read is unchanged and
+  the equality is a side fact
+- Failure: `use of a pointer into a freed allocation: its value is indeterminate after the
+  free`, naming the operation
+```
+
+## Problem
+
+Follow-up to #7994. Under `requires b->p == p`, `b->p` was still usable after `free(p)` when the
+function only views `b->p`. The free forgot viewed cells, so the read gave an unknown pointer.
+With a later `malloc`, Click proved a result that gcc at `-O2` does not give.
+
+## Change
+
+`free` already carries the cells a function owns across it. It now carries viewed cells too.
+Every remaining view has been refused or proven separate from the block by then, so there is no
+new check. 47 lines added and 26 removed in two kernel files.
+
+Correct proofs that read a viewed cell before and after an unrelated free now verify.
+
+## Still accepted, and gcc gives a wrong result
+
+- A pointer read from a cell at a symbolic index, `a[i]`.
+- A pointer read from a global.
+- A pointer read from an owned cell after a loop whose invariants do not state its value. With
+  `invariant b->p == p` it is refused.
+
+## What is lost
+
+No checked-in example and no correct program tried is newly refused. No existing message changes.
+
+## Cost
+
+On programs with 1 to 16 viewed cells and 1 to 8 frees: 0.4% to 3.2% more work units, with the
+same growth as before.
+
+## Checked
+
+- 656 mdtests and examples that mention `free` or `realloc`: identical output before and after,
+  except the four new tests.
+- About 190 attack programs: overlapping views, frees inside calls, cells changed after the
+  free, loops, unions and byte views. No false result accepted beyond the gaps above.
+- Gate, Clippy, audits: PENDING
+- Not run: the nightly suite, the whole-repository audits, and cJSON and json-c.

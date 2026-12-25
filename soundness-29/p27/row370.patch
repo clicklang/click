@@ -1,0 +1,400 @@
+From edd9f0e3d8cf23fb1016f88df03b053e59db3290 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 22:28:44 +0000
+Subject: [PATCH] Keep viewed cells across a free
+
+A free already carried the cells a function owns across it. Cells it only
+views were forgotten, so a freed pointer read back from one looked like an
+unknown pointer and could be compared and used. The free has checked that
+every remaining view is separate from the block, so it carries those too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
+---
+ docs/concepts/undefined-behavior.md           | 18 +++++--
+ ...r_read_after_a_call_frees_it_is_refused.md | 32 ++++++++++++
+ ...m_a_viewed_cell_after_a_loop_is_refused.md | 42 ++++++++++++++++
+ ...nter_read_from_a_viewed_cell_is_refused.md | 37 ++++++++++++++
+ ...ed_cell_keeps_its_pointer_across_a_free.md | 31 ++++++++++++
+ src/kernel/primitives/memory_state.rs         | 50 +++++++++----------
+ src/kernel/primitives/resource_algebra.rs     | 23 +++++++++
+ src/scaling_tests/kernel/tests/heap_tests.rs  | 43 ++++++++++++++++
+ 8 files changed, 246 insertions(+), 30 deletions(-)
+ create mode 100644 mdtests/a_freed_pointer_read_after_a_call_frees_it_is_refused.md
+ create mode 100644 mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md
+ create mode 100644 mdtests/a_freed_pointer_read_from_a_viewed_cell_is_refused.md
+ create mode 100644 mdtests/a_viewed_cell_keeps_its_pointer_across_a_free.md
+
+diff --git a/docs/concepts/undefined-behavior.md b/docs/concepts/undefined-behavior.md
+index e724d58a0e..11909f81d8 100644
+--- a/docs/concepts/undefined-behavior.md
++++ b/docs/concepts/undefined-behavior.md
+@@ -145,10 +145,20 @@ verifier cannot tell whether the place is inside, it refuses the use.
+ 
+ A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
+ meaning. That includes a pointer returned by a call whose contract does not say
+-which block it points into. It also includes a pointer read from memory after
+-the free, such as `b->p` under `requires b->p == p`: the read is a new value
+-that nothing ties to the value before the free. That is a known unsound gap,
+-since a compiler may assume such a pointer differs from a later allocation.
++which block it points into.
++
++A cell the function owns or views across a free keeps its value, so a pointer
++read from it afterwards is tied to the block as it was before: under
++`requires b->p == p`, `b->p` is refused after `free(p)`
++(`mdtests/a_freed_pointer_read_from_a_viewed_cell_is_refused.md`), also after
++later writes to other storage, loops and calls
++(`mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md`).
++
++This does not yet cover a cell at a symbolic index (`a[i]`), a global, or an
++owned cell read after a loop whose invariants do not state its value. There the
++read is a new value that nothing ties to the freed block. That is a known
++unsound gap, since a compiler may assume such a pointer differs from a later
++allocation.
+ 
+ After branches that join under one interface, a block freed in either branch
+ counts as freed.
+diff --git a/mdtests/a_freed_pointer_read_after_a_call_frees_it_is_refused.md b/mdtests/a_freed_pointer_read_after_a_call_frees_it_is_refused.md
+new file mode 100644
+index 0000000000..1b530a9f39
+--- /dev/null
++++ b/mdtests/a_freed_pointer_read_after_a_call_frees_it_is_refused.md
+@@ -0,0 +1,32 @@
++# A freed pointer read after a call frees it is refused
++
++The callee frees the block. The caller only views `b->p`, so the cell holds the
++freed pointer after the call.
++
++```c filename=box.c
++#include <stdlib.h>
++struct box { int *p; };
++void release(int *p) { free(p); }
++int f(struct box *b, int *p) {
++    release(p);
++    int *r = b->p;
++    if (r == 0) return 1;
++    return 0;
++}
++```
++
++```click
++verifying "box.c";
++void release(int32* p) { consumes p[0..1]; consumes allocation(p, 4); }
++int32 f(struct box* b, int32* p) {
++    views b->p;
++    requires b->p == p;
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    ensures result == 0 or result == 1;
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation
++```
+diff --git a/mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md b/mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md
+new file mode 100644
+index 0000000000..f33c9cc46a
+--- /dev/null
++++ b/mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md
+@@ -0,0 +1,42 @@
++# A freed pointer read from a viewed cell after a loop is refused
++
++Neither the loop nor the call can write the viewed cell, so it still holds the
++freed pointer.
++
++```c filename=box.c
++#include <stdlib.h>
++struct box { int *p; };
++void set(int *g) { *g = 1; }
++int f(struct box *b, int *p, int *g) {
++    free(p);
++    int i = 0;
++    while (i < 2) { g[i] = i; i = i + 1; }
++    set(g);
++    int *r = b->p;
++    if (r == 0) return 1;
++    return 0;
++}
++```
++
++```click
++verifying "box.c";
++void set(int32* g) { owns g[0..1]; }
++int32 f(struct box* b, int32* p, int32* g) {
++    views b->p;
++    owns g[0..2];
++    requires b->p == p;
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    ensures result == 0 or result == 1;
++} by {
++    step_until(loop(0).entry);
++    loop {
++        invariant 0 <= i and i <= 2;
++        decreases 2 - i;
++    }
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation
++```
+diff --git a/mdtests/a_freed_pointer_read_from_a_viewed_cell_is_refused.md b/mdtests/a_freed_pointer_read_from_a_viewed_cell_is_refused.md
+new file mode 100644
+index 0000000000..0564c1c8c6
+--- /dev/null
++++ b/mdtests/a_freed_pointer_read_from_a_viewed_cell_is_refused.md
+@@ -0,0 +1,37 @@
++# A freed pointer read from a viewed cell is refused
++
++The free changes no byte of `b->p`, so the cell still holds the freed pointer.
++gcc assumes that pointer differs from the new block: when the new block reuses
++the address, it returns 1 at `-O2`, not 7.
++
++```c filename=box.c
++#include <stdlib.h>
++struct box { int *p; };
++int f(struct box *b, int *p) {
++    free(p);
++    int *q = malloc(4);
++    if (q == 0) return 7;
++    int *t = b->p;
++    if (b->p == q) t = q;
++    *q = 1;
++    if (b->p == q) *t = 7; else *q = 7;
++    int x = *q;
++    free(q);
++    return x;
++}
++```
++
++```click
++verifying "box.c";
++int32 f(struct box* b, int32* p) {
++    views b->p;
++    requires b->p == p;
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    ensures result == 7;
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation
++```
+diff --git a/mdtests/a_viewed_cell_keeps_its_pointer_across_a_free.md b/mdtests/a_viewed_cell_keeps_its_pointer_across_a_free.md
+new file mode 100644
+index 0000000000..52e9d7847e
+--- /dev/null
++++ b/mdtests/a_viewed_cell_keeps_its_pointer_across_a_free.md
+@@ -0,0 +1,31 @@
++# A viewed cell keeps its pointer across a free
++
++The block freed is not the one `b->p` points to, so the pointer read after the
++free is usable and equals the one read before it.
++
++```c filename=box.c
++#include <stdlib.h>
++struct box { int *p; };
++int f(struct box *b, int *p) {
++    int *before = b->p;
++    free(p);
++    int *after = b->p;
++    if (after == before) return 1;
++    return 0;
++}
++```
++
++```click
++verifying "box.c";
++int32 f(struct box* b, int32* p) {
++    views b->p;
++    views b->p[0..1];
++    consumes p[0..1];
++    consumes allocation(p, 4);
++    ensures result == 1;
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 30c94eca7e..1f5669dbcf 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -5741,15 +5741,15 @@ impl SymbolicMemory {
+     }
+ 
+     /// Apply a free after execution consumed its full allocation ownership.
+-    /// `kept_owners` is the checked residual frame, never the input context:
+-    /// its owners coexist with the consumed bytes and survive their retirement.
++    /// `kept` is the checked residual frame, never the input context: what it
++    /// owns or views is separate from the consumed bytes and survives them.
+     pub(in crate::kernel) fn free_heap_block_with_owned_frame(
+         self,
+         pointer: &Address,
+         assumptions: &PureFactContext,
+-        kept_owners: &ResourceContext,
++        kept: &ResourceContext,
+     ) -> Result<Self, InvalidFree> {
+-        self.free_heap_block_and_owned_pointer_frames(pointer, assumptions, kept_owners)
++        self.free_heap_block_and_owned_pointer_frames(pointer, assumptions, kept)
+             .map(|(memory, _)| memory)
+     }
+ 
+@@ -5760,7 +5760,7 @@ impl SymbolicMemory {
+         mut self,
+         pointer: &Address,
+         assumptions: &PureFactContext,
+-        kept_owners: &ResourceContext,
++        kept: &ResourceContext,
+     ) -> Result<(Self, Vec<(Address, ProgramType)>), InvalidFree> {
+         // An aliased spelling of this allocation (a contract-returned pointer
+         // proven equal to it, e.g. `ensures result == p`) is one address too.
+@@ -5834,9 +5834,10 @@ impl SymbolicMemory {
+         // Absence from the retirement set is not separation: a different
+         // block spelling may be an interior alias of this allocation.
+         // The executor has consumed the allocation's complete ownership and
+-        // checked the surviving frame. Its remaining owners are separate
+-        // from those consumed bytes by construction. Select the owner of
+-        // this complete cell through the access index; do not rediscover the
++        // checked the surviving frame, refusing any view that may meet the
++        // block. What remains, owned or viewed, is separate from those
++        // consumed bytes by construction. Select the entry holding this
++        // complete cell through the access index; do not rediscover the
+         // freed block's ownership (which may have symbolic size).
+         let mut pointer_frames = Vec::new();
+         self.forget_cached_values(
+@@ -5846,24 +5847,21 @@ impl SymbolicMemory {
+                     CachedValueFate::Retired
+                 } else if pointer.blocks_proven_distinct(cell) {
+                     CachedValueFate::Kept
+-                } else if kept_owners
+-                    .owned_memory_member_covering_extent(
+-                        cell,
+-                        match value {
+-                            CachedValue::Cell(value) => {
+-                                crate::kernel::assumptions::access_extent_of_type(
+-                                    value.program_type(),
+-                                    value.byte_width(),
+-                                )
+-                            }
+-                            CachedValue::UnionView(..) => {
+-                                crate::kernel::AccessExtent::Bytes(value.byte_width())
+-                            }
+-                        },
+-                        assumptions,
+-                    )
+-                    .is_some()
+-                {
++                } else if kept.holds_whole_access(
++                    cell,
++                    match value {
++                        CachedValue::Cell(value) => {
++                            crate::kernel::assumptions::access_extent_of_type(
++                                value.program_type(),
++                                value.byte_width(),
++                            )
++                        }
++                        CachedValue::UnionView(..) => {
++                            crate::kernel::AccessExtent::Bytes(value.byte_width())
++                        }
++                    },
++                    assumptions,
++                ) {
+                     let value_type = match value {
+                         CachedValue::Cell(value) => value.program_type(),
+                         CachedValue::UnionView(value_type, _) => value_type,
+diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
+index b2889e8c24..c5fb4aabc0 100644
+--- a/src/kernel/primitives/resource_algebra.rs
++++ b/src/kernel/primitives/resource_algebra.rs
+@@ -9102,6 +9102,29 @@ impl ResourceContext {
+         None
+     }
+ 
++    /// Whether one entry, owned or viewed, holds all of an access.
++    pub(in crate::kernel) fn holds_whole_access(
++        &self,
++        pointer: &Address,
++        extent: crate::kernel::AccessExtent,
++        assumptions: &PureFactContext,
++    ) -> bool {
++        self.owned_memory_member_covering_extent(pointer, extent, assumptions)
++            .is_some()
++            || extent.bytes().is_some_and(|bytes| {
++                self.read_access(pointer, bytes, assumptions)
++                    .is_some_and(|entries| {
++                        crate::instrumentation::record_deterministic_work(1);
++                        entries
++                            .address()
++                            .zip(self.fact(entries.entry()).memory_view_range())
++                            .is_some_and(|(address, range)| {
++                                assumptions.kept_range_holds_access(range, &address, bytes)
++                            })
++                    })
++            })
++    }
++
+     /// [`Self::owned_memory_member_covering_access`] for an access of any
+     /// extent: a whole object of abstract size has no byte span for the
+     /// access index, so its member is the one owned at its address.
+diff --git a/src/scaling_tests/kernel/tests/heap_tests.rs b/src/scaling_tests/kernel/tests/heap_tests.rs
+index 9d83dfc79b..2a2fef03e3 100644
+--- a/src/scaling_tests/kernel/tests/heap_tests.rs
++++ b/src/scaling_tests/kernel/tests/heap_tests.rs
+@@ -697,6 +697,49 @@ fn sequential_free_pointer_frames_stay_near_linear() {
+     );
+ }
+ 
++/// Frees one block while a pointer cell is viewed beside `count` others.
++#[test]
++fn a_free_finds_the_view_of_a_cached_cell_without_reading_the_others() {
++    let mut samples = Vec::new();
++    for count in [4, 64, 1024] {
++        let _session = crate::kernel::VerificationSession::enter();
++        let cell = Address::symbolic(Variable(955_000));
++        let view = |base: Address| {
++            ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(base, 0, 1, 8))
++        };
++        let freed = Address::new(AddressBase::Heap(956_000), AddressOffset::constant(0));
++        let memory = SymbolicMemory::new()
++            .store(
++                cell.clone(),
++                ProgramValue::pointer(Address::symbolic(Variable(955_001))),
++            )
++            .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(4))
++            .unwrap();
++        let facts = PureFactContext::new();
++        let kept = (0..count).fold(
++            ResourceContext::new().unchecked_with_fact(view(cell.clone())),
++            |kept, index| {
++                kept.unchecked_with_fact(view(Address::symbolic(Variable(957_000 + index))))
++            },
++        );
++        let free = || {
++            memory
++                .clone()
++                .free_heap_block_with_owned_frame(&freed, &facts, &kept)
++                .expect("a live block")
++        };
++        // The first read builds the context's access index.
++        free();
++        let (after, work) = crate::instrumentation::measure_deterministic_work(free);
++        assert!(after.cells.get(&cell).is_some());
++        samples.push(work);
++    }
++    assert!(
++        samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
++        "{samples:?}"
++    );
++}
++
+ #[test]
+ fn typed_validity_uses_one_storage_anchor_among_many_aliases() {
+     let mut samples = Vec::new();
+-- 
+2.43.0
+
