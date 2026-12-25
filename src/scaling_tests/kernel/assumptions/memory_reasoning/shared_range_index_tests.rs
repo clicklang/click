@@ -82,3 +82,54 @@ fn wide_coordinate_reconstruction_retains_cold_index_dags() {
     }
     crate::instrumentation::assert_constant_work(&samples);
 }
+
+/// A resource step tests an access against every range it holds, and most
+/// ranges refuse it by order. Whether the end of a two-element access fits an
+/// `int32` is a full decision, which once doubled the work of folding many
+/// buffers: only a range whose order holds may ask for it.
+#[test]
+fn only_a_range_that_holds_the_order_asks_for_an_exact_end() {
+    let _session = VerificationSession::enter();
+    let variable = |id| {
+        KernelTerm::variable(
+            KernelType::Program(MachineIntegerType::Int32.program_type()),
+            Variable(id),
+        )
+    };
+    let at_most = |left: &KernelTerm, right: &KernelTerm| {
+        index_comparison(
+            CompareRelation::LessEqual,
+            MachineOperandView::Shared(left),
+            MachineOperandView::Shared(right),
+        )
+    };
+    let base = Address::new("refused_access_end".into(), AddressOffset::constant(0));
+    let (zero, position) = (int32_literal(0), variable(1018331));
+    let pointer = base.offset_by_shared_elements(
+        MachineOperandView::Shared(&position).retain(MachineIntegerType::Int32),
+        4,
+    );
+    for size in [4u64, 16, 64] {
+        let facts = PureFactContext::new()
+            .assume_condition_field(at_most(&zero, &position), true)
+            .assume_condition_field(at_most(&position, &int32_literal(6)), true);
+        let decisions = |end: &KernelTerm, accepted| {
+            let before = EXACT_END_DECISIONS.with(|decisions| decisions.get());
+            let holds = facts.pointer_access_in_range(
+                &pointer,
+                8,
+                &base,
+                RangeBound::View(MachineOperandView::Shared(&zero)),
+                RangeBound::View(MachineOperandView::Shared(end)),
+                4,
+            );
+            assert_eq!(holds, accepted);
+            EXACT_END_DECISIONS.with(|decisions| decisions.get()) - before
+        };
+        let refused: usize = (0..size)
+            .map(|range| decisions(&variable(1018340 + range), false))
+            .sum();
+        assert_eq!(refused, 0, "{size} ranges of unknown length");
+        assert_eq!(decisions(&int32_literal(8), true), 1);
+    }
+}

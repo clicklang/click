@@ -2053,6 +2053,94 @@ fn placing_a_wide_access_against_a_written_byte_ignores_unrelated_separations() 
     }
 }
 
+/// A call asks of each cached cell whether its written range misses it. The
+/// separations stated among pieces of the written block, or among pieces of
+/// the cell's block, cannot answer, so they cost nothing there, whether their
+/// bounds are 32-bit or 64-bit, and whether or not another fact separates the
+/// cell.
+#[test]
+fn asking_a_cell_against_a_written_range_ignores_separations_within_either_block() {
+    let written_base = Address::symbolic(Variable(97_100));
+    let record = Address::symbolic(Variable(97_101));
+    let cell = record.offset_by_bytes(8);
+    let pieces = |base: &Address, wide: bool, index: u32| {
+        let piece = |start: u32, end: u32| {
+            if wide {
+                MemoryRange::new_wide(
+                    base.clone(),
+                    &uint64_literal(start.into()),
+                    &uint64_literal(end.into()),
+                    1,
+                )
+            } else {
+                crate::kernel::test_terms::int32_width_range(
+                    base.clone(),
+                    int32_literal(start),
+                    int32_literal(end),
+                    1,
+                )
+            }
+        };
+        [piece(0, index + 1), piece(index + 1, index + 2)]
+    };
+    let separate = |[left, right]: [MemoryRange; 2]| Proposition::ResourceSeparate {
+        left: Box::new(Resource::Memory(left)),
+        right: Box::new(Resource::Memory(right)),
+    };
+    let written = [crate::kernel::test_terms::int32_width_range(
+        written_base.clone(),
+        int32_literal(0),
+        int32_literal(1),
+        1,
+    )];
+    for base in [&written_base, &record] {
+        for wide in [false, true] {
+            for separated in [false, true] {
+                let mut samples = Vec::new();
+                for size in [8, 32, 128, 512] {
+                    let _session = crate::kernel::VerificationSession::enter();
+                    let mut assumptions = PureFactContext::new();
+                    if separated {
+                        assumptions = assumptions.assume_proposition(separate([
+                            crate::kernel::test_terms::int32_width_range(
+                                written_base.clone(),
+                                int32_literal(0),
+                                int32_literal(200),
+                                1,
+                            ),
+                            crate::kernel::test_terms::int32_width_range(
+                                record.clone(),
+                                int32_literal(0),
+                                int32_literal(4),
+                                8,
+                            ),
+                        ]));
+                    }
+                    for index in 0..size {
+                        assumptions =
+                            assumptions.assume_proposition(separate(pieces(base, wide, index)));
+                    }
+                    let (answers, work) =
+                        crate::instrumentation::measure_deterministic_work(|| {
+                            [
+                                assumptions
+                                    .ranges_directly_disjoint_from_access(&written, &cell, 8),
+                                assumptions.ranges_proven_disjoint_from_access(&written, &cell, 8),
+                            ]
+                        });
+                    assert_eq!(answers, [separated; 2], "wide {wide}, {size} separations");
+                    samples.push((size as usize, work));
+                }
+                assert_constant_plus_log_growth(
+                    "a cell against a range whose block has many separations",
+                    &samples,
+                    16.0,
+                );
+            }
+        }
+    }
+}
+
 /// A fact context's stated propositions are a persistent set: a clone shares
 /// it, and extending the clone leaves the original's set untouched.
 #[test]

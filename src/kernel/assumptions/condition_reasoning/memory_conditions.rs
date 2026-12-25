@@ -301,6 +301,11 @@ impl PureFactContext {
         &self,
         operand: MachineOperandView<'_>,
     ) -> Option<ResolvedMemoryLoad> {
+        // Order and interval rules can reach this lookup independently of
+        // condition_after_read. They must keep the same written guard.
+        if reads_as_written() {
+            return None;
+        }
         // A load variable resolves as the load it represents: the cell it reads
         // may be decided by this context's facts (a bound index proven
         // distinct from every stored cell) even though the variable was
