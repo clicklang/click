@@ -405,7 +405,7 @@ and a struct by name, but the importer admits only the types in
 [Supported semantics](#supported-semantics); `usize` and `isize` are 64 bits. `expr as T` takes a
 scalar type and binds as in Rust, tighter than a binary operator.
 
-A parameter may be a reference, `&T` or `&mut T`, to a scalar or a struct.
+A parameter may be a reference, `&T` or `&mut T`, to a supported type.
 The contract names what it refers to as Rust does: `*value` for the
 referent and `parent.left` for a field. The type grants the authority a
 safe caller holds, with no clause written:
@@ -418,6 +418,8 @@ safe caller holds, with no clause written:
   A mutable reference consumes the resource at entry and produces it at
   exit. A shared reference views it. Moving a value into a function
   consumes the resource and returning it produces the resource.
+- A [vector](#vec-values) reference covers both the header and the
+  buffer. The buffer resource includes the resources of its elements.
 - a slice `bytes: &mut [T]` or `bytes: &[T]` owns or views
   `bytes[0..bytes.len()]`, and an array `bytes: &[T; N]` owns or views
   `bytes[0..N]`;
@@ -3008,23 +3010,26 @@ rustc establishes source type and borrow legality, and Click trusts it: the
 importer admits only safe Rust (it refuses `unsafe` functions, unsafe calls and
 raw pointers other than a `Box`'s), so every imported function's borrows have
 already been checked. Click checks the functional contract and the memory
-access obligations of the extracted execution. Borrowed references carry no
-allocation or deallocation authority.
+access obligations of the extracted execution. Borrowing a slot gives no
+permission to free its storage. A mutable borrower can replace the value
+in the slot and drop what the old value owned.
 
-A reference parameter's type grants authority over its referent (see
-[Signatures in Rust syntax](#signatures-in-rust-syntax)); every other resource
-a contract uses is written. At a call, the caller lends what the callee's
-contract names, and that lending is also how the caller knows the callee
-writes nothing else it holds.
+A reference parameter's type grants access to its referent and any
+[type resource](#type-resources) of the value it holds. An explicit resource
+clause for the parameter replaces these [defaults](#signatures-in-rust-syntax).
+At a call, the caller lends what the callee's contract names. The callee
+cannot write to other storage the caller keeps.
 
 Inside a body, a reference is the address of the place it borrows: `&mut x`
 and `&x` are pointers to `x`'s storage, a reborrow `&mut *r` is the same
 pointer, and reads and writes through any of them are reads and writes of that
-storage. Writes through a child are observed through its parent. Click does
-not re-check when a borrow ends or whether a parent is reused while a child is
-live; rustc has. A reference may stay live across calls, loops, branches and
-returns
+storage. Writes through a child are observed through its parent. A reborrow
+can stay live across a call
 (`design/charon-trial/gate-fixtures/reference-across-call`).
+Rustc checks when the parent may be reused. For a [vector element](#vec-values),
+Click also tracks the last use on each path so the library's expiry
+contract can return the slot to the vector. These loans stay within
+one function and cannot cross a loop header.
 
 The trusted boundary includes the pinned compiler, exporter, semantic artifact,
 and its translator. The lock detects stale or changed inputs; it is not an
