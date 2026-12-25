@@ -2345,3 +2345,4 @@ generated in resource bodies. Speed not measured.
 - 03:03 (real, 12-25): lane 19 on master 56e7021f: expansion 33,068/33,068 CLEAN, rbtree 13/13, json-c 8/8, Bitcoin same; fact-stability 1 (#7902); raise-lower 120; clippy fixed on newest. Last night 8 tests rerun ~03:20. Next: combined 7903+72+100+295.
 - 03:06 (real, 12-25): lane 28 on lane 5 B: false 72->14 (one shape left, stored-pointer alias of middle of unwritten range, on master too), true 58 gained 33 lost (21 one line, 10 fake, 1 REAL REGRESSION: read u[0] with u==t beside split buffer). Lane 5 fixes regression first.
 - 03:07: #7933 merged.
+- 03:08 (real, 12-25): lane 4 built a duplicate prototype of the #7917 follow-up (+464/-56, 18 mdtests, 2 new reads A3/B2, 1 refused true): told to stop at reference; tests and findings sent to #7917 session, which owns the follow-up. #7934 in queue.
