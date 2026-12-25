@@ -216,6 +216,9 @@ fn lower_function(
     // One with internal linkage may be written alike in several files.
     let file = (source.link_symbol.is_some()).then(|| source.span.file.clone());
     let owner = LocalFunctionId::new(file, function_name.to_owned());
+    // A record passed by value is copied into storage of its own. A proof that
+    // needs that storage before the copy exists names it by its declaration.
+    let mut record_values = BTreeMap::new();
     let parameters = source
         .parameters
         .iter()
@@ -227,6 +230,14 @@ fn lower_function(
             let binding = if parameter.name.is_empty() {
                 let ordinal = u32::try_from(index).map_err(|_| "too many C++ parameters")?;
                 BindingName::from(LocalBindingId::new(owner.clone(), true, ordinal, None))
+            } else if matches!(parameter.value_type, CppType::Record { .. }) {
+                let ordinal = u32::try_from(index).map_err(|_| "too many C++ parameters")?;
+                owner.record_declaration_spelling(&parameter.name, false);
+                let spelling = Some(parameter.name.clone());
+                let binding =
+                    BindingName::from(LocalBindingId::new(owner.clone(), true, ordinal, spelling));
+                record_values.insert(parameter.declaration_id.as_str(), binding.clone());
+                binding
             } else {
                 BindingName::from(parameter.name.as_str())
             };
@@ -243,6 +254,7 @@ fn lower_function(
         receiver,
         return_type: &source.return_type,
         reference_parameters,
+        record_values,
         source_unit: import.logical_source(),
         function_name,
         names,
@@ -462,6 +474,8 @@ struct LoweringContext<'a> {
     /// Declarations of the reference parameters, whose carrying pointers are
     /// represented by a typed reference-carrier binding.
     reference_parameters: std::collections::BTreeSet<&'a str>,
+    /// The bindings of the parameters that are records passed by value.
+    record_values: BTreeMap<&'a str, BindingName>,
     /// The declaration of the receiver, which is named [`RECEIVER_NAME`].
     receiver: Option<&'a str>,
     source_unit: &'a str,
@@ -3140,6 +3154,8 @@ impl LoweringContext<'_> {
             .contains(place.declaration_id.as_str())
         {
             BindingName::reference_carrier(place.name.as_str())
+        } else if let Some(binding) = self.record_values.get(place.declaration_id.as_str()) {
+            binding.clone()
         } else {
             place.name.clone().into()
         }
