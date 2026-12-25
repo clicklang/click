@@ -492,8 +492,9 @@ fn stated_length_work(unrelated: u32) -> [usize; 2] {
     let rest = MemoryRange::new_with_element_width(buffer.base().clone(), &four, &length, 1);
     let (holds, returned) = crate::instrumentation::measure_deterministic_work(|| {
         held.is_unwritten_clause(&start, &rest)
-            && held.unwritten_clause_supplies(&start, &rest, &assumptions)
+            && held.unwritten_clause_supplies(&start, &buffer, &assumptions)
             && !held.is_unwritten_clause(&start, &cell)
+            && !held.unwritten_clause_supplies(&start, &cell, &assumptions)
     });
     assert!(holds, "{unrelated} unrelated");
     [read, returned]

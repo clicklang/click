@@ -1,14 +1,12 @@
 # A longer range handed back unwritten stays so
 
-`lose` leaves `p[0..m]` unwritten, past the end of the entry clause. `fill` then
-writes only `p[0..n]`.
+`lose` leaves `p[0..m]` unwritten, and `fill` writes only `p[0..n]`.
 
 ```c filename=t.c
 void fill(unsigned char *q, unsigned long n);
 void lose(unsigned char *q, unsigned long n);
 
 int f(unsigned char *p, unsigned long n, unsigned long m) {
-    fill(p, n);
     lose(p, m);
     fill(p, n);
     return 0;
@@ -28,9 +26,9 @@ extern void lose(uint8* q, uint64 n) {
 
 int32 f(uint8* p, uint64 n, uint64 m) {
     requires 1 <= n and n < m and m < 100;
-    consumes uninitialized(p[0..n]);
-    consumes p[n..m];
-    produces p[0..m];
+    consumes p[0..m];
+    produces p[0..n];
+    produces p[n..m];
     ensures result == 0;
 }
 ```

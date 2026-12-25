@@ -32,5 +32,5 @@ int32 f(uint8* p, uint8** pp, uint8** qq, uint8* z, uint64 n) {
 ```
 
 ```expect
-fail: x
+fail: read of uninitialized storage
 ```

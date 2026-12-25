@@ -8424,7 +8424,11 @@ impl ResourceContext {
         let Some((_, clauses)) = self.unwritten_clauses(object) else {
             return false;
         };
-        let [(_, clause)] = clauses.as_slice() else {
+        // One that ends where the object starts has none of its bytes.
+        let mut clauses = clauses
+            .iter()
+            .filter(|(_, clause)| clause.end_pointer() != *object);
+        let (Some((_, clause)), None) = (clauses.next(), clauses.next()) else {
             return false;
         };
         let same_line = clause.base() == range.base()
