@@ -2633,3 +2633,4 @@ generated in resource bodies. Speed not measured.
 - 12:15 (real, 12-25): 13 nightly failures mapped (lane 2): 9 real, all have repairs (338 x3, lane 11 x2, lane 15 x1, lane 2 x2 [84954edba9 local +19/-11], lane 24 x1), 4 machine. Lane 2 assembles one PR of test repairs. D vs 7710 conflict in program_point.rs, lane 2 merges.
 - 12:16 (real, 12-25): #7938 -> 6908dc0935 (+395/-95 src without tests), cost gone, 1,390 programs same verdicts, body updated, CI running. Back on USER list. Lane 6's malloc(4+n*4) p+1+i under 332.
 - 12:16 (real, 12-25): 337 redesigned head 36063002f7 (+190/-4 src): 0/1,304 false, 21 true refused (also on master); gate, cJSON ok; lane 27 attacks -> USER.
+- 12:18 (real, 12-25): 337 36063002f7 attacked by lane 27 (~19,000): nothing new accepted, 2 GiB closed; 224 true need one line, 6 no repair; index 2^64-1 still accepted (master too) -> lane 28. Lane 27 hunts spec language. 335 patch: 38 false refused, 5 true lost.
