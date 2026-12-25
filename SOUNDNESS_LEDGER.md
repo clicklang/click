@@ -2628,3 +2628,4 @@ generated in resource bodies. Speed not measured.
 - 11:58 (real, 12-25): #7956 -> 1620a0bcbc (+128/-30 kernel; join regression fixed, own set taken_static_blocks; gate ok; 469 verdicts same), pushed to PR, body updated. Lanes 18+29 attack, then ask USER.
 - 12:00 (real, 12-25): 328 tightened 890361be9c on 443d0b9f7a (+63/-1 src, tests +160), same verdicts; lane 24 attacks, then USER, lands after lane 5.
 - 12:05 (real, 12-25): 313+346+348 FINAL: instance-moments.patch at 029d936bcf (+597/-98 src), stack back to 8182, 1 checked-in proof line; clean on 7cd2653e01; conflicts with 443d0b9f7a (lane 17 prepares). pr313.md. -> USER list NINE.
+- 12:12 (real, 12-25): lane 29 hunt on 7cd2653e01: ~2,700 random + 163 + 190 programs, 0 false, 0 UB accepted; 2 crashes (operators.rs:136, execution_value.rs:628) + raise error on _Bool shift -> lane 5 repairs locally. #7956 1620a0bcbc GitHub green.
