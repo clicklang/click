@@ -2260,3 +2260,4 @@ generated in resource bodies. Speed not measured.
 - 00:59 (real, 12-25): #7918 (139) HOLD: breaks Rust `&bool` reads (true programs refused), lane 29 fixing; no test caught it. #7917 author fixing 329; told it #7902 first.
 - 01:00 (real, 12-25): 325: land 2a9f49b6ab first; structural fix (Option instead of false, +37 more; loses `not defined(&g1-&g2)`) + 326 + 330 + address_base_bounds empty list = next PR. Revert of 7886 ready locally (+83/-1633) if needed.
 - 01:01 (real, 12-25): 305+323+chain READY 3a600eea09 (+149/-29), gate ok, text pr305-323.md; needs lane 11 (01:15/01:30), lanes 1+19 projects, merge after #7902. Variable-length follow-up 687377ca8b v116 gating.
+- 01:02 (real, 12-25): #7710 numbers in: option A (+39/-3, total 1,703, 3 unit test edits) loses nothing; all projects ok -> USER asked. Then after row 72.
