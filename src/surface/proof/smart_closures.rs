@@ -3590,8 +3590,8 @@ impl<'a> Proof<'a> {
         }))
     }
 
-    /// Keep an incoming slice descriptor at function entry when a local
-    /// shadows its name. Both the base and bounds belong to that scope.
+    /// Keep an entry clause's range at function entry when its spelling may
+    /// read something else here. Both the base and bounds belong to that scope.
     fn anchor_entry_separation_ranges(
         &self,
         mut surface: SyntaxProposition,
@@ -3642,24 +3642,27 @@ impl<'a> Proof<'a> {
                 }
                 Resource::Memory(range) => {
                     if let Some(segment) = entry.ranges.get(range) {
-                        let ContractSegmentSurface::Range { base, end, .. } = &segment.surface
-                        else {
-                            return;
-                        };
-                        let changed = match base {
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
-                                matches!(
-                                    (initial_state.scalar_local_value(name.clone()),
-                                     current_state.scalar_local_value(name.clone())),
-                                    (Some(before), Some(after)) if before != after
+                        let differs = match &segment.surface {
+                            ContractSegmentSurface::Range { base, start, end }
+                            | ContractSegmentSurface::RecordRange {
+                                base, start, end, ..
+                            } => [base, start, end].into_iter().any(|part| {
+                                may_read_differently_since_entry(part, initial_state, current_state)
+                            }),
+                            // A field or a whole object is one place, which
+                            // the segment's own base reaches.
+                            ContractSegmentSurface::Field { .. }
+                            | ContractSegmentSurface::FieldSpan { .. }
+                            | ContractSegmentSurface::Object(_)
+                            | ContractSegmentSurface::ObjectPlace { .. } => {
+                                may_read_differently_since_entry(
+                                    &SyntaxTerm::ProgramExpression(segment.base.clone()),
+                                    initial_state,
+                                    current_state,
                                 )
                             }
-                            _ => false,
                         };
-                        let shadowed = matches!(end, SyntaxTerm::ProgramExpression(ProgramExpression::SliceLength(slice))
-                            if matches!(slice.as_ref(), ProgramExpression::Variable(name)
-                                if current_state.locals().visible_local_declaration(name.source_name()).is_some()));
-                        if !changed && !shadowed {
+                        if !differs {
                             return;
                         }
                         *subject = ResourceSubject::At {
@@ -3678,6 +3681,45 @@ impl<'a> Proof<'a> {
         anchor(right, required_right, entry, initial_state, current_state);
         surface
     }
+}
+
+/// Whether an entry clause's written base or bound may denote another value
+/// now than it did at function entry: a parameter it names was written or is
+/// hidden by a local, or it loads from memory, which a store or a call may
+/// have changed. This reads the spelling and the names it mentions, not the
+/// two memories, so a load counts even when nothing wrote its cell.
+fn may_read_differently_since_entry(
+    term: &SyntaxTerm,
+    initial_state: &ExecutionState,
+    current_state: &ExecutionState,
+) -> bool {
+    let expression = match term {
+        SyntaxTerm::IntegerLiteral(_) => return false,
+        SyntaxTerm::ProgramExpression(expression) => expression,
+        _ => return true,
+    };
+    if let ProgramExpression::SliceLength(slice) = expression
+        && let ProgramExpression::Variable(name) = slice.as_ref()
+    {
+        return current_state
+            .locals()
+            .visible_local_declaration(name.source_name())
+            .is_some();
+    }
+    if crate::surface::lowering::expression_reads(expression) {
+        return true;
+    }
+    crate::surface::lowering::contract_expression_referenced_names(term)
+        .into_iter()
+        .any(|name| {
+            matches!(
+                (
+                    initial_state.scalar_local_value(name.as_str()),
+                    current_state.scalar_local_value(name.as_str()),
+                ),
+                (Some(before), Some(after)) if before != after
+            )
+        })
 }
 
 /// How many resources `close()` opens for one C statement before it reports
