@@ -2749,3 +2749,4 @@ generated in resource bodies. Speed not measured.
 - 16:20 (real, 12-25): 328 final = 890361be9c + bd1764c357 + 05536d53d4 (lane 24 local; diff with lane 7 to push): both lane 22 points fixed, 0 false of 3,000, gate 11,015. NEXT list. Lane 24 (c) missing-spelling patch +6/-1, paste asked.
 - 16:21 (real, 12-25): lane 24 (c) saved: have-spelling.patch + pr-have-spelling.md (NEXT list). 355 follow-up: written instance proof block, 200-350 lines, optional.
 - 16:22 (real, 12-25): 328 loss wider: every hand-written viewable() on bytes of an unknown-size LOCAL refused (params already are); text from lane 24 replaces last sentence.
+- 16:24 (real, 12-25): bbdd8f52d9 WITHDRAWN (hangs on 2 mdtests, huge ranges; mend for B notes element by element); lanes 12,15,4,3 stopped; new hash awaited. Lane 19 projects/cost now ~17:05, second tree ~17:55.
