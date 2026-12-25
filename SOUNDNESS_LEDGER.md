@@ -475,6 +475,7 @@ local libc++ copy, which is not included.
 | 369 | 14 | SEVERE: building a missing `n of w` from its pieces takes the body of one `w` and ignores n: one unit pays for `consumes 2 of w(0)`, and an empty body turns `t(0)` into `2 of w(0)`; no loop needed | `consume_resource_fact_definitionally` in src/kernel/functions.rs; used by calls, contract refinement and the loop comparison | master d4cf69e569; also on #7710 except the hidden-heap box | OPEN, lane 14, one commit with 367 |
 | 370 | 29 | SEVERE: a pointer read back from memory after `free` is not known to be the freed one: `requires b->p == p; free(p); q = malloc(4); t = b->p; if (b->p == q) t = q; *q = 1; if (b->p == q) { *t = 7; ...}` proves 0 or 2, gcc -O1..-O3 return -6 (also with `free(b->p)`; two shapes prove 7, gcc -O2 gives 1) | the load after `free` is a new value, not linked to the one before; needs a rule for reads across a `free` | master c40bee73b0 and row 363's fix; if the function itself stores b->p = p the 363 fix refuses it | OPEN, lane 29 after 363 |
 | 371 | 14 | A heap leak goes unnoticed: two hidden-pointer blocks held as equal units, `unfold(b(0)); fold(b(0))` drops one | `unfold` of one unit removes all of them; `fold` beside an equal unit adds none | claude/soundness-14-unit-opening 1c6a1a515f | fix built with 367/369, checks running |
+| 372 | 29 | SEVERE leftover of 363/370: a freed pointer read back after `free` from `a[i]` with symbolic `i`, from a global, or from an owned cell after a loop whose invariants don't state its value, is not known to be freed; gcc -O2 differs from the proof | cells at symbolic index and globals aren't carried across `free`/loops as values | after #7994 and 370 | OPEN, no fix yet |
 
 ## Large findings
 
@@ -2903,3 +2904,4 @@ generated in resource bodies. Speed not measured.
 - 22:08 (real, 12-25): #7989 MERGED (speed).
 - 22:09 (real, 12-25): #7992 two-valued if = DOCUMENTED rule on master (index.md ~1447), not a hole; corrected with user. n==1 loss stays -> ASK USER with repairs' size. Lane 27 repairs written, tests/gate next.
 - 22:12 (real, 12-25): #7996 attack 0/887 false (master 125); two unlisted losses (constant-empty range; same range at 2 types) -> ASKED USER, with #7992's n==1 loss.
+- 22:20 (real, 12-25): 370 now ~25 lines (carry viewed cells across free), 39/39 + writes/loops/calls refused; checks running. Row 372 filed (369 found). #7994 waits lane 29 on way round + id(p)+1 gap.
