@@ -11250,7 +11250,8 @@ fn synthesize_value_field_range(
                 ) && field.byte_width() == width
                     && owner.pointer.address().offset_by_layout(field.offset()) == *range.base()
             })?;
-            let (member, member_surface) = scalar_array_member_place(&owner.base, name, field);
+            let (member, member_surface) =
+                scalar_array_member_place(&owner.base, name, field, field.offset());
             let address = ProgramExpression::AddressOf(Box::new(member));
             let zero = crate::kernel::program_expression::int32_literal(0);
             let one = crate::kernel::program_expression::int32_literal(1);
