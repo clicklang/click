@@ -151,6 +151,59 @@ fn borrow::put<T>(x: Option<T>, y: Option<T>, n: &mut u32) {{
 
 /// A vector is three words with the standard allocator alone: this one also
 /// holds its allocator's address, and takes 32 bytes.
+/// Assigning to a local that is borrowed writes the memory the borrow reads.
+/// Each `ensures` holds; the replacement after it names the value the
+/// assignment replaced.
+#[test]
+fn a_borrow_after_a_rust_assignment_reads_the_new_value() {
+    let o = "Option<u32>";
+    let source = format!(
+        "pub fn borrowed(mut a: {o}, y: {o}) -> {o} {{ a = y; let q = &a; *q }}
+pub fn written(mut a: {o}, x: {o}, y: {o}) -> {o} {{ let p = &mut a; *p = x; a = y; let q = &a; *q }}
+pub fn lent(mut a: {o}, y: {o}) -> {o} {{ let r = read(&a); a = y; read(&a) }}
+pub fn one_arm(mut a: {o}, y: {o}, c: bool) -> {o} {{ if c {{ a = y; }} let q = &a; *q }}
+pub fn moved(mut a: Vec<u32>, y: Vec<u32>) -> usize {{ let b = a; a = y; let q = &a; q.len() }}
+pub fn generic<T: Copy>(mut a: Option<T>, y: Option<T>) -> u32 {{ take(&mut a); a = y; look(&a) }}
+pub fn read(p: &{o}) -> {o} {{ *p }}
+pub fn take<T: Copy>(p: &mut Option<T>) {{}}
+pub fn look<T: Copy>(p: &Option<T>) -> u32 {{ 7 }}"
+    );
+    let sidecar = format!(
+        "verifying \"borrow.rs\";
+fn borrow::read(p: &{o}) -> {o} {{ views *p; ensures result == *p; }}
+fn borrow::take<T>(p: &mut Option<T>) {{ consumes *p; produces uninitialized(*p); }}
+fn borrow::look<T>(p: &Option<T>) -> u32 {{ views *p; ensures result == 7u32; }}
+fn borrow::borrowed(a: {o}, y: {o}) -> {o} {{ ensures result == y; }}
+fn borrow::written(a: {o}, x: {o}, y: {o}) -> {o} {{ ensures result == y; }}
+fn borrow::lent(a: {o}, y: {o}) -> {o} {{ ensures result == y; }}
+fn borrow::one_arm(a: {o}, y: {o}, c: bool) -> {o} {{ ensures c implies result == y; }}
+fn borrow::moved(a: Vec<u32>, y: Vec<u32>) -> usize {{ ensures result == old(y.len()); }}
+fn borrow::generic<T>(a: Option<T>, y: Option<T>) -> u32 {{ ensures result == 7u32; }}
+"
+    );
+    let roots = [
+        "borrowed", "written", "lent", "one_arm", "moved", "generic", "read", "take", "look",
+    ];
+    let p = project(&source, &roots.map(|root| format!("borrow::{root}")));
+    let check = |sidecar: &str| {
+        fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+        verified(&p)
+    };
+    check(&sidecar).unwrap();
+    for (function, claim, replaced) in [
+        ("borrowed", "result == y;", "result == a;"),
+        ("written", "result == y;", "result == x;"),
+        ("lent", "result == y;", "result == a;"),
+        ("one_arm", "result == y;", "result == a;"),
+        ("moved", "old(y.len());", "old(a.len());"),
+    ] {
+        let start = sidecar.find(&format!("fn borrow::{function}(")).unwrap();
+        let (before, rest) = sidecar.split_at(start);
+        let error = check(&format!("{before}{}", rest.replacen(claim, replaced, 1))).unwrap_err();
+        assert!(error.contains("unclosed goal"), "{function}: {error}");
+    }
+}
+
 #[test]
 fn a_rust_vector_with_another_allocator_has_no_assumed_size() {
     let source = |allocator: &str| {
