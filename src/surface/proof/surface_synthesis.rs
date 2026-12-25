@@ -6974,6 +6974,13 @@ fn raise_pointer_comparison(
                     inputs.state,
                     inputs.bound_variables,
                 )?;
+                let expression = spelled_with_kept_bounds(
+                    expression,
+                    value.node().program_type,
+                    &value.node().array,
+                    inputs.parameter_binding,
+                    inputs.state,
+                )?;
                 spelled_with_checked_root_bounds(
                     expression,
                     &address,
@@ -7491,7 +7498,14 @@ fn raise_predicate_pointer_argument(
     {
         return synthesize_allocation_byte_view(expression, pointer.program_type());
     }
-    spelled_at_character_view(expression, pointer, state, pointer.program_type())
+    let expression = spelled_at_character_view(expression, pointer, state, pointer.program_type())?;
+    spelled_with_kept_bounds(
+        expression,
+        pointer.program_type(),
+        &pointer.shared().node().array,
+        parameter_binding,
+        state,
+    )
 }
 
 /// Converting between character pointer types preserves their existing
@@ -8714,7 +8728,17 @@ fn raise_kernel_term_dispatch(
                             && ty != element.ptr()
                     },
                 ) {
-                    return synthesize_observation_operand(expression, element.ptr());
+                    let expression = synthesize_observation_operand(expression, element.ptr())?;
+                    return match pointer.pointer_payload() {
+                        Some(value) => spelled_with_kept_bounds(
+                            expression,
+                            element.ptr(),
+                            &value.node().array,
+                            parameter_binding,
+                            selected,
+                        ),
+                        None => Some(expression),
+                    };
                 }
                 // An allocation's name has the type its call returned, which
                 // is not the byte type of an argument over its bytes.
@@ -16064,6 +16088,13 @@ fn synthesize_pointer_equality_operand(
         state,
         bound_variables,
     )?;
+    expression = spelled_with_kept_bounds(
+        expression,
+        value.program_type(),
+        &value.shared().node().array,
+        parameter_binding,
+        state,
+    )?;
     expression = with_root_bounds(expression)?;
     // A literal can carry the complete admitted pointer. Rebuilding it from
     // the address alone discards its declaration's qualifiers and domain.
@@ -16581,6 +16612,62 @@ fn spelled_with_checked_root_bounds(
         let byte_view = synthesize_observation_operand(expression, ProgramType::UInt8.ptr())?;
         synthesize_observation_operand(byte_view, program_type)
     }
+}
+
+/// The opposite case: a character pointer that kept the bounds of the object
+/// pointer it was converted from, as `memcpy(d, ...)` keeps those of `int *d`.
+/// `d as (uint8 *)` would form the whole allocation's byte view, so the
+/// conversion goes through Click's untyped pointer, which keeps the value:
+/// `(d as Pointer) as (uint8 *)`.
+fn spelled_with_kept_bounds(
+    expression: SyntaxTerm,
+    program_type: ProgramType,
+    array: &crate::kernel::KernelArrayObject,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if !program_type.is_character_pointer()
+        || matches!(array, crate::kernel::KernelArrayObject::Allocation)
+    {
+        return Some(expression);
+    }
+    let mut inner = &expression;
+    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
+        inner = expression;
+    }
+    let source = match inner {
+        SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::Cast(shape),
+        } if shape.target_type == program_type => operand,
+        _ => inner,
+    };
+    if !spelled_declared_type(source, parameter_binding, state).is_some_and(|ty| {
+        ty.is_thin_pointer() && !ty.is_character_pointer() && ty != ProgramType::Opaque.ptr()
+    }) {
+        return Some(expression);
+    }
+    let mut kept = synthesize_observation_operand(
+        synthesize_observation_operand(source.clone(), ProgramType::Opaque.ptr())?,
+        program_type,
+    )?;
+    // Put the conversion back inside the selectors the source was read at.
+    let mut selectors = Vec::new();
+    let mut outer = &expression;
+    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = outer {
+        selectors.push(outer);
+        outer = expression;
+    }
+    for selector in selectors.into_iter().rev() {
+        kept = match selector {
+            SyntaxTerm::At { selector, .. } => SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(kept),
+            },
+            _ => SyntaxTerm::Old(Box::new(kept)),
+        };
+    }
+    Some(kept)
 }
 
 fn synthesize_pointer_equality_address(
