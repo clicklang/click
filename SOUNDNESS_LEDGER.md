@@ -456,6 +456,7 @@ local libc++ copy, which is not included.
 | 350 | A caller shows `defined(n->z)` by checking only where member `z` starts, but the callee may form pointers across all of `z`: malloc(4), then `n->z + 6` in the callee verifies (UB; no wrong value reached). Also across a nested struct. Low to medium. Lane 6, on master 9e636dcb2b and ed28584d6d |  |  |  | OPEN, lane 6 |
 | 351 | A contract's `requires q == n->z` lets the callee form pointers across all of `z` (`q + 6`), though naming `n->z` claims nothing about the block: malloc(4) verifies (UB pointer only; no read, no defined(), no 0 == 1). Low. Masters 2af8df7833, 9e636dcb2b | OPEN, lane 6 after 350 |
 | 352 | 26 | a buffer linked by the same offset on both sides (`requires a + i == o[0] + i; owns a[0..2];`): a call un-writes `o[0]`, the function returns `a` as written; plain `a == o[0]` is refused. Master 86c7faf888, 443d0b9f7a, and with lane 4's first patch | unwritten storage looked up by whole-pointer names | OPEN, lane 4 with 347 |
+| 353 | 4 | padding nobody wrote is read when the struct is owned or viewed at a place entry can't evaluate yet (`owns o[k][0..1]` with a variable k; also `oo == o; owns oo[0][0..1]`): no caller yet | `mark_uninitialized_resource_memory` skips the clause silently (`Err(_) => continue`); left over from #7917 | OPEN, lane 4 after 347 |
 
 ## Large findings
 
@@ -2583,3 +2584,4 @@ generated in resource bodies. Speed not measured.
 - 09:52 (real, 12-25): #7938 GitHub green on 8a8394872f. Row 352 filed (same offset both sides). Lane 26 sets on lane 5: 0 new false, 59 lost all via linked stored pointers (one line, being confirmed), 145 gained.
 - 09:58 (real, 12-25): lane 25 combined FINISHED clean (Stack::pop 3/3, 74 new mdtests, only row 337's three messages). So #7956, #7710, 338 wait ONLY for USER.
 - 10:05 (real, 12-25): display fix + 338 trial gate clean; text pr-display-generic-byte.md (title: Name a byte of a generic value by its offset). By-value C++ record error reproduced, cause found (lane 22), repair in test.
+- 10:05 (real, 12-25): lane 4's 347+345 fix: rewritten f51cb079 gate pass at 8 MB (stack as master); a530ef80 also closes lane 26's stored-pointer form and padding hole 4; +180/-58 source now; gate running, then lane 26. Row 353 filed.
