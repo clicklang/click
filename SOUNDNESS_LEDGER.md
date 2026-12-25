@@ -2446,3 +2446,4 @@ generated in resource bodies. Speed not measured.
 - 06:06 (real, 12-25): row 337 fix 95914e9326 (+91/-5; 58 false closed; gate, clippy, cJSON clean) loses whole-struct copy at UNSIGNED index into a local array -> ASKED USER. Lane 27 attacks; lane 28 drops version, rechecks #7959 (c4f998b31d lost 6 correct programs, 5 false kept). Row 336: 14 lines local 618631857b. Lane 29: pattern 2 of #7956 used nowhere in repo.
 - 06:08 (real, 12-25): #7956 head now 654a672cbc (master merge only); projects pass, nothing newly refused (lane 19). Left: p == &s shape (lane 21), audit (lane 25), CI, text with both losses.
 - 06:08 (real, 12-25): URGENT lane 4: #7959 b8289851 NEW hole (r == &g + 1, caller passes &h). Told owner; not touched. TELL USER.
+- 06:09 (real, 12-25): #7938 HELD: lane 9 found it introduces a false accept (member array >= 2 GiB: n->z + 1 from defined(&n->x)). New head coming; lane 6 reruns with 2/4 GiB weight.
