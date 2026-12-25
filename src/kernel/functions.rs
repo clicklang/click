@@ -351,8 +351,8 @@ struct FunctionResourceTransfer {
     /// dependent addresses have been checked.  It is the sole memory-effect
     /// projection used by modular call havoc and its effect fact.
     memory_effects: Vec<MemoryRange>,
-    /// The part of `memory_effects` the call consumes, where its contract
-    /// returns bytes `uninitialized`: writes there say nothing afterwards.
+    /// The part of `memory_effects` the call consumes: writes there say
+    /// nothing afterwards.
     consumed_footprint: Vec<MemoryRange>,
     /// Entry resources that bound a written call's effects before the entry
     /// facts decide which members of their footprints can be written.
@@ -4091,6 +4091,15 @@ fn execute_verified_function_applications_with_suspension(
                     &effective_assumptions,
                 )
             });
+            // So are the bytes it consumes by name: a later call may hand them
+            // back unwritten under a pointer of its own. Those no range names
+            // may be any the caller wrote, so they count only when this call
+            // returns unwritten bytes.
+            let handed_over = with_consumed_bytes(
+                handed_over,
+                &transfer.consumed_footprint,
+                returns_unwritten_bytes(interface),
+            );
             // A call whose writes its consumed and borrowed inputs bound
             // records that bound on its step, unless mutex storage or a
             // construction also writes outside them.
@@ -4099,19 +4108,15 @@ fn execute_verified_function_applications_with_suspension(
                 && interface.construction_parameter().is_none())
             .then(|| transfer.resource_effect_bound.clone().map(Arc::new))
             .flatten();
-            entry_state
-                .memory()
-                .clone()
-                .with_bounded_call_memory_havoc(
-                    memory_identity,
-                    &transfer.memory_effects,
-                    &effective_assumptions,
-                    Some(&kept),
-                    initialization.as_ref(),
-                    handed_over.as_ref(),
-                    resource_bound,
-                )
-                .forgetting_writes_in_unnamed(&transfer.consumed_footprint)
+            entry_state.memory().clone().with_bounded_call_memory_havoc(
+                memory_identity,
+                &transfer.memory_effects,
+                &effective_assumptions,
+                Some(&kept),
+                initialization.as_ref(),
+                handed_over.as_ref(),
+                resource_bound,
+            )
         };
         let mut exceptional_path = if let Some(payload_identity) = exceptional_payload_identity {
             Some(exceptional_direct_function_path(
@@ -5337,7 +5342,6 @@ fn execute_verified_function_applications_with_suspension(
                 &entry_resource_state,
                 &output_resource_state,
                 interface,
-                &transfer.consumed_footprint,
                 &mut post_state,
                 &effective_assumptions,
                 budget,
@@ -8266,9 +8270,7 @@ fn prepare_verified_function_call<'a>(
         }
     }
     transfer.memory_effects = mutable_ranges.clone();
-    if returns_unwritten_bytes(contract_interface) {
-        transfer.consumed_footprint = projection.consumed_ranges;
-    }
+    transfer.consumed_footprint = projection.consumed_ranges;
     // A consumed owner can carry the very view protected by the ledger.
     // Asking for separation of the whole owner from that view would
     // include the read-only child itself. Check each projected write
@@ -14881,6 +14883,28 @@ fn returns_unwritten_bytes(interface: &FunctionContractInterface) -> bool {
     })
 }
 
+/// `handed_over` with the ranges a call `consumed` by name added, and the
+/// footprints without one if `unnamed_too`.
+fn with_consumed_bytes(
+    handed_over: Option<HandedOverBytes>,
+    consumed: &[MemoryRange],
+    unnamed_too: bool,
+) -> Option<HandedOverBytes> {
+    if consumed.is_empty() {
+        return handed_over;
+    }
+    let (unnamed, named): (Vec<_>, Vec<_>) = consumed
+        .iter()
+        .cloned()
+        .partition(MemoryRange::is_unnamed_footprint);
+    let mut handed_over = handed_over.unwrap_or_default();
+    handed_over.written.extend(named);
+    if unnamed_too {
+        handed_over.unnamed = unnamed;
+    }
+    Some(handed_over)
+}
+
 /// A produced memory clause sets the initialization of the bytes it returns.
 /// `produces p[a..b]` returns them initialized, which the callee's exit
 /// checked, so the caller holds them written. `produces uninitialized(p[a..b])`
@@ -14891,7 +14915,6 @@ fn initialize_produced_memory(
     entry_state: &ExecutionState,
     output_resource_state: &ExecutionState,
     interface: &FunctionContractInterface,
-    consumed_footprint: &[MemoryRange],
     post_state: &mut ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -14972,25 +14995,6 @@ fn initialize_produced_memory(
             // The evidence may sit under any address stated equal to it.
             let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
             let spellings = unwritten_overlap::spellings_on_its_line(&start, assumptions);
-            let consumed_here = |spelling: &Address| {
-                let object = spelling.object_base();
-                consumed_footprint
-                    .iter()
-                    .any(|range| range.base().object_base() == object)
-            };
-            // A pointer of the call's own, such as its result: only its
-            // `ensures` can relate it to the memory the call consumed.
-            if !spellings.iter().any(consumed_here) {
-                for range in consumed_footprint {
-                    let taken = range.start_pointer();
-                    let span = range
-                        .constant_byte_count()
-                        .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
-                    for spelling in unwritten_overlap::spellings_on_its_line(&taken, assumptions) {
-                        memory = memory.without_written_record(&spelling, span);
-                    }
-                }
-            }
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
             }
@@ -25915,9 +25919,9 @@ pub use call_initialization::{
     returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use unwritten_overlap::{
-    base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
+    bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
     cell_is_unwritten_through_an_alias, read_may_meet_unwritten_object,
-    read_meets_unwritten_storage_through_an_alias,
+    read_meets_unwritten_storage_through_an_alias, spellings_on_its_line,
 };
 
 #[cfg(test)]
