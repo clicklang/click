@@ -2665,3 +2665,4 @@ generated in resource bodies. Speed not measured.
 - 13:08 (real, 12-25): rows-347-353.patch now 723b9ea24e (+301/-80), lane 10's loss mended; remaining cost: store q[i], read q[j] under i==j with offset alias refused; all checks rerunning.
 - 13:09 (real, 12-25): row 355 repair built (lane 11, local): ~+560/-215 src incl tests/moves; all false refused; costs: compound instance promises (or, implies, ranges, forall) refused as for a concrete impl; gain w.put(3). -> next USER list after gate; lane 18 attacks.
 - 13:17 (real, 12-25): lane 26 refound 335 (duplicate); lane 3 asked how an honest un-writing contract is stated. rows-347 patch: 5,000 random, 0 false accepted.
+- 13:17 (real, 12-25): &gs.b expand fix ready ebb9d1f2b3 (claude/soundness-08-assumption-reasoning) +69/-2 -> next USER list, pr-expand-member.md.
