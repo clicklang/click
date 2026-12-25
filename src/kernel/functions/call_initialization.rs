@@ -224,6 +224,7 @@ fn representation_copy_initialization(
 /// proof obligation when their initialization records are insufficient.
 pub(super) fn call_input_initialization<'a>(
     state: &ExecutionState,
+    caller: Option<&ResourceContext>,
     interface: &FunctionContractInterface,
     inputs: impl Iterator<Item = &'a CheckedResourceFact>,
     assumptions: &PureFactContext,
@@ -259,12 +260,13 @@ pub(super) fn call_input_initialization<'a>(
         {
             continue;
         }
-        if memory_range_is_initialized(
+        if check_range_initialization(
             state.memory(),
             &state.memory_point(),
             range,
             segment.and_then(MemorySegment::value_runs),
             assumptions,
+            Asked::Lent(caller),
         ) {
             continue;
         }
@@ -317,7 +319,45 @@ pub fn memory_range_is_initialized(
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, value_runs, assumptions, false)
+    check_range_initialization(
+        memory,
+        point,
+        range,
+        value_runs,
+        assumptions,
+        Asked::Lent(None),
+    )
+}
+
+/// The same for a range a function hands back at `state`. What it owns there
+/// or owned at `entry` tells unwritten memory of another block apart from it.
+pub fn returned_range_is_initialized(
+    entry: &ExecutionState,
+    state: &ExecutionState,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    assumptions: &PureFactContext,
+) -> bool {
+    check_range_initialization(
+        state.memory(),
+        &state.memory_point(),
+        range,
+        value_runs,
+        assumptions,
+        Asked::Returned([state.resources(), entry.resources()]),
+    )
+}
+
+/// What a range is asked about for.
+#[derive(Clone, Copy)]
+enum Asked<'a> {
+    /// A call's input, with what the caller holds where that is known.
+    Lent(Option<&'a ResourceContext>),
+    /// Handed back by a function that holds the first resources and held the
+    /// second at its entry.
+    Returned([&'a ResourceContext; 2]),
+    /// The source of a copy, unwritten bytes included.
+    Copied,
 }
 
 /// A copy can turn previously written bytes into unwritten bytes. Before
@@ -329,7 +369,7 @@ fn representation_copy_source_is_initialized(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, None, assumptions, true)
+    check_range_initialization(memory, point, range, None, assumptions, Asked::Copied)
 }
 
 fn check_range_initialization(
@@ -338,11 +378,11 @@ fn check_range_initialization(
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
-    check_whole_span: bool,
+    asked: Asked<'_>,
 ) -> bool {
     let start = range.start_pointer();
     let bytes = range.constant_byte_count();
-    let tracked_width = if check_whole_span {
+    let tracked_width = if matches!(asked, Asked::Copied) {
         bytes.unwrap_or(u32::MAX)
     } else {
         1
@@ -356,14 +396,65 @@ fn check_range_initialization(
             .and_then(|at| u32::try_from(at).ok());
         u32::MAX - offset.unwrap_or(0)
     });
+    // A call's input is apart from unwritten bytes as a read of it would be:
+    // by the caller's clause that supplies it.
+    let meets_unwritten = || {
+        let (Some(bytes @ 1..), Asked::Lent(Some(resources))) = (bytes, asked) else {
+            return if bytes.is_none() && start.base == AddressBase::ExternalArgument {
+                // The range question below places the objects of this block.
+                memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
+            } else {
+                memory.may_read_uninitialized_object(&start, tracked_width)
+            };
+        };
+        let meets = |&(offset, length): &(u32, u32)| {
+            let at = start.offset_by_bytes(offset);
+            let authority = resources.designated_memory_read(&at, None, length, assumptions);
+            super::unwritten_overlap::read_may_meet_unwritten_object(
+                memory,
+                &at,
+                length,
+                authority,
+                assumptions,
+            )
+        };
+        // The fields are asked one by one only when the whole may meet some.
+        memory.has_unwritten_objects()
+            && meets(&(0, bytes))
+            && value_runs.is_none_or(|runs| runs.iter().any(meets))
+    };
+    let returned_by = match asked {
+        Asked::Returned(held) => Some(held),
+        Asked::Lent(_) | Asked::Copied => None,
+    };
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || memory.may_read_uninitialized_object(&start, tracked_width)
+        || match asked {
+            Asked::Returned(resources) => {
+                super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+                    memory,
+                    resources,
+                    range,
+                    assumptions,
+                )
+            }
+            Asked::Lent(_) | Asked::Copied => meets_unwritten(),
+        }
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
-        || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
+        || super::unwritten_overlap::range_may_meet_unwritten_object(
+            memory,
+            range,
+            returned_by,
+            assumptions,
+        )
         || super::unwritten_overlap::base_spellings(&start, assumptions)
             .iter()
             .skip(1)
-            .any(|alias| memory.written_storage_may_be_uninitialized(alias, heap_width));
+            .any(|alias| {
+                // The question above placed the objects of the range's block.
+                memory.written_block_may_be_uninitialized(alias, heap_width)
+                    || (alias.base != start.base
+                        && memory.written_storage_may_be_uninitialized(alias, heap_width))
+            });
     if !tracked {
         return true;
     }
@@ -457,7 +548,9 @@ fn elements_are_initialized(
     }
     (0..bytes / width).all(|index| {
         let element = start.offset_by_bytes(index * width);
+        let names = || super::unwritten_overlap::base_spellings(&element, assumptions);
         written(memory, &element, width, assumptions)
+            || super::unwritten_overlap::bytes_are_written(memory, &names(), width, assumptions)
             || element_types_of_width(width).iter().any(|value_type| {
                 assumptions.has_memory_read_defined_evidence(memory, point, &element, *value_type)
             })
@@ -473,19 +566,24 @@ pub(super) fn aggregate_copy_meets_unwritten_storage(
     point: &crate::kernel::program_point::PathLink,
     source: &Address,
     layout: &AggregateLayout,
+    resources: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> bool {
     use super::unwritten_overlap::{base_spellings, read_may_meet_unwritten_object};
     let aliases = base_spellings(source, assumptions);
+    let is_contract_text = assumptions.should_allow_symbolic_contract_loads()
+        && !assumptions.should_require_owned_expression_loads();
+    let authority = |at: &Address, bytes: u32| match resources {
+        _ if !memory.has_unwritten_objects() => false.into(),
+        _ if is_contract_text => ReadAuthority::contract_text(),
+        Some(resources) => resources.designated_memory_read(at, None, bytes, assumptions),
+        None => false.into(),
+    };
     let tracked = |offset: LayoutOffset, bytes: u32| {
+        let at = source.offset_by_layout(offset);
         aliases.iter().skip(1).any(|alias| {
             memory.written_storage_may_be_uninitialized(&alias.offset_by_layout(offset), bytes)
-        }) || read_may_meet_unwritten_object(
-            memory,
-            &source.offset_by_layout(offset),
-            bytes,
-            assumptions,
-        )
+        }) || read_may_meet_unwritten_object(memory, &at, bytes, authority(&at, bytes), assumptions)
     };
     // One question for the whole object settles nearly every copy.
     if let LayoutSize::Bytes(size) = layout.size()

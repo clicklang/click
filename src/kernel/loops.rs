@@ -6425,6 +6425,9 @@ fn loop_body_resource_context(
         assumptions,
         Some(entry_state),
     );
+    if top_state.memory().has_unwritten_objects() {
+        body_resources = body_resources.with_withheld(withheld);
+    }
     // Only bindings attached to newly produced views are listed here. The
     // inherited map is shared, not scanned or reconstructed from contexts.
     let mut body_bindings = top_state.borrow_bindings();
