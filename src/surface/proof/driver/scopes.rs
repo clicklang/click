@@ -490,14 +490,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         goal: &SyntaxProposition,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         self.search_body(|body| {
-            // A call's bound joins the several resources it was given.
-            if let SyntaxProposition::Separate {
-                left: crate::surface::ResourceSubject::Star(..),
-                ..
-            } = goal
-            {
-                return ProofSearch::try_resource_star_separation_closure(body, goal, &[]);
-            }
             ProofSearch::try_resource_separation_restriction_closure(body, goal, &[], true)
         })
     }

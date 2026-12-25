@@ -4463,6 +4463,24 @@ impl CallKeptRanges {
             })
     }
 
+    /// The one kept range under the base `range` is written from. It need not
+    /// hold `range`: whether it does is for the caller to establish.
+    pub(in crate::kernel) fn range_around(&self, range: &MemoryRange) -> Option<&MemoryRange> {
+        let start = range.start_pointer();
+        std::iter::once(range.base().clone())
+            .chain(crate::kernel::assumptions::additive_base_spellings(&start))
+            .find_map(|base| {
+                self.ranges
+                    .unique_memory_member_with_base(&base, false)
+                    .or_else(|| {
+                        self.residual
+                            .as_ref()?
+                            .unique_memory_member_with_base(&base, true)
+                    })
+            })
+            .filter(|member| !member.has_holes())
+    }
+
     /// `assumptions` with the premises assumed, charged one unit each.
     fn placement(&self, assumptions: &PureFactContext) -> Option<PureFactContext> {
         if self.premises.is_empty() {

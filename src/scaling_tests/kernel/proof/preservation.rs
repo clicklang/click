@@ -452,6 +452,74 @@ fn selected_footprint_separations_are_linear_with_one_shared_address_bucket() {
 }
 
 #[test]
+fn separation_from_an_unnamed_write_looks_up_one_kept_range() {
+    let costs = [4u64, 16, 64, 256].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        // One symbolic length, so no range has a constant extent.
+        let range = |index: u64, end: Variable| {
+            crate::kernel::test_terms::int32_width_range(
+                Address::symbolic(Variable(8_392_000 + index)),
+                0,
+                crate::kernel::test_terms::int32_var(end),
+                4,
+            )
+        };
+        let length = Variable(8_394_000);
+        let shorter = Variable(8_394_001);
+        let caller = (0..count).fold(ResourceContext::new(), |held, index| {
+            held.unchecked_with_fact(ResourceFact::own_memory(range(index, length)))
+        });
+        let none = PureFactContext::new();
+        let kept = crate::kernel::functions::call_kept_ownership(
+            &caller,
+            &std::sync::Arc::from([]),
+            &none,
+        );
+        let called = state
+            .clone()
+            .with_memory(state.memory().clone().with_call_memory_havoc(
+                Variable(8_391_999),
+                &[MemoryRange::unnamed_footprint()],
+                &none,
+                Some(&kept),
+            ));
+        let footprint = Resource::Footprint(crate::kernel::RegionFootprint::transition(
+            "region(0).footprint".into(),
+            &state,
+            &called,
+        ));
+        let separate = |range: MemoryRange, facts: &PureFactContext| {
+            crate::kernel::region_footprint::separate_using(
+                &footprint,
+                &Resource::Memory(range),
+                facts,
+            )
+        };
+        // Part of a kept range needs its containment stated.
+        let part = range(1, shorter);
+        let contained = none
+            .clone()
+            .assume_proposition(Proposition::ResourceContains {
+                parent: Box::new(Resource::Memory(range(1, length).byte_normalized())),
+                child: Box::new(Resource::Memory(part.byte_normalized())),
+            });
+        let (results, cost) = crate::instrumentation::measure_deterministic_work(|| {
+            [
+                separate(range(1, length), &none),
+                separate(part.clone(), &contained),
+                separate(part.clone(), &none),
+                separate(range(1_000, length), &none),
+            ]
+        });
+        assert_eq!(results, [true, true, false, false]);
+        cost
+    });
+    assert!(costs[0] > 0);
+    assert!(costs.iter().all(|cost| *cost == costs[0]), "{costs:?}");
+}
+
+#[test]
 fn two_footprints_do_not_expand_into_a_cartesian_product() {
     let costs = [4u64, 16, 64, 256].map(|count| {
         let _session = crate::kernel::VerificationSession::enter();

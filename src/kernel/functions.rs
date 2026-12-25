@@ -4110,8 +4110,17 @@ fn execute_verified_function_applications_with_suspension(
             };
             // A call whose writes its consumed and borrowed inputs bound
             // records that bound on its step, unless mutex storage or a
-            // construction also writes outside them.
+            // construction also writes outside them. An abstract owner's
+            // contents change by moves that write nothing, so what it was
+            // once separate from it may hold by now: it bounds no writes.
             let resource_bound = (mutex_storage_effects.is_empty()
+                && (interface.keeps_abstractly_held_memory()
+                    || !transfer
+                        .resource_effect_bound
+                        .as_ref()
+                        .is_some_and(|bound| {
+                            may_hold_moved_memory(bound, &interface.composite_resource_definitions)
+                        }))
                 && interface.aggregate_return_mode() != AggregateReturnMode::Construction
                 && interface.construction_parameter().is_none())
             .then(|| transfer.resource_effect_bound.clone().map(Arc::new))
@@ -10050,6 +10059,29 @@ pub(in crate::kernel) fn store_opened_instance_composition(
 /// fact, opened body and child. A footprint that needs more is summarized by
 /// [`MemoryRange::unnamed_footprint`], which is sound for every consumer.
 const OWNED_FOOTPRINT_WORK_LIMIT: usize = 4096;
+
+/// Whether moves can change what `resource` covers without writing memory: it
+/// owns an abstract resource, or may stand for one. `definitions` is sorted by
+/// name; the cost is the parts of `resource`.
+fn may_hold_moved_memory(resource: &Resource, definitions: &[CompositeResourceDefinition]) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    let defined = |name: &str| {
+        definitions
+            .binary_search_by(|definition| definition.name().cmp(name))
+            .map_or(true, |index| definitions[index].owns_an_abstract_resource())
+    };
+    match resource {
+        Resource::Token { name, .. } => super::primitives::token_may_hold_memory(name),
+        Resource::Composite { name, .. } => defined(name),
+        Resource::Instance(instance) => defined(instance.name()),
+        Resource::Parameter(_) => true,
+        Resource::Star(pair) => {
+            may_hold_moved_memory(&pair.0, definitions)
+                || may_hold_moved_memory(&pair.1, definitions)
+        }
+        _ => false,
+    }
+}
 
 /// The owned memory one held resource denotes, derived from its definitions
 /// rather than by opening it as `unfold` would.

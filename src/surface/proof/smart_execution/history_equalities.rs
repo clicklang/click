@@ -196,7 +196,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 None if (outcome || derive_separation || Some(selector) == named.as_ref())
                     && (footprint.members.len() == 1
                         || footprint.writes_only_own_stores
-                        || footprint.resource_bounding_unnamed_writes().is_some()) =>
+                        || footprint.writes_unnamed_across_one_call()) =>
                 {
                     // Only the indexed attempt is about one written element.
                     if !loop_exit
@@ -796,14 +796,25 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .expect("ordinary footprint separation");
         let mut proof = search_input.clone();
         // A call given an owner of memory no range names has no writes to
-        // list. What it was given bounds them instead.
-        let bound = footprint.resource_bounding_unnamed_writes();
-        let ranges = footprint.members.iter().take_while(|_| bound.is_none());
-        for member in bound.into_iter().chain(ranges) {
+        // list. What the caller kept across it bounds them instead.
+        let across_call = footprint.writes_unnamed_across_one_call();
+        if across_call {
+            let Some(contained) =
+                Self::try_kept_range_containment(&proof, footprint, kept, footprint_separation)?
+            else {
+                return Ok(None);
+            };
+            proof = contained;
+        }
+        for member in &footprint.members {
             check_verification_deadline()?;
             crate::instrumentation::record_deterministic_work(1);
-            if bound.is_none() && !matches!(member, Resource::Memory(_)) {
-                return Ok(None);
+            match member {
+                Resource::Memory(range) if across_call && range.is_unnamed_footprint() => continue,
+                Resource::Memory(_) => {}
+                // The caller kept its range beside what the call exchanged.
+                _ if across_call => continue,
+                _ => return Ok(None),
             }
             let Some(written) =
                 super::super::surface_synthesis::synthesize_surface_resource_subject(
@@ -847,6 +858,94 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             proof = separated.join()?;
         }
         attempt::candidate_outcome(proof.driver().apply_have_step(footprint_separation, &known))
+    }
+
+    /// State that the range the caller kept across the region's one call
+    /// contains the memory `kept` names.
+    fn try_kept_range_containment(
+        search_input: &Proof<'a>,
+        footprint: &crate::kernel::RegionFootprint,
+        kept: &ResourceSubject,
+        footprint_separation: &SyntaxProposition,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_kept_range_containment");
+        let (Some(view), Some(goal)) = (
+            search_input.premise_fixed_state_view(),
+            attempt::candidate_outcome(
+                search_input
+                    .driver()
+                    .open_have(footprint_separation.clone()),
+            )?,
+        ) else {
+            return Ok(None);
+        };
+        let mut stated = goal.goal();
+        while let Some(Proposition::And(left, _)) = stated {
+            stated = Some(left);
+        }
+        let Some(Proposition::ResourceSeparate { right, .. }) = stated else {
+            return Ok(None);
+        };
+        let Resource::Memory(range) = right.as_ref() else {
+            return Ok(None);
+        };
+        let Some(member) = footprint.kept_range_around(range) else {
+            return Ok(None);
+        };
+        if member == range {
+            return Ok(Some(search_input.clone()));
+        }
+        let Some(parent) = super::super::surface_synthesis::synthesize_surface_resource_subject(
+            &Resource::Memory(member.clone()),
+            view.parameter_binding,
+            view.fixed_state.state,
+            &std::collections::BTreeMap::new(),
+        )
+        .and_then(|parent| {
+            saved_footprint_member(view.fixed_state.recorded_states, footprint, parent)
+        }) else {
+            return Ok(None);
+        };
+        let containment = SyntaxProposition::Contains {
+            parent,
+            child: kept.clone(),
+        };
+        let Some(step) = Self::indexed_containment_step(&containment) else {
+            return Ok(None);
+        };
+        // The step cites its bounds as facts; one that only follows from the
+        // facts is stated first.
+        let mut proof = search_input.clone();
+        if let ProofStep::ApplyPlannedTheorem { premises, .. } = &step {
+            let known = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
+                .expect("ordinary bound of a kept range");
+            for bound in premises {
+                proof = match attempt::candidate_outcome(
+                    proof.driver().apply_have_step(bound, &known),
+                )? {
+                    Some(stated) => stated,
+                    None => {
+                        let Some(closed) = proof
+                            .driver()
+                            .open_have(bound.clone())?
+                            .driver()
+                            .try_solve_closure_with_surfaces(&[])?
+                        else {
+                            return Ok(None);
+                        };
+                        closed.join()?
+                    }
+                };
+            }
+        }
+        let Some(scope) = attempt::candidate_outcome(proof.driver().open_have(containment))? else {
+            return Ok(None);
+        };
+        attempt::candidate_outcome(scope.driver().apply_step_then_close(step))?
+            .filter(|closed| closed.is_complete())
+            .map(|closed| closed.join())
+            .transpose()
     }
 
     /// Use the named store to preserve the exact field observation across

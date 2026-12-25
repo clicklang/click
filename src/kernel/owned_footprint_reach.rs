@@ -277,9 +277,16 @@ pub(super) fn propagate_owned_footprint_reach(definitions: &mut [CompositeResour
         .collect();
     let mut references = vec![Vec::new(); definitions.len()];
     let mut unnamed = vec![false; definitions.len()];
+    let mut holds_abstract = vec![false; definitions.len()];
     for (parent, definition) in definitions.iter().enumerate() {
         unnamed[parent] = definition.is_recursive()
             || (definition.has_model_fields() && !definition.witnesses.is_empty());
+        holds_abstract[parent] = definition.is_sealed()
+            || definition.clauses().any(|spec| {
+                spec.access() == super::ResourceAccessMode::Own
+                    && matches!(spec.term(), super::ResourceTerm::Token { name, .. }
+                        if super::primitives::token_may_hold_memory(name))
+            });
         // A name this set does not define is a token family, which owns no
         // bytes; a composite or instance fact of an undefined family is
         // refused where the derivation meets it.
@@ -307,22 +314,28 @@ pub(super) fn propagate_owned_footprint_reach(definitions: &mut [CompositeResour
             dependents[child].push(parent);
         }
     }
-    let mut pending: VecDeque<usize> = (0..definitions.len())
-        .filter(|&index| unnamed[index])
-        .collect();
-    while let Some(child) = pending.pop_front() {
-        for &parent in &dependents[child] {
-            if !unnamed[parent] {
-                unnamed[parent] = true;
-                pending.push_back(parent);
+    for flags in [&mut unnamed, &mut holds_abstract] {
+        let mut pending: VecDeque<usize> = (0..definitions.len())
+            .filter(|&index| flags[index])
+            .collect();
+        while let Some(child) = pending.pop_front() {
+            for &parent in &dependents[child] {
+                if !flags[parent] {
+                    flags[parent] = true;
+                    pending.push_back(parent);
+                }
             }
         }
     }
     crate::instrumentation::record_deterministic_work(
         definitions.len() + references.iter().map(Vec::len).sum::<usize>(),
     );
-    for (definition, unnamed) in definitions.iter_mut().zip(unnamed) {
+    for (definition, (unnamed, holds_abstract)) in definitions
+        .iter_mut()
+        .zip(unnamed.into_iter().zip(holds_abstract))
+    {
         definition.owned_footprint_unnamed = unnamed;
+        definition.owns_an_abstract_resource = holds_abstract;
     }
 }
 

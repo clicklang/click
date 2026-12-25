@@ -4291,12 +4291,13 @@ fn a_let_bound_resource_instance_raises_as_its_binder() {
 
 /// `main` owns the hosted stdout stream. Its entry instance starts with an
 /// empty write history, and is still the contract's entry instance: once
-/// `keep_stream` takes the stream alongside a writable cell, its footprint
-/// bound holds the entry instance, spelled `at(function.entry, out)`.
+/// `take_cell` takes the stream alongside a writable cell, its footprint
+/// bound holds the entry instance, spelled `at(function.entry, out)`. Only a
+/// call that leaves what an abstract owner holds alone has such a bound.
 #[test]
 fn the_hosted_stdout_stream_at_entry_raises_as_its_contract_binder() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
-        "mdtests/hosted_stdout_stream_follows_file_pointer_alias.md",
+        "mdtests/a_call_that_leaves_the_hosted_stream_alone_is_bounded_by_it.md",
     );
     let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {

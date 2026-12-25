@@ -7146,6 +7146,11 @@ pub struct CompositeResourceDefinition {
     /// definition. Computed when definitions are installed
     /// (`owned_footprint_reach`).
     pub(super) owned_footprint_unnamed: bool,
+    /// Whether an instance owns an abstract resource, itself or through a
+    /// family it contains, so that a call can change what it covers without
+    /// writing any memory. Computed when definitions are installed
+    /// (`owned_footprint_reach`).
+    pub(super) owns_an_abstract_resource: bool,
     /// Whether what an instance covers is read from memory: the same name and
     /// arguments can cover other bytes in another state. Computed when
     /// definitions are installed (`owned_footprint_reach`).
@@ -12275,6 +12280,13 @@ pub enum ReferenceBindingSlot {
 
 const CPP_LOAN_FAMILY: &str = "C++ reference loan";
 const RUST_LOAN_FAMILY: &str = "Rust shared reference loan";
+
+/// Whether an abstract resource of this family may hold memory moved into it.
+/// An allocation token is the right to free, and a conversion's loan names
+/// the memory it returns.
+pub(crate) fn token_may_hold_memory(family: &str) -> bool {
+    family != ResourceFact::ALLOCATION_RESOURCE_NAME && !is_reference_loan_family(family)
+}
 
 /// Whether `family` is the private family of a reference conversion's loan.
 /// No source can spell it, so only the conversion's own release takes the

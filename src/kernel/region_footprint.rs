@@ -70,6 +70,9 @@ pub struct RegionFootprint {
     pub members: imbl::Vector<Resource>,
     pub complete: bool,
     pub(crate) resource_bound: Option<Resource>,
+    /// What the caller kept across each call that wrote here, when calls made
+    /// every summarized write.
+    kept_across_calls: Vec<crate::kernel::primitives::CallKeptRanges>,
     pub preserves_separate_viewability: bool,
     /// Every recorded write is one of the region's own stores: no call and no
     /// summarized loop contributed a write.
@@ -105,17 +108,54 @@ impl std::hash::Hash for RegionFootprint {
 }
 
 impl RegionFootprint {
-    /// What bounds this region's writes, when it writes memory no range names:
-    /// the resources its one call was given.
-    pub fn resource_bounding_unnamed_writes(&self) -> Option<&Resource> {
-        let bound = self.resource_bound.as_ref()?;
-        self.members
-            .iter()
-            .any(|member| {
+    /// The range the caller kept, across the one call that wrote memory no
+    /// range names here, under the base `range` is written from. A call writes
+    /// only what it was given, so it wrote none of a range this one contains.
+    pub fn kept_range_around(&self, range: &MemoryRange) -> Option<&MemoryRange> {
+        let [kept] = self.kept_across_calls.as_slice() else {
+            return None;
+        };
+        kept.range_around(range)
+    }
+
+    /// Whether the caller kept `range` across every call that wrote here.
+    fn kept_by_caller(
+        &self,
+        range: &MemoryRange,
+        available: &impl Fn(&Proposition) -> bool,
+    ) -> bool {
+        !self.kept_across_calls.is_empty()
+            && self.kept_across_calls.iter().all(|kept| {
                 crate::instrumentation::record_deterministic_work(1);
-                matches!(member, Resource::Memory(range) if range.is_unnamed_footprint())
+                let whole = range.constant_byte_count().filter(|_| !range.has_holes());
+                whole
+                    .and_then(|bytes| u32::try_from(bytes).ok())
+                    .is_some_and(|bytes| {
+                        kept.range_holding(
+                            &PureFactContext::new(),
+                            None,
+                            &range.start_pointer(),
+                            bytes,
+                        )
+                        .is_some()
+                    })
+                    || kept.range_around(range).is_some_and(|member| {
+                        member == range
+                            || available(&Proposition::ResourceContains {
+                                parent: Box::new(Resource::Memory(member.clone())),
+                                child: Box::new(Resource::Memory(range.clone())),
+                            })
+                    })
             })
-            .then_some(bound)
+    }
+
+    /// Whether one call wrote memory here that no range names.
+    pub fn writes_unnamed_across_one_call(&self) -> bool {
+        self.kept_across_calls.len() == 1
+    }
+
+    fn writes_unnamed_memory(&self) -> bool {
+        self.members.iter().any(is_unnamed)
     }
 
     /// The state the region starts in, as descriptions of resources name it.
@@ -174,11 +214,18 @@ impl RegionFootprint {
         // The memory history records the bound on the call's step: the one
         // call between this region's points whose writes a resource bounds.
         let mut bounded_calls = Vec::new();
+        let mut kept_across_calls = Vec::new();
         after
             .path_link()
             .visit_steps_since(before.path_link(), |step| {
-                if let MemoryDerivation::CallHavoc { resource_bound, .. } = step {
+                if let MemoryDerivation::CallHavoc {
+                    resource_bound,
+                    kept_by_caller,
+                    ..
+                } = step
+                {
                     bounded_calls.push(resource_bound.clone());
+                    kept_across_calls.extend(kept_by_caller.clone());
                 }
                 true
             });
@@ -322,6 +369,11 @@ impl RegionFootprint {
         if effect_count != 1 || extra_effect || !complete {
             resource_bound = None;
         }
+        // A loop's summary, or a call that recorded nothing kept, may have
+        // written the unnamed memory instead.
+        if effect_count != kept_across_calls.len() || !members.iter().any(is_unnamed) {
+            kept_across_calls.clear();
+        }
         // Reuse the recorded effect members to certify an automatic-storage-only
         // transition. Heap retirement may be absent from a call's projected
         // writes, so a call summary or a changed retirement index refuses.
@@ -336,6 +388,7 @@ impl RegionFootprint {
                     })));
         Arc::new(Self {
             resource_bound,
+            kept_across_calls,
             source,
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             before: before.memory().clone(),
@@ -373,6 +426,11 @@ impl RegionFootprint {
             members,
             complete: statement.complete && cleanup.complete,
             resource_bound: None,
+            kept_across_calls: if cleanup.writes_unnamed_memory() {
+                Vec::new()
+            } else {
+                statement.kept_across_calls.clone()
+            },
             preserves_separate_viewability: statement.preserves_separate_viewability
                 && cleanup.preserves_separate_viewability,
             writes_only_own_stores: statement.writes_only_own_stores
@@ -422,6 +480,7 @@ impl RegionFootprint {
     ) -> Arc<Self> {
         Arc::new(Self {
             resource_bound: None,
+            kept_across_calls: Vec::new(),
             source,
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             before: before.memory().clone(),
@@ -492,6 +551,11 @@ impl RegionFootprint {
     }
 }
 
+fn is_unnamed(member: &Resource) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    matches!(member, Resource::Memory(range) if range.is_unnamed_footprint())
+}
+
 /// Establish collection separation from explicitly selected premises. Only the
 /// named region's recorded members are visited; no execution history is read.
 pub(crate) fn separate_using(left: &Resource, right: &Resource, facts: &PureFactContext) -> bool {
@@ -531,7 +595,19 @@ pub(crate) fn separate_members(
                 if !fp.complete || (fp.is_sequence && fp.members.len() > 1) {
                     return false;
                 }
-                pending.extend(fp.members.iter().map(|member| (member, other)));
+                // What the caller kept across a call misses all it wrote in
+                // unnamed memory, and every owner it took or returned.
+                let kept = fp.writes_unnamed_memory()
+                    && matches!(other, Resource::Memory(range)
+                        if fp.kept_by_caller(range, &available));
+                pending.extend(
+                    fp.members
+                        .iter()
+                        .filter(|member| {
+                            !kept || (matches!(member, Resource::Memory(_)) && !is_unnamed(member))
+                        })
+                        .map(|member| (member, other)),
+                );
                 entry = Some(fp);
             }
             // Primitive tokens contain no bytes. Releasing an allocation

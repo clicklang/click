@@ -2563,6 +2563,7 @@ impl CompositeResourceDefinition {
             reaches_population: false,
             may_own_allocation: false,
             owned_footprint_unnamed: false,
+            owns_an_abstract_resource: false,
             footprint_reads_memory: true,
             footprint_reads_only_owned_cells: false,
             facts_claim_liveness: false,
@@ -2911,18 +2912,27 @@ impl CompositeResourceDefinition {
         self.owned_footprint_unnamed
     }
 
+    /// Whether an instance owns an abstract resource at any depth
+    /// (`owned_footprint_reach`).
+    pub(crate) fn owns_an_abstract_resource(&self) -> bool {
+        self.owns_an_abstract_resource
+    }
+
+    /// Every clause of the unmatched body and of each arm.
+    pub(crate) fn clauses(&self) -> impl Iterator<Item = &ResourceSpec> {
+        self.contains.iter().chain(
+            self.matched
+                .iter()
+                .flat_map(|body| body.arms.iter())
+                .flat_map(|arm| arm.contains.iter()),
+        )
+    }
+
     /// Every family this definition contains or names as a child, in its
     /// unmatched body and in each arm.
     pub(crate) fn referenced_family_names(&self) -> impl Iterator<Item = &str> {
         let contained = self
-            .contains
-            .iter()
-            .chain(
-                self.matched
-                    .iter()
-                    .flat_map(|body| body.arms.iter())
-                    .flat_map(|arm| arm.contains.iter()),
-            )
+            .clauses()
             .filter_map(|spec| spec.contained_definition_name());
         let children = self
             .children
@@ -4145,7 +4155,7 @@ impl MemoryRange {
     }
 
     /// Whether this is [`Self::unnamed_footprint`].
-    pub(crate) fn is_unnamed_footprint(&self) -> bool {
+    pub fn is_unnamed_footprint(&self) -> bool {
         is_unnamed_footprint_base(&self.base)
     }
 }

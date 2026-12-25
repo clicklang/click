@@ -884,8 +884,11 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transpo
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_indexed_read_preservation	try_memory_footprint_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_memory_footprint_separation	driver	4
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_memory_footprint_separation	try_indexed_separation_restriction	1
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_memory_footprint_separation	try_kept_range_containment	1
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_kept_range_containment	driver	6
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_kept_range_containment	try_solve_closure_with_surfaces	1
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_kept_range_containment	indexed_containment_step	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_indexed_separation_restriction	try_resource_separation_restriction_closure	1
-src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_indexed_separation_restriction	try_resource_star_separation_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_separation_restriction_closure	indexed_containment_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_indexed_read_preservation	try_distinct_indexed_store_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	driver	4
