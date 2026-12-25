@@ -23725,6 +23725,7 @@ fn unreturned_allocation_from_projection(
     // What is returned is what is held, so its bodies are those instances'.
     let mut checked_return_frontier = returned_resources
         .clone()
+        .in_units_of(actual_state.resources())
         .supplied_by(actual_state.resources());
     let returned_resources = &checked_return_frontier.clone();
     {
@@ -23768,34 +23769,30 @@ fn unreturned_allocation_from_projection(
     // The returned clause may name the same folded owner as the live state.
     // Keep that owner's checked expansion: re-reading a pointer in its body
     // at function exit can give the same cell a later load name than the
-    // allocation token installed by an opaque call. The exact, unique owned
-    // occurrence is required on each side so unrelated or duplicate owners
-    // cannot discharge an allocation obligation.
+    // allocation token installed by an opaque call. The very instance, or
+    // else the unique equal owner, is required on each side so unrelated or
+    // duplicate owners cannot discharge an allocation obligation.
     for fact in checked_return_frontier
         .composite_facts()
         .filter(|fact| fact.is_own())
         .cloned()
         .collect::<Vec<_>>()
     {
-        if !checked_return_frontier
-            .cached_supported_expansions(&fact)
-            .is_empty()
-        {
-            continue;
-        }
-        if actual_state
-            .resources()
-            .unique_owned_occurrence_for_fact(&fact)
-            .is_none()
-        {
-            continue;
-        }
-        let expansions = actual_state.resources().cached_supported_expansions(&fact);
-        let [(_, expansion)] = expansions.as_slice() else {
+        let Some(occurrence) = checked_return_frontier.occurrence_of_owner(&fact) else {
             continue;
         };
-        let Some((occurrence, _)) = checked_return_frontier.unique_owned_occurrence_for_fact(&fact)
-        else {
+        if checked_return_frontier
+            .cached_supported_expansions(&fact)
+            .iter()
+            .any(|(cached, _)| *cached == occurrence)
+        {
+            continue;
+        }
+        let Some(held) = actual_state.resources().occurrence_of_owner(&fact) else {
+            continue;
+        };
+        let expansions = actual_state.resources().cached_supported_expansions(&fact);
+        let Some((_, expansion)) = expansions.iter().find(|(cached, _)| *cached == held) else {
             continue;
         };
         checked_return_frontier = checked_return_frontier

@@ -3237,6 +3237,59 @@ impl ResourceContext {
         self
     }
 
+    /// This context, with each clause of several units that hide a pointer
+    /// written as the single instances `held` supplies for them. Units no
+    /// single instance supplies stay one clause, which only as many held
+    /// units meet.
+    pub(in crate::kernel) fn in_units_of(mut self, held: &Self) -> Self {
+        let mut taken = TakenInstances::default();
+        let mut split = Vec::new();
+        for entry in self.composite_entries() {
+            crate::instrumentation::record_deterministic_work(1);
+            let clause = self.fact(entry);
+            let Some(units) = clause.owned_quantity().filter(|units| *units > 1) else {
+                continue;
+            };
+            if !clause.instance_mark().hides_pointer
+                || held.storage.index.exact.contains_key(clause)
+            {
+                continue;
+            }
+            let unit = ResourceFact::own(clause.resource().clone()).without_held_instance();
+            let mut single = 0;
+            while single < units && held.take_held_instance(&unit, &mut taken).is_some() {
+                single += 1;
+            }
+            if single > 0 {
+                split.push((entry, unit, single, units - single));
+            }
+        }
+        for (entry, ..) in &split {
+            self.remove_entry(*entry);
+        }
+        for (_, unit, single, rest) in split {
+            if rest > 0 {
+                self = self.unchecked_with_fact(ResourceFact::own_quantity(
+                    unit.resource().clone(),
+                    crate::kernel::StoredMachineTerm::from(rest),
+                ));
+            }
+            self = self.unchecked_with_facts((0..single).map(|_| unit.clone()));
+        }
+        self
+    }
+
+    /// The occurrence that is the very instance `fact` is, or else the one
+    /// owned occurrence equal to it.
+    pub(in crate::kernel) fn occurrence_of_owner(
+        &self,
+        fact: &ResourceFact,
+    ) -> Option<ResourceOccurrenceId> {
+        self.entry_of_instance(fact)
+            .map(|entry| self.occurrence(entry))
+            .or_else(|| Some(self.unique_owned_occurrence_for_fact(fact)?.0))
+    }
+
     /// `fact`, read for the body of one unit of it. A fact of several units is
     /// no one instance, so the unit read is one nothing else names.
     pub fn one_held_unit(fact: &ResourceFact) -> ResourceFact {
