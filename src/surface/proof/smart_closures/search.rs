@@ -4019,7 +4019,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         Some(proof) => Some(proof),
                         None => match crate::surface::proof::ProofSearch::try_disequality_by_refuted_equality(search_input)? {
                             Some(proof) => Some(proof),
-                            None => crate::surface::proof::ProofSearch::try_element_address_disequality(search_input)?,
+                            None => match crate::surface::proof::ProofSearch::try_element_address_disequality(search_input)? {
+                                Some(proof) => Some(proof),
+                                None => crate::surface::proof::ProofSearch::try_conditional_premises(search_input)?,
+                            },
                         },
                     },
                 },
