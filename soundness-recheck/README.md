@@ -143,3 +143,75 @@ rerun from `soundness-repro/` or from the fix branches' own tests.
 | 355 | `row-355-concrete/a.click` | refuse | refuses |
 | 355 | `row-355/a.click` | refuse | verifies |
 | 356 | `row-356/a.click` | refuse | verifies |
+
+## Row 292: how many units come back
+
+More programs for row 292, in `row-292/quantities/`. "Four fixes" is master with
+#7710, #7907, #7938 and the instance-moments patch merged.
+
+| Program | Wanted | Master | Four fixes |
+| --- | --- | --- | --- |
+| `2_to_1.click` | refuse | verifies | refuses |
+| `3_to_1.click` | refuse | verifies | refuses |
+| `3_to_2.click` | refuse | verifies | refuses |
+| `2_to_0.click` | refuse | refuses | refuses |
+| `2_to_2_owns.click` | verify | verifies | verifies |
+| `1_to_1.click` | verify | verifies | verifies |
+| `2_to_1_1.click` | verify | verifies | verifies |
+| `n_to_1.click` | refuse | verifies | refuses |
+| `n_to_m.click` | refuse | refuses | refuses |
+| `n_to_n.click` | verify | verifies | verifies |
+| `unfold_one_refold.click` | refuse | verifies | refuses |
+| `unfold_both_refold_one.click` | refuse | verifies | refuses |
+| `unfold_one_refold_keep_2.click` | verify | refuses | refuses |
+| `unfold_both_refold_both.click` | verify | refuses | refuses |
+| `pack_two.click` | verify | verifies | verifies |
+| `unpack_two.click` | verify | verifies | refuses |
+| `two_to_box.click` | refuse | verifies | refuses |
+| `two_to_box_still_folded.click` | refuse | refuses | refuses |
+| `wrap_2_to_1.click` | refuse | verifies | refuses |
+| `wrap_2_to_2.click` | verify | verifies | verifies |
+| `plain_tokens_2_to_1.click` | verify | verifies | verifies |
+| `plain_tokens_2_to_r_t.click` | verify | refuses | verifies |
+| `memory_only_2_to_1.click` | verify | verifies | verifies |
+| `malloc_twice_lose_one.click` | refuse | verifies | refuses |
+| `lend_one_of_two.click` | verify | verifies | refuses |
+| `lend_one_lose_other.click` | refuse | verifies | refuses |
+| `unpack_two_two_clauses.click` | verify | verifies | verifies |
+| `unpack_two_omitted_fold.click` | verify | verifies | refuses |
+| `unpack_resource_of_2_of.click` | verify | verifies | verifies |
+| `two_memory_only_unpack.click` | verify | verifies | verifies |
+| `repack_two.click` | verify | verifies | verifies |
+| `lend_one_return_as_1_1.click` | verify | verifies | verifies |
+| `lend_one_two_wrapper.click` | verify | verifies | verifies |
+| `lend_one_of_two_views.click` | verify | verifies | verifies |
+| `lend_both.click` | verify | verifies | verifies |
+| `put_twice_return_2_of.click` | verify | verifies | refuses |
+| `put_twice_return_1_1.click` | verify | verifies | refuses |
+| `put_twice_return_1.click` | refuse | verifies | refuses |
+| `memory_only_lend_one.click` | verify | verifies | verifies |
+| `unfold_refold_memory_only.click` | verify | refuses | verifies |
+| `optional_2_to_1.click` | refuse | verifies | refuses |
+| `optional_2_to_2.click` | verify | verifies | verifies |
+| `visible_null_2_to_1.click` | verify | verifies | verifies |
+| `visible_2_to_1_vacuous.click` | refuse | refuses | refuses |
+| `malloc_twice_keep_both.click` | verify | verifies | refuses |
+| `malloc_twice_drop_one.click` | refuse | verifies | refuses |
+| `put_3_return_3.click` | verify | verifies | refuses |
+| `put_3_return_2.click` | refuse | verifies | refuses |
+| `put_3_return_2_1.click` | verify | verifies | refuses |
+| `put_3_return_1_1.click` | refuse | verifies | refuses |
+| `put_3_return_4.click` | refuse | refuses | refuses |
+| `hold_2_put_1_return_3.click` | verify | verifies | refuses |
+| `hold_2_put_1_return_2.click` | refuse | refuses | refuses |
+| `hold_3_put_1_return_3.click` | refuse | verifies | refuses |
+| `unfold_one_of_3_keep_3.click` | verify | refuses | refuses |
+| `unfold_one_of_3_keep_2.click` | refuse | refuses | refuses |
+| `two_keys_a_b_unknown.click` | refuse | refuses | refuses |
+| `keys_equal.click` | verify | refuses | verifies |
+| `put_1_return_1.click` | verify | verifies | verifies |
+| `fold_self_return_1.click` | verify | verifies | verifies |
+| `put_2_fold_two.click` | verify | verifies | verifies |
+| `put_keys_0_and_1.click` | verify | verifies | verifies |
+| `fold_twice_self_2_of.click` | verify | refuses | refuses |
+| `fold_twice_self_1_1.click` | verify | refuses | verifies |

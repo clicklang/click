@@ -1,0 +1,1 @@
+void lose(int *p) { }
