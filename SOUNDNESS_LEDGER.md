@@ -445,6 +445,7 @@ local libc++ copy, which is not included.
 | 339 | 9 | `ensures sizeof(struct b) < 0` verifies for a struct of 2 GiB or more: the contract parser writes the size as an int32 (`src/surface/parser.rs:18482`); also two debug-only panics at such sizes | layout sizes and offsets read signed | also 1c5aa7f82e; no 0 == 1 tried yet | OPEN, lane 9, standing approval if small |
 | 340 | 3 | getting one byte back unwritten overwrites the 4-byte unwritten record at the same address: `init(uint8* a) { consumes uninitialized(a[0..4]); produces a[0..4]; }` writes only a[0] around `take(a)` and verifies; the caller returns a byte nothing wrote | record at the same address replaced by a shorter one | closed, all verified, no extern; on 5e1a9ab2b9 | OPEN, lane 3 (870a069526, one fix with 335, ~240 lines -> USER) |
 | 341 | 6 | low, perhaps wording: `defined((g + j) + i)` checks only the final position on a whole object or pointer parameter, so with `int g[8]`, i == 8, j == -1 both `defined((g + j) + i)` and `not defined(g + j)` verify; C code forming such a pointer is refused; a struct member is refused correctly | SMALL? | open; ask user whether to fix or document |
+| 342 | 3 | an unwritten byte read through a pointer tied by a VARIABLE distance counts as written: `back(u, n)` ensures `result + n == u`; `a[0] = 1; q = back(a + n, n); return q[3];` with n < 4 verifies (assumed contract); left open by row 307's fix, which follows constant distances only | ? | open |
 
 ## Large findings
 
@@ -2429,3 +2430,4 @@ generated in resource bodies. Speed not measured.
 - 05:37 (real, 12-25): lane 11 combined d2f9a34436: 929 programs clean; full Rust ~06:00. Row 335 also: fold(box(q)) over memory handed back unwritten (needs assumed contract) -> lane 3. 327 head fd2b537cda pushed (~60 src); lane 29 attacks it.
 - 05:38 (real, 12-25): lane 11 full Rust suite on combined: 585/588, only the 3 Stack::pop fail; adler2+rust_slice repaired by #7950.
 - 05:46 (real, 12-25): row 340 = #7955 (0327fe4705, 2 lines), auto-merge ON (standing approval; lane 3: 4 false now refused, 0 true lost). 338: lane 11 found mirror case (storing a T over a known byte past 8), lane 22 fixing, +~60 lines; also removes 4 Clippy borrows from #7942's generic_layouts.rs.
+- 05:46 (real, 12-25): narrow 327 = #7956 (fd2b537cda), auto-merge OFF until lane 29's attack. 307 repair (+16/-10 on #7949) gives back lane 3's lost programs, closes call input + memcpy; gate running, then push, lane 3 recheck, auto-merge under standing approval. Row 342 added.
