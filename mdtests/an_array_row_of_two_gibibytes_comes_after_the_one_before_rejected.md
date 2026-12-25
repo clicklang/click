@@ -1,8 +1,5 @@
 # A row of 2 GiB or more is not a negative step
 
-An index is multiplied by its row's length as an `int32`. A longer row is
-refused, since the product would put row 1 before row 0.
-
 ```c filename=run.c
 struct s { signed char a[1][2200000000UL]; };
 int f(struct s *n) { return 0; }
@@ -17,5 +14,5 @@ int32 f(struct s* n) {
 ```
 
 ```expect
-fail: array stride overflow
+fail: unclosed goal
 ```

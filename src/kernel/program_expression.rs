@@ -338,6 +338,16 @@ pub fn layout_bytes_literal(bytes: u32) -> ProgramExpression {
     }
 }
 
+/// An array's stride in cells, which a signed index multiplies. One of 2^31
+/// or more is an `int64`: an `int32` literal would read it as negative.
+pub fn stride_literal(cells: u32) -> ProgramExpression {
+    if i32::try_from(cells).is_ok() {
+        int32_literal(cells)
+    } else {
+        int64_literal(i64::from(cells))
+    }
+}
+
 pub fn uint8_literal(value: u8) -> ProgramExpression {
     machine_literal(MachineIntegerType::UInt8, u128::from(value))
 }

@@ -17393,7 +17393,7 @@ impl Parser {
                                             SyntaxTerm::Multiply(
                                                 Box::new(expression),
                                                 Box::new(SyntaxTerm::ProgramExpression(
-                                                    crate::kernel::program_expression::int32_literal(stride),
+                                                    crate::kernel::program_expression::stride_literal(stride),
                                                 )),
                                             )
                                         }
@@ -20410,7 +20410,7 @@ pub(in crate::surface) fn flatten_array_indices(
         } else {
             ProgramExpression::Multiply(
                 Box::new(expression),
-                Box::new(crate::kernel::program_expression::int32_literal(stride)),
+                Box::new(crate::kernel::program_expression::stride_literal(stride)),
             )
         });
     }

@@ -19487,7 +19487,11 @@ fn flatten_array_indices(
         } else {
             CExpression::Multiply(
                 Box::new(expression),
-                Box::new(CExpression::Int32Literal(stride)),
+                Box::new(if i32::try_from(stride).is_ok() {
+                    CExpression::Int32Literal(stride)
+                } else {
+                    CExpression::Int64Literal(i64::from(stride), LongRank::Long)
+                }),
             )
         });
     }

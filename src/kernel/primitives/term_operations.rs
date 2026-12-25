@@ -2016,10 +2016,7 @@ impl ProgramType {
         }
         let mut cells = 1u32;
         for stride in strides.iter_mut().rev() {
-            // An index multiplies its stride as an `int32`.
-            cells = cells
-                .checked_mul(*stride)
-                .filter(|cells| i32::try_from(*cells).is_ok())?;
+            cells = cells.checked_mul(*stride)?;
             *stride = cells;
         }
         strides.push(1);
