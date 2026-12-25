@@ -1,32 +1,3 @@
-From 40dc24ea3afa2429da70447905e3e82b32cfef17 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Fri, 25 Dec 2026 08:42:40 +0000
-Subject: [PATCH] Find unwritten bytes under names equal only by congruence
-
-`z == oo[0]` and `o[0] == p` make `z` and `p` one pointer when `oo == o`,
-but the checks for unwritten bytes looked for other names only through
-equalities stated about a pointer itself, so padding recorded under `p`
-was readable through `z`.
-
-The equality graph now keeps, for each class of equal pointers, those a
-stated equality names. The checks read that entry beside the stated chain.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_011RV43LNUtoB9NnVu7s3e5U
----
- ...r_loaded_twice_leaves_padding_unwritten.md | 33 ++++++++++++
- ...nwritten_through_a_pointer_loaded_twice.md | 39 ++++++++++++++
- ..._pointer_reads_through_one_loaded_twice.md | 43 ++++++++++++++++
- src/kernel/assumptions.rs                     | 19 +++++++
- src/kernel/equality_graph.rs                  | 19 +++++++
- src/kernel/equality_graph/terms.rs            | 40 +++++++++++++++
- src/kernel/functions/unwritten_overlap.rs     | 35 ++++++++-----
- .../kernel/equality_graph/storage_tests.rs    | 51 +++++++++++++++++++
- 8 files changed, 265 insertions(+), 14 deletions(-)
- create mode 100644 mdtests/a_copy_from_a_pointer_loaded_twice_leaves_padding_unwritten.md
- create mode 100644 mdtests/padding_is_unwritten_through_a_pointer_loaded_twice.md
- create mode 100644 mdtests/padding_written_through_an_equal_pointer_reads_through_one_loaded_twice.md
-
 diff --git a/mdtests/a_copy_from_a_pointer_loaded_twice_leaves_padding_unwritten.md b/mdtests/a_copy_from_a_pointer_loaded_twice_leaves_padding_unwritten.md
 new file mode 100644
 index 00000000..2fe46831
@@ -65,6 +36,42 @@ index 00000000..2fe46831
 +
 +```expect
 +fail: undefined behavior: read of uninitialized storage
++```
+diff --git a/mdtests/bytes_written_again_are_returned_under_a_name_equal_at_one_offset.md b/mdtests/bytes_written_again_are_returned_under_a_name_equal_at_one_offset.md
+new file mode 100644
+index 00000000..45f9ec2b
+--- /dev/null
++++ b/mdtests/bytes_written_again_are_returned_under_a_name_equal_at_one_offset.md
+@@ -0,0 +1,30 @@
++# Bytes written again are returned under a name equal at one offset
++
++The stores through `o[0]` write the bytes `a` names.
++
++```c filename=drop.c
++void drop(unsigned char *q);
++
++void f(unsigned char *a, unsigned char **o, unsigned long i) {
++    drop(o[0]);
++    o[0][0] = 1;
++    o[0][1] = 1;
++}
++```
++
++```click
++verifying "drop.c";
++extern void drop(uint8* q) {
++    consumes q[0..2];
++    produces uninitialized(q[0..2]);
++}
++void f(uint8* a, uint8** o, uint64 i) {
++    views o[0..1];
++    requires a + i == o[0] + i;
++    owns a[0..2];
++}
++```
++
++```expect
++pass
 +```
 diff --git a/mdtests/padding_is_unwritten_through_a_pointer_loaded_twice.md b/mdtests/padding_is_unwritten_through_a_pointer_loaded_twice.md
 new file mode 100644
@@ -110,6 +117,90 @@ index 00000000..3c4e29ba
 +
 +```expect
 +fail: undefined behavior: read of uninitialized storage
++```
+diff --git a/mdtests/padding_owned_through_a_stored_pointer_is_unwritten_under_an_equal_load.md b/mdtests/padding_owned_through_a_stored_pointer_is_unwritten_under_an_equal_load.md
+new file mode 100644
+index 00000000..d8a0d033
+--- /dev/null
++++ b/mdtests/padding_owned_through_a_stored_pointer_is_unwritten_under_an_equal_load.md
+@@ -0,0 +1,28 @@
++# Padding owned through a stored pointer is unwritten under an equal load
++
++The clause names the struct by the pointer `t->a` holds. `u->a` is that
++pointer, which no equality says of either.
++
++```c filename=padding.c
++struct s { char a; int b; };
++struct t { struct s *a; };
++
++int f(struct s *z, struct t *t, struct t *u) {
++    z = u->a;
++    unsigned char *w = (unsigned char *)(void *)z;
++    return w[1];
++}
++```
++
++```click
++verifying "padding.c";
++int32 f(struct s* z, struct t* t, struct t* u) {
++    owns *t;
++    requires u == t;
++    owns t->a[0..1];
++}
++```
++
++```expect
++fail: undefined behavior: read of uninitialized storage
++```
+diff --git a/mdtests/padding_owned_through_a_stored_pointer_reads_what_an_equal_load_wrote.md b/mdtests/padding_owned_through_a_stored_pointer_reads_what_an_equal_load_wrote.md
+new file mode 100644
+index 00000000..d54c087c
+--- /dev/null
++++ b/mdtests/padding_owned_through_a_stored_pointer_reads_what_an_equal_load_wrote.md
+@@ -0,0 +1,44 @@
++# Padding owned through a stored pointer reads what an equal load wrote
++
++The store and the reads name the struct `t->a` points to, each by its own
++pointer.
++
++```c filename=padding.c
++struct s { char a; int b; };
++struct t { struct s *a; };
++
++int f(struct s *z, struct t *t, struct t *u) {
++    z = u->a;
++    unsigned char *w = (unsigned char *)(void *)z;
++    w[1] = 7;
++    return w[1];
++}
++
++int g(struct s *z, struct t *t, struct t *u) {
++    z = u->a;
++    unsigned char *w = (unsigned char *)(void *)z;
++    unsigned char *v = (unsigned char *)(void *)t->a;
++    w[1] = 7;
++    return v[1];
++}
++```
++
++```click
++verifying "padding.c";
++int32 f(struct s* z, struct t* t, struct t* u) {
++    owns *t;
++    requires u == t;
++    owns t->a[0..1];
++    ensures result == 7;
++}
++int32 g(struct s* z, struct t* t, struct t* u) {
++    owns *t;
++    requires u == t;
++    owns t->a[0..1];
++    ensures result == 7;
++}
++```
++
++```expect
++pass
 +```
 diff --git a/mdtests/padding_written_through_an_equal_pointer_reads_through_one_loaded_twice.md b/mdtests/padding_written_through_an_equal_pointer_reads_through_one_loaded_twice.md
 new file mode 100644
@@ -160,8 +251,43 @@ index 00000000..191ed06d
 +```expect
 +pass
 +```
+diff --git a/mdtests/unwritten_bytes_are_not_returned_under_a_name_equal_at_one_offset.md b/mdtests/unwritten_bytes_are_not_returned_under_a_name_equal_at_one_offset.md
+new file mode 100644
+index 00000000..ff906c2c
+--- /dev/null
++++ b/mdtests/unwritten_bytes_are_not_returned_under_a_name_equal_at_one_offset.md
+@@ -0,0 +1,29 @@
++# Unwritten bytes are not returned under a name equal at one offset
++
++`a + i == o[0] + i` makes `a` and `o[0]` one pointer, though it names neither,
++so `a` is left unwritten by the call.
++
++```c filename=drop.c
++void drop(unsigned char *q);
++
++void f(unsigned char *a, unsigned char **o, unsigned long i) {
++    drop(o[0]);
++}
++```
++
++```click
++verifying "drop.c";
++extern void drop(uint8* q) {
++    consumes q[0..2];
++    produces uninitialized(q[0..2]);
++}
++void f(uint8* a, uint8** o, uint64 i) {
++    views o[0..1];
++    requires a + i == o[0] + i;
++    owns a[0..2];
++}
++```
++
++```expect
++fail: has not initialized every byte of it
++```
 diff --git a/src/kernel/assumptions.rs b/src/kernel/assumptions.rs
-index b0a186dd..d1e414fe 100644
+index b0a186dd..38f68d07 100644
 --- a/src/kernel/assumptions.rs
 +++ b/src/kernel/assumptions.rs
 @@ -3741,6 +3741,9 @@ impl PureFactContext {
@@ -185,7 +311,7 @@ index b0a186dd..d1e414fe 100644
 +        pointer: &Address,
 +        classes: &mut BTreeSet<u64>,
 +    ) -> Vec<Address> {
-+        if !self.has_address_base_aliases() {
++        if !self.equality_graph.has_stated_pointers() {
 +            return Vec::new();
 +        }
 +        match self.equality_graph.address_class(pointer) {
@@ -198,26 +324,49 @@ index b0a186dd..d1e414fe 100644
          self.equality_graph.exact_pointer_aliases(pointer)
      }
 diff --git a/src/kernel/equality_graph.rs b/src/kernel/equality_graph.rs
-index a0c4a407..f0fb39d0 100644
+index a0c4a407..7b1ec6f2 100644
 --- a/src/kernel/equality_graph.rs
 +++ b/src/kernel/equality_graph.rs
-@@ -2304,6 +2304,25 @@ impl EqualityGraph {
+@@ -2304,6 +2304,48 @@ impl EqualityGraph {
          query(&state.terms, ids)
      }
  
 +    /// Files `pointer` as an endpoint of a stated pointer equality, so
-+    /// `stated_pointers` finds it from any equal pointer.
++    /// `stated_pointers` finds it from any equal pointer. The pointer it was
++    /// computed from is filed in its own class: `p + i == q + i` also makes
++    /// `p` and `q` equal, and names neither.
 +    pub(in crate::kernel) fn record_stated_pointer(&self, pointer: &Address) {
-+        if let Some(class) = self.address_class(pointer) {
-+            let mut state = self.state.lock().expect("equality graph");
-+            state.terms.record_stated_pointer(class, pointer.clone());
++        let root = pointer.object_base();
++        let computed = (root != *pointer).then_some(&root);
++        for pointer in std::iter::once(pointer).chain(computed) {
++            if let Some(class) = self.address_class(pointer) {
++                let mut state = self.state.lock().expect("equality graph");
++                state.terms.record_stated_pointer(class, pointer.clone());
++            }
 +        }
++    }
++
++    /// Files the starts of the padded objects a memory holds with them, by
++    /// what changed since the last memory asked about.
++    pub(in crate::kernel) fn file_padded_starts(&self, objects: &PaddedObjectMap) {
++        let entering = {
++            let mut state = self.state.lock().expect("equality graph");
++            state.terms.padded_starts_to_file(objects)
++        };
++        for start in &entering {
++            self.record_stated_pointer(start);
++        }
++    }
++
++    pub(in crate::kernel) fn has_stated_pointers(&self) -> bool {
++        let state = self.state.lock().expect("equality graph");
++        state.terms.has_stated_endpoints()
 +    }
 +
 +    /// The endpoints of stated pointer equalities in an address class.
 +    pub(in crate::kernel) fn stated_pointers(&self, class: u64) -> Vec<Address> {
 +        let state = self.state.lock().expect("equality graph");
-+        let stated = state.terms.stated_pointers_of_class(class);
++        let stated = state.terms.stated_endpoints_of_class(class).pointers;
 +        let pointers = stated.iter().cloned();
 +        pointers
 +            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
@@ -227,76 +376,222 @@ index a0c4a407..f0fb39d0 100644
      /// Files `term` as an endpoint of a recorded true 64-bit equality, so
      /// `wide_equation_endpoints_equal_to` finds it from any equal word.
      pub(in crate::kernel) fn record_wide_equation_endpoint(&self, operand: MachineOperandView<'_>) {
+@@ -2326,7 +2368,7 @@ impl EqualityGraph {
+         term: MachineOperandView<'_>,
+     ) -> Vec<MachineAtom> {
+         let endpoints = self.with_wide_classes([term], |terms, [id]| {
+-            terms.wide_equation_endpoints_of_class(id)
++            terms.stated_endpoints_of_class(id).words
+         });
+         let mut endpoints: Vec<_> = endpoints.iter().cloned().collect();
+         endpoints.sort_by(|a, b| {
 diff --git a/src/kernel/equality_graph/terms.rs b/src/kernel/equality_graph/terms.rs
-index e9653ede..5afe4501 100644
+index e9653ede..02f0d91a 100644
 --- a/src/kernel/equality_graph/terms.rs
 +++ b/src/kernel/equality_graph/terms.rs
-@@ -623,6 +623,10 @@ pub(super) struct TermClasses {
-     // from `word == address(p)`) finds the facts of every word equal to it.
+@@ -7,6 +7,7 @@
+ //! no memory access, overflow or other definedness obligation.
+ 
+ use super::{Address, AddressBase, AddressOffset, AffineOffset, MachineAtom, OffsetAtom, Variable};
++use crate::kernel::primitives::{PaddedObjectMap, padded_starts_entering};
+ use crate::kernel::program_point::ReadKey;
+ use crate::kernel::{CarrierWidth, MachineBinaryOp, MachineIntegerType, ProgramPoint};
+ use crate::kernel::{OffsetTree, OffsetView};
+@@ -399,6 +400,41 @@ pub(super) fn byte_product_stride(
+         .then_some((index, i64::from(stride)))
+ }
+ 
++/// The terms of one class that stated equalities name: the words of 64-bit
++/// equalities that mention an address, and the pointers of pointer ones,
++/// with those that start a memory's padded objects. A
++/// read finds in `pointers` the other names of its bytes, also where only
++/// congruence makes them equal to its own.
++#[derive(Clone, Default)]
++pub(super) struct StatedEndpoints {
++    pub(super) words: PersistentSet<MachineAtom>,
++    pub(super) pointers: PersistentSet<Address>,
++}
++
++#[derive(Clone, Default)]
++struct StatedIndex {
++    endpoints: PersistentMap<u64, StatedEndpoints>,
++    /// The padded objects whose starts `endpoints` files beside the pointers
++    /// of equalities: a clause may name one by a load no equality mentions.
++    padded: PaddedObjectMap,
++}
++
++fn union_into_larger<T: Clone + Ord>(
++    left: PersistentSet<T>,
++    right: PersistentSet<T>,
++) -> PersistentSet<T> {
++    let (mut larger, smaller) = if left.len() > right.len() {
++        (left, right)
++    } else {
++        (right, left)
++    };
++    for member in smaller.iter() {
++        crate::instrumentation::record_deterministic_work(1);
++        larger = larger.with_value(member.clone());
++    }
++    larger
++}
++
+ #[derive(Clone, Default)]
+ pub(super) struct TermClasses {
+     #[cfg(test)]
+@@ -618,11 +654,11 @@ pub(super) struct TermClasses {
+     // An exact read of a program T and the read at the last change to
+     // its object. Join them once their enclosing terms are registered.
+     pending_parameter_reads: Vec<(u64, u64)>,
+-    // The endpoints of recorded true 64-bit equality facts, by class. A
+-    // consumer that needs a recorded fact about a word (a pointer recovered
+-    // from `word == address(p)`) finds the facts of every word equal to it.
++    // The endpoints of stated equalities, by class: a consumer that needs a
++    // stated fact about a term finds the facts of every term equal to it.
      // A merge moves the smaller set.
-     wide_equation_endpoints: PersistentMap<u64, PersistentSet<MachineAtom>>,
-+    // The endpoints of stated pointer equalities, by class. A read finds the
-+    // names of the objects it may meet here even where only congruence makes
-+    // them equal to its own. A merge moves the smaller set.
-+    stated_pointers: PersistentMap<u64, PersistentSet<Address>>,
+-    wide_equation_endpoints: PersistentMap<u64, PersistentSet<MachineAtom>>,
++    // One allocation, as every recursive proof step holds this structure.
++    stated: Arc<StatedIndex>,
      pending_pointer_calls: Vec<(u64, crate::kernel::SharedPureApplication)>,
      pending_pointer_identities: Vec<(u64, crate::kernel::SharedPureApplication)>,
      registering_dependencies: bool,
-@@ -1906,6 +1910,41 @@ impl TermClasses {
+@@ -1886,46 +1922,64 @@ impl TermClasses {
+     }
+ 
+     pub(super) fn record_wide_equation_endpoint(&mut self, id: u64, term: MachineAtom) {
+-        let root = self.root(id);
+-        let endpoints = self
+-            .wide_equation_endpoints
+-            .get(&root)
+-            .cloned()
+-            .unwrap_or_default();
+-        if !endpoints.contains(&term) {
+-            self.wide_equation_endpoints
+-                .insert(root, endpoints.with_value(term));
++        let mut endpoints = self.stated_endpoints_of_class(id);
++        if !endpoints.words.contains(&term) {
++            endpoints.words = endpoints.words.with_value(term);
++            let root = self.root(id);
++            Arc::make_mut(&mut self.stated)
++                .endpoints
++                .insert(root, endpoints);
+         }
+     }
+ 
+-    /// The recorded equality endpoints in `term`'s class.
+-    pub(super) fn wide_equation_endpoints_of_class(&self, id: u64) -> PersistentSet<MachineAtom> {
+-        self.wide_equation_endpoints
++    pub(super) fn record_stated_pointer(&mut self, id: u64, pointer: Address) {
++        let mut endpoints = self.stated_endpoints_of_class(id);
++        if !endpoints.pointers.contains(&pointer) {
++            endpoints.pointers = endpoints.pointers.with_value(pointer);
++            let root = self.root(id);
++            Arc::make_mut(&mut self.stated)
++                .endpoints
++                .insert(root, endpoints);
++        }
++    }
++
++    pub(super) fn has_stated_endpoints(&self) -> bool {
++        !self.stated.endpoints.is_empty()
++    }
++
++    /// The starts of padded objects `objects` holds that were not filed when
++    /// this was last asked, or changed since. Visits the changes alone.
++    pub(super) fn padded_starts_to_file(&mut self, objects: &PaddedObjectMap) -> Vec<Address> {
++        if self.stated.padded.diff(objects).next().is_none() {
++            return Vec::new();
++        }
++        let entering = padded_starts_entering(&self.stated.padded, objects)
++            .cloned()
++            .collect();
++        Arc::make_mut(&mut self.stated).padded = objects.clone();
++        entering
++    }
++
++    pub(super) fn stated_endpoints_of_class(&self, id: u64) -> StatedEndpoints {
++        self.stated
++            .endpoints
+             .get(&self.root(id))
+             .cloned()
              .unwrap_or_default()
      }
  
-+    pub(super) fn record_stated_pointer(&mut self, id: u64, pointer: Address) {
-+        let root = self.root(id);
-+        let stated = self.stated_pointers_of_class(root);
-+        if !stated.contains(&pointer) {
-+            self.stated_pointers
-+                .insert(root, stated.with_value(pointer));
-+        }
-+    }
-+
-+    /// The endpoints of stated pointer equalities in the class.
-+    pub(super) fn stated_pointers_of_class(&self, id: u64) -> PersistentSet<Address> {
-+        self.stated_pointers
-+            .get(&self.root(id))
-+            .cloned()
-+            .unwrap_or_default()
-+    }
-+
-+    fn merge_stated_pointers(&mut self, moved: u64, kept: u64) {
-+        let Some(moved_endpoints) = self.stated_pointers.get(&moved).cloned() else {
-+            return;
-+        };
-+        self.stated_pointers.remove(&moved);
-+        let kept_endpoints = self.stated_pointers.get(&kept).cloned().unwrap_or_default();
-+        let (mut larger, smaller) = if moved_endpoints.len() > kept_endpoints.len() {
-+            (moved_endpoints, kept_endpoints)
-+        } else {
-+            (kept_endpoints, moved_endpoints)
-+        };
-+        for endpoint in smaller.iter() {
-+            crate::instrumentation::record_deterministic_work(1);
-+            larger = larger.with_value(endpoint.clone());
-+        }
-+        self.stated_pointers.insert(kept, larger);
-+    }
-+
-     fn merge_wide_equation_endpoints(&mut self, moved: u64, kept: u64) {
-         let Some(moved_endpoints) = self.wide_equation_endpoints.get(&moved).cloned() else {
+-    fn merge_wide_equation_endpoints(&mut self, moved: u64, kept: u64) {
+-        let Some(moved_endpoints) = self.wide_equation_endpoints.get(&moved).cloned() else {
++    fn merge_stated_endpoints(&mut self, moved: u64, kept: u64) {
++        let Some(moved_endpoints) = self.stated.endpoints.get(&moved).cloned() else {
              return;
-@@ -2836,6 +2875,7 @@ impl TermClasses {
+         };
+-        self.wide_equation_endpoints.remove(&moved);
+-        let kept_endpoints = self
+-            .wide_equation_endpoints
+-            .get(&kept)
+-            .cloned()
+-            .unwrap_or_default();
+-        let (mut larger, smaller) = if moved_endpoints.len() > kept_endpoints.len() {
+-            (moved_endpoints, kept_endpoints)
+-        } else {
+-            (kept_endpoints, moved_endpoints)
++        let endpoints = &mut Arc::make_mut(&mut self.stated).endpoints;
++        endpoints.remove(&moved);
++        let kept_endpoints = endpoints.get(&kept).cloned().unwrap_or_default();
++        let merged = StatedEndpoints {
++            words: union_into_larger(moved_endpoints.words, kept_endpoints.words),
++            pointers: union_into_larger(moved_endpoints.pointers, kept_endpoints.pointers),
+         };
+-        for endpoint in smaller.iter() {
+-            crate::instrumentation::record_deterministic_work(1);
+-            larger = larger.with_value(endpoint.clone());
+-        }
+-        self.wide_equation_endpoints.insert(kept, larger);
++        endpoints.insert(kept, merged);
+     }
+ 
+     pub(super) fn thread_handle_of_class(&self, id: u64) -> Option<crate::kernel::ThreadHandleId> {
+@@ -2835,7 +2889,7 @@ impl TermClasses {
+             self.merge_affine_applications(moved, kept);
              let weight = self.weight(kept) + self.weight(moved);
              self.merge_address_offsets(moved, kept, &mut pending);
-             self.merge_wide_equation_endpoints(moved, kept);
-+            self.merge_stated_pointers(moved, kept);
+-            self.merge_wide_equation_endpoints(moved, kept);
++            self.merge_stated_endpoints(moved, kept);
              if let Some(moved_addresses) = self.addresses_by_offset.get(&moved).cloned() {
                  let mut kept_addresses = self
                      .addresses_by_offset
 diff --git a/src/kernel/functions/unwritten_overlap.rs b/src/kernel/functions/unwritten_overlap.rs
-index 86a6672d..8c772be9 100644
+index 86a6672d..8944089a 100644
 --- a/src/kernel/functions/unwritten_overlap.rs
 +++ b/src/kernel/functions/unwritten_overlap.rs
-@@ -487,30 +487,37 @@ pub(super) fn bytes_are_written(
+@@ -8,7 +8,9 @@
+ 
+ use super::*;
+ use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
+-use crate::kernel::primitives::{ReadAuthority, exact_shifted_range, indexed_byte_bounds};
++use crate::kernel::primitives::{
++    ReadAuthority, exact_shifted_range, indexed_byte_bounds, offset_stem_and_constant,
++};
+ 
+ /// Whether some byte of `range` may belong to an unwritten object rooted at
+ /// the pointer that names the range, or at one the facts state equal to it.
+@@ -308,7 +310,7 @@ pub(in crate::kernel) fn read_may_meet_unwritten_padding(
+     assumptions: &PureFactContext,
+ ) -> bool {
+     memory.has_padded_objects()
+-        && base_spellings(pointer, assumptions)
++        && padded_object_spellings(memory, pointer, assumptions)
+             .iter()
+             .any(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)))
+ }
+@@ -346,7 +348,7 @@ pub(in crate::kernel) fn loop_body_loses_written_padding(
+     let memory = head.memory();
+     let readable = |at: &Address| !read_may_meet_unwritten_padding(memory, at, 1, assumptions);
+     end.padded_objects_changed_since(memory).any(|objects| {
+-        base_spellings(&objects.start, assumptions)
++        padded_object_spellings(memory, &objects.start, assumptions)
+             .iter()
+             .any(|start| {
+                 let ranges = || head.resources().owned_memory_ranges_from_root(start);
+@@ -487,30 +489,49 @@ pub(super) fn bytes_are_written(
              && (0..bytes).all(|at| written(at, 1)))
  }
  
@@ -314,10 +609,14 @@ index 86a6672d..8c772be9 100644
      let mut spellings = vec![base.clone()];
      let mut roots = BTreeSet::from([base.object_base()]);
 +    let mut classes = BTreeSet::new();
++    // Pointers named by a class already read: their class is that one.
++    let mut classed = BTreeSet::new();
      let mut next = 0;
      while let Some(pointer) = spellings.get(next).cloned() {
          crate::instrumentation::record_deterministic_work(1);
          next += 1;
++        // The pointer it was computed from, and that one at its index: only a
++        // constant sets the fields of one element apart.
          let root = pointer.object_base();
 -        let displacement = pointer.offset_from_base(&root);
 -        let through_root = displacement.into_iter().flat_map(|displacement| {
@@ -327,19 +626,27 @@ index 86a6672d..8c772be9 100644
 -            })
 -        });
 -        for alias in assumptions
++        let element = match offset_stem_and_constant(&pointer.offset) {
++            (Some(stem), _) => pointer.with_offset(stem.clone()),
++            (None, _) => root.clone(),
++        };
 +        let mut aliases: Vec<_> = assumptions
              .exact_pointer_aliases(&pointer)
              .cloned()
 -            .chain(through_root)
 -        {
 +            .collect();
-+        aliases.extend(assumptions.stated_pointers_in_new_class(&pointer, &mut classes));
-+        if let Some(displacement) = pointer.offset_from_base(&root) {
-+            let of_root = assumptions
-+                .exact_pointer_aliases(&root)
-+                .cloned()
-+                .chain(assumptions.stated_pointers_in_new_class(&root, &mut classes));
-+            aliases.extend(of_root.map(|alias| {
++        for line in std::iter::once(&root).chain((element != root).then_some(&element)) {
++            let Some(displacement) = pointer.offset_from_base(line) else {
++                continue;
++            };
++            let mut equals: Vec<_> = assumptions.exact_pointer_aliases(line).cloned().collect();
++            if !classed.contains(line) {
++                let stated = assumptions.stated_pointers_in_new_class(line, &mut classes);
++                classed.extend(stated.iter().cloned());
++                equals.extend(stated);
++            }
++            aliases.extend(equals.into_iter().map(|alias| {
 +                let offset = AddressOffset::add(alias.offset.clone(), displacement.clone());
 +                alias.with_offset(offset)
 +            }));
@@ -348,6 +655,64 @@ index 86a6672d..8c772be9 100644
              if roots.insert(alias.object_base()) {
                  spellings.push(alias);
              }
+@@ -519,11 +540,15 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
+     spellings
+ }
+ 
+-/// Every name the facts give an address in padded objects.
++/// Every name the facts give an address in the padded objects of `memory`,
++/// those the memory itself holds them under included.
+ pub(in crate::kernel) fn padded_object_spellings(
++    memory: &SymbolicMemory,
+     address: &Address,
+     assumptions: &PureFactContext,
+ ) -> Vec<Address> {
++    let objects = &memory.heap.padded_objects;
++    assumptions.equality_graph.file_padded_starts(objects);
+     base_spellings(address, assumptions)
+ }
+ 
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 969569f4..f25323d4 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -7489,9 +7489,11 @@ impl SymbolicMemory {
+                 bytes,
+                 unwritten,
+             }) => {
+-                for name in
+-                    crate::kernel::functions::padded_object_spellings(destination, assumptions)
+-                {
++                for name in crate::kernel::functions::padded_object_spellings(
++                    &self,
++                    destination,
++                    assumptions,
++                ) {
+                     self.write_padding(&name, *bytes);
+                     for &(offset, length) in unwritten {
+                         self.forget_written_padding(&name.offset_by_bytes(offset), length);
+@@ -7668,7 +7670,7 @@ impl SymbolicMemory {
+         let names = if destination.base.is_local_block() && !self.has_padded_objects() {
+             vec![destination.clone()]
+         } else {
+-            crate::kernel::functions::padded_object_spellings(destination, context)
++            crate::kernel::functions::padded_object_spellings(&self, destination, context)
+         };
+         for name in &names {
+             self.open_padding(name, Some(1), padding);
+diff --git a/src/kernel/primitives/object_padding.rs b/src/kernel/primitives/object_padding.rs
+index 7f4ddc94..8ccb37b3 100644
+--- a/src/kernel/primitives/object_padding.rs
++++ b/src/kernel/primitives/object_padding.rs
+@@ -862,7 +862,7 @@ impl SymbolicMemory {
+         if self.heap.padded_objects.is_empty() {
+             return;
+         }
+-        for name in crate::kernel::functions::padded_object_spellings(pointer, assumptions) {
++        for name in crate::kernel::functions::padded_object_spellings(self, pointer, assumptions) {
+             self.write_padding(&name, width);
+         }
+     }
 diff --git a/src/scaling_tests/kernel/equality_graph/storage_tests.rs b/src/scaling_tests/kernel/equality_graph/storage_tests.rs
 index 9ced6b76..7448e703 100644
 --- a/src/scaling_tests/kernel/equality_graph/storage_tests.rs
@@ -407,6 +772,3 @@ index 9ced6b76..7448e703 100644
 +        "growing a class moved its larger side: {merges:?}"
 +    );
 +}
--- 
-2.43.0
-
