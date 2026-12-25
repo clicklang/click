@@ -32622,3 +32622,55 @@ int f(int x) {
     let impossible = source.replace("fact 0 <= iterations", "fact 0 > iterations");
     assert!(verify_c_sources(&impossible, &program).is_err());
 }
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: check both definedness obligations and replay the conditional allocation"]
+fn a_fresh_allocation_keeps_the_callers_read_but_does_not_define_a_distance() {
+    let program = [(
+        "ret.c",
+        r#"void *make(void);
+void *f(unsigned char **b, unsigned char *p) {
+    unsigned char *q = make();
+    if (q == 0) return 0;
+    return q;
+}"#,
+    )];
+    let source = r#"verifying "ret.c";
+extern void* make() {
+    if result != 0 {
+        allocates(result, 2u64);
+        produces uninitialized((result as (uint8*))[0u64..2u64]);
+    }
+}
+void* f(uint8** b, uint8* p) {
+    views b[0..1];
+    if result != 0 {
+        allocates(result, 2u64);
+        produces uninitialized((result as (uint8*))[0u64..2u64]);
+    }
+} by {
+    step_until(statement(1).entry);
+    branch {
+        true => { step_until(function.exit); }
+        false => {}
+    }
+    have defined(b[0]) by { close(); }
+    step();
+}"#;
+    checked_branch_expansion(source, &program, "have defined(b[0])");
+    let distance = source.replace("defined(b[0])", "(p - b[0]) == (p - b[0])");
+    let missing = verify_c_sources(&distance, &program).expect_err("no pointer-distance premise");
+    let report = missing.concise_report();
+    assert!(
+        report.starts_with("unsuccessful search:") && report.contains("defined((p -"),
+        "{report}"
+    );
+    let given = distance.replace(
+        "views b[0..1];",
+        "views b[0..1]; requires defined(p - b[0]);",
+    );
+    verify_c_sources(&given, &program).unwrap();
+    let unwritten = source.replace("defined(b[0])", "defined(q[0])");
+    assert!(verify_c_sources(&unwritten, &program).is_err());
+}
