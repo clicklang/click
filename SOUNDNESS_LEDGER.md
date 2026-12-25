@@ -2521,3 +2521,4 @@ generated in resource bodies. Speed not measured.
 - 08:01 (real, 12-25): row 295 final a0e97895a4 (src +588/-94, kernel +454/-92, total +2107/-109); all lane 23 checks pass; new loss: 34-43 returned resources placed via ensures. Rechecks lanes 11/19/24; lane 23 merges master 86e7443cde -> USER for size + second loss.
 - 08:01 (real, 12-25): lane 5: +3/-1 line recovers lane 26's 26; ~50 correct lost, nearly all recovered by one line 'have z == p by close();', ~5 without a way round. New head after merging master -> gate -> USER.
 - 08:01 (real, 12-25): row 313 totals (lane 18): 60 false programs, 0 accepted by the patch (31 accepted by master); gains 2 mutex programs. Row 346 also in Rust. Lane 18 waits for lane 17's head.
+- 08:01 (real, 12-25): row 337 READY head 5a6976eb65 (+135/-20, 7 mdtests, 0 lost, projects clean). pr337.md saved (title: Bound a whole-struct copy by the objects it reads and writes). Waits lane 27 rerun + lane 25 combined + USER.
