@@ -472,18 +472,24 @@ fn indexed_slots_use_the_selected_clause_across_states() {
     let mut equivalent = iterated.clone();
     equivalent.element_base = current_base.clone();
     equivalent.element_width = 8;
-    assert!(!crate::kernel::primitives::iterated_memories_proven_equal(
+    assert!(!crate::kernel::primitives::iterated_memory_serves_as(
         &iterated,
         &equivalent,
         &PureFactContext::new(),
     ));
     equivalent = iterated.clone();
     equivalent.guard.base = equivalent.guard.base.offset_by_bytes(4);
-    assert!(!crate::kernel::primitives::iterated_memories_proven_equal(
+    assert!(!crate::kernel::primitives::iterated_memory_serves_as(
         &iterated,
         &equivalent,
         &PureFactContext::new(),
     ));
+    let unwritten = iterated.clone().with_uninitialized(true);
+    let serves = |held, asked| {
+        crate::kernel::primitives::iterated_memory_serves_as(held, asked, &PureFactContext::new())
+    };
+    assert!(serves(&iterated, &unwritten));
+    assert!(!serves(&unwritten, &iterated));
     let held_element = iterated.element_range(MachineOperandView::Shared(&int32_literal(0)));
     let taken = unfold_at(iterated.element_base.clone()).unwrap();
     let extra = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(

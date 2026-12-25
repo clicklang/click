@@ -1880,7 +1880,11 @@ impl ReadAuthority<'_> {
                         WrittenPart::Unknown => false,
                         WrittenPart::All => true,
                         WrittenPart::Window(..) => range.written_part().is_some_and(|part| {
-                            assumptions.kept_range_holds_access(&part, pointer, width)
+                            if part.has_wide_bounds() {
+                                assumptions.pointer_access_in_wide_range(pointer, width, &part)
+                            } else {
+                                assumptions.kept_range_holds_access(&part, pointer, width)
+                            }
                         }),
                     })
             })
@@ -11648,7 +11652,7 @@ fn exact_resources_proven_equal(
     }
     match (left, right) {
         (Resource::Iterated(left), Resource::Iterated(right)) => {
-            iterated_memories_proven_equal(left, right, assumptions)
+            iterated_memory_serves_as(left, right, assumptions)
         }
         (Resource::Publication(left), Resource::Publication(right)) => {
             let pointer = |pointer: &Address| -> AlgebraicValue {
@@ -12700,11 +12704,12 @@ impl ResourceFamilyAlgebra for IteratedResourceAlgebra {
     }
 }
 
-/// Whether two iterated facts denote the same holding: every structural
+/// Whether the held iterated fact `left` serves as `right`: every structural
 /// parameter equal, and every pointer and term equal or proved equal. Holes
 /// are compared in order; the checked operations keep them in the order
-/// they were opened.
-pub(in crate::kernel) fn iterated_memories_proven_equal(
+/// they were opened. Written elements serve where `uninitialized(...)` ones
+/// are asked for, and never the other way round.
+pub(in crate::kernel) fn iterated_memory_serves_as(
     left: &IteratedMemory,
     right: &IteratedMemory,
     assumptions: &PureFactContext,
@@ -12726,7 +12731,8 @@ pub(in crate::kernel) fn iterated_memories_proven_equal(
     let address_equal = |a: &Address, b: &Address| {
         crate::kernel::prelude::pointers_proven_equal_for_memory_resolution(a, b, assumptions)
     };
-    left.element_width == right.element_width
+    (right.uninitialized || !left.uninitialized)
+        && left.element_width == right.element_width
         && left.stride == right.stride
         && left.start_offset == right.start_offset
         && left.end_offset == right.end_offset
@@ -15666,27 +15672,48 @@ fn merge_abutting_memory_ranges(
                     .producer_view(),
                 ) == Some(true)
         };
-        let output = |start, end| {
+        let output = |start: &SharedMachineIntegerTerm, end: &SharedMachineIntegerTerm| {
             MemoryRange::from_bound_operands(
                 base.clone(),
-                stored_range_endpoint(MachineIntegerType::UInt64, &start),
-                stored_range_endpoint(MachineIntegerType::UInt64, &end),
+                stored_range_endpoint(MachineIntegerType::UInt64, start),
+                stored_range_endpoint(MachineIntegerType::UInt64, end),
                 left.element_width(),
                 RangeIndexKind::UInt64,
             )
             .with_carrier_of(left)
         };
-        // Wide pieces may have been restated at another base here, where a
-        // window would not keep its meaning: only two whole claims join.
-        let joined = |range: MemoryRange| {
-            let whole = |piece: &MemoryRange| matches!(piece.written, WrittenPart::All);
-            range.claimed_written(whole(left) && whole(right))
+        // A piece restated at another base or index width keeps only a claim
+        // to all of its bytes: a window of it would not keep its meaning.
+        let restated = |piece: &MemoryRange, start: &_, end: &_| {
+            if piece.base() == base && piece.has_wide_bounds() {
+                return piece.clone();
+            }
+            let mut range =
+                output(start, end).claimed_written(matches!(piece.written, WrittenPart::All));
+            range.promises_no_value = piece.promises_no_value;
+            range
+        };
+        let (left, right) = (
+            restated(left, &first, &middle),
+            restated(right, &next, &last),
+        );
+        let meets = |low: &MemoryRange, high: &MemoryRange| {
+            let ([_, end], [start, _]) = (low.stored_bounds(), high.stored_bounds());
+            end == start
+                || assumptions.decide_boolean_operand(
+                    wide_index_comparison(
+                        CompareRelation::Equal,
+                        end.operand_view(),
+                        start.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
         };
         if equal(&middle, &next) {
-            return Some(joined(output(first, last)));
+            return Some(output(&first, &last).with_written_parts_of(&left, &right, meets));
         }
         if equal(&last, &first) {
-            return Some(joined(output(next, middle)));
+            return Some(output(&next, &middle).with_written_parts_of(&right, &left, meets));
         }
         return None;
     }

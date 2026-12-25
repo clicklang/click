@@ -3532,15 +3532,16 @@ impl MemoryRange {
 
     /// Whether the facts decide that this range holds no element.
     pub(in crate::kernel) fn is_empty_under(&self, assumptions: &PureFactContext) -> bool {
-        !self.has_wide_bounds()
-            && assumptions.decide_boolean_operand(
-                crate::kernel::assumptions::index_comparison(
-                    CompareRelation::LessEqual,
-                    self.end_operand(),
-                    self.start_operand(),
-                )
-                .producer_view(),
-            ) == Some(true)
+        use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
+        let ends_by_its_start = match self.wide_bound_operands() {
+            Some((start, end)) => wide_index_comparison(CompareRelation::LessEqual, end, start),
+            None => index_comparison(
+                CompareRelation::LessEqual,
+                self.end_operand(),
+                self.start_operand(),
+            ),
+        };
+        assumptions.decide_boolean_operand(ends_by_its_start.producer_view()) == Some(true)
     }
 
     /// The first byte, counted from the base, and the length of this range

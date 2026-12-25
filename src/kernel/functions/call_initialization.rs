@@ -347,6 +347,7 @@ pub(in crate::kernel) fn unwritten_body_range<'a>(
                 symbolic_range_is_defined(state, names, segment, range, assumptions)
             })
             && !held_range_is_written(state, range, assumptions)
+            && !range_is_stated_defined(state, range, assumptions)
             && !range_is_written_as_owned(
                 state,
                 range,
@@ -861,7 +862,9 @@ pub fn held_range_is_written(
 }
 
 /// Whether a fact states every element of `range` defined at this state: one
-/// exact lookup for each scalar type the elements may have.
+/// exact lookup for each scalar type the elements may have. A range of known
+/// size may be stated byte by byte instead, at the `uint64` index a proof
+/// writes after `memset`: one more lookup.
 pub fn range_is_stated_defined(
     state: &ExecutionState,
     range: &MemoryRange,
@@ -873,6 +876,18 @@ pub fn range_is_stated_defined(
         .any(|cell| {
             assumptions.settles_exactly(&initialized_scalar_range_fact(state, range, *cell))
         })
+        || range.constant_byte_count().is_some_and(|bytes| {
+            let literal = |value: u32| {
+                KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value))
+            };
+            let bytes =
+                MemoryRange::new_wide(range.start_pointer(), &literal(0), &literal(bytes), 1);
+            assumptions.settles_exactly(&initialized_scalar_range_fact(
+                state,
+                &bytes,
+                ProgramType::UInt8,
+            ))
+        })
 }
 
 /// Whether `part`, which is written, covers `range` up to one more element at
@@ -883,42 +898,83 @@ fn written_part_reaches(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    use crate::kernel::assumptions::{index_binary, index_comparison};
+    use crate::kernel::assumptions::{
+        index_binary, index_comparison, wide_index_binary, wide_index_comparison,
+    };
     use crate::kernel::primitives::memory_range_covers;
     if memory_range_covers(part, range, assumptions) {
         return true;
     }
-    if part.has_wide_bounds() || range.has_wide_bounds() {
+    if part.kind() != range.kind() {
         return false;
     }
-    let holds = |order: StoredConditionTerm| {
+    let wide = part.has_wide_bounds();
+    let compare = |relation, left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+        let order = if wide {
+            wide_index_comparison(relation, left, right)
+        } else {
+            index_comparison(relation, left, right)
+        };
         assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
     };
-    let one = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, 1);
-    let next = index_binary(MachineBinaryOp::Add, part.end_operand(), one.operand_view());
+    let ([part_start, part_end], [start, end]) = (part.stored_bounds(), range.stored_bounds());
+    let next = if wide {
+        let one = SharedMachineIntegerTerm::literal(MachineIntegerType::UInt64, 1);
+        wide_index_binary(
+            MachineBinaryOp::Add,
+            part_end.operand_view(),
+            one.operand_view(),
+        )
+    } else {
+        let one = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, 1);
+        index_binary(
+            MachineBinaryOp::Add,
+            part_end.operand_view(),
+            one.operand_view(),
+        )
+    };
     let width = range.element_width();
+    let is_written = |element: &Address| written(state.memory(), element, width, assumptions);
+    // A signed 64-bit length is converted for the bound, but the program
+    // indexes with it as it is: the same element where it is not negative.
+    let signed_end = || {
+        let (_, index_type, _, index) = part_end.operand_view().cast()?;
+        let largest = SharedMachineIntegerTerm::literal(
+            MachineIntegerType::UInt64,
+            u128::from(i64::MAX.unsigned_abs()),
+        );
+        (wide
+            && index_type == MachineIntegerType::Int64
+            && compare(
+                CompareRelation::LessEqual,
+                part_end.operand_view(),
+                largest.operand_view(),
+            ))
+        .then_some(index)
+    };
     width == part.element_width()
-        && holds(index_comparison(
+        && compare(
             CompareRelation::LessEqual,
-            part.start_operand(),
-            range.start_operand(),
-        ))
-        && holds(index_comparison(
+            part_start.operand_view(),
+            start.operand_view(),
+        )
+        && compare(
             CompareRelation::Equal,
             next.operand_view(),
-            range.end_operand(),
-        ))
-        && written(
-            state.memory(),
-            &crate::kernel::range_element_address(
-                part.base(),
-                part.end_operand(),
-                width,
-                RangeIndexKind::Int32,
-            ),
-            width,
-            assumptions,
+            end.operand_view(),
         )
+        && (is_written(&crate::kernel::range_element_address(
+            part.base(),
+            part_end.operand_view(),
+            width,
+            part.kind(),
+        )) || signed_end().is_some_and(|index| {
+            is_written(
+                &part
+                    .base()
+                    .offset_by_typed_elements(index, width, false, true),
+            )
+        }))
 }
 
 /// Whether every byte of `range` that holds a value is initialized in
@@ -1342,7 +1398,9 @@ fn written(
 }
 
 /// Each element written, or `defined` by a fact such as a callee's
-/// `ensures defined(p[k])`.
+/// `ensures defined(p[k])`. An element may also be written in smaller pieces,
+/// as a struct is by a write of each byte: they are taken in order, each the
+/// widest there is at its place.
 fn elements_are_initialized(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
@@ -1355,14 +1413,32 @@ fn elements_are_initialized(
     {
         return false;
     }
-    (0..bytes / width).all(|index| {
-        let element = start.offset_by_bytes(index * width);
-        let names = || super::unwritten_overlap::base_spellings(&element, assumptions);
-        written(memory, &element, width, assumptions)
+    let is_written = |element: &Address, width: u32| {
+        let names = || super::unwritten_overlap::base_spellings(element, assumptions);
+        written(memory, element, width, assumptions)
             || super::unwritten_overlap::bytes_are_written(memory, &names(), width, assumptions)
             || element_types_of_width(width).iter().any(|value_type| {
-                assumptions.has_memory_read_defined_evidence(memory, point, &element, *value_type)
+                assumptions.has_memory_read_defined_evidence(memory, point, element, *value_type)
             })
+    };
+    let in_pieces = |element: &Address| {
+        let mut at = 0;
+        while at < width {
+            let piece = element.offset_by_bytes(at);
+            let Some(length) = [8, 4, 2, 1]
+                .into_iter()
+                .find(|length| *length <= width - at && is_written(&piece, *length))
+            else {
+                return false;
+            };
+            at += length;
+        }
+        true
+    };
+    let few_bytes = bytes <= DEFINED_EVIDENCE_ELEMENT_LIMIT * 8;
+    (0..bytes / width).all(|index| {
+        let element = start.offset_by_bytes(index * width);
+        is_written(&element, width) || (width > 1 && few_bytes && in_pieces(&element))
     })
 }
 
