@@ -11687,15 +11687,7 @@ fn apply_verified_heap_allocation_delta(
     } else {
         Vec::new()
     };
-    for (base, bytes) in sealed_allocations {
-        // Already freed through another name.
-        if matches!(base.base, AddressBase::Heap(_)) && memory.live_heap_block_size(&base).is_none()
-        {
-            continue;
-        }
-        memory =
-            memory.retire_contract_heap_allocation_claim(&base, &bytes, &allocation_assumptions);
-    }
+    memory = memory.retire_opened_allocations(sealed_allocations, &allocation_assumptions);
     let input_allocations = input
         .owned_allocation_tokens()
         .filter(|fact| {

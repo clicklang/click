@@ -817,31 +817,46 @@ pub(in crate::kernel) fn retirement_keeps_its_call_havocs_forget_mark(
     retired_allocation_inside_call_havoc(base, allocation_base, bytes)
 }
 
-fn retired_allocation_inside_call_havoc(
+/// The call havoc that retirements recorded from `base` belong to, if any.
+/// A batch of them asks once: each only adds a step this walk passes over.
+pub(in crate::kernel) fn call_havoc_retiring_from(
     base: &SharedMemory,
-    allocation_base: &Address,
-    bytes: MachineOperandView<'_>,
-) -> bool {
+) -> Option<std::sync::Arc<MemoryDerivation>> {
     let mut current = base.clone();
     loop {
         crate::instrumentation::record_deterministic_work(1);
-        let Some(derivation) = current.derivation() else {
-            return false;
-        };
+        let derivation = current.derivation()?;
         match derivation.as_ref() {
             // Retirements and claim records of the same call, which write
             // no byte the havoc did not.
             MemoryDerivation::ContractAllocationRetired { base, .. }
             | MemoryDerivation::HeapFreed { base, .. }
             | MemoryDerivation::ContractAllocationClaimsChanged { base } => current = base.clone(),
-            MemoryDerivation::CallHavoc { mutable_ranges, .. } => {
-                return mutable_ranges.iter().any(|range| {
-                    range_structurally_covers_allocation(range, allocation_base, bytes)
-                });
-            }
-            _ => return false,
+            MemoryDerivation::CallHavoc { .. } => return Some(derivation),
+            _ => return None,
         }
     }
+}
+
+/// Whether `havoc`, found by [`call_havoc_retiring_from`], covers the block.
+pub(in crate::kernel) fn call_havoc_covers_allocation(
+    havoc: &MemoryDerivation,
+    allocation_base: &Address,
+    bytes: MachineOperandView<'_>,
+) -> bool {
+    matches!(havoc, MemoryDerivation::CallHavoc { mutable_ranges, .. }
+    if mutable_ranges.iter().any(|range| {
+        range_structurally_covers_allocation(range, allocation_base, bytes)
+    }))
+}
+
+fn retired_allocation_inside_call_havoc(
+    base: &SharedMemory,
+    allocation_base: &Address,
+    bytes: MachineOperandView<'_>,
+) -> bool {
+    call_havoc_retiring_from(base)
+        .is_some_and(|havoc| call_havoc_covers_allocation(&havoc, allocation_base, bytes))
 }
 
 fn range_structurally_covers_allocation(

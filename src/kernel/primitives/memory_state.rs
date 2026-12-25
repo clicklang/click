@@ -5952,16 +5952,7 @@ impl SymbolicMemory {
             &mut self,
             MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
         );
-        for (base, bytes) in ended {
-            // The block just freed, or one freed earlier under another name.
-            if matches!(base.base, AddressBase::Heap(_))
-                && self.live_heap_block_size(&base).is_none()
-            {
-                continue;
-            }
-            self = self.retire_contract_heap_allocation_claim(&base, &bytes, assumptions);
-        }
-        self
+        self.retire_opened_allocations(ended, assumptions)
     }
 
     pub(in crate::kernel) fn live_heap_block_size(
@@ -6436,6 +6427,35 @@ impl SymbolicMemory {
         !self.heap.sealed_allocations.is_empty()
     }
 
+    /// Retires each of `blocks`, which an abstract owner held until now. The
+    /// call their retirement belongs to is looked up once for them all.
+    pub(in crate::kernel) fn retire_opened_allocations(
+        mut self,
+        blocks: Vec<(Address, AllocationSize)>,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        use crate::kernel::resource_tracker::cell_source::{
+            call_havoc_covers_allocation, call_havoc_retiring_from,
+        };
+        if blocks.is_empty() {
+            return self;
+        }
+        let havoc = call_havoc_retiring_from(&intern_derivation_base(&mut self));
+        for (base, bytes) in blocks {
+            // Already freed, perhaps under another name.
+            if matches!(base.base, AddressBase::Heap(_))
+                && self.live_heap_block_size(&base).is_none()
+            {
+                continue;
+            }
+            let inside = havoc.as_ref().is_some_and(|havoc| {
+                call_havoc_covers_allocation(havoc, &base, bytes.byte_operand())
+            });
+            self = self.retire_allocation_claim_of_call(&base, &bytes, assumptions, |_| inside);
+        }
+        self
+    }
+
     /// Retires an input allocation at an opaque contract boundary.
     ///
     /// The contract leaves continuity undecided, so the callee may have freed
@@ -6443,10 +6463,26 @@ impl SymbolicMemory {
     /// the path proves equal to the input base, without asserting a definite
     /// deallocation. Return resources install any post-call claim afterwards.
     pub(in crate::kernel) fn retire_contract_heap_allocation_claim(
+        self,
+        base: &Address,
+        bytes: &AllocationSize,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        use crate::kernel::resource_tracker::cell_source::retirement_keeps_its_call_havocs_forget_mark;
+        self.retire_allocation_claim_of_call(base, bytes, assumptions, |prior| {
+            retirement_keeps_its_call_havocs_forget_mark(prior, base, bytes.byte_operand())
+        })
+    }
+
+    /// [`Self::retire_contract_heap_allocation_claim`], where
+    /// `inside_call_havoc` says whether the memory the retirement starts from
+    /// is within a call's havoc of this block.
+    fn retire_allocation_claim_of_call(
         mut self,
         base: &Address,
         bytes: &AllocationSize,
         assumptions: &PureFactContext,
+        inside_call_havoc: impl FnOnce(&SharedMemory) -> bool,
     ) -> Self {
         let prior = intern_derivation_base(&mut self);
         let mut retired_blocks = BTreeSet::from([base.base.clone()]);
@@ -6521,8 +6557,7 @@ impl SymbolicMemory {
         // an older empty state and drop this safety-critical edge. A
         // retirement inside its own call's havoc keeps that havoc's mark
         // instead: see `retirement_keeps_its_call_havocs_forget_mark`.
-        use crate::kernel::resource_tracker::cell_source::retirement_keeps_its_call_havocs_forget_mark;
-        if !retirement_keeps_its_call_havocs_forget_mark(&prior, base, bytes.byte_operand()) {
+        if !inside_call_havoc(&prior) {
             self.mark_forgotten_from(&prior);
         }
         record_memory_derivation(
