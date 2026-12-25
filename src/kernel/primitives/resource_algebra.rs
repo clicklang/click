@@ -9102,6 +9102,29 @@ impl ResourceContext {
         None
     }
 
+    /// Whether one entry, owned or viewed, holds all of an access.
+    pub(in crate::kernel) fn holds_whole_access(
+        &self,
+        pointer: &Address,
+        extent: crate::kernel::AccessExtent,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.owned_memory_member_covering_extent(pointer, extent, assumptions)
+            .is_some()
+            || extent.bytes().is_some_and(|bytes| {
+                self.read_access(pointer, bytes, assumptions)
+                    .is_some_and(|entries| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        entries
+                            .address()
+                            .zip(self.fact(entries.entry()).memory_view_range())
+                            .is_some_and(|(address, range)| {
+                                assumptions.kept_range_holds_access(range, &address, bytes)
+                            })
+                    })
+            })
+    }
+
     /// [`Self::owned_memory_member_covering_access`] for an access of any
     /// extent: a whole object of abstract size has no byte span for the
     /// access index, so its member is the one owned at its address.

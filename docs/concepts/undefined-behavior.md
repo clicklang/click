@@ -152,17 +152,28 @@ A lower bound on an unsigned 64-bit `n` is not used yet; state its exact value.
 Up to three displacements are followed between a pointer and the block, with any
 equalities between them, such as `u == r` and `r == p + 1`
 (`mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md`).
-Each equality must give a pointer alone on one side; which side does not matter
+Each equality must have the displaced pointer alone on one side; which side does
+not matter
 (`mdtests/a_freed_pointer_is_followed_whichever_way_its_equality_is_written.md`).
 A use reached only through a longer chain, or an equality such as `r - 1 == p`,
 is not refused.
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning. That includes a pointer returned by a call whose contract does not say
-which block it points into. It also includes a pointer read from memory after
-the free, such as `b->p` under `requires b->p == p`: the read is a new value
-that nothing ties to the value before the free. That is a known unsound gap,
-since a compiler may assume such a pointer differs from a later allocation.
+which block it points into.
+
+A cell the function owns or views across a free keeps its value, so a pointer
+read from it afterwards is tied to the block as it was before: under
+`requires b->p == p`, `b->p` is refused after `free(p)`
+(`mdtests/a_freed_pointer_read_from_a_viewed_cell_is_refused.md`), also after
+later writes to other storage, loops and calls
+(`mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md`).
+
+This does not yet cover a cell at a symbolic index (`a[i]`), a global, or an
+owned cell read after a loop whose invariants do not state its value. There the
+read is a new value that nothing ties to the freed block. That is a known
+unsound gap, since a compiler may assume such a pointer differs from a later
+allocation.
 
 After branches that join under one interface, a block freed in either branch
 counts as freed.
