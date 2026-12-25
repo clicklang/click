@@ -1,6 +1,7 @@
 # A struct array index does not wrap into bounds
 
-`k * 8` is `0` in 64 bits, but element `2^61` is not in the array.
+`k * 8` is `0` in 64 bits, but element `2^61` is not in the array. The byte
+distance `(int64)k * 8` must not overflow, before any bound is asked.
 
 ```c filename=a.c
 struct pair { int a; int b; };
@@ -21,5 +22,5 @@ int32 f(uint64 k) { requires k == 2305843009213693952; ensures result == 1; }
 ```
 
 ```expect
-fail: is writable (8 bytes)
+fail: requires proof excluding signed overflow
 ```
