@@ -2698,3 +2698,4 @@ generated in resource bodies. Speed not measured.
 - 14:22 (real, 12-25): 46/95 lane 13 head 5eded74e99; merges with lane 5 + #7710 (11-file conflict, patch saved); owned-vector +28% CPU, arena +7-10%; lane 22 attacks + Rust suite; lane 13 writes decision page. Later USER decision.
 - 14:27 (real, 12-25): row 355 PUSHED 5fe458ced4 (claude/soundness-11-termination-and-induction, 3 commits on master), change +439/-91 (~340 source), gate 11,123 ok; lane 18 attacks; Rust suite rerun queued. Lane 11 next: 'match binding field_some_0 is already in scope' (two matches on Option calls, correct refused on master).
 - 14:28 (real, 12-25): second stack repair READY 59c13cc315 + c0dbcb5ace (after 763cae0156), gate ok, no speed change; pr-stack-raising.md -> next USER list.
+- 14:29 (real, 12-25): rows 347+353 (345,352,342) READY: patch at 2e9f960bd6 (claude/soundness-04-c-statements), on top of lane 5; +301/-80; gate alone and merged ok; pr347.md updated -> next USER list.
