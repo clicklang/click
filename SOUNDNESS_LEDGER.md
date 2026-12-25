@@ -2578,3 +2578,4 @@ generated in resource bodies. Speed not measured.
 - 09:33 (real, 12-25): lane 26 on dbce521272+443d0b9f7a: 345 closed (0 of 258), 0 correct lost; 347 one form open (owns *t; u == t; owns t->a[0..1], padding read via u->a), lane 4 has it. 443d0b9f7a random 6,000: 72 gained, 0 lost.
 - 09:34 (real, 12-25): lane 5 FINAL 443d0b9f7a READY for USER: src +629/-73, 46 mdtests; losses mostly one line (have z == p by close();), few none; gains more. Text pr-lane5.md.
 - 09:37 (real, 12-25): #7938 PR head -> 8a8394872f, body updated, CI running, auto-merge OFF; READY for USER (size +371/-96; 7 raise-lower failures; 4 losses). Also row 337's 2 GiB hole reproduced by lane 27.
+- 09:39 (real, 12-25): #7956 bf2cb02553 lane 29: 469 identical, READY. USER asked for nine (7956, 7710, 338, work-count, expand, lane5/331, 328, test wording, 325). Display defect a5d72d4bc6 (+66/-11, lane 22) -> next list, after 338.
