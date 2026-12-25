@@ -23,6 +23,13 @@ int viewed(const int *p, int n, int i) {
     return p[i];
 }
 
+int thrice(int *p, int n, int i) {
+    use(1);
+    use(1);
+    use(1);
+    return p[i];
+}
+
 int four(int *p, int i) {
     use(1);
     return p[i];
@@ -63,6 +70,13 @@ int32 viewed(const int32* p, int32 n, int32 i) {
     views p[0..n];
     requires 0 <= i and i < n;
     ensures result == p[i];
+}
+
+int32 thrice(int32* p, int32 n, int32 i) {
+    owns tok(1);
+    owns p[0..n];
+    requires 0 <= i and i < n;
+    ensures result == old(p[i]);
 }
 
 int32 four(int32* p, int32 i) {

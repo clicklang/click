@@ -1134,6 +1134,45 @@ mod separated_range_frame_tests {
     }
 
     #[test]
+    fn a_call_must_clear_the_entire_abstract_object() {
+        use crate::kernel::{ProgramType, TypeParameterName, Variable};
+        let _session = crate::kernel::VerificationSession::enter();
+        let read = Address::symbolic(Variable(19));
+        let write =
+            crate::kernel::test_terms::int32_literal_range(Address::symbolic(Variable(21)), 0, 1);
+        let t = TypeParameterName::intern("T");
+        let object = |ty| MemoryRange::access(read.clone(), ProgramType::Parameter(ty));
+        let separate = |access| {
+            PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(write.clone())),
+                right: Box::new(Resource::Memory(access)),
+            })
+        };
+        let whole = separate(object(t));
+        let part = separate(crate::kernel::test_terms::int32_literal_range(
+            read.clone(),
+            0,
+            1,
+        ));
+        let proves = |ty, facts: &PureFactContext| {
+            crate::kernel::memory_history::writes_miss_object(
+                std::slice::from_ref(&write),
+                &object(ty),
+                facts,
+            )
+        };
+        assert!(proves(t, &whole));
+        assert!(!proves(TypeParameterName::intern("U"), &whole));
+        assert!(!proves(t, &part));
+        assert!(!proves(t, &PureFactContext::new()));
+        assert!(!crate::kernel::memory_history::writes_miss_object(
+            &[write, object(t)],
+            &object(t),
+            &whole,
+        ));
+    }
+
+    #[test]
     fn separated_read_start_does_not_frame_an_overlapping_wide_read() {
         let field = Address::new("separated-frame".into(), AddressOffset::constant(0));
         let backing =

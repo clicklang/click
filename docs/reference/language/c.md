@@ -1627,7 +1627,11 @@ expressions used for their values are outside this subset.
 Copies between same-type local records, including `struct tag copy = object`
 and `*destination = *source`, transfer the named fields and their initialization
 state. Assigning a record with an unwritten field leaves that field unwritten
-in the destination. Typed assignment supplies no padding bits.
+in the destination. Typed assignment supplies no padding bits: the
+destination may keep a padding byte or take the source's, so the byte is
+written afterwards only where both were
+(`mdtests/a_struct_assignment_leaves_written_padding_unwritten.md`). A local's
+padding is always unwritten after it.
 
 A character pointer cast from the address of a local record observes that
 record's representation. A byte write initializes all eight bits of its
@@ -1842,6 +1846,28 @@ A summarized call write may span adjacent owned fields: its complete footprint
 must be covered by the union of the caller's owned ranges. It need not fit one
 individual field clause. Views do not contribute to this write footprint.
 <!-- verified-example: mdtests/whole_object_call_effect_combines_global_fields.md -->
+
+A function may read a global its contract does not mention. Once a call has
+consumed bytes of the global, under any name or address the facts at the call
+state equal to its own, the caller must own or view the bytes it reads there,
+because the call may have left them unwritten
+(`mdtests/a_global_a_call_took_is_not_read_without_an_owner.md`,
+`mdtests/a_global_a_call_took_under_an_equal_name_is_not_read.md`,
+`mdtests/a_global_a_call_took_at_a_compared_address_is_not_read.md`). A call
+that gives the global back is enough
+(`mdtests/a_global_given_back_by_a_call_is_read.md`), and so is one that gives it
+back in the only arm that took it
+(`mdtests/a_global_taken_and_returned_in_one_arm_is_read_after_the_branch.md`).
+A global handed back in a named resource on a pointer inside a returned struct
+needs that resource unfolded before the read.
+The caller is not asked for
+an owner when the read is in a function it calls, or when the call took the
+global inside a list or through a pointer not known, at that call, to be its
+address. A pointer that a consumed resource chooses with `let` can be such a
+pointer, even where the resource states its address. A comparison counts as known only when it is tested directly, as in
+`if (p == &s)`: not when its result was first stored in a variable
+(`int e = p == &s; if (e)`), nor when the equality follows only from `<=` with
+`>=` or from integer arithmetic on addresses.
 
 A file-scope `static int32 counter = 0;` is a separate object in each source
 file that defines it. The owning source file's functions can name it in

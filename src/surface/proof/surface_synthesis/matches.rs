@@ -10,39 +10,37 @@ pub(super) fn raise_match(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    folds::scope(|| {
-        let KernelType::Algebraic(ty) = matched.arguments[0].ty() else {
-            return None;
-        };
-        let scrutinee = raise_kernel_term(
-            &matched.arguments[0],
-            parameter_binding,
-            state,
-            bound_variables,
-        )?;
-        let arms = raise_arms(
-            ty.name(),
-            matched
-                .arms
-                .iter()
-                .zip(&matched.arguments[1..])
-                .map(|(arm, body)| {
-                    (
-                        arm.variant.as_str(),
-                        &arm.binding_names,
-                        arm.bindings.as_slice(),
-                        body,
-                    )
-                }),
-            shared_declaration_variable,
-            shared_declaration_pointer,
-            |body| raise_kernel_term(body, parameter_binding, state, bound_variables),
-            |name| written_binder_name_is_free(name, parameter_binding, state, bound_variables),
-        )?;
-        Some(SyntaxTerm::AlgebraicMatch {
-            scrutinee: Box::new(scrutinee),
-            arms,
-        })
+    let KernelType::Algebraic(ty) = matched.arguments[0].ty() else {
+        return None;
+    };
+    let scrutinee = raise_kernel_term(
+        &matched.arguments[0],
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
+    let arms = raise_arms(
+        ty.name(),
+        matched
+            .arms
+            .iter()
+            .zip(&matched.arguments[1..])
+            .map(|(arm, body)| {
+                (
+                    arm.variant.as_str(),
+                    &arm.binding_names,
+                    arm.bindings.as_slice(),
+                    body,
+                )
+            }),
+        shared_declaration_variable,
+        shared_declaration_pointer,
+        |body| raise_kernel_term(body, parameter_binding, state, bound_variables),
+        |name| written_binder_name_is_free(name, parameter_binding, state, bound_variables),
+    )?;
+    Some(SyntaxTerm::AlgebraicMatch {
+        scrutinee: Box::new(scrutinee),
+        arms,
     })
 }
 

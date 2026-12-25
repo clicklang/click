@@ -2217,6 +2217,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     parameter_binding: ParameterBinding<'_>,
     spec_definitions: SpecDefinitions<'_>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     elaborated: &ElaboratedProofClause,
 ) -> Result<SpecProposition, ClickError> {
     let _timing = crate::instrumentation::OperationTiming::new(
@@ -2264,6 +2265,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
             elaborated,
             &SpecElaborationContext {
                 integer_values: integer_values.clone(),
+                algebraic_values: algebraic_values.clone(),
                 ..Default::default()
             },
         )
@@ -4302,7 +4304,7 @@ impl<'a> AnnotationLowerer<'a> {
     }
 }
 
-struct AnnotationLowerer<'a> {
+pub(in crate::surface) struct AnnotationLowerer<'a> {
     /// Local declarations shared by all clauses and loop annotations.
     local_types: Arc<BTreeMap<crate::kernel::BindingName, InterfaceType>>,
     capture_referenced_names: Option<Arc<BTreeSet<String>>>,
@@ -8163,7 +8165,7 @@ impl AnnotationLowerer<'_> {
 
     /// Whether `name` is a name-table entry of the built-in slice or `str`
     /// type, which lowering reads as the kernel's slice operation.
-    pub(super) fn is_slice_operation(name: &str) -> bool {
+    pub(in crate::surface) fn is_slice_operation(name: &str) -> bool {
         matches!(
             generic_instance_source_name(name),
             crate::surface::RUST_STR_LEN
@@ -9186,9 +9188,13 @@ fn literal_element_index(index: &SyntaxTerm) -> Option<u32> {
 }
 
 /// A member offset as byte elements of a pointer offset: its number, or a
-/// symbolic layout's 64-bit `offsetof` term.
+/// symbolic layout's 64-bit `offsetof` term. A pointer offset reads an `int32`
+/// number as signed, so an offset of 2 GiB or more is a `uint64` one.
 fn layout_offset_elements(bytes: crate::kernel::LayoutOffset) -> SpecExpression {
     match bytes {
+        crate::kernel::LayoutOffset::Bytes(bytes) if i32::try_from(bytes).is_err() => {
+            SpecExpression::uint64_literal(u64::from(bytes))
+        }
         crate::kernel::LayoutOffset::Bytes(bytes) => SpecExpression::int32_literal(bytes),
         crate::kernel::LayoutOffset::Field(layout, field) => layout.offset_spec_expression(field),
     }

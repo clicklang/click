@@ -22,3 +22,16 @@ pub fn plain() -> u32 {
     let b = v.pop().unwrap();
     *b
 }
+
+pub fn beside(v: Vec<u32>, d: &[u32], i: usize) -> u32 {
+    drop(v);
+    d[i]
+}
+
+pub fn inner(d: &[u32]) -> u32 {
+    {
+        let mut v: Vec<u32> = Vec::new();
+        v.push(1);
+    }
+    d[0]
+}

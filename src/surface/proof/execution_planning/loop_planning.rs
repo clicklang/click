@@ -658,10 +658,17 @@ pub(super) fn scoped_loop_exit_facts(
             .map(|_| std::cell::OnceCell::new())
             .collect::<Vec<_>>();
         let exit_scope = |index: usize| {
-            let (state, facts) = &exits[index];
+            let (state, source) = &exits[index];
             let (records, available) = exit_inputs[index].get_or_init(|| {
-                let mut available = context.pure_facts.clone();
-                available.extend(facts.iter().map(|fact| fact.proposition().clone()));
+                // A single unchanged exit passes its exact fact stream through
+                // the join. Only its program points and state are exit-local.
+                let available = if source.shares_storage_with(facts) {
+                    outer_facts.clone()
+                } else {
+                    let mut available = context.pure_facts.clone();
+                    available.extend(source.iter().map(|fact| fact.proposition().clone()));
+                    available
+                };
                 (
                     loop_exit_recorded_states(loop_index, state, iterations, context, environment),
                     available,

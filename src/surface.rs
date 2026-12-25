@@ -329,6 +329,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "predicate",
     "prop",
     "produces",
+    "projects",
     "read",
     "read_event",
     "requires",
@@ -2111,6 +2112,10 @@ pub struct FunctionSignature {
     rust_spelling: RustSignatureSpelling,
 }
 
+/// Source names of imported applications, indexed once for the sidecar.
+/// For example, the size term for `Option<uint32>` names `Option<u32>` in Rust.
+type RustLayoutNames = std::sync::Arc<BTreeMap<&'static str, String>>;
+
 /// Presentation details for a Rust sidecar. The declared types themselves
 /// distinguish slices from thin pointers, independently of the spelling.
 #[derive(Clone, Debug, Default)]
@@ -2119,15 +2124,18 @@ pub(crate) struct RustSignatureSpelling {
     loop_iterators: std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]>,
     /// Rust ownership information used when printing an equality.
     declared_values: std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>>,
+    layout_names: RustLayoutNames,
 }
 
 impl RustSignatureSpelling {
     pub(in crate::surface) fn rust(
         declared_values: BTreeMap<String, parser::DeclaredRustType>,
+        layout_names: RustLayoutNames,
     ) -> Self {
         Self {
             rust: true,
             declared_values: declared_values.into(),
+            layout_names,
             ..Self::default()
         }
     }
@@ -2329,7 +2337,7 @@ pub struct EnsureClause {
     /// was lent, so the clause is evaluated at entry, not at exit.
     borrowed: bool,
     /// Source requirement index (before aggregate expansion) selected by `from`.
-    view_source: Option<usize>,
+    view_source: Option<crate::kernel::ResourceViewSource>,
     /// A resource ensure nested in a contract `if`. The condition is a
     /// pre-state proposition; the clause is present in the post-state only
     /// when that proposition is established at the call boundary.
@@ -4042,6 +4050,13 @@ impl RecordedPointNames {
         let previous = std::mem::replace(&mut self.newest, selector);
         self.ranks.insert(previous.clone(), rank);
         self.older.insert(rank, previous);
+    }
+
+    fn oldest(&self) -> &ProgramPointSelector {
+        self.older
+            .iter()
+            .next()
+            .map_or(&self.newest, |(_, selector)| selector)
     }
 
     /// Returns true when the last spelling was removed.
@@ -6677,6 +6692,22 @@ impl RecordedStates {
             .then_some((selector, state))
     }
 
+    /// As [`Self::point_naming_read`], at the point's oldest name: the
+    /// locals there are the ones the point was reached with, before any
+    /// later assignment that made no point of its own.
+    fn first_point_naming_read(
+        &self,
+        point: &crate::kernel::ProgramPoint,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let selector = self.point_names.get(&point.id()?)?.oldest();
+        let state = self.get_exact(selector)?;
+        state
+            .program_point()
+            .names_read_view(point)
+            .then_some((selector, state))
+    }
+
     /// A recorded point in the state a resource is described in: the point it
     /// was described at, or else where that memory first occurred. Two hash
     /// lookups.
@@ -8094,6 +8125,13 @@ impl ContractSegment {
                     Some((_, None))
                 ) || crate::kernel::TypeParameterName::of_size_operand(word).is_some()
             })
+    }
+
+    /// Whether the segment is the whole object of an abstract type, `*p`.
+    /// The parser refuses the range spelling of one: `p[0..sizeof(T)]` counts
+    /// `T`s, not bytes, once an instance gives `T` a size.
+    pub(crate) fn is_abstract_object(&self) -> bool {
+        matches!(self.element_type, Some(ProgramType::Parameter(_))) && self.spans_symbolic_object()
     }
 
     /// The width of the elements this range steps by, where its surface
@@ -11128,12 +11166,15 @@ fn memory_independent_click_functions(
         .collect::<BTreeSet<_>>();
     for definition in definitions {
         // An opaque operation may observe any array passed to it.
-        // With no body, there is no way to prove those inputs unused.
+        // With no body, there is no way to prove those inputs unused,
+        // unless lowering reads the call as the kernel's slice operation,
+        // which computes with the slice's data pointer and length alone.
         let Some(body) = definition.body() else {
-            if definition
-                .parameters()
-                .iter()
-                .any(parameter_carries_click_memory_state)
+            if !lowering::AnnotationLowerer::is_slice_operation(definition.name())
+                && definition
+                    .parameters()
+                    .iter()
+                    .any(parameter_carries_click_memory_state)
             {
                 dependent.push(definition.name());
             } else if mode == MemoryScan::Reads {

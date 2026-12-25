@@ -81,4 +81,11 @@ fn vb::go() -> u32 { ensures result == 5u32; } by {
     have *b == 5u32;
     step_until(function.exit);
 }
-
+fn vb::beside(v: Vec<u32>, d: &[u32], i: usize) -> u32 {
+    requires i < d.len();
+    ensures result == old(d[i]);
+}
+fn vb::inner(d: &[u32]) -> u32 {
+    requires 0u64 < d.len();
+    ensures result == old(d[0u64]);
+}

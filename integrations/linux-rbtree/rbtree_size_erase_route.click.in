@@ -4,13 +4,21 @@ verifying "inputs/lib/rbtree.c" as insert;
 verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
 verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
 import "rbtree_size_erase_flips.click";
+import "rbtree_size_open_position.click";
 import "rbtree_size_model_unique.click";
 import "rbtree_size_context_resources.click";
 
 spec enum FlipRoute {
     Gap,
-    Down(struct rb_node*, struct rb_node*, struct rb_node*, struct rb_node*, int32,
+    Down(struct rb_node*, struct rb_node*, struct rb_node*, struct rb_node*, Color, int32,
          int32, int32, SizedTree, SizedTree, SizedTree, FlipRoute),
+}
+
+function route_color(route: FlipRoute) -> Color {
+    match route {
+        FlipRoute::Gap => Color::Black,
+        FlipRoute::Down(p, above, s, hole_node, shade, side, pv, sv, l, r, submodel, rest) => shade,
+    }
 }
 
 function reverse_route(route: FlipRoute, outer: DeficitPath) -> DeficitPath
@@ -18,12 +26,13 @@ function reverse_route(route: FlipRoute, outer: DeficitPath) -> DeficitPath
 {
     match route {
         FlipRoute::Gap => outer,
-        FlipRoute::Down(p, above, s, hole_node, side, pv, sv, l, r, submodel, rest) =>
-            reverse_route(rest, DeficitPath::Level(p, above, s, side, pv, sv, l, r, outer)),
+        FlipRoute::Down(p, above, s, hole_node, shade, side, pv, sv, l, r, submodel, rest) =>
+            reverse_route(rest, DeficitPath::Level(p, above, s, shade, side, pv, sv, l, r, outer)),
     }
 }
 
-// A pure witness for the route from the root to the vacant child slot.
+// A pure witness from the highest repair frame to the vacant slot.
+// Only the first parent on the way down can be red.
 // Counts here describe the surviving tree, after propagation.
 resource flip_route(ancestor: struct rb_node*, target: struct rb_node*) {
     field model: FlipRoute;
@@ -33,9 +42,10 @@ resource flip_route(ancestor: struct rb_node*, target: struct rb_node*) {
             fact ancestor == target;
             fact tree == SizedTree::Empty;
         },
-        FlipRoute::Down(p, above, s, hole_node, side, pv, sv, l, r, submodel, rest) => {
+        FlipRoute::Down(p, above, s, hole_node, shade, side, pv, sv, l, r, submodel, rest) => {
             owns next: flip_route(p, target);
             fact next.model == rest;
+            fact route_color(rest) == Color::Black;
             fact next.tree == submodel;
             fact above == ancestor;
             fact side == 0 or side == 1;
@@ -43,9 +53,9 @@ resource flip_route(ancestor: struct rb_node*, target: struct rb_node*) {
             fact address(s) != address(hole_node);
             fact dark_root(l) == 1;
             fact dark_root(r) == 1;
-            fact (side == 0 and tree == SizedTree::Node(p, above, Color::Black, pv,
+            fact (side == 0 and tree == SizedTree::Node(p, above, shade, pv,
                 next.tree, SizedTree::Node(s, p, Color::Black, sv, l, r)))
-              or (side == 1 and tree == SizedTree::Node(p, above, Color::Black, pv,
+              or (side == 1 and tree == SizedTree::Node(p, above, shade, pv,
                 SizedTree::Node(s, p, Color::Black, sv, l, r), next.tree));
         },
     }
@@ -59,29 +69,6 @@ resource ready_to_flip(root: struct rb_root*, target: struct rb_node*) {
     fact path.hole == hole;
 }
 
-tactic identify_focus(n: struct rb_node*) {
-    consumes tree: sized_at(n);
-    produces same: sized_at(n);
-    ensures same.model == old(tree.model);
-    ensures sized_identity(same.model) == n;
-} by {
-    match tree.model {
-        SizedTree::Empty => {
-            unfold(tree);
-            reveal(sized_identity(SizedTree::Empty));
-            let same = fold(sized_at(n), { model: SizedTree::Empty });
-        },
-        SizedTree::Node(p, u, color, v, a, b) => {
-            let { metadata: m, left: x, right: y } = unfold(tree);
-            reveal(sized_identity(SizedTree::Node(p, u, color, v, a, b)));
-            let same = fold(sized_at(n), {
-                model: SizedTree::Node(p, u, color, v, a, b),
-                metadata: m, left: x, right: y
-            });
-        },
-    }
-}
-
 tactic descend_to_gap(n: struct rb_node*, ancestor: struct rb_node*,
                       root: struct rb_root*, target: struct rb_node*) {
     consumes tree: sized_at(n);
@@ -89,29 +76,45 @@ tactic descend_to_gap(n: struct rb_node*, ancestor: struct rb_node*,
     consumes route: flip_route(ancestor, target);
     requires tree.model == route.tree;
     requires upper.hole == sized_value(tree.model);
-    requires ancestor != 0 or upper.model == DeficitPath::Top;
+    requires target != 0;
+    requires ancestor != 0 or upper.model == DeficitPath::Stop(SizedContext::Top);
+    requires (route_color(route.model) == Color::Red and flip_stage(upper.model) == FlipStage::Done)
+          or (route_color(route.model) == Color::Black and (ancestor == 0 or flip_stage(upper.model) == FlipStage::Pending(ancestor)));
     decreases route;
     produces ready: ready_to_flip(root, target);
     ensures ready.hole == 0;
+    ensures flip_stage(ready.model) == FlipStage::Pending(target);
     ensures ready.model == reverse_route(old(route.model), old(upper.model));
 } by {
     match route.model {
         FlipRoute::Gap => {
+            reveal(route_color(FlipRoute::Gap));
+            have route_color(route.model) == Color::Black;
             unfold(route);
             have tree.model == SizedTree::Empty;
             reveal(sized_value(SizedTree::Empty));
             unfold(tree);
             have upper.hole == 0;
+            have flip_stage(upper.model) == FlipStage::Pending(ancestor);
             let ready = fold(ready_to_flip(root, target), { model: old(upper.model), hole: 0, path: upper });
             reveal(reverse_route(FlipRoute::Gap, old(upper.model)));
             have ready.model == reverse_route(old(route.model), old(upper.model));
         },
-        FlipRoute::Down(p, above, s, hole_node, side, pv, sv, l, r, submodel, rest) => {
+        FlipRoute::Down(p, above, s, hole_node, shade, side, pv, sv, l, r, submodel, rest) => {
+            reveal(route_color(FlipRoute::Down(p, above, s, hole_node, shade, side, pv, sv, l, r, submodel, rest)));
+            have route_color(route.model) == shade;
             let { next: next } = unfold(route);
+            have (shade == Color::Red and flip_stage(upper.model) == FlipStage::Done)
+              or (shade == Color::Black and (above == 0 or flip_stage(upper.model) == FlipStage::Pending(above))) by {
+                rewrite(shade, route_color(old(route.model)));
+                rewrite(above, ancestor);
+                close();
+            }
+            have route_color(next.model) == Color::Black by { rewrite(next.model, rest); close(); }
             reveal(color_bit(Color::Black));
             if side == 0 {
-                have tree.model == SizedTree::Node(p, above, Color::Black, pv, next.tree, SizedTree::Node(s, p, Color::Black, sv, l, r));
-                reveal(sized_value(SizedTree::Node(p, above, Color::Black, pv, next.tree, SizedTree::Node(s, p, Color::Black, sv, l, r))));
+                have tree.model == SizedTree::Node(p, above, shade, pv, next.tree, SizedTree::Node(s, p, Color::Black, sv, l, r));
+                reveal(sized_value(SizedTree::Node(p, above, shade, pv, next.tree, SizedTree::Node(s, p, Color::Black, sv, l, r))));
                 have upper.hole == pv;
                 let { metadata: pc, left: child, right: sibling } = unfold(tree);
                 have n == p;
@@ -132,19 +135,27 @@ tactic descend_to_gap(n: struct rb_node*, ancestor: struct rb_node*,
                     close();
                 }
                 let frame = fold(deficit_at(hole_node, p, root), {
-                    model: DeficitPath::Level(p, above, s, side, pv, sv, l, r, old(upper.model)),
+                    model: DeficitPath::Level(p, above, s, shade, side, pv, sv, l, r, old(upper.model)),
                     hole: sized_value(sub.model), pc: pc, sc: sc, left: left, right: right, up: upper
                 });
+                reveal(flip_stage(DeficitPath::Level(p, above, s, shade, side, pv, sv, l, r, old(upper.model))));
+                have flip_stage(frame.model) == FlipStage::Pending(p) by close();
+                have (route_color(next.model) == Color::Red and flip_stage(frame.model) == FlipStage::Done)
+                  or (route_color(next.model) == Color::Black and (p == 0 or flip_stage(frame.model) == FlipStage::Pending(p))) by {
+                    rewrite(route_color(next.model), Color::Black);
+                    rewrite(flip_stage(frame.model), FlipStage::Pending(p));
+                    close();
+                }
                 let { ready: ready } = descend_to_gap(hole_node, p, root, target,
                     { tree: sub, upper: frame, route: next });
                 have ready.model == reverse_route(old(route.model), old(upper.model)) by {
-                    rewrite(old(route.model), FlipRoute::Down(p, above, s, hole_node, side, pv, sv, l, r, submodel, rest));
-                    reveal(reverse_route(FlipRoute::Down(p, above, s, hole_node, side, pv, sv, l, r, submodel, rest), old(upper.model)));
+                    rewrite(old(route.model), FlipRoute::Down(p, above, s, hole_node, shade, side, pv, sv, l, r, submodel, rest));
+                    reveal(reverse_route(FlipRoute::Down(p, above, s, hole_node, shade, side, pv, sv, l, r, submodel, rest), old(upper.model)));
                     close();
                 }
             } else {
-                have tree.model == SizedTree::Node(p, above, Color::Black, pv, SizedTree::Node(s, p, Color::Black, sv, l, r), next.tree);
-                reveal(sized_value(SizedTree::Node(p, above, Color::Black, pv, SizedTree::Node(s, p, Color::Black, sv, l, r), next.tree)));
+                have tree.model == SizedTree::Node(p, above, shade, pv, SizedTree::Node(s, p, Color::Black, sv, l, r), next.tree);
+                reveal(sized_value(SizedTree::Node(p, above, shade, pv, SizedTree::Node(s, p, Color::Black, sv, l, r), next.tree)));
                 have upper.hole == pv;
                 let { metadata: pc, right: child, left: sibling } = unfold(tree);
                 have n == p;
@@ -165,14 +176,22 @@ tactic descend_to_gap(n: struct rb_node*, ancestor: struct rb_node*,
                     close();
                 }
                 let frame = fold(deficit_at(hole_node, p, root), {
-                    model: DeficitPath::Level(p, above, s, side, pv, sv, l, r, old(upper.model)),
+                    model: DeficitPath::Level(p, above, s, shade, side, pv, sv, l, r, old(upper.model)),
                     hole: sized_value(sub.model), pc: pc, sc: sc, left: left, right: right, up: upper
                 });
+                reveal(flip_stage(DeficitPath::Level(p, above, s, shade, side, pv, sv, l, r, old(upper.model))));
+                have flip_stage(frame.model) == FlipStage::Pending(p) by close();
+                have (route_color(next.model) == Color::Red and flip_stage(frame.model) == FlipStage::Done)
+                  or (route_color(next.model) == Color::Black and (p == 0 or flip_stage(frame.model) == FlipStage::Pending(p))) by {
+                    rewrite(route_color(next.model), Color::Black);
+                    rewrite(flip_stage(frame.model), FlipStage::Pending(p));
+                    close();
+                }
                 let { ready: ready } = descend_to_gap(hole_node, p, root, target,
                     { tree: sub, upper: frame, route: next });
                 have ready.model == reverse_route(old(route.model), old(upper.model)) by {
-                    rewrite(old(route.model), FlipRoute::Down(p, above, s, hole_node, side, pv, sv, l, r, submodel, rest));
-                    reveal(reverse_route(FlipRoute::Down(p, above, s, hole_node, side, pv, sv, l, r, submodel, rest), old(upper.model)));
+                    rewrite(old(route.model), FlipRoute::Down(p, above, s, hole_node, shade, side, pv, sv, l, r, submodel, rest));
+                    reveal(reverse_route(FlipRoute::Down(p, above, s, hole_node, shade, side, pv, sv, l, r, submodel, rest), old(upper.model)));
                     close();
                 }
             }
@@ -182,31 +201,49 @@ tactic descend_to_gap(n: struct rb_node*, ancestor: struct rb_node*,
 
 // Counts are unique for a fixed shape. This connects the result promised
 // by the writable propagation callback to the route's exact cached values.
-tactic open_gap(root: struct rb_root*, target: struct rb_node*) {
+tactic open_gap(root: struct rb_root*, target: struct rb_node*,
+                start: struct rb_node*, ancestor: struct rb_node*, count: int32) {
     consumes root->rb_node;
     consumes whole: sized_result_at(0);
-    consumes route: flip_route(0, target);
+    consumes position: sized_position(start, count);
+    consumes route: flip_route(ancestor, target);
+    requires target != 0;
+    requires route.tree == position.sub;
+    requires ancestor == sized_context_parent(position.context, 0);
+    requires ancestor != 0 or position.context == SizedContext::Top;
+    requires route_color(route.model) == Color::Red or ancestor == 0;
     requires sized_result_root(whole.model) == root->rb_node;
     requires sized_counts_valid(sized_result_tree(whole.model)) == 1;
-    requires sized_counts_valid(route.tree) == 1;
-    requires sized_shape(sized_result_tree(whole.model)) == sized_shape(route.tree);
+    requires sized_counts_valid(sized_plug(position.context, position.sub)) == 1;
+    requires sized_shape(sized_result_tree(whole.model)) == sized_shape(sized_plug(position.context, position.sub));
     produces ready: ready_to_flip(root, target);
-    ensures ready.model == reverse_route(old(route.model), DeficitPath::Top);
+    ensures ready.model == reverse_route(old(route.model), DeficitPath::Stop(old(position.context)));
     ensures ready.hole == 0;
+    ensures flip_stage(ready.model) == FlipStage::Pending(target);
 } by {
-    apply(sized_model_unique(sized_result_tree(whole.model), route.tree));
+    apply(sized_model_unique(sized_result_tree(whole.model), sized_plug(position.context, position.sub)));
     match whole.model {
         SizedResult::Tree(n, model) => {
             reveal(sized_result_root(SizedResult::Tree(n, model)));
             reveal(sized_result_tree(SizedResult::Tree(n, model)));
             let { tree: tree } = unfold(whole);
             have n == root->rb_node;
-            have tree.model == route.tree;
-            let upper = fold(deficit_at(n, 0, root), {
-                model: DeficitPath::Top, hole: sized_value(model)
+            let { path: outer, sub: sub } = open_sized_position(start, n, count, {
+                position: position, tree: tree
             });
-            let { ready: ready } = descend_to_gap(n, 0, root, target,
-                { tree: tree, upper: upper, route: route });
+            let upper = fold(deficit_at(start, ancestor, root), {
+                model: DeficitPath::Stop(old(position.context)), hole: count, frames: outer
+            });
+            reveal(flip_stage(DeficitPath::Stop(old(position.context))));
+            have (route_color(route.model) == Color::Red and flip_stage(upper.model) == FlipStage::Done)
+                or (route_color(route.model) == Color::Black and (ancestor == 0 or flip_stage(upper.model) == FlipStage::Pending(ancestor))) by {
+                match route_color(route.model) {
+                    Color::Red => { close(); },
+                    Color::Black => { have ancestor == 0; close(); },
+                }
+            }
+            let { ready: ready } = descend_to_gap(start, ancestor, root, target,
+                { tree: sub, upper: upper, route: route });
         },
     }
 }

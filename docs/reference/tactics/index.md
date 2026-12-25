@@ -2374,6 +2374,15 @@ exit snapshot when each retired automatic object is provably distinct.
 For equality goals, use an ordinary `have` to establish the equality, then
 `rewrite` and `close()` to carry a proposition across the change.
 
+A call can name an output resource at its effect and release allocations
+before its exit. In [`update_boxed`](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.click),
+the call may write the vector header. The proof compares the header at exit
+with its value **after** that write, using
+`have *v == at(call(0).effect, *v);`. For this equality between algebraic
+reads, `close()` checks that each released allocation's entire byte range
+is separate from the complete cell. This preserves the value only. The
+caller still needs the returned resource to use the vector.
+
 - Read equality. [`preserve_step_carries_a_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_step_carries_a_fact.md) and [`memcpy_then_terminator_keeps_copied_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_then_terminator_keeps_copied_bytes.md)
 - Interior reads. [Constant bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_an_interior_cell.md), [symbolic bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_cell_with_symbolic_range_bounds.md), and [a read outside the range](https://github.com/clicklang/click/blob/master/mdtests/preserve_refuses_a_cell_outside_the_range.md).
 - A field followed by padding, for equality and definedness. [`preserve_reads_a_field_whose_slot_ends_in_padding.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_field_whose_slot_ends_in_padding.md)

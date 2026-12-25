@@ -161,15 +161,21 @@ fn charon_parity_migrated_proof_inventory_is_explicit() {
     );
     assert_eq!(
         entries.iter().filter(|e| e.outcome == "verified").count(),
-        16
+        17
     );
     assert_eq!(
         entries
             .iter()
             .filter(|e| e.outcome == "verified" || e.migrated_sidecar.is_some())
             .count(),
-        19
+        20
     );
+}
+
+/// A canonical sidecar with the files it imports, read as the CLI reads them.
+fn canonical_project(sidecar: &std::path::Path) -> click::surface::ClickProject {
+    let source = fs::read_to_string(sidecar).unwrap();
+    click::cli::read_click_project(sidecar, &source).unwrap()
 }
 
 /// Canonical examples use locked native imports without starting either compiler.
@@ -182,16 +188,16 @@ fn charon_canonical_examples_use_locked_native_artifacts() {
     for entry in inventory() {
         let sidecar = root.join(&entry.sidecar);
         let prepared = prepared_sidecar(&sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(
-            &fs::read_to_string(sidecar).unwrap(),
+        ProgramVerificationSession::new_program_prepared_project(
+            &canonical_project(&sidecar),
             &prepared,
         )
         .unwrap();
         adopted += 1;
     }
     assert_eq!(
-        adopted, 19,
-        "all 19 canonical Rust examples use locked artifacts"
+        adopted, 20,
+        "all 20 canonical Rust examples use locked artifacts"
     );
 }
 
@@ -281,11 +287,12 @@ fn charon_legacy_parity_live_refresh_and_unchanged_contracts() {
             Err(error) => ("rejected", error),
             Ok(()) => {
                 let prepared = prepared_sidecar(&sidecar).unwrap();
-                let canonical = fs::read_to_string(&sidecar).unwrap();
-                let canonical_error =
-                    ProgramVerificationSession::new_program_prepared(&canonical, &prepared)
-                        .err()
-                        .map(|error| error.message().to_owned());
+                let canonical_error = ProgramVerificationSession::new_program_prepared_project(
+                    &canonical_project(&sidecar),
+                    &prepared,
+                )
+                .err()
+                .map(|error| error.message().to_owned());
                 if let Some(error) = &canonical_error {
                     mismatches.push(format!(
                         "{}: canonical proof failed: {error}",

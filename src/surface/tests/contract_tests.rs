@@ -1,6 +1,186 @@
 use super::*;
 
 #[test]
+fn selecting_the_caller_keeps_external_output_boundary_checks() {
+    let sources = [(
+        "part.c",
+        "void project(int *p); void caller(int *p) { project(p); }",
+    )];
+    let contract = r#"verifying "part.c";
+resource cell(p: int32*) { owns *p; }
+extern void project(int32* p) { produces cell(p); }
+void caller(int32* p) { owns *p; }"#;
+    let selected =
+        crate::surface::claim_labels::claim(contract, &sources, "caller(int32* p) { ‸owns *p;");
+    for result in [
+        verify_c_sources(contract, &sources).map(|_| ()),
+        verify_c_sources_at(contract, &sources, 4, 25).map(|_| ()),
+        expand_c_claim_source_by_label(contract, &sources, &selected).map(|_| ()),
+    ] {
+        let error = result.expect_err("external output overlaps the caller's owner");
+        assert!(
+            error
+                .report()
+                .contains("overlaps a resource the caller already holds"),
+            "{}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+fn a_body_cannot_project_the_hidden_representation_of_a_token() {
+    let c = "int *part(int *p) { return p; }";
+    let contract = r#"verifying "part.c";
+        abstract resource owner(p: int32*);
+        resource loan(p: int32*) { views *p; }
+        int32* part(int32* p) {
+            views owner(p) as input;
+            projects loan(result) from input;
+        }"#;
+    let error = verify_c_sources(contract, &[("part.c", c)]).unwrap_err();
+    assert_eq!(error.kind(), ClickErrorKind::Syntax);
+    assert!(
+        error.message().contains("assumed function interface"),
+        "{}",
+        error.report()
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: opaque loan, ordinary coverage and release"]
+fn an_opaque_projection_is_read_only_and_ends_with_its_support() {
+    let c = r#"int *open_slot(int *owner);
+        void close_slot(int *slot, int *owner);
+        int read_slot(int *owner) {
+            int *s = open_slot(owner);
+            int r = *s;
+            close_slot(s, owner);
+            return r;
+        }"#;
+    let contract = r#"verifying "loan.c";
+        abstract resource vector(owner: int32*);
+        resource read_loan(slot: int32*, owner: int32*) { views *slot; views vector(owner); }
+        extern int32* open_slot(int32* owner) {
+            views vector(owner) as root;
+            projects read_loan(result, owner) from root;
+            ensures *result == 17;
+        }
+        extern void close_slot(int32* slot, int32* owner) {
+            consumes read_loan(slot, owner);
+        }
+        int32 read_slot(int32* owner) {
+            views vector(owner);
+            ensures result == 17;
+        }"#;
+    // The caller already holds the backing view named inside read_loan.
+    let proof = format!(
+        "{contract} by {{
+        step_until(statement(1).entry);
+        have *s == 17;
+        observe(read_loan(s, owner));
+        step_until(function.exit);
+    }}"
+    );
+    verify_c_sources(&proof, &[("loan.c", c)]).unwrap();
+    for (source, proof, expected) in [
+        (
+            c.replace("return r;", "return *s;"),
+            contract.to_string(),
+            "missing resource fact `views",
+        ),
+        (
+            c.replace("int r = *s;", "*s = 7; int r = *s;"),
+            contract.to_string(),
+            "missing resource fact `owns",
+        ),
+        (
+            c.to_string(),
+            contract.replace("projects", "produces"),
+            "does not establish coverage",
+        ),
+        (
+            c.to_string(),
+            contract.replace("views *slot;", "owns *slot;"),
+            "containing only views",
+        ),
+        (
+            c.to_string(),
+            contract.replace("vector(owner) as root", "*owner as root"),
+            "view of an abstract resource",
+        ),
+        (
+            c.to_string(),
+            contract.replace(" from root;", ";"),
+            "named input view",
+        ),
+    ] {
+        let error = verify_c_sources(&proof, &[("loan.c", &source)]).unwrap_err();
+        assert!(error.report().contains(expected), "{}", error.report());
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: nested projected loans"]
+fn nested_projections_retain_distinct_holds() {
+    let c = r#"int *row(int *matrix);
+        int *item(int *a);
+        void inspect(int *a);
+        void close_item(int *b);
+        void close_row(int *a);
+        void release(int *m);
+        int peek(int *matrix) {
+            int *a = row(matrix);
+            int *b = item(a);
+            inspect(a);
+            close_row(a);
+            int r = *b;
+            close_item(b);
+            release(matrix);
+            return r;
+        }"#;
+    let contract = r#"verifying "child.c";
+        abstract resource rows(m: int32*);
+        abstract resource cells(a: int32*);
+        resource row_view(a: int32*) { views *a; views cells(a); }
+        resource item_view(b: int32*) { views *b; }
+        extern int32* row(int32* matrix) {
+            views rows(matrix) as outer;
+            projects row_view(result) from outer;
+        }
+        extern int32* item(int32* a) {
+            views *a;
+            views cells(a) as inner;
+            projects item_view(result) from inner;
+            ensures *result == 19;
+        }
+        extern void inspect(int32* a) { views *a; }
+        extern void close_item(int32* b) { consumes item_view(b); }
+        extern void close_row(int32* a) { consumes row_view(a); }
+        extern void release(int32* m) { consumes rows(m); }
+        int32 peek(int32* matrix) {
+            consumes rows(matrix);
+            ensures result == 19;
+        }"#;
+    verify_c_sources(contract, &[("child.c", c)]).unwrap();
+    for (early, reason) in [
+        (
+            "release(matrix);",
+            "missing resource fact `owns rows(matrix)`",
+        ),
+        ("close_item(b);", "missing resource fact `views"),
+    ] {
+        let source = c
+            .replace(early, "")
+            .replace("close_row(a);", &format!("close_row(a); {early}"));
+        let error = verify_c_sources(contract, &[("child.c", &source)]).unwrap_err();
+        assert!(error.report().contains(reason), "{}", error.report());
+    }
+}
+
+#[test]
 fn intact_transfer_clauses_are_reserved_for_declared_owners_in_assumed_interfaces() {
     let c = "void f(int *p) {}";
     for word in ["moves_in", "moves_out"] {
@@ -3826,6 +4006,38 @@ fn a_raised_fact_keeps_no_note_from_an_unneeded_route() {
     }
 }
 
+/// `memcpy(d, ...)` keeps the bounds of `int *d`, which `d as (uint8 *)`
+/// would widen to the allocation. Its facts raise through `Pointer`, so each
+/// lowers back to itself.
+#[test]
+fn a_byte_pointer_that_kept_its_bounds_raises_through_the_untyped_pointer() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/representation_ignores_the_cast_that_names_the_bytes.md",
+    );
+    let programs = crate::source::source_refs(&programs);
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    for name in [".result == ", "representation(", "bytes::equal("] {
+        assert!(
+            lines.iter().any(|line| {
+                line.starts_with("same\t")
+                    && line.contains("(in implicit)")
+                    && line.split('\t').nth(7).is_some_and(|raised| {
+                        raised.contains(name) && raised.contains("((d as Pointer) as (uint8 *))")
+                    })
+            }),
+            "the `{name}` fact keeps the pointer's bounds: {lines:#?}"
+        );
+    }
+    for line in &lines {
+        assert!(
+            !line.starts_with("differs\t") && !line.starts_with("unlowered\t"),
+            "every fact lowers back to itself: {line}"
+        );
+    }
+}
+
 /// On a throw outcome the thrown value raises as `exception`, the name an
 /// `exceptional ensures` clause gives it and lowering binds to it. The
 /// caller's exceptional claim used to leave it unnamed, so its fact did not
@@ -4737,11 +4949,11 @@ fn an_allocation_carried_range_raises_through_its_byte_view() {
 }
 
 /// A heap node's viewable bytes, `sizeof(Node<T>)` of them, raise at the
-/// state whose memory the fact reads: in `Stack<T>::push`, after the new
-/// node is linked, `at(function.entry, viewable(memory((this->head as
-/// (uint8 *))[0..sizeof(Node<T>)])))` round-trips. The raiser used to spell
-/// only a byte count that is a constant multiple of four, so this fact had
-/// no spelling.
+/// state whose memory the fact reads: in `Stack<T>::push`, where the opening
+/// `unfold(state)` adds the fact, that is the current state, so
+/// `viewable(memory((this->head as (uint8 *))[0..sizeof(Node<T>)]))` needs no
+/// `at(..)` and round-trips. The raiser used to spell only a byte count that
+/// is a constant multiple of four, so this fact had no spelling.
 #[test]
 #[ignore = "nightly: 2.0s in the parallel gate"]
 fn a_symbolic_sizeof_viewable_range_raises_at_its_reading_state() {
@@ -4779,10 +4991,9 @@ fn a_symbolic_sizeof_viewable_range_raises_at_its_reading_state() {
         .filter(|line| line.contains("[0..sizeof(Node<T>)]") && line.contains("viewable("))
         .collect::<Vec<_>>();
     assert!(
-        ranges.iter().any(|line| line.contains(
-            "at(function.entry, viewable(memory((this->head as (uint8 *))[0..sizeof(Node<T>)])))"
-        )),
-        "the entry range is raised: {lines:#?}"
+        ranges.iter().any(|line| line
+            .contains("\tviewable(memory((this->head as (uint8 *))[0..sizeof(Node<T>)]))\t")),
+        "the range is raised at the current state: {lines:#?}"
     );
     for line in &ranges {
         assert!(line.starts_with("same\t"), "the range round-trips: {line}");

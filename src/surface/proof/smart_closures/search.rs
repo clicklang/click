@@ -448,6 +448,29 @@ pub(in crate::surface::proof) fn region_writing_memory_or_latest(
         .or_else(|| region_writing_read(records, records.latest_statement()?))
 }
 
+/// The region whose write a read at the start of `region` follows back to,
+/// stepping back over regions that wrote no memory. Those may still have
+/// started or ended the storage of a local.
+pub(in crate::surface::proof) fn region_writing_before(
+    records: &RecordedStates,
+    region: &std::sync::Arc<crate::kernel::RegionFootprint>,
+) -> Option<CodeRegionRef> {
+    let mut footprint = region.clone();
+    for _ in 0..MAX_WRITE_FREE_TRANSPORT_REGIONS {
+        crate::instrumentation::record_deterministic_work(1);
+        let before = crate::kernel::intern_memory_ref(&footprint.before);
+        let writer = records.region_writing_memory(&before)?.clone();
+        let Ok(Resource::Footprint(earlier)) = records.footprint(&writer) else {
+            return None;
+        };
+        if !earlier.complete || !earlier.members.is_empty() || earlier == footprint {
+            return Some(writer);
+        }
+        footprint = earlier;
+    }
+    None
+}
+
 /// The write-free regions [`region_naming_goal_read`] steps back over.
 const MAX_WRITE_FREE_TRANSPORT_REGIONS: usize = 32;
 
@@ -7607,11 +7630,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(spelling) = proof.revealed_equation(kernel) else {
             return Ok(None);
         };
-        let premise = crate::surface::proof::smart_closures::CitedPremise {
-            kernel: kernel.clone(),
-            spelling: spelling.clone(),
-        };
-        attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&premise))
+        // The recorded definition can keep a `match` over a constructor that
+        // its written form lowers to the selected arm. Rewrite by the written
+        // form, so the goal searched from here is the one replay reaches.
+        let step = ProofStep::Rewrite(spelling.clone());
+        attempt::candidate_outcome(proof.driver().apply_step(step))
     }
 
     /// Tries the finite set of function applications already present in the
@@ -15329,13 +15352,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 continue;
             }
             regions.push(region.clone());
-            let entry = Proposition::MemoryLoadable {
-                memory: footprint.before.clone(),
-                point: footprint.before_point.path_link().clone(),
-                base: base.clone(),
-                bytes: bytes.clone(),
-                wide: *wide,
-            };
+            let entry = Proposition::memory_loadable(
+                &footprint.before,
+                footprint.before_point.path_link().clone(),
+                base.clone(),
+                bytes.clone(),
+                *wide,
+            );
             if !premise_pairs.iter().any(|(premise, _)| premise == &entry) {
                 next_memory = before;
                 continue;

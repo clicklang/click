@@ -10,8 +10,10 @@
         "edition": "2021",
         "features": [],
         "roots": [
+          "vb::beside",
           "vb::bump",
           "vb::go",
+          "vb::inner",
           "vb::plain"
         ],
         "files": [

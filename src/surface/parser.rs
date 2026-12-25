@@ -1520,6 +1520,7 @@ struct Parser {
     struct_value_types: BTreeMap<String, AlgebraicTypeDefinition>,
     /// See [`ProgramLayouts::rust_enum_types`].
     rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
+    rust_layout_names: RustLayoutNames,
     /// A typed load in an expanded proof names the logical application,
     /// not the source type (which may also carry ownership information).
     rust_load_types: std::collections::HashMap<
@@ -1773,6 +1774,8 @@ impl NameTable {
 struct ParsedFunctionSignature {
     signature: FunctionSignature,
     reference_params: BTreeSet<String>,
+    /// A Rust `&T` result, before erasing the reference to a pointer.
+    rust_shared_result: bool,
 }
 
 impl ProgramLayouts {
@@ -2171,7 +2174,11 @@ impl Parser {
         parser.c_library_names_by_function = layouts.c_library_names_by_function;
         parser.c_library_globals = layouts.c_library_globals;
         parser.rust_enum_types = layouts.rust_enum_types;
-        for &ty in parser.rust_enum_types.values() {
+        let mut layout_names = BTreeMap::new();
+        for (name, &ty) in &parser.rust_enum_types {
+            layout_names
+                .entry(ty.term_name())
+                .or_insert_with(|| name.clone());
             if let Some(application) =
                 AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::Parameter(ty))
             {
@@ -2187,6 +2194,7 @@ impl Parser {
                     .or_insert(Some(ty));
             }
         }
+        parser.rust_layout_names = layout_names.into();
         parser.rust_copy_parameters = layouts.rust_copy_parameters;
         parser.rust_bodies = layouts.rust_bodies;
         parser.recursion_peers_by_function = layouts.recursion_peers;
@@ -2584,6 +2592,7 @@ impl Parser {
             struct_layouts,
             struct_value_types: BTreeMap::new(),
             rust_enum_types: BTreeMap::new(),
+            rust_layout_names: Default::default(),
             rust_load_types: Default::default(),
             union_layouts,
             loop_name_context: None,
@@ -4327,6 +4336,7 @@ impl Parser {
         let definition_scope = self.names.scope();
         let previous_resource_bindings = std::mem::take(&mut self.names.resource_bindings);
         let previous_resource_targets = std::mem::take(&mut self.names.resource_targets);
+        let previous_definition = std::mem::replace(&mut self.in_resource_definition, true);
         let (parsed_parameters, resource_parameters) = self.parse_resource_parameters()?;
         self.expect(Token::RParen)?;
         for parameter in &resource_parameters {
@@ -4343,7 +4353,6 @@ impl Parser {
         }
         let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
         let previous_contract_bindings = self.names.take(NameKind::ContractBinding);
-        let previous_definition = std::mem::replace(&mut self.in_resource_definition, true);
         let previous_hidden = std::mem::take(&mut self.names.hidden_child_fields);
         let composite_body = match self.peek() {
             Some(Token::Semicolon) if is_abstract => {
@@ -5677,6 +5686,7 @@ impl Parser {
         let ParsedFunctionSignature {
             signature,
             mut reference_params,
+            rust_shared_result,
         } = {
             let previous = std::mem::replace(&mut self.exact_long_rank, true);
             let signature = self.parse_function_signature();
@@ -6303,9 +6313,19 @@ impl Parser {
                     requirement_positions.push(clause_start.clone());
                     requires.push(Requirement::Resource(resource));
                 }
-                Some(keyword @ ("allocates" | "produces"))
-                    if keyword == "produces" || self.peek_next() == Some(&Token::LParen) =>
+                Some(keyword @ ("allocates" | "produces" | "projects"))
+                    if keyword != "allocates" || self.peek_next() == Some(&Token::LParen) =>
                 {
+                    use crate::kernel::ResourceViewSource;
+                    let projection = keyword == "projects";
+                    if projection
+                        && (!external
+                            || self.in_contract_definition
+                            || self.in_override_contract
+                            || self.rust_trait_interface.is_some())
+                    {
+                        return Err(self.error("projects requires an assumed function interface"));
+                    }
                     let (resource, view_source) = if keyword == "allocates" {
                         // `allocates(result, n)` is `produces allocation(result, n)`
                         // of an allocation the call creates: no pointer that existed
@@ -6328,7 +6348,8 @@ impl Parser {
                         (resource?, None)
                     } else {
                         self.position += 1;
-                        if self.peek_ident() == Some("view")
+                        if !projection
+                            && self.peek_ident() == Some("view")
                             && self.peek_next() == Some(&Token::LParen)
                         {
                             let explicit_source = self.matching_parentheses[self.position + 1]
@@ -6366,7 +6387,7 @@ impl Parser {
                                             ensure: Ensure::Resource(resource),
                                             proof,
                                             borrowed: false,
-                                            view_source: source,
+                                            view_source: source.map(ResourceViewSource::Covered),
                                             condition: None,
                                         },
                                         &contract_lets,
@@ -6384,7 +6405,17 @@ impl Parser {
                                 ));
                             }
                             self.position += 1;
-                            Some(self.parse_view_source(&view_inputs, shared_object_view)?)
+                            let source =
+                                self.parse_view_source(&view_inputs, shared_object_view)?;
+                            Some(if projection {
+                                ResourceViewSource::Projection(source)
+                            } else {
+                                ResourceViewSource::Covered(source)
+                            })
+                        } else if projection {
+                            return Err(
+                                self.error("projects requires a named input view after `from`")
+                            );
                         } else {
                             None
                         };
@@ -6684,15 +6715,35 @@ impl Parser {
         }
         let mut ensures = ensures;
         for index in 0..ensures.len() {
-            if let Ensure::Resource(clause @ ResourceClause::OwnMemory(_)) = &ensures[index].ensure
-            {
-                for fact in object_boolean_facts(clause) {
-                    let mut stated = ensures[index].clone();
-                    stated.ensure = Ensure::Proposition(fact);
-                    stated.borrowed = false;
-                    ensure_source_clauses.push(ensure_source_clauses[index]);
-                    ensures.push(stated);
+            let facts = match &ensures[index].ensure {
+                Ensure::Resource(clause @ ResourceClause::OwnMemory(_)) => {
+                    object_boolean_facts(clause)
                 }
+                // A projected Rust `&bool` lends a live bool just as a direct
+                // `views *b` does. The projection holds the view inside its
+                // composite, so no separate memory clause names the byte.
+                Ensure::Resource(_)
+                    if rust_shared_result
+                        && boolean_referent(Some(signature.return_type())).is_some()
+                        && matches!(
+                            ensures[index].view_source,
+                            Some(crate::kernel::ResourceViewSource::Projection(_))
+                        ) =>
+                {
+                    vec![boolean_byte_fact(
+                        ProgramExpression::Variable("result".into()),
+                        0,
+                    )]
+                }
+                _ => continue,
+            };
+            for fact in facts {
+                let mut stated = ensures[index].clone();
+                stated.ensure = Ensure::Proposition(fact);
+                stated.borrowed = false;
+                stated.view_source = None;
+                ensure_source_clauses.push(ensure_source_clauses[index]);
+                ensures.push(stated);
             }
         }
         let mut requires = requires;
@@ -6959,6 +7010,7 @@ impl Parser {
                     rust_spelling: Default::default(),
                 },
                 reference_params: parsed_parameters.reference_params,
+                rust_shared_result: false,
             });
         }
         self.rust_vec_params.clear();
@@ -7157,6 +7209,7 @@ impl Parser {
                 rust_spelling: Default::default(),
             },
             reference_params,
+            rust_shared_result: false,
         };
         if self.verifies_rust() && !self.in_contract_definition {
             let replacement = rust_signature_hint(&parsed)
@@ -7183,6 +7236,14 @@ impl Parser {
     /// The right operand of a binary operator, with any `as` casts.
     #[inline(never)]
     fn parse_binary_operand(&mut self) -> Result<SyntaxTerm, ClickError> {
+        // A declared call becomes a resource during declaration expansion.
+        // In `R(p) * memory(*q)`, keep the right operand as a descriptor
+        // until then. Parse one atom so the product stays left associative.
+        if self.peek_ident() == Some("memory") && self.peek_next() == Some(&Token::LParen) {
+            return self
+                .parse_resource_subject_atom(false)
+                .map(|r| SyntaxTerm::Resource(Box::new(r)));
+        }
         let operand = self.parse_contract_unary()?;
         self.parse_casts(operand)
     }
@@ -9838,6 +9899,9 @@ impl Parser {
     fn package_builtin(&self, name: &str) -> bool {
         matches!(name, "pack" | "tag" | "type_of")
             && !self.symbols.is_pure_function(name)
+            && !self
+                .symbols
+                .declares(names::DeclarationKind::Resource, name)
             && !self
                 .symbols
                 .declares(names::DeclarationKind::Predicate, name)
@@ -14838,7 +14902,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
-                    element_type: None,
+                    element_type: Some(ProgramType::Parameter(parameter)),
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: (**carrier).clone(),
@@ -14916,7 +14980,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
-                    element_type: None,
+                    element_type: Some(ProgramType::Parameter(parameter)),
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -15099,6 +15163,15 @@ impl Parser {
         // struct's word count invents a signed-overflow obligation for a
         // perfectly valid pointer range; the kernel range carries its stride.
         let range_layout = self.record_range_layout(place_type)?;
+        if let Some(layout) = range_layout
+            .as_ref()
+            .and_then(|layout| layout.layout.symbolic_layout())
+        {
+            let name = layout.value_type().name();
+            return Err(self.error(format!(
+                "a range cannot step over `{name}`, whose size depends on a type argument; for the whole object at `p`, write `*p`"
+            )));
+        }
         self.expect(Token::LBracket)?;
         let start_expression = self.parse_contract_expression()?;
         let mut start = resource_body_program_expression(&start_expression).ok_or_else(|| {
@@ -15122,7 +15195,7 @@ impl Parser {
         let constant = super::validation::constant_program_expression_i64;
         let element_type = boolean_referent(place_type)
             .filter(|_| constant(&start) == Some(0) && constant(&end) == Some(1));
-        Ok(vec![ContractSegment {
+        let segment = ContractSegment {
             element_type,
             uninitialized: false,
             state: ContractSegmentState::Current,
@@ -15142,7 +15215,22 @@ impl Parser {
                     end: end_expression,
                 },
             },
-        }])
+        };
+        // An instance reads the clause at its own types, where a range counts
+        // the elements its base points to. A range up to `sizeof(T)` counts
+        // bytes at every instance only from a pointer to bytes.
+        let counts_bytes = place_type
+            .and_then(|ty| ty.pointee().or_else(|| ty.indexed_leaf_type()))
+            .is_some_and(|ty| {
+                let ty = ty.to_kernel_type();
+                !matches!(ty, ProgramType::Parameter(_)) && ty.byte_width() == 1
+            });
+        if segment.spans_symbolic_object() && !counts_bytes {
+            return Err(self.error(
+                "a range up to a type argument's `sizeof` counts bytes, but its base does not point to bytes; for the whole object at `p`, write `*p`, or cast the base, as in `(p as (uint8 *))`",
+            ));
+        }
+        Ok(vec![segment])
     }
 
     fn record_range_layout(
@@ -15188,7 +15276,7 @@ impl Parser {
             // The range is in bytes, as its `sizeof` end says; the base keeps
             // the pointer's own bounds.
             return ContractSegment {
-                element_type: None,
+                element_type: Some(ProgramType::Parameter(symbolic.value_type())),
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -17448,7 +17536,7 @@ impl Parser {
                                             SyntaxTerm::Multiply(
                                                 Box::new(expression),
                                                 Box::new(SyntaxTerm::ProgramExpression(
-                                                    crate::kernel::program_expression::int32_literal(stride),
+                                                    crate::kernel::program_expression::stride_literal(stride),
                                                 )),
                                             )
                                         }
@@ -18599,7 +18687,7 @@ impl Parser {
                 }
             };
             return Ok(SyntaxTerm::ProgramExpression(
-                crate::kernel::program_expression::int32_literal(bytes),
+                crate::kernel::program_expression::layout_bytes_literal(bytes),
             ));
         }
         if self.peek_ident() == Some("let") {
@@ -20465,7 +20553,7 @@ pub(in crate::surface) fn flatten_array_indices(
         } else {
             ProgramExpression::Multiply(
                 Box::new(expression),
-                Box::new(crate::kernel::program_expression::int32_literal(stride)),
+                Box::new(crate::kernel::program_expression::stride_literal(stride)),
             )
         });
     }

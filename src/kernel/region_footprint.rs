@@ -227,6 +227,12 @@ impl RegionFootprint {
                     bounded_calls.push(resource_bound.clone());
                     kept_across_calls.extend(kept_by_caller.clone());
                 }
+                if let MemoryDerivation::LoopHavoc {
+                    kept_by_function, ..
+                } = step
+                {
+                    kept_across_calls.extend(kept_by_function.clone());
+                }
                 true
             });
         let mut resource_bound = match bounded_calls.as_slice() {
@@ -369,8 +375,8 @@ impl RegionFootprint {
         if effect_count != 1 || extra_effect || !complete {
             resource_bound = None;
         }
-        // A loop's summary, or a call that recorded nothing kept, may have
-        // written the unnamed memory instead.
+        // A loop or call that recorded nothing kept may have written the
+        // unnamed memory instead.
         if effect_count != kept_across_calls.len() || !members.iter().any(is_unnamed) {
             kept_across_calls.clear();
         }
