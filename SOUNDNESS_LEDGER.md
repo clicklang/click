@@ -2606,3 +2606,4 @@ generated in resource bodies. Speed not measured.
 - 10:48 (real, 12-25): _Bool fix READY (lane 29, 60 lines, patch soundness-29/bool-choice-rewrite.patch 4f5fe3bedf, gate pass) -> next USER list. 295 cJSON 31/31. Lane 29 attacks row 335.
 - 10:48 (real, 12-25): lane 5: 56 of lane 26's 59 lost recover; other 3 refused on master too under own name. Text refreshed.
 - 10:51 (real, 12-25): row 295 35e395b245 clean from lane 11 (1,695 programs, only the 4 approved losses). NEW nightly failures on master since user's #7962: charon_canonical_examples_use_locked_native_artifacts + charon_legacy_parity_live_refresh... (tests don't load compare.click's import; likely test-only) -> lane 11 prepares local repair -> USER.
+- 10:51 (real, 12-25): lane 24 local: #7948 crash repair 8abc19e3d3 (+29/-3, gate ok) and loop fact on T 2d4d290bd4 (+36/-10, 93 false refused, nothing lost, gate ok) -> next USER list. Lane 17 patch cJSON 31/31.
