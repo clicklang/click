@@ -1,0 +1,270 @@
+=== ml_b T
+#include <stdlib.h>
+int f(int n, int i) { int *p = malloc(n); if (p == 0) return 0; unsigned char *y = (unsigned char *)(void *)p + i; free(p); return 0; }
+---
+int32 f(int32 n, int32 i) { requires 0 < n; requires n <= 100; requires 0 <= i;requires i <= n; ensures 0 == 0; }
+=== ml_b1 F
+#include <stdlib.h>
+int f(int n, int i) { int *p = malloc(n); if (p == 0) return 0; unsigned char *y = (unsigned char *)(void *)p + i; free(p); return 0; }
+---
+int32 f(int32 n, int32 i) { requires 0 < n; requires n <= 100; requires 0 <= i;requires i <= n + 1; ensures 0 == 0; }
+=== ml_two F
+#include <stdlib.h>
+int f(int n, int i) { int *p = malloc(4); int *q = malloc(n); if (p == 0 || q == 0) { free(p); free(q); return 0; } unsigned char *y = (unsigned char *)(void *)p + i; free(p); free(q); return 0; }
+---
+int32 f(int32 n, int32 i) { requires 0 < n; requires n <= 100; requires 0 <= i;requires i <= n; ensures 0 == 0; }
+=== ml_claim F
+#include <stdlib.h>
+void g(int *y, int i) { unsigned char *p = (unsigned char *)(void *)y + i; }
+int f(int n, int i) { int *p = malloc(n); if (p == 0) return 0; g(p, n + 1); free(p); return 0; }
+---
+void g(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures 0 == 0; }
+int32 f(int32 n, int32 i) { requires 0 < n; requires n <= 100; requires 0 <= i; ensures 0 == 0; }
+=== ml_claimT T
+#include <stdlib.h>
+void g(int *y, int i) { unsigned char *p = (unsigned char *)(void *)y + i; }
+int f(int n, int i) { int *p = malloc(n); if (p == 0) return 0; g(p, n); free(p); return 0; }
+---
+void g(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures 0 == 0; }
+int32 f(int32 n, int32 i) { requires 0 < n; requires n <= 100; requires 0 <= i; ensures 0 == 0; }
+=== p_mv_a F
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)z + i; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires z == y; requires defined((y as (uint8*)) + i); ensures 0 == 0; } by { have defined((z as (uint8*)) + i) by close(); step_until(function.exit); close(); }
+=== p_mv_b F
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)z + i; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires z == y; requires defined((y as (uint8*)) + i); ensures 0 == 0; } by { have (z as (uint8*)) + i == (y as (uint8*)) + i by close(); have defined((z as (uint8*)) + i) by close(); step_until(function.exit); close(); }
+=== p_mv_c F
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)z + i; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires z == y; requires defined((y as (uint8*)) + i); ensures 0 == 0; } by { have (z as (uint8*)) == (y as (uint8*)) by close(); have defined((z as (uint8*)) + i) by close(); step_until(function.exit); close(); }
+=== p_mv_d F
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)z + i; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires z == y; requires defined((y as (uint8*)) + i); ensures 0 == 0; } by { have defined((z as (uint8*)) + i) by { rewrite(z == y); close(); } step_until(function.exit); close(); }
+=== p_mv_e F
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)z + i; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires z == y; requires defined((y as (uint8*)) + i); ensures 0 == 0; } by { have defined((z as (uint8*)) + i) by { simp(); close(); } step_until(function.exit); close(); }
+=== p_jT T
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)y + j; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires i == j; requires defined((y as (uint8*)) + i); ensures 0 == 0; } by { have (y as (uint8*)) + j == (y as (uint8*)) + i by close(); have defined((y as (uint8*)) + j) by close(); step_until(function.exit); close(); }
+=== p_el F
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { int *p = y + 1; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires defined((y as (uint8*)) + 4); ensures 0 == 0; } by { have defined(y + 1) by close(); step_until(function.exit); close(); }
+=== p_el2 T
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)y + 4; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires defined(y + 1); ensures 0 == 0; } by { have defined((y as (uint8*)) + 4) by close(); step_until(function.exit); close(); }
+=== p_k F
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)y + 5; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires defined((y as (uint8*)) + 4); ensures 0 == 0; } by { have defined((y as (uint8*)) + 5) by close(); step_until(function.exit); close(); }
+=== p_cs F
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { short *p = (short *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires defined((y as (uint8*)) + i); ensures 0 == 0; } by {  step_until(function.exit); close(); }
+=== p_nd T
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { int *p = z + 1000; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { views y[0..1]; requires not defined((y as (uint8*)) + 4); ensures 0 == 0; } by {  step_until(function.exit); close(); }
+=== p_ndl F
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { int *p = z + 1000; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { views y[0..1]; requires not defined((y as (uint8*)) + 5); ensures 0 == 0; } by {  step_until(function.exit); close(); }
+=== e_lo F
+#include <stdlib.h>
+int f(int *y, int i) { return 0; }
+---
+int32 f(int32* y, int32 i) { views y[0..1]; requires defined((y as (uint8*)) + i); ensures i <= 4; }
+=== e_nn F
+#include <stdlib.h>
+int f(int *y, int i) { return 0; }
+---
+int32 f(int32* y, int32 i) { views y[0..1]; requires defined((y as (uint8*)) + i); ensures 0 <= i; }
+=== e_b F
+#include <stdlib.h>
+int f(int *y, int i) { return 0; }
+---
+int32 f(int32* y, int32 i) { views y[0..1]; requires defined((y as (uint8*)) + i); ensures i < 1000000; }
+=== e_nd F
+#include <stdlib.h>
+int f(int *y, int i) { return 0; }
+---
+int32 f(int32* y, int32 i) { views y[0..1]; requires not defined((y as (uint8*)) + i); ensures 4 < i; }
+=== e_nd2 T
+#include <stdlib.h>
+int f(int *y, int i) { return 0; }
+---
+int32 f(int32* y, int32 i) { views y[0..1]; requires not defined((y as (uint8*)) + i); ensures i < 0 or 4 < i; }
+=== nc_1000 T
+#include <stdlib.h>
+int gx; void g(int *y, int i) { }
+int top(void) { g(&gx, 1000); return 0; }
+---
+void g(int32* y, int32 i) { requires not defined((y as (uint8*)) + i); ensures 0 == 0; }
+int32 top() { ensures 0 == 0; }
+=== nc_5 T
+#include <stdlib.h>
+int gx; void g(int *y, int i) { }
+int top(void) { g(&gx, 5); return 0; }
+---
+void g(int32* y, int32 i) { requires not defined((y as (uint8*)) + i); ensures 0 == 0; }
+int32 top() { ensures 0 == 0; }
+=== nc_4 F
+#include <stdlib.h>
+int gx; void g(int *y, int i) { }
+int top(void) { g(&gx, 4); return 0; }
+---
+void g(int32* y, int32 i) { requires not defined((y as (uint8*)) + i); ensures 0 == 0; }
+int32 top() { ensures 0 == 0; }
+=== nc_0 F
+#include <stdlib.h>
+int gx; void g(int *y, int i) { }
+int top(void) { g(&gx, 0); return 0; }
+---
+void g(int32* y, int32 i) { requires not defined((y as (uint8*)) + i); ensures 0 == 0; }
+int32 top() { ensures 0 == 0; }
+=== nc_-1 T
+#include <stdlib.h>
+int gx; void g(int *y, int i) { }
+int top(void) { g(&gx, -1); return 0; }
+---
+void g(int32* y, int32 i) { requires not defined((y as (uint8*)) + i); ensures 0 == 0; }
+int32 top() { ensures 0 == 0; }
+=== nc_u F
+#include <stdlib.h>
+void g(int *y, int i) { }
+int top(int *y) { g(y, 1000); return 0; }
+---
+void g(int32* y, int32 i) { requires not defined((y as (uint8*)) + i); ensures 0 == 0; }
+int32 top(int32* y) { views y[0..1]; ensures 0 == 0; }
+=== s_z T
+#include <stdlib.h>
+struct h { int *z; int *w; int k; };
+int f(struct h *h, int *y, int i) { unsigned char *p = (unsigned char *)(void *)h->z + i; return 0; }
+---
+int32 f(struct h* h, int32* y, int32 i) { views *h; requires defined((h->z as (uint8*)) + i); ensures 0 == 0; }
+=== s_w F
+#include <stdlib.h>
+struct h { int *z; int *w; int k; };
+int f(struct h *h, int *y, int i) { unsigned char *p = (unsigned char *)(void *)h->w + i; return 0; }
+---
+int32 f(struct h* h, int32* y, int32 i) { views *h; requires defined((h->z as (uint8*)) + i); ensures 0 == 0; }
+=== s_st F
+#include <stdlib.h>
+struct h { int *z; int *w; int k; };
+int f(struct h *h, int *y, int i) { h->z = y; unsigned char *p = (unsigned char *)(void *)h->z + i; return 0; }
+---
+int32 f(struct h* h, int32* y, int32 i) { owns *h; requires defined((h->z as (uint8*)) + i); ensures 0 == 0; }
+=== s_k F
+#include <stdlib.h>
+struct h { int *z; int *w; int k; };
+int f(struct h *h, int *y, int i) { i = i + 1; unsigned char *p = (unsigned char *)(void *)h->z + i; return 0; }
+---
+int32 f(struct h* h, int32* y, int32 i) { views *h; requires i < 100; requires defined((h->z as (uint8*)) + i); ensures 0 == 0; }
+=== s_eq F
+#include <stdlib.h>
+struct h { int *z; int *w; int k; };
+int f(struct h *h, int *y, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(struct h* h, int32* y, int32 i) { views *h; requires h->z == y; requires defined((h->z as (uint8*)) + i); ensures 0 == 0; }
+=== s_kf T
+#include <stdlib.h>
+struct h { int *z; int *w; int k; };
+int f(struct h *h, int *y, int i) { unsigned char *p = (unsigned char *)(void *)h->z + h->k; return 0; }
+---
+int32 f(struct h* h, int32* y, int32 i) { views *h; requires defined((h->z as (uint8*)) + h->k); ensures 0 == 0; }
+=== s_kfs F
+#include <stdlib.h>
+struct h { int *z; int *w; int k; };
+int f(struct h *h, int *y, int i) { h->k = i; unsigned char *p = (unsigned char *)(void *)h->z + h->k; return 0; }
+---
+int32 f(struct h* h, int32* y, int32 i) { owns *h; requires defined((h->z as (uint8*)) + h->k); ensures 0 == 0; }
+=== s_swap F
+#include <stdlib.h>
+struct h { int *z; int *w; int k; };
+int f(struct h *h, int *y, int i) { h->z = h->w; unsigned char *p = (unsigned char *)(void *)h->z + i; return 0; }
+---
+int32 f(struct h* h, int32* y, int32 i) { owns *h; requires defined((h->z as (uint8*)) + i); ensures 0 == 0; }
+=== v_s T
+#include <stdlib.h>
+int f(void *q, void *r, int i) { void *p = q + i; return 0; }
+---
+int32 f(void* q, void* r, int32 i) { requires defined(q + i); ensures 0 == 0; }
+=== v_b T
+#include <stdlib.h>
+int f(void *q, void *r, int i) { unsigned char *p = (unsigned char *)q + i; return 0; }
+---
+int32 f(void* q, void* r, int32 i) { requires defined(q + i); ensures 0 == 0; }
+=== v_w F
+#include <stdlib.h>
+int f(void *q, void *r, int i) { int *p = (int *)q + i; return 0; }
+---
+int32 f(void* q, void* r, int32 i) { requires defined(q + i); ensures 0 == 0; }
+=== v_w1 F
+#include <stdlib.h>
+int f(void *q, void *r, int i) { int *p = (int *)q + 1; return 0; }
+---
+int32 f(void* q, void* r, int32 i) { requires defined(q + 1); ensures 0 == 0; }
+=== v_r F
+#include <stdlib.h>
+int f(void *q, void *r, int i) { void *p = r + i; return 0; }
+---
+int32 f(void* q, void* r, int32 i) { requires defined(q + i); requires r == q; ensures 0 == 0; }
+=== v_m F
+#include <stdlib.h>
+int f(void *q, void *r, int i) { void *p = q - i; return 0; }
+---
+int32 f(void* q, void* r, int32 i) { requires defined(q + i); ensures 0 == 0; }
+=== v_i1 F
+#include <stdlib.h>
+int f(void *q, void *r, int i) { void *p = q + i + 1; return 0; }
+---
+int32 f(void* q, void* r, int32 i) { requires defined(q + i); ensures 0 == 0; }
+=== fr F
+#include <stdlib.h>
+int f(int *y, int i) { free(y); unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 i) { consumes allocation(y, 4); consumes uninitialized(y[0..1]); requires defined((y as (uint8*)) + i); ensures 0 == 0; }
+=== loc F
+#include <stdlib.h>
+void g(int *y, int i) { }
+int f(int i) { int b[2]; int *y = b; g(y, i); return 0; }
+---
+void g(int32* y, int32 i) { requires defined((y as (uint8*)) + i); ensures 0 == 0; }
+int32 f(int32 i) { ensures 0 == 0; }
+=== expo F
+#include <stdlib.h>
+extern int *mk(int n);
+int f(int n) { int *y = mk(n); unsigned char *p = (unsigned char *)(void *)y + n + 1; return 0; }
+---
+extern int32* mk(int32 n) { ensures defined((result as (uint8*)) + n); }
+int32 f(int32 n) { requires 0 <= n; requires n < 10; ensures 0 == 0; }
+=== expoT T
+#include <stdlib.h>
+int *mk(int n);
+int f(int n) { int *y = mk(n); unsigned char *p = (unsigned char *)(void *)y + n; return 0; }
+---
+extern int32* mk(int32 n) { ensures defined((result as (uint8*)) + n); }
+int32 f(int32 n) { requires 0 <= n; requires n < 10; ensures 0 == 0; }
+=== lp F
+#include <stdlib.h>
+int f(int *y, int n) { int i = 0; while (i <= n) { unsigned char *p = (unsigned char *)(void *)y + i; i = i + 1; } return 0; }
+---
+int32 f(int32* y, int32 n) { requires n < 100; requires defined((y as (uint8*)) + 0); ensures 0 == 0; }

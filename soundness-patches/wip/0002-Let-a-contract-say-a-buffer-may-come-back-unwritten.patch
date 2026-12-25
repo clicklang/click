@@ -1,0 +1,193 @@
+From 79cf7aa092b807a06347b8865ca50cdd6a2c1533 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 15:22:43 +0000
+Subject: [PATCH 2/2] Let a contract say a buffer may come back unwritten
+
+`consumes uninitialized(r); produces uninitialized(r)` was refused as a second
+spelling of `owns uninitialized(r)`. The two differ: `owns` promises the caller
+that what it wrote in `r` survives, and the pair does not, so it is the contract
+of a function that may lose the bytes and may be given them unwritten.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43KQjZ8S7h38ySBg1xz
+---
+ docs/reference/language/index.md              |  6 ++-
+ ..._and_produced_uninitialized_is_not_read.md | 30 +++++++++++
+ ..._and_produced_uninitialized_may_be_lost.md | 52 +++++++++++++++++++
+ src/surface/checking.rs                       |  2 +-
+ .../validation/definition_validation.rs       | 19 ++++++-
+ 5 files changed, 105 insertions(+), 4 deletions(-)
+ create mode 100644 mdtests/a_buffer_consumed_and_produced_uninitialized_is_not_read.md
+ create mode 100644 mdtests/a_buffer_consumed_and_produced_uninitialized_may_be_lost.md
+
+diff --git a/docs/reference/language/index.md b/docs/reference/language/index.md
+index 53f1d0576c..05cb4746fe 100644
+--- a/docs/reference/language/index.md
++++ b/docs/reference/language/index.md
+@@ -3476,7 +3476,11 @@ place and arguments are built from parameters and constants. A place reached
+ through memory the function may change, such as `consumes p->data[0..1];`
+ with `produces p->data[0..1];` or `consumes list(node->next);` with
+ `produces list(node->next);`, is read at entry by `consumes` and at exit by
+-`produces`, can name a different object, and stays a pair. Keep the separate
++`produces`, can name a different object, and stays a pair. So does
++`consumes uninitialized(X);` with `produces uninitialized(X);`: unlike
++`owns uninitialized(X);`, it lets the function return bytes unwritten that its
++caller had written
++(`mdtests/a_buffer_consumed_and_produced_uninitialized_may_be_lost.md`). Keep the separate
+ verbs for one-way transfers and resource transformations.
+ 
+ A return-side clause is the caller's view, so its arguments are read that way.
+diff --git a/mdtests/a_buffer_consumed_and_produced_uninitialized_is_not_read.md b/mdtests/a_buffer_consumed_and_produced_uninitialized_is_not_read.md
+new file mode 100644
+index 0000000000..e2eed0044c
+--- /dev/null
++++ b/mdtests/a_buffer_consumed_and_produced_uninitialized_is_not_read.md
+@@ -0,0 +1,30 @@
++# A buffer consumed and produced uninitialized is not read afterwards
++
++`reset` may return the bytes unwritten, so `top` cannot read what it wrote
++before the call.
++
++```c filename=t.c
++void reset(unsigned char *q);
++int top(void)
++{
++	unsigned char p[4];
++	p[1] = 5;
++	reset(p);
++	return p[1];
++}
++```
++
++```click
++verifying "t.c";
++extern void reset(uint8* q) {
++    consumes uninitialized(q[0..4]);
++    produces uninitialized(q[0..4]);
++}
++int32 top() {
++    ensures 0 == 0;
++}
++```
++
++```expect
++fail: read of uninitialized storage
++```
+diff --git a/mdtests/a_buffer_consumed_and_produced_uninitialized_may_be_lost.md b/mdtests/a_buffer_consumed_and_produced_uninitialized_may_be_lost.md
+new file mode 100644
+index 0000000000..a92e66a5e5
+--- /dev/null
++++ b/mdtests/a_buffer_consumed_and_produced_uninitialized_may_be_lost.md
+@@ -0,0 +1,52 @@
++# A buffer consumed and produced uninitialized may be lost
++
++`owns uninitialized(q[0..4])` promises the caller that what it wrote survives,
++so `reset`, which gives the bytes to `drop`, cannot be stated with it. The pair
++says that the bytes may come back unwritten. `unwritten` lends memory nothing
++wrote, and `refill` writes it again before reading.
++
++```c filename=t.c
++void drop(unsigned char *q);
++void reset(unsigned char *q)
++{
++	drop(q);
++}
++int unwritten(void)
++{
++	unsigned char p[4];
++	reset(p);
++	p[1] = 6;
++	return p[1];
++}
++int refill(unsigned char *p)
++{
++	p[1] = 5;
++	reset(p);
++	p[1] = 6;
++	return p[1];
++}
++```
++
++```click
++verifying "t.c";
++extern void drop(uint8* q) {
++    consumes uninitialized(q[0..4]);
++    produces uninitialized(q[0..4]);
++}
++void reset(uint8* q) {
++    consumes uninitialized(q[0..4]);
++    produces uninitialized(q[0..4]);
++}
++int32 unwritten() {
++    ensures result == 6;
++}
++int32 refill(uint8* p) {
++    consumes p[0..4];
++    produces uninitialized(p[0..4]);
++    ensures result == 6;
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/surface/checking.rs b/src/surface/checking.rs
+index aa79971a33..b33b0f8b17 100644
+--- a/src/surface/checking.rs
++++ b/src/surface/checking.rs
+@@ -326,7 +326,7 @@ pub(super) fn prove_ensure_resource<'e>(
+             ) {
+                 if uninitialized.starts_with("uninitialized(") {
+                     return Err(ClickError::new(format!(
+-                        "`{claim_label}` failed on path {path_index}: the function borrows `{uninitialized}`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning"
++                        "`{claim_label}` failed on path {path_index}: the function borrows `{uninitialized}`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning, or say that they may come back unwritten with `consumes {uninitialized}; produces {uninitialized};`"
+                     )));
+                 }
+                 requirement = Some(uninitialized.clone());
+diff --git a/src/surface/validation/definition_validation.rs b/src/surface/validation/definition_validation.rs
+index f499f491ab..032102b540 100644
+--- a/src/surface/validation/definition_validation.rs
++++ b/src/surface/validation/definition_validation.rs
+@@ -870,7 +870,8 @@ fn refuse_a_place_returned_twice(function: &FunctionBlock) -> Result<(), ClickEr
+ /// (`consumes list(node->next); produces list(node->next);`) can name another
+ /// object at exit; that pair is a real transformation and stays. A pair whose
+ /// instances carry different names, or whose produced resource is guarded,
+-/// also stays.
++/// also stays. So does a pair of `uninitialized(...)` memory: `owns` promises
++/// the caller that what it wrote there survives, and the pair does not.
+ fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<(), ClickError> {
+     let mut borrowed = function
+         .ensures()
+@@ -901,7 +902,10 @@ fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<
+         let Ensure::Resource(produced) = clause.ensure() else {
+             continue;
+         };
+-        if !resource_names_one_place_at_entry_and_exit(produced) || !consumed.contains(&produced) {
++        if !resource_names_one_place_at_entry_and_exit(produced)
++            || resource_is_unwritten_memory(produced)
++            || !consumed.contains(&produced)
++        {
+             continue;
+         }
+         let target = crate::surface::printing::format_resource_target(produced);
+@@ -919,6 +923,17 @@ fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<
+     Ok(())
+ }
+ 
++/// Whether a resource clause names memory as `uninitialized(...)`.
++fn resource_is_unwritten_memory(resource: &ResourceClause) -> bool {
++    match resource {
++        ResourceClause::OwnMemory(segment) => segment.is_uninitialized(),
++        ResourceClause::MemoryAggregate { segments, .. } => {
++            segments.iter().any(ContractSegment::is_uninitialized)
++        }
++        _ => false,
++    }
++}
++
+ /// Whether an unconditional resource clause names the same resource read at
+ /// a function's entry and at its exit: its places and arguments are built from
+ /// parameters and constants alone.
+-- 
+2.43.0
+

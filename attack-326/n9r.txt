@@ -1,0 +1,330 @@
+=== h_int_el_close T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 4 by close(); step_until(function.exit); close(); }
+=== h_int_mid_close T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 4 <= i; requires i <= n * 4 + 8; ensures 0 == 0; } by { have i - n * 4 <= 8 by close(); have 0 <= i - n * 4 by close(); step_until(function.exit); close(); }
+=== h_int_mid_close2 T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 4 <= i; requires i <= n * 4 + 8; ensures 0 == 0; } by { have i <= (n + 2) * 4 by close(); step_until(function.exit); close(); }
+=== h_int_uT_close T
+#include <stdlib.h>
+int f(int *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 4u64; requires n <= 100; ensures 0 == 0; } by { have n * 4u64 <= 400u64 by close(); step_until(function.exit); close(); }
+=== h_int_uT_close2 T
+#include <stdlib.h>
+int f(int *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 4u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by close(); have defined((y as (uint8*)) + i) by close(); step_until(function.exit); close(); }
+=== h_short_el_close T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 2 by close(); step_until(function.exit); close(); }
+=== h_short_mid_close T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 2 <= i; requires i <= n * 2 + 4; ensures 0 == 0; } by { have i - n * 2 <= 4 by close(); have 0 <= i - n * 2 by close(); step_until(function.exit); close(); }
+=== h_short_mid_close2 T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 2 <= i; requires i <= n * 2 + 4; ensures 0 == 0; } by { have i <= (n + 2) * 2 by close(); step_until(function.exit); close(); }
+=== h_short_uT_close T
+#include <stdlib.h>
+int f(short *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 2u64; requires n <= 100; ensures 0 == 0; } by { have n * 2u64 <= 200u64 by close(); step_until(function.exit); close(); }
+=== h_short_uT_close2 T
+#include <stdlib.h>
+int f(short *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 2u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by close(); have defined((y as (uint8*)) + i) by close(); step_until(function.exit); close(); }
+=== h_long_el_close T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 8 by close(); step_until(function.exit); close(); }
+=== h_long_mid_close T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 8 <= i; requires i <= n * 8 + 16; ensures 0 == 0; } by { have i - n * 8 <= 16 by close(); have 0 <= i - n * 8 by close(); step_until(function.exit); close(); }
+=== h_long_mid_close2 T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 8 <= i; requires i <= n * 8 + 16; ensures 0 == 0; } by { have i <= (n + 2) * 8 by close(); step_until(function.exit); close(); }
+=== h_long_uT_close T
+#include <stdlib.h>
+int f(long *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 8u64; requires n <= 100; ensures 0 == 0; } by { have n * 8u64 <= 800u64 by close(); step_until(function.exit); close(); }
+=== h_long_uT_close2 T
+#include <stdlib.h>
+int f(long *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 8u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by close(); have defined((y as (uint8*)) + i) by close(); step_until(function.exit); close(); }
+=== h_int_el_arithmetic T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 4 by arithmetic(); step_until(function.exit); close(); }
+=== h_int_mid_arithmetic T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 4 <= i; requires i <= n * 4 + 8; ensures 0 == 0; } by { have i - n * 4 <= 8 by arithmetic(); have 0 <= i - n * 4 by arithmetic(); step_until(function.exit); close(); }
+=== h_int_mid_arithmetic2 T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 4 <= i; requires i <= n * 4 + 8; ensures 0 == 0; } by { have i <= (n + 2) * 4 by arithmetic(); step_until(function.exit); close(); }
+=== h_int_uT_arithmetic T
+#include <stdlib.h>
+int f(int *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 4u64; requires n <= 100; ensures 0 == 0; } by { have n * 4u64 <= 400u64 by arithmetic(); step_until(function.exit); close(); }
+=== h_int_uT_arithmetic2 T
+#include <stdlib.h>
+int f(int *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 4u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by arithmetic(); have defined((y as (uint8*)) + i) by arithmetic(); step_until(function.exit); close(); }
+=== h_short_el_arithmetic T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 2 by arithmetic(); step_until(function.exit); close(); }
+=== h_short_mid_arithmetic T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 2 <= i; requires i <= n * 2 + 4; ensures 0 == 0; } by { have i - n * 2 <= 4 by arithmetic(); have 0 <= i - n * 2 by arithmetic(); step_until(function.exit); close(); }
+=== h_short_mid_arithmetic2 T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 2 <= i; requires i <= n * 2 + 4; ensures 0 == 0; } by { have i <= (n + 2) * 2 by arithmetic(); step_until(function.exit); close(); }
+=== h_short_uT_arithmetic T
+#include <stdlib.h>
+int f(short *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 2u64; requires n <= 100; ensures 0 == 0; } by { have n * 2u64 <= 200u64 by arithmetic(); step_until(function.exit); close(); }
+=== h_short_uT_arithmetic2 T
+#include <stdlib.h>
+int f(short *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 2u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by arithmetic(); have defined((y as (uint8*)) + i) by arithmetic(); step_until(function.exit); close(); }
+=== h_long_el_arithmetic T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 8 by arithmetic(); step_until(function.exit); close(); }
+=== h_long_mid_arithmetic T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 8 <= i; requires i <= n * 8 + 16; ensures 0 == 0; } by { have i - n * 8 <= 16 by arithmetic(); have 0 <= i - n * 8 by arithmetic(); step_until(function.exit); close(); }
+=== h_long_mid_arithmetic2 T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 8 <= i; requires i <= n * 8 + 16; ensures 0 == 0; } by { have i <= (n + 2) * 8 by arithmetic(); step_until(function.exit); close(); }
+=== h_long_uT_arithmetic T
+#include <stdlib.h>
+int f(long *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 8u64; requires n <= 100; ensures 0 == 0; } by { have n * 8u64 <= 800u64 by arithmetic(); step_until(function.exit); close(); }
+=== h_long_uT_arithmetic2 T
+#include <stdlib.h>
+int f(long *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 8u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by arithmetic(); have defined((y as (uint8*)) + i) by arithmetic(); step_until(function.exit); close(); }
+=== h_int_el_linarith T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 4 by linarith(); step_until(function.exit); close(); }
+=== h_int_mid_linarith T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 4 <= i; requires i <= n * 4 + 8; ensures 0 == 0; } by { have i - n * 4 <= 8 by linarith(); have 0 <= i - n * 4 by linarith(); step_until(function.exit); close(); }
+=== h_int_mid_linarith2 T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 4 <= i; requires i <= n * 4 + 8; ensures 0 == 0; } by { have i <= (n + 2) * 4 by linarith(); step_until(function.exit); close(); }
+=== h_int_uT_linarith T
+#include <stdlib.h>
+int f(int *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 4u64; requires n <= 100; ensures 0 == 0; } by { have n * 4u64 <= 400u64 by linarith(); step_until(function.exit); close(); }
+=== h_int_uT_linarith2 T
+#include <stdlib.h>
+int f(int *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 4u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by linarith(); have defined((y as (uint8*)) + i) by linarith(); step_until(function.exit); close(); }
+=== h_short_el_linarith T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 2 by linarith(); step_until(function.exit); close(); }
+=== h_short_mid_linarith T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 2 <= i; requires i <= n * 2 + 4; ensures 0 == 0; } by { have i - n * 2 <= 4 by linarith(); have 0 <= i - n * 2 by linarith(); step_until(function.exit); close(); }
+=== h_short_mid_linarith2 T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 2 <= i; requires i <= n * 2 + 4; ensures 0 == 0; } by { have i <= (n + 2) * 2 by linarith(); step_until(function.exit); close(); }
+=== h_short_uT_linarith T
+#include <stdlib.h>
+int f(short *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 2u64; requires n <= 100; ensures 0 == 0; } by { have n * 2u64 <= 200u64 by linarith(); step_until(function.exit); close(); }
+=== h_short_uT_linarith2 T
+#include <stdlib.h>
+int f(short *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 2u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by linarith(); have defined((y as (uint8*)) + i) by linarith(); step_until(function.exit); close(); }
+=== h_long_el_linarith T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 8 by linarith(); step_until(function.exit); close(); }
+=== h_long_mid_linarith T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 8 <= i; requires i <= n * 8 + 16; ensures 0 == 0; } by { have i - n * 8 <= 16 by linarith(); have 0 <= i - n * 8 by linarith(); step_until(function.exit); close(); }
+=== h_long_mid_linarith2 T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 8 <= i; requires i <= n * 8 + 16; ensures 0 == 0; } by { have i <= (n + 2) * 8 by linarith(); step_until(function.exit); close(); }
+=== h_long_uT_linarith T
+#include <stdlib.h>
+int f(long *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 8u64; requires n <= 100; ensures 0 == 0; } by { have n * 8u64 <= 800u64 by linarith(); step_until(function.exit); close(); }
+=== h_long_uT_linarith2 T
+#include <stdlib.h>
+int f(long *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 8u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by linarith(); have defined((y as (uint8*)) + i) by linarith(); step_until(function.exit); close(); }
+=== h_int_el_omega T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 4 by omega(); step_until(function.exit); close(); }
+=== h_int_mid_omega T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 4 <= i; requires i <= n * 4 + 8; ensures 0 == 0; } by { have i - n * 4 <= 8 by omega(); have 0 <= i - n * 4 by omega(); step_until(function.exit); close(); }
+=== h_int_mid_omega2 T
+#include <stdlib.h>
+int f(int *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 4 <= i; requires i <= n * 4 + 8; ensures 0 == 0; } by { have i <= (n + 2) * 4 by omega(); step_until(function.exit); close(); }
+=== h_int_uT_omega T
+#include <stdlib.h>
+int f(int *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 4u64; requires n <= 100; ensures 0 == 0; } by { have n * 4u64 <= 400u64 by omega(); step_until(function.exit); close(); }
+=== h_int_uT_omega2 T
+#include <stdlib.h>
+int f(int *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 4u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by omega(); have defined((y as (uint8*)) + i) by omega(); step_until(function.exit); close(); }
+=== h_short_el_omega T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 2 by omega(); step_until(function.exit); close(); }
+=== h_short_mid_omega T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 2 <= i; requires i <= n * 2 + 4; ensures 0 == 0; } by { have i - n * 2 <= 4 by omega(); have 0 <= i - n * 2 by omega(); step_until(function.exit); close(); }
+=== h_short_mid_omega2 T
+#include <stdlib.h>
+int f(short *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 2 <= i; requires i <= n * 2 + 4; ensures 0 == 0; } by { have i <= (n + 2) * 2 by omega(); step_until(function.exit); close(); }
+=== h_short_uT_omega T
+#include <stdlib.h>
+int f(short *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 2u64; requires n <= 100; ensures 0 == 0; } by { have n * 2u64 <= 200u64 by omega(); step_until(function.exit); close(); }
+=== h_short_uT_omega2 T
+#include <stdlib.h>
+int f(short *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int16* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 2u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by omega(); have defined((y as (uint8*)) + i) by omega(); step_until(function.exit); close(); }
+=== h_long_el_omega T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[0..n]; requires 0 <= n; requires n <= 100; requires 0 <= i; requires i <= n; ensures 0 == 0; } by { have 0 <= i and i <= n * 8 by omega(); step_until(function.exit); close(); }
+=== h_long_mid_omega T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 8 <= i; requires i <= n * 8 + 16; ensures 0 == 0; } by { have i - n * 8 <= 16 by omega(); have 0 <= i - n * 8 by omega(); step_until(function.exit); close(); }
+=== h_long_mid_omega2 T
+#include <stdlib.h>
+int f(long *y, int n, int i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, int32 n, int32 i) { views y[n..n+2]; requires 0 <= n; requires n <= 5; requires n * 8 <= i; requires i <= n * 8 + 16; ensures 0 == 0; } by { have i <= (n + 2) * 8 by omega(); step_until(function.exit); close(); }
+=== h_long_uT_omega T
+#include <stdlib.h>
+int f(long *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 8u64; requires n <= 100; ensures 0 == 0; } by { have n * 8u64 <= 800u64 by omega(); step_until(function.exit); close(); }
+=== h_long_uT_omega2 T
+#include <stdlib.h>
+int f(long *y, unsigned long n, unsigned long i) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int64* y, uint64 n, uint64 i) { views y[0..n]; requires i <= n * 8u64; requires n <= 100; ensures 0 == 0; } by { have defined(y + n) by omega(); have defined((y as (uint8*)) + i) by omega(); step_until(function.exit); close(); }
+=== u_jeq_a T
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)y + j; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires defined((y as (uint8*)) + i);requires i == j; ensures 0 == 0; } by { have defined((y as (uint8*)) + j) by close(); step_until(function.exit); close(); }
+=== u_jeq_b T
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)y + j; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires defined((y as (uint8*)) + i);requires i == j; ensures 0 == 0; } by { have (y as (uint8*)) + j == (y as (uint8*)) + i by close(); step_until(function.exit); close(); }
+=== u_el2b_a T
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires defined(y + 1); requires i == 4; ensures 0 == 0; } by { have defined((y as (uint8*)) + 4) by close(); step_until(function.exit); close(); }
+=== u_el2b_b T
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires defined(y + 1); requires i == 4; ensures 0 == 0; } by { have (y as (uint8*)) + i == (y as (uint8*)) + 4 by close(); have defined((y as (uint8*)) + 4) by close(); have defined((y as (uint8*)) + i) by close(); step_until(function.exit); close(); }
+=== u_el2b_c T
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)y + i; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires defined(y + 1); requires i == 4; ensures 0 == 0; } by { have (y as (uint8*)) + i == ((y + 1) as (uint8*)) by close(); step_until(function.exit); close(); }
+=== u_jlt_a T
+#include <stdlib.h>
+int f(int *y, int *z, int i, int j) { unsigned char *p = (unsigned char *)(void *)y + j; return 0; }
+---
+int32 f(int32* y, int32* z, int32 i, int32 j) { requires defined((y as (uint8*)) + i);requires 0 <= j; requires j <= i; ensures 0 == 0; } by { have defined((y as (uint8*)) + j) by close(); step_until(function.exit); close(); }
