@@ -11223,7 +11223,8 @@ fn add_verified_function_ensure_facts(
         EnsureLowering::Whole,
         effective_assumptions,
         budget,
-    )
+    )?;
+    Ok(())
 }
 
 /// An ensure that places memory and reads no field of a named resource, so it
