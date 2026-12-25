@@ -378,7 +378,12 @@ A copied pointer keeps its allocation identity, and nothing else:
 
 Padding bytes have no cell, so a representation copy never plants anything
 there and a byte read of a copied padding byte is refused as uninitialized
-(`mdtests/byte_representation_padding_byte_unobservable.md`). C11 leaves
+(`mdtests/byte_representation_padding_byte_unobservable.md`). Padding under a
+clause such as `views *s` starts unwritten, and a copy carries it as it is:
+into another object's padding, or a local or heap block with a known span
+(`mdtests/memcpy_carries_unwritten_padding_into_a_written_buffer.md`).
+A copy into bytes the caller gets back initialized is refused
+(`mdtests/memcpy_of_a_viewed_struct_does_not_fill_a_byte_buffer.md`). C11 leaves
 their values unspecified; Click assigns none. Equality of a record's fields
 never implies equality of its bytes, and no proof in the demo claims
 whole-struct byte equality.

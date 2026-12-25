@@ -2473,6 +2473,16 @@ initialized by its own contract. A byte counts when a store wrote it or a fact
 such as a callee's `ensures defined(p[k])` covers it. Padding holds no value:
 a field's clause needs only the field's bytes, and a whole object `*s` only
 its fields' (`mdtests/a_struct_viewed_whole_needs_only_its_fields_initialized.md`).
+So the callee may not read the padding of such a clause until it writes it or
+holds `defined` evidence
+(`mdtests/a_viewed_structs_padding_is_unwritten.md`,
+`mdtests/an_owned_structs_padding_reads_what_was_written.md`), and may not pass
+the object on as initialized bytes
+(`mdtests/a_viewed_struct_is_not_passed_on_as_bytes.md`). The same holds after
+unfolding a resource whose body names the object, and for the caller after a
+call that borrowed it with `owns`
+(`mdtests/a_callee_may_leave_a_lent_structs_padding_unwritten.md`). To let a
+callee read every byte, name them as bytes: `views (s as (uint8*))[0..8]`.
 A range whose length is known only at the call needs every byte from its start
 to the end of a constant-size object written. A constructor's clauses on the
 object it constructs are exempt, since it runs on raw storage. A callee

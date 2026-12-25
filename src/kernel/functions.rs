@@ -14880,6 +14880,9 @@ fn initialize_produced_memory(
             continue;
         }
         let Some(byte_span) = byte_span else {
+            if let Some(padding) = segment.padding() {
+                memory = memory.with_object_padding(&start, None, padding);
+            }
             if range.element_width() == 1
                 && segment.value_runs().is_none()
                 && crate::kernel::eval::program_expression_pointee_type(
@@ -14910,6 +14913,9 @@ fn initialize_produced_memory(
                 memory = memory.with_initialized_call_output(&start, byte_span);
             }
             None => memory = memory.with_initialized_object(&start, byte_span),
+        }
+        if let Some(padding) = segment.padding() {
+            memory = memory.with_object_padding(&start, padding.count_in(range), padding);
         }
         // Only an explicit complete byte output needs this representation
         // equation. Ordinary scalar reads keep their retained roots and do
@@ -18082,6 +18088,12 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             .collect()
     };
     if observe {
+        next.keep_memory_of(&opened_body_padding(
+            state,
+            &evaluated,
+            body_specs,
+            assumptions,
+        ));
         return Ok(ResourceInstanceRewriteResult {
             state: next,
             semantic_facts,
@@ -18191,11 +18203,16 @@ fn rewrite_resource_instance_selecting_children_unspelled(
                 )
         });
     }
+    // The body names whole objects, and folding it promised only their fields.
+    if unfold {
+        let opened = opened_body_padding(state, &evaluated, body_specs, assumptions);
+        next.keep_memory_of(&opened);
+    }
     if matches!(
         operation,
         InstanceBodyOperation::UnfoldNamingCells | InstanceBodyOperation::Destroy
     ) {
-        let named = state.naming_resource_cells(
+        let named = next.naming_resource_cells(
             evaluated.iter().filter_map(|checked| {
                 let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
                 Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
@@ -18210,6 +18227,24 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         body_clauses,
         witness_values,
     })
+}
+
+/// `state` with the padding of the objects an opened body names unwritten.
+fn opened_body_padding(
+    state: &ExecutionState,
+    evaluated: &[CheckedResourceFact],
+    specs: &[ResourceSpec],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    state.opening_object_padding(evaluated.iter().filter_map(|checked| {
+        let spec = specs.get(checked.section_index?)?;
+        let padding = spec.term().memory_segment()?.padding()?;
+        Some(call_initialization::opened_padding(
+            checked.fact.memory_range()?,
+            padding,
+            assumptions,
+        ))
+    }))
 }
 
 fn quantified_resource_fact_memory_obligation_is_discharged(
@@ -22539,6 +22574,7 @@ pub(super) fn evaluate_iterated_resource_spec(
     ) else {
         return failure("element shape");
     };
+    let iterated = iterated.with_padding(spec.element.padding().cloned());
     // The segment above spans the clause's indices. The pointer has to
     // designate the cells those indices scale to, and only the pointer value
     // itself keeps the subobject it designates.
@@ -25686,7 +25722,7 @@ pub use call_initialization::{memory_range_is_initialized, returned_range_is_ini
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
     cell_is_unwritten_through_an_alias, read_may_meet_unwritten_object,
-    read_meets_unwritten_storage_through_an_alias,
+    read_may_meet_unwritten_padding, read_meets_unwritten_storage_through_an_alias,
 };
 
 #[cfg(test)]

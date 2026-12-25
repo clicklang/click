@@ -45,6 +45,8 @@ impl std::fmt::Debug for InstanceSite {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct Catalog {
+    /// The immutable prelude is shared across linked modules.
+    standard: Option<std::sync::Arc<Catalog>>,
     proof_order: BTreeMap<String, usize>,
     pub declarations: BTreeMap<String, Bound>,
     pub instances: BTreeMap<String, BTreeMap<AlgebraicValueType, Instance>>,
@@ -61,7 +63,13 @@ fn builtin(name: &str) -> bool {
 
 impl Catalog {
     pub fn is_empty(&self) -> bool {
-        self.declarations.is_empty() && self.instances.is_empty()
+        self.standard.is_none() && self.declarations.is_empty() && self.instances.is_empty()
+    }
+
+    pub fn declaration(&self, name: &str) -> Option<&Bound> {
+        self.declarations
+            .get(name)
+            .or_else(|| self.standard.as_ref()?.declarations.get(name))
     }
 
     pub fn declare(&mut self, name: String, bound: Bound) -> Result<(), ClickError> {
@@ -108,6 +116,9 @@ impl Catalog {
     }
 
     pub fn import(&mut self, source: &Self) -> Result<(), ClickError> {
+        if self.standard.is_none() {
+            self.standard = source.standard.clone();
+        }
         for (name, bound) in &source.declarations {
             self.declare(name.clone(), bound.clone())?;
         }
@@ -134,6 +145,7 @@ impl Catalog {
         self.instances
             .get(name)
             .and_then(|table| table.get(&key))
+            .or_else(|| self.standard.as_ref()?.instances.get(name)?.get(&key))
             .ok_or_else(|| {
                 format!(
                     "type `{}` has no instance of `{name}`",
@@ -145,12 +157,25 @@ impl Catalog {
 
 /// Resolve parents once at the declaration. A call forwards the selected
 /// slot directly, regardless of the number of other bounds on its caller.
-pub(super) fn resolve(file: &mut ClickFile, imports: Option<&ClickFile>) -> Result<(), ClickError> {
+pub(super) fn resolve(
+    file: &mut ClickFile,
+    imports: Option<&ClickFile>,
+    library: Option<&std::sync::Arc<Catalog>>,
+) -> Result<(), ClickError> {
+    if let Some(library) = library {
+        for name in file.bounds.declarations.keys() {
+            if library.declarations.contains_key(name) {
+                return Err(ClickError::new(format!(
+                    "cannot redeclare prelude bound `{name}`"
+                )));
+            }
+        }
+        std::sync::Arc::make_mut(&mut file.bounds).standard = Some(library.clone());
+    }
     laws::prepare(file);
     let visible = |name: &str| {
         file.bounds
-            .declarations
-            .get(name)
+            .declaration(name)
             .or_else(|| imports?.bounds.declarations.get(name))
             .ok_or_else(|| declaration_error(format!("unknown bound `{name}`")))
     };
@@ -181,6 +206,9 @@ pub(super) fn resolve(file: &mut ClickFile, imports: Option<&ClickFile>) -> Resu
     {
         let mut parents = TypeBound::new();
         for name in required.iter() {
+            if name == "uintn" && file.bounds.declaration("IntRange").is_some() {
+                parents.insert("IntRange".to_string());
+            }
             if !builtin(name) {
                 parents.extend(visible(name)?.parents.iter().cloned());
             }
@@ -206,8 +234,7 @@ pub(super) fn check_parents(
     for (name, table) in &local.bounds.instances {
         let declaration = file
             .bounds
-            .declarations
-            .get(name)
+            .declaration(name)
             .ok_or_else(|| declaration_error(format!("unknown bound `{name}`")))?;
         for instance in table.values() {
             let ty = &instance.ty;
@@ -240,7 +267,7 @@ pub(super) fn select_function(
     substitution: &generics::TypeSubstitution,
 ) -> Result<ClickFunctionDefinition, String> {
     if let Some((owner, slot)) = member.name().split_once("::")
-        && let Some(bound) = env.bounds.declarations.get(owner)
+        && let Some(bound) = env.bounds.declaration(owner)
         && bound.functions.contains(slot)
     {
         let ty = substitution
@@ -252,6 +279,9 @@ pub(super) fn select_function(
                 .functions
                 .get(slot)
                 .ok_or_else(|| format!("missing operation `{owner}::{slot}`"))?;
+            if name == "to_integer" {
+                return generics::instantiate_function(member, substitution);
+            }
             return env
                 .get(name)
                 .cloned()
@@ -268,7 +298,7 @@ pub(super) fn validate_functions(
     independent: &BTreeSet<String>,
 ) -> Result<(), ClickError> {
     for (name, table) in &local.bounds.instances {
-        let class = &file.bounds.declarations[name];
+        let class = file.bounds.declaration(name).expect("checked bound");
         for instance in table.values() {
             let ty = &instance.ty;
             let args = generics::TypeSubstitution::from([(class.parameter.clone(), ty.clone())]);
@@ -287,6 +317,13 @@ pub(super) fn validate_functions(
                         validation::describe_click_type(ty)
                     ))
                 })?;
+                if actual == "to_integer"
+                    && name == "IntRange"
+                    && slot == "value"
+                    && matches!(ty,ClickType::Program(p) if integer_conversions::machine_integer_source_type(*p))
+                {
+                    continue;
+                }
                 let implementation = definitions.get(actual.as_str()).ok_or_else(|| {
                     ClickError::new(format!(
                         "unknown implementation `{actual}` for `{qualified}`"
@@ -352,6 +389,9 @@ pub(super) fn check_implementation_cycles(
     for (owner, instances) in &catalog.instances {
         for instance in instances.values() {
             for (member, implementation) in &instance.functions {
+                if implementation == "to_integer" && owner == "IntRange" && member == "value" {
+                    continue;
+                }
                 let key = format!("{owner}::{member}");
                 let source = definitions[key.as_str()].name();
                 let from = slot(source, &mut slots, &mut names, &mut edges);
