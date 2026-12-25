@@ -689,7 +689,7 @@ fn may_hold_unwritten_storage(
             returned_by,
             assumptions,
         )
-        || super::unwritten_overlap::base_spellings(&start, assumptions)
+        || super::unwritten_overlap::spellings_on_its_line(&start, assumptions)
             .iter()
             .skip(1)
             .any(|alias| {
@@ -783,7 +783,7 @@ fn written(
             || memory.is_zeroed_heap_address(start, bytes, assumptions)
     };
     written_at(start)
-        || super::unwritten_overlap::base_spellings(start, assumptions)
+        || super::unwritten_overlap::spellings_on_its_line(start, assumptions)
             .iter()
             .skip(1)
             .any(written_at)
@@ -805,7 +805,7 @@ fn elements_are_initialized(
     }
     (0..bytes / width).all(|index| {
         let element = start.offset_by_bytes(index * width);
-        let names = || super::unwritten_overlap::base_spellings(&element, assumptions);
+        let names = || super::unwritten_overlap::spellings_on_its_line(&element, assumptions);
         written(memory, &element, width, assumptions)
             || super::unwritten_overlap::bytes_are_written(memory, &names(), width, assumptions)
             || element_types_of_width(width).iter().any(|value_type| {
