@@ -2486,3 +2486,4 @@ generated in resource bodies. Speed not measured.
 - 07:18 (real, 12-25): row 313 refreshed 6ac952d091 (on master 8d5895c64e), composes with #7710, loss 1 has three ways round.
 - 07:18 (real, 12-25): row 307 repair NOT sound (named resource returning s->p[0..2] uninitialized); lane 21 traces; #7949 stays held at 8fe1eed8cf. #7956 pushes on gate success. #7959 now 4d545f7b2f (tests only), auto-merge on.
 - 07:19 (real, 12-25): lane 4: #7919 recheck clean; only 336 relies on impossible ==; quick test for new reports: prove the opposite of the precondition with no assumptions. Lane 1: #7956+#7959 cJSON cost flat.
+- 07:20 (real, 12-25): #7938 new head 301aad8178 (exact_int32_end; +348/-91), malloc(n) refusal (<10 lines) goes in too, then freeze; lane 6 table on the final head; 7 extra raise-lower failures to name. USER for final size.
