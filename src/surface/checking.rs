@@ -107,19 +107,20 @@ fn produced_range_left_uninitialized(
         let Resource::Memory(range) = fact.resource() else {
             return None;
         };
-        let runs = (expected.len() == segments.len())
-            .then(|| {
-                crate::surface::lowering::contract_segment_value_runs(
-                    parameter_binding.parameters,
-                    &segments[index],
-                )
-            })
-            .flatten();
+        let segment = (expected.len() == segments.len()).then(|| &segments[index]);
+        let runs = segment.and_then(|segment| {
+            crate::surface::lowering::contract_segment_value_runs(
+                parameter_binding.parameters,
+                segment,
+            )
+        });
+        let padding = segment.and_then(crate::surface::lowering::contract_segment_padding);
         (!crate::kernel::returned_range_is_initialized(
             entry_state,
             post_state,
             range,
             runs.as_deref(),
+            padding.as_ref(),
             assumptions,
         ))
         .then(|| {
@@ -367,40 +368,6 @@ pub(super) fn prove_ensure_resource<'e>(
             }
         }
     })
-}
-
-pub(super) fn evaluate_witness_tactic_value(
-    witness: &ProofWitness,
-    claim_label: &str,
-    path_index: usize,
-    tactic_index: usize,
-    contract_environment: ContractEnvironment<'_>,
-    pre_state: &ExecutionState,
-    post_state: &ExecutionState,
-    result: Option<FixedStateResult<'_>>,
-    assumptions: &PureFactContext,
-    spec_definitions: SpecDefinitions<'_>,
-    recorded_states: &RecordedStates,
-) -> Result<crate::kernel::ExecutionValue, ClickError> {
-    let mut active_functions = BTreeSet::new();
-    let value = evaluate_contract_expression_with_environment(
-        contract_environment.values,
-        contract_environment.array_refs,
-        pre_state,
-        post_state,
-        result,
-        assumptions,
-        witness.value(),
-        spec_definitions,
-        recorded_states,
-        &mut active_functions,
-    )
-    .map_err(|message| {
-        ClickError::new(format!(
-            "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: could not evaluate witness value: {message}"
-        ))
-    })?;
-    Ok(value)
 }
 
 pub(super) fn apply_witness_tactic(

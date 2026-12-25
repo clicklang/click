@@ -456,17 +456,9 @@ impl ProofCertificate {
                     if matches!(proof.steps(), [ProofStep::CloseByFact]) {
                         continue;
                     }
-                    // A member the planner guarded by earlier members, `have
-                    // g implies m by { intro() { ... } }`, is written as `have
-                    // m`: its guards are established here, and later proofs
-                    // at the back edge, such as the ranking measure's, cite
-                    // the member itself, as the bundle closure publishes it.
-                    let (mut proposition, mut proof) = (proposition, &**proof);
-                    while let SyntaxProposition::Implies(_, consequent) = proposition
-                        && let [ProofStep::IntroBlock { binder: None, body }] = proof.steps()
-                    {
-                        (proposition, proof) = (consequent, body);
-                    }
+                    // A `have` states its declared clause whole: the planner
+                    // introduced any earlier members' guards before it, so a
+                    // guard left here is the invariant's own antecedent.
                     members.push(ProofTactic::Have(ProofHave {
                         name: None,
                         proposition: proposition.clone(),

@@ -23,11 +23,11 @@
         "sources": {
           "scalar.rs": {
             "artifact": {
-              "bytes": 131683,
+              "bytes": 132101,
               "path": ".click/captures/scalar_boxes/scalar.rs.ullbc",
-              "sha256": "f8e5f7a0d2aaf02b81fc9016a1ed1ea668947cb89bf665fbd9cb1256d0a4b328"
+              "sha256": "ad9f05f6c1cadc11d6c7de52c1adf5cc0d18ece4f291785e8e7a30bf1d67760c"
             },
-            "identity": "0c849059fd4101293f219d79245c3c6300630052edc2b17c3d767c2f224ab00f",
+            "identity": "b802cf96bf7ebf9d07abc28b3384fb1f1a0d558470021427a28cda995c7a6b3d",
             "inputs": {
               "scalar.rs": "a85f51b86618f514b3ad3745ae3c9f92a4847dc973baeb15a08981ead15e062d"
             }

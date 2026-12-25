@@ -45,6 +45,8 @@ impl std::fmt::Debug for InstanceSite {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct Catalog {
+    /// The immutable prelude is shared across linked modules.
+    standard: Option<std::sync::Arc<Catalog>>,
     proof_order: BTreeMap<String, usize>,
     pub declarations: BTreeMap<String, Bound>,
     pub instances: BTreeMap<String, BTreeMap<AlgebraicValueType, Instance>>,
@@ -55,21 +57,33 @@ fn declaration_error(message: impl Into<String>) -> ClickError {
     ClickError::new(message).with_kind(ClickErrorKind::Type)
 }
 
-fn builtin(name: &str) -> bool {
-    matches!(name, "Packable" | "uintn")
+pub(super) fn builtin(name: &str) -> bool {
+    matches!(name, "Packable" | "uintn" | "intn")
+}
+
+// These two operations have no Click body or user binding. A native
+// format supplies its width directly, including before its laws are proved.
+fn native_width(owner: &str, slot: &str) -> bool {
+    matches!(owner, "intn" | "uintn") && slot == "bits"
 }
 
 impl Catalog {
+    #[cfg(test)]
+    pub(super) fn attach_standard_for_test(&mut self, standard: std::sync::Arc<Catalog>) {
+        self.standard = Some(standard);
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.declarations.is_empty() && self.instances.is_empty()
+        self.standard.is_none() && self.declarations.is_empty() && self.instances.is_empty()
+    }
+
+    pub fn declaration(&self, name: &str) -> Option<&Bound> {
+        self.declarations
+            .get(name)
+            .or_else(|| self.standard.as_ref()?.declarations.get(name))
     }
 
     pub fn declare(&mut self, name: String, bound: Bound) -> Result<(), ClickError> {
-        if builtin(&name) {
-            return Err(declaration_error(format!(
-                "cannot redefine built-in bound `{name}`"
-            )));
-        }
         if self.declarations.insert(name.clone(), bound).is_some() {
             return Err(declaration_error(format!(
                 "duplicate bound declaration `{name}`"
@@ -79,11 +93,6 @@ impl Catalog {
     }
 
     pub fn insert(&mut self, name: String, mut instance: Instance) -> Result<(), ClickError> {
-        if builtin(&name) {
-            return Err(declaration_error(format!(
-                "cannot declare an instance of built-in bound `{name}`"
-            )));
-        }
         generics::normalize_argument(&mut instance.ty);
         let key = lowering::click_type_to_algebraic_value_type(&instance.ty)
             .map_err(declaration_error)?;
@@ -108,6 +117,9 @@ impl Catalog {
     }
 
     pub fn import(&mut self, source: &Self) -> Result<(), ClickError> {
+        if self.standard.is_none() {
+            self.standard = source.standard.clone();
+        }
         for (name, bound) in &source.declarations {
             self.declare(name.clone(), bound.clone())?;
         }
@@ -134,6 +146,7 @@ impl Catalog {
         self.instances
             .get(name)
             .and_then(|table| table.get(&key))
+            .or_else(|| self.standard.as_ref()?.instances.get(name)?.get(&key))
             .ok_or_else(|| {
                 format!(
                     "type `{}` has no instance of `{name}`",
@@ -145,12 +158,25 @@ impl Catalog {
 
 /// Resolve parents once at the declaration. A call forwards the selected
 /// slot directly, regardless of the number of other bounds on its caller.
-pub(super) fn resolve(file: &mut ClickFile, imports: Option<&ClickFile>) -> Result<(), ClickError> {
+pub(super) fn resolve(
+    file: &mut ClickFile,
+    imports: Option<&ClickFile>,
+    library: Option<&std::sync::Arc<Catalog>>,
+) -> Result<(), ClickError> {
+    if let Some(library) = library {
+        for name in file.bounds.declarations.keys() {
+            if library.declarations.contains_key(name) {
+                return Err(ClickError::new(format!(
+                    "cannot redeclare prelude bound `{name}`"
+                )));
+            }
+        }
+        std::sync::Arc::make_mut(&mut file.bounds).standard = Some(library.clone());
+    }
     laws::prepare(file);
     let visible = |name: &str| {
         file.bounds
-            .declarations
-            .get(name)
+            .declaration(name)
             .or_else(|| imports?.bounds.declarations.get(name))
             .ok_or_else(|| declaration_error(format!("unknown bound `{name}`")))
     };
@@ -186,6 +212,14 @@ pub(super) fn resolve(file: &mut ClickFile, imports: Option<&ClickFile>) -> Resu
             }
         }
         required.extend(parents);
+        // A user bound may itself extend a native family. Expand that
+        // family's fixed guarantees here, once on the declaration.
+        if required.contains("uintn") || required.contains("intn") {
+            required.insert("Packable".to_owned());
+            if file.bounds.declaration("IntRange").is_some() {
+                required.insert("IntRange".to_owned());
+            }
+        }
     }
     Ok(())
 }
@@ -206,8 +240,7 @@ pub(super) fn check_parents(
     for (name, table) in &local.bounds.instances {
         let declaration = file
             .bounds
-            .declarations
-            .get(name)
+            .declaration(name)
             .ok_or_else(|| declaration_error(format!("unknown bound `{name}`")))?;
         for instance in table.values() {
             let ty = &instance.ty;
@@ -240,18 +273,21 @@ pub(super) fn select_function(
     substitution: &generics::TypeSubstitution,
 ) -> Result<ClickFunctionDefinition, String> {
     if let Some((owner, slot)) = member.name().split_once("::")
-        && let Some(bound) = env.bounds.declarations.get(owner)
+        && let Some(bound) = env.bounds.declaration(owner)
         && bound.functions.contains(slot)
     {
         let ty = substitution
             .get(&bound.parameter)
             .ok_or_else(|| format!("missing type argument for `{owner}::{slot}`"))?;
-        if generics::forwarded_parameter(ty).is_none() {
+        if !native_width(owner, slot) && generics::forwarded_parameter(ty).is_none() {
             let instance = env.bounds.instance(owner, ty)?;
             let name = instance
                 .functions
                 .get(slot)
                 .ok_or_else(|| format!("missing operation `{owner}::{slot}`"))?;
+            if name == "to_integer" {
+                return generics::instantiate_function(member, substitution);
+            }
             return env
                 .get(name)
                 .cloned()
@@ -268,7 +304,7 @@ pub(super) fn validate_functions(
     independent: &BTreeSet<String>,
 ) -> Result<(), ClickError> {
     for (name, table) in &local.bounds.instances {
-        let class = &file.bounds.declarations[name];
+        let class = file.bounds.declaration(name).expect("checked bound");
         for instance in table.values() {
             let ty = &instance.ty;
             let args = generics::TypeSubstitution::from([(class.parameter.clone(), ty.clone())]);
@@ -281,12 +317,27 @@ pub(super) fn validate_functions(
             }
             for slot in &class.functions {
                 let qualified = format!("{name}::{slot}");
+                if native_width(name, slot) {
+                    if instance.functions.contains_key(slot) {
+                        return Err(ClickError::new(format!(
+                            "cannot override native operation `{qualified}`"
+                        )));
+                    }
+                    continue;
+                }
                 let actual = instance.functions.get(slot).ok_or_else(|| {
                     ClickError::new(format!(
                         "missing operation `{qualified}` for `{}`",
                         validation::describe_click_type(ty)
                     ))
                 })?;
+                if actual == "to_integer"
+                    && name == "IntRange"
+                    && slot == "value"
+                    && matches!(ty,ClickType::Program(p) if integer_conversions::machine_integer_source_type(*p))
+                {
+                    continue;
+                }
                 let implementation = definitions.get(actual.as_str()).ok_or_else(|| {
                     ClickError::new(format!(
                         "unknown implementation `{actual}` for `{qualified}`"
@@ -352,6 +403,9 @@ pub(super) fn check_implementation_cycles(
     for (owner, instances) in &catalog.instances {
         for instance in instances.values() {
             for (member, implementation) in &instance.functions {
+                if implementation == "to_integer" && owner == "IntRange" && member == "value" {
+                    continue;
+                }
                 let key = format!("{owner}::{member}");
                 let source = definitions[key.as_str()].name();
                 let from = slot(source, &mut slots, &mut names, &mut edges);

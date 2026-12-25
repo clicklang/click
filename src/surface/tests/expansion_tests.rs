@@ -15,6 +15,33 @@ fn replay_expanded_theorem(
 }
 
 #[test]
+fn a_true_antecedent_does_not_supply_a_rewrite_before_unfolding() {
+    let sources = [(
+        "search.c",
+        r"int compare_keys(int a, int b, unsigned *calls) {
+    *calls += 1;
+    if (a < b) return -1;
+    if (a > b) return 1;
+    return 0;
+}",
+    )];
+    let source = r#"verifying "search.c";
+function less(a: int32, b: int32) -> Bool { a < b }
+int32 compare_keys(int32 a, int32 b, uint32* calls) {
+    owns *calls;
+    ensures result > 0 implies less(b, a) by {
+        reveal(less(b, a));
+    }
+}
+"#;
+    // On the positive return path the antecedent reduces to true.
+    // The definition can be unfolded directly under that assumption.
+    let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result > 0");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    replay_expanded_claim(source, &expanded, &sources, &claim).unwrap();
+}
+
+#[test]
 fn expanded_rewrite_preserves_the_signed_byte_view_of_an_allocation() {
     let sources = [(
         "cast.c",
@@ -17332,18 +17359,30 @@ fn nested_early_returns_retain_only_the_boundaries_they_cross() {
         int32 f(int32 x, int32 y) {
             ensures result >= 1;
         }"#;
-    for (body, private) in [
-        ("if (x) { if (y) return 1; return 2; } return 3;", false),
-        ("if (x) { if (y) return 1; } return 3;", true),
+    for (body, finishes) in [
+        // return 3 belongs after the outer branch.
+        ("if (x) { if (y) return 1; return 2; } return 3;", 0),
+        // The inner false path needs the outer successor.
+        ("if (x) { if (y) return 1; } return 3;", 2),
+        // The inner arms share a return the outer arm holds. Each finishes,
+        // so the arm around them does too, as does its sibling.
+        (
+            "if (x) { int32 r; if (y) { r = 1; } else { r = 2; } return r; } return 3;",
+            4,
+        ),
+        // A decided branch between them, stepped through, passes the
+        // transfer on.
+        (
+            "if (x) { if (x) { int32 r; if (y) { r = 1; } else { r = 2; } return r; } } return 3;",
+            4,
+        ),
     ] {
         let c = format!("int32 f(int32 x, int32 y) {{ {body} }}");
         let sources = [("f.c", c.as_str())];
         let expanded = expand_function_proof_source(click, &sources, "f").unwrap();
-        // Only the second inner false path needs the outer successor.
-        // In the first proof return 3 belongs after the outer branch.
         assert_eq!(
             expanded.matches("finish();").count(),
-            if private { 2 } else { 0 },
+            finishes,
             "{body}\n{expanded}"
         );
         without_implicit_solve_for_claim(
@@ -24521,6 +24560,59 @@ fn loop_otherwise_expands_without_by() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay both false-guard count names and check their scope"]
+fn loop_otherwise_names_the_same_count_as_the_invariant_and_exit() {
+    let program = [("loop.c", "int f(int x) { while (x > 0) x--; return x; }")];
+    let source = r#"verifying "loop.c";
+int f(int x) {
+    requires x == 9;
+    ensures result == 0;
+} by {
+    loop {
+        invariant x >= 0;
+        invariant to_integer(x) + iterations == 9;
+        decreases x;
+        otherwise {
+            have iterations == loop(0).iterations by { close(); }
+            have to_integer(x) + loop(0).iterations == 9 by { close(); }
+            have iterations == 9 by { close(); }
+        }
+    }
+    have loop(0).iterations == 9 by { close(); }
+    step();
+}"#;
+    checked_branch_expansion(source, &program, "ensures result == 0;");
+    let false_goal = source.replace("have iterations == 9", "have to_integer(x) == 5");
+    let refusal = verify_c_sources(&false_goal, &program).expect_err("x is zero at the exit");
+    let report = refusal.concise_report();
+    assert!(
+        report.contains("to_integer(x) + iterations == 9") && !report.contains("<unnamed"),
+        "{report}"
+    );
+    for (site, replacement, unknown) in [
+        (
+            "loop {",
+            "have 0 <= loop(0).iterations by { close(); } loop {",
+            "loop(0).iterations",
+        ),
+        (
+            "step();",
+            "have 0 <= iterations by { close(); } step();",
+            "iterations",
+        ),
+    ] {
+        let invalid = source.replace(site, replacement);
+        let refusal = verify_c_sources(&invalid, &program).expect_err("count outside its scope");
+        let report = refusal.concise_report();
+        assert!(
+            report.contains(&format!("unbound variable `{unknown}`")),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn loop_otherwise_proof_steps_export_facts_and_replay() {
     let (source, input) = mdtest_sources("mdtests/loop_otherwise_proof_steps.md");
     let sources = crate::source::source_refs(&input);
@@ -27265,6 +27357,64 @@ int long_word(long n, long i) { return wide(n - i); }
     }
 }
 
+/// An array inside a struct embedded in a returned struct prints as that
+/// member, not as the array beside it.
+#[test]
+fn a_nested_returned_struct_array_expands_and_replays() {
+    let program = r#"struct pair { int left[2]; int right[2]; };
+struct middle { int before; struct pair pair; };
+struct outer { int tag; struct pair first; struct middle middle; };
+struct outer make(int x) {
+    struct outer made;
+    made.tag = 0;
+    made.first.left[0] = x;
+    made.first.left[1] = x;
+    made.first.right[0] = x;
+    made.first.right[1] = x;
+    made.middle.before = 0;
+    made.middle.pair.left[0] = x;
+    made.middle.pair.left[1] = x;
+    made.middle.pair.right[0] = x;
+    made.middle.pair.right[1] = x;
+    return made;
+}
+int *same(int *q) { return q; }
+int f(void) { return *same(make(3).MEMBER) * 10; }
+"#;
+    let sidecar = r#"verifying "a.c";
+
+struct outer make(int32 x) {
+    ensures result.MEMBER[0] == x;
+}
+
+int32* same(int32* q) {
+    ensures result == q;
+}
+
+int32 f() {
+    ensures result == 30;
+}
+"#;
+    for member in [
+        "first.left",
+        "first.right",
+        "middle.pair.left",
+        "middle.pair.right",
+    ] {
+        let program = program.replace("MEMBER", member);
+        let source = sidecar.replace("MEMBER", member);
+        let sources = [("a.c", program.as_str())];
+        let claim = crate::surface::claim_labels::claim(&source, &sources, "ensures result == 30");
+        let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+        assert!(
+            expanded.contains(&format!("returned_record->{member})")),
+            "{expanded}"
+        );
+        crate::surface::claim_labels::replay_expanded_claim(&source, &expanded, &sources, &claim)
+            .unwrap();
+    }
+}
+
 #[test]
 fn a_signed_product_of_a_narrowed_long_expands_and_replays() {
     let source = r#"verifying "a.c";
@@ -27623,6 +27773,99 @@ fn loop_owned_view_call_expands_and_replays() {
     let expanded = expand_checked_grouped_claim(&source, &verified, "caller").unwrap();
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim(&expanded, &sources, "loop {"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+/// After `p` is reassigned, its earlier value is written `old(p)`, and an
+/// array argument written `old(p)` is read at entry. Bytes read after a store
+/// name the point they are read at, with `p` as it was there.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_87")]
+fn an_array_argument_of_a_reassigned_pointer_expands_at_its_own_point() {
+    let sources = [(
+        "f.c",
+        "int f(unsigned char *p) { int i = 0; while (i < 3) { p[1] = 7; i = i + 1; } p = p + 1; return i; }",
+    )];
+    let source = r#"verifying "f.c";
+        function first(p: uint8[]) -> Integer { to_integer(p[0]) }
+        int32 f(uint8* p) {
+            owns p[0..2];
+            requires first(p) == 5;
+            ensures result == 3;
+        } by {
+            step_until(loop(0).entry);
+            loop {
+                decreases 3 - i;
+                invariant 0 <= i and i <= 3;
+                invariant p == old(p);
+                invariant p[0] == 5u8;
+                initialize by { have p[0] == 5u8 by { reveal(first(p)); close(); } close(); }
+            }
+            let after = statement(2).entry;
+            have first(p) == 5 by { reveal(first(p)); close(); }
+            step();
+            have at(after, first(p)) + 1 == 6;
+            step_until(function.exit);
+            close();
+        }"#;
+    let expanded = expand_function_proof_source(source, &sources, "f").unwrap();
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by {"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+/// An invariant that is itself an implication is a member stated whole. On a
+/// path whose facts refute its antecedent, its consequent alone is false.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_87")]
+fn an_implication_invariant_expands_with_the_antecedent_its_path_refutes() {
+    let sources = [(
+        "f.c",
+        "int32 f(int32 n) { int32 i = 0; int32 left = 1; while (i < n) { i = i + 1; if (i == n) { left = 0; } } return left; }",
+    )];
+    let source = r#"verifying "f.c";
+        int32 f(int32 n) {
+            requires n > 0;
+            ensures result == 0;
+        } by {
+            step_until(loop(0).entry);
+            loop {
+                decreases n - i;
+                invariant 0 <= i and i <= n;
+                invariant left == 0 or left == 1;
+                invariant left != 0 implies i < n;
+                invariant left == 0 implies i == n;
+                maintain by {
+                    step();
+                    if i == n {
+                        finish();
+                        step_until(loop.back_edge);
+                        have left == 0;
+                    } else {
+                        finish();
+                        step_until(loop.back_edge);
+                        have left == 1;
+                    }
+                }
+            }
+            step_until(function.exit);
+            close();
+        }"#;
+    let expanded = expand_function_proof_source(source, &sources, "f").unwrap();
+    // Once in `initialize` and once on each path of `maintain`.
+    assert_eq!(
+        expanded
+            .matches("have left != 0 implies i < n by {")
+            .count(),
+        3,
+        "{expanded}"
+    );
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by {"),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
@@ -28583,6 +28826,8 @@ test_batches! {
     ],
     expansion_batch_87: [
         saved_word_equality_expansion_cold_replay,
+        an_array_argument_of_a_reassigned_pointer_expands_at_its_own_point,
+        an_implication_invariant_expands_with_the_antecedent_its_path_refutes,
         structural_invariant_bundles_expand_as_ordered_member_haves,
         explicit_and_implicit_existential_requirements_expand_without_search,
     ],
@@ -32470,4 +32715,125 @@ int f(int x) {
     checked_branch_expansion(source, &program, "ensures result == 0;");
     let impossible = source.replace("fact 0 <= iterations", "fact 0 > iterations");
     assert!(verify_c_sources(&impossible, &program).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: check both definedness obligations and replay the conditional allocation"]
+fn a_fresh_allocation_keeps_the_callers_read_but_does_not_define_a_distance() {
+    let program = [(
+        "ret.c",
+        r#"void *make(void);
+void *f(unsigned char **b, unsigned char *p) {
+    unsigned char *q = make();
+    if (q == 0) return 0;
+    return q;
+}"#,
+    )];
+    let source = r#"verifying "ret.c";
+extern void* make() {
+    if result != 0 {
+        allocates(result, 2u64);
+        produces uninitialized((result as (uint8*))[0u64..2u64]);
+    }
+}
+void* f(uint8** b, uint8* p) {
+    views b[0..1];
+    if result != 0 {
+        allocates(result, 2u64);
+        produces uninitialized((result as (uint8*))[0u64..2u64]);
+    }
+} by {
+    step_until(statement(1).entry);
+    branch {
+        true => { step_until(function.exit); }
+        false => {}
+    }
+    have defined(b[0]) by { close(); }
+    step();
+}"#;
+    checked_branch_expansion(source, &program, "have defined(b[0])");
+    let distance = source.replace("defined(b[0])", "(p - b[0]) == (p - b[0])");
+    let missing = verify_c_sources(&distance, &program).expect_err("no pointer-distance premise");
+    let report = missing.concise_report();
+    assert!(
+        report.starts_with("unsuccessful search:") && report.contains("defined((p -"),
+        "{report}"
+    );
+    let given = distance.replace(
+        "views b[0..1];",
+        "views b[0..1]; requires defined(p - b[0]);",
+    );
+    verify_c_sources(&given, &program).unwrap();
+    let unwritten = source.replace("defined(b[0])", "defined(q[0])");
+    assert!(verify_c_sources(&unwritten, &program).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay machine arguments over a theorem's Integer parameter"]
+fn machine_tactics_accept_calls_over_integers_but_not_bare_integers() {
+    let source = r#"function g(j: Integer) -> uint64 { if j == 0 { 0u64 } else { 1u64 } }
+theorem t(m: Integer) {
+    requires forall (k: uint64) { k <= k };
+    ensures exists (w: uint64) { w == g(m) } by {
+        instantiate(forall (k: uint64) { k <= k }, g(m));
+        witness(g(m));
+        close();
+    }
+}"#;
+    let claim = crate::surface::claim_labels::claim(source, &[], "ensures exists");
+    let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
+    replay_expanded_theorem(source, &expanded, &claim).unwrap();
+    for (call, replacement, expected) in [
+        ("}, g(m));", "}, m);", "is an Integer binding"),
+        (
+            "witness(g(m))",
+            "witness(m)",
+            "expected uint64, got Integer",
+        ),
+        ("witness(g(m))", "witness(g(m + 1))", "could not establish"),
+    ] {
+        let refusal = verify_click_theorems(&source.replace(call, replacement))
+            .err()
+            .expect("wrong argument type or witness value");
+        let report = refusal.concise_report();
+        assert!(report.contains(expected), "{report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay machine arguments over obtained, current and exited loop counts"]
+fn machine_tactics_resolve_the_integers_in_scope_at_each_step() {
+    let program = [("loop.c", "int f(int x) { while (x > 0) x--; return x; }")];
+    let source = r#"verifying "loop.c";
+function g(j: Integer) -> uint64 { 0u64 }
+int f(int x) {
+    requires x >= 0;
+    requires forall (k: uint64) { k <= k };
+    requires exists (m: Integer) { m == 0 };
+    ensures result == 0;
+} by {
+    let m = obtain(exists (m: Integer) { m == 0 });
+    instantiate(forall (k: uint64) { k <= k }, g(m));
+    have exists (k: uint64) { k == g(m) } by { witness(g(m)); close(); }
+    loop {
+        invariant x >= 0;
+        invariant 0 <= iterations;
+        decreases x;
+        maintain by {
+            instantiate(forall (k: uint64) { k <= k }, g(iterations));
+            have exists (k: uint64) { k == g(iterations) } by { witness(g(iterations)); close(); }
+            step();
+        }
+    }
+    instantiate(forall (k: uint64) { k <= k }, g(loop(0).iterations));
+    have exists (k: uint64) { k == g(loop(0).iterations) } by {
+        witness(g(loop(0).iterations));
+        close();
+    }
+    step();
+}"#;
+    checked_branch_expansion(source, &program, "ensures result == 0;");
 }

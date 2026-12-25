@@ -56,6 +56,25 @@ impl PreparedRustImport {
     pub fn logical_source(&self) -> &str {
         &self.inner.export.logical_source
     }
+    /// The same capture read as the file `source`, so that what is local to
+    /// either file has the same identity in both and equality decides.
+    pub(crate) fn read_as(&self, source: &str) -> Self {
+        if self.logical_source() == source {
+            return self.clone();
+        }
+        let mut export = self.inner.export.clone();
+        source.clone_into(&mut export.logical_source);
+        Self {
+            inner: Arc::new(Inner {
+                trust_counts: self.inner.trust_counts,
+                interfaces: self.inner.interfaces.clone(),
+                function_index: self.inner.function_index.clone(),
+                export,
+                identity: self.inner.identity.clone(),
+                execution: Default::default(),
+            }),
+        }
+    }
     pub(super) fn assumes(&self, name: &str) -> bool {
         !self.inner.interfaces.is_empty()
             && self

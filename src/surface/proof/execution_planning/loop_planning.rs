@@ -544,8 +544,7 @@ fn loop_exit_recorded_states(
             state.clone(),
         );
     }
-    let iterations = crate::kernel::KernelTermImport::default().integer(&iterations.clone().into());
-    recorded_states.record_loop_iterations_root(loop_index, iterations);
+    recorded_states.record_loop_iterations(loop_index, iterations);
     recorded_states
 }
 
@@ -729,6 +728,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     tactics: &[ProofTactic],
     loop_entry: &ExecutionState,
     exit_state: &ExecutionState,
+    iterations: &crate::kernel::IntegerTerm,
     exit_facts: &crate::kernel::ExecutionFacts,
     guard_points: Option<&RecordedRegionPoints>,
     context: &PlanningExecutionContext,
@@ -750,6 +750,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
         ProgramPointKind::Entry,
         loop_entry.clone(),
     );
+    recorded_states.record_loop_iterations(loop_index, iterations);
     if let Some(points) = guard_points {
         recorded_states.record_region_points(points);
     }
@@ -774,6 +775,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     .with_surface_local_scope(&phase_proof_scope(environment))
     .with_clause_scope(loop_clause_scope(environment, loop_index))
     .with_observation_environment(environment.function, environment.resource_environment)
+    .with_loop_iterations(iterations)
     .with_nested_tactic_capture(
         expansion_capture
             .as_deref()

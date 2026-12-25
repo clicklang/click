@@ -2678,7 +2678,42 @@ impl AnnotationLowerer<'_> {
                     .iter()
                     .map(|argument| self.lower_declared_resource_argument(argument, environment))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(super::declared_resource(*kind, name, arguments))
+                // A footprint read from memory is described in the state this
+                // spelling is read in.
+                let while_held = match self
+                    .spec_definitions
+                    .resources
+                    .and_then(|resources| resources.compiled_definitions.get())
+                {
+                    Some(definitions) => {
+                        crate::kernel::CompositeResourceDefinition::footprint_moment(
+                            definitions,
+                            name,
+                        )
+                    }
+                    None => Some(false),
+                };
+                let moment = while_held.map(|while_held| {
+                    let point = if environment.at_function_entry {
+                        SpecPoint::FunctionEntry
+                    } else {
+                        environment.current_point.clone()
+                    };
+                    let held = match &point {
+                        SpecPoint::At(_) => environment
+                            .reference_state
+                            .as_ref()
+                            .map(|state| state.held_record())
+                            .unwrap_or_default(),
+                        _ => Default::default(),
+                    };
+                    crate::kernel::SpecResourceMoment {
+                        point,
+                        while_held,
+                        held,
+                    }
+                });
+                Ok(super::declared_resource(*kind, name, arguments, moment))
             }
             R::Authority {
                 family,
@@ -2909,7 +2944,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        if let Some(value) = self.unsigned_primitive(&term, typing) {
+        if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }
         let boxed_integer = |child: SyntaxTerm| Box::new(self.integer_surface_term(child, typing));
@@ -3131,14 +3166,34 @@ impl Elaborator<'_> {
             SyntaxTerm::Call { name, arguments }
                 if name == "to_integer"
                     && arguments.len() == 1
-                    && let Some(parameter) = self.unsigned_parameter(&arguments[0], typing) =>
+                    && let Some(parameter) = self.observation_parameter(&arguments[0], typing) =>
             {
-                let [argument] =
-                    <[SyntaxTerm; 1]>::try_from(arguments.values).expect("one argument");
-                SurfaceTerm::Unsigned {
-                    parameter,
-                    op: UnsignedOp::Observe,
-                    operands: vec![self.algebraic_surface_term(argument, typing)],
+                let bounds = self.definitions.type_bounds.get(&parameter);
+                // The unsigned observation is primitive. Prefer it even
+                // in an uninhabited context requiring both families so
+                // an alias never expands back into itself.
+                if bounds.is_some_and(|b| b.contains("uintn")) {
+                    let [argument] =
+                        <[SyntaxTerm; 1]>::try_from(arguments.values).expect("one argument");
+                    SurfaceTerm::Unsigned {
+                        parameter: crate::kernel::TypeParameterName::intern(&parameter),
+                        op: UnsignedOp::Observe,
+                        operands: vec![self.algebraic_surface_term(argument, typing)],
+                    }
+                } else if bounds.is_some_and(|b| b.contains("intn")) {
+                    self.integer_surface_term(
+                        SyntaxTerm::Call {
+                            name: "IntRange::value".into(),
+                            arguments,
+                        },
+                        typing,
+                    )
+                } else {
+                    SurfaceTerm::Refused {
+                        message: format!(
+                            "Integer context cannot observe an operand of type parameter `{parameter}`"
+                        ),
+                    }
                 }
             }
             SyntaxTerm::Call { name, arguments }
@@ -3332,26 +3387,21 @@ impl Elaborator<'_> {
             })
     }
 
-    fn unsigned_parameter(
+    fn observation_parameter(
         &self,
         operand: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
-    ) -> Option<crate::kernel::TypeParameterName> {
-        let name = match self.contract_expression_click_type(operand, typing)? {
+    ) -> Option<String> {
+        match self.contract_expression_click_type(operand, typing)? {
             ClickType::Algebraic(AlgebraicTypeApplication {
                 rigid: true, name, ..
             })
-            | ClickType::Parameter(name) => name,
+            | ClickType::Parameter(name) => Some(name),
             ClickType::Program(InterfaceType::Parameter(p)) if p.has_abstract_size() => {
-                p.name().to_string()
+                Some(p.name().to_owned())
             }
-            _ => return None,
-        };
-        self.definitions
-            .type_bounds
-            .get(&name)
-            .is_some_and(|set| set.contains("uintn"))
-            .then(|| crate::kernel::TypeParameterName::intern(&name))
+            _ => None,
+        }
     }
 
     fn unsigned_calculation(
@@ -3563,7 +3613,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        if let Some(value) = self.unsigned_primitive(&term, typing) {
+        if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }
         let boxed_native = |child: SyntaxTerm| Box::new(self.native_surface_term(child, typing));
@@ -6327,7 +6377,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        if let Some(value) = self.unsigned_primitive(&term, typing) {
+        if let Some(value) = self.word_primitive(&term, typing) {
             return value;
         }
         if let SyntaxTerm::MachineContext(ty @ InterfaceType::Parameter(p), value) = term {

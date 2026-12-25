@@ -252,18 +252,8 @@ fn initialize_program_function_globals_with(
                 );
             }
         }
-        // Storage installed for a callee binds nothing in this frame.
-        if !bind {
-            continue;
-        }
-        let value = ExecutionValue::from(ProgramValue::typed_pointer(
+        let literal_resource = ResourceFact::view_memory(MemoryRange::object(
             slot.clone(),
-            literal.element_type().ptr(),
-        ))
-        .retain_pointer_result();
-        Arc::make_mut(&mut state.literal_values).insert(literal.identity().clone(), value.into());
-        let literal_resource = ResourceFact::own_memory(MemoryRange::object(
-            slot,
             crate::kernel::LayoutSize::Bytes(literal.bytes().len() as u32),
         ));
         if !function.is_program_entry()
@@ -276,6 +266,16 @@ fn initialize_program_function_globals_with(
                 .clone()
                 .unchecked_with_fact(literal_resource);
         }
+        // Storage installed for a callee binds nothing in this frame.
+        if !bind {
+            continue;
+        }
+        let value = ExecutionValue::from(ProgramValue::typed_pointer(
+            slot.clone(),
+            literal.element_type().ptr(),
+        ))
+        .retain_pointer_result();
+        Arc::make_mut(&mut state.literal_values).insert(literal.identity().clone(), value.into());
     }
     for global in function.global_variables() {
         let slot = SymbolicMemory::global_pointer(global.kernel_name());
@@ -1338,6 +1338,7 @@ pub(super) fn copy_aggregate_fields_from(
                 .is_some_and(|value| value.byte_width() != element_type.byte_width());
             if let Some(value) = known.filter(|_| !holds_other_width) {
                 let value = copied_cell_value(value, source_point, &source_field);
+                let value = copied_member(element_type, value, source_point, &source_field);
                 memory = memory.store_retained_invalidating_with_context(
                     destination_field,
                     value,
@@ -1456,8 +1457,12 @@ pub(super) fn copy_aggregate_fields_from(
                 )
             });
             if let Some(value) = value {
-                memory =
-                    memory.store_invalidating_with_context(destination_field, value, assumptions);
+                let value = copied_member(element_type, value.into(), source_point, &source_field);
+                memory = memory.store_retained_invalidating_with_context(
+                    destination_field,
+                    value,
+                    assumptions,
+                );
             }
         }
     }
@@ -1493,6 +1498,20 @@ pub(super) fn copy_aggregate_fields_from(
         );
     }
     memory
+}
+
+/// The value a copy stores for a `member`-typed field: a `_Bool` member may
+/// carry a byte that is no value of its type.
+fn copied_member(
+    member: ProgramType,
+    value: ExecutionValue,
+    source_point: &ProgramPoint,
+    source_field: &Address,
+) -> ExecutionValue {
+    if member != ProgramType::Bool {
+        return value;
+    }
+    crate::kernel::eval::copied_boolean_member(source_point, source_field, value)
 }
 
 /// The cell a copy writes for a field whose source cell holds `value`. A

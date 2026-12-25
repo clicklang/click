@@ -868,10 +868,11 @@ another `bool`; its integer value is written `flag as int32`.
 
 Boolean objects use Click's one-byte LP64 layout. A store writes the byte
 `b as uint8`, `1` or `0`, and a read of a byte `β` is the `Bool` `β != 0`.
-Nothing else writes a `bool` object's byte: a pointer of another type to one
-and a byte copy into one are refused
-(`mdtests/a_bool_cell_is_not_written_through_another_type.md`,
-`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). Pointers to boolean
+A `memcpy` straight into a `bool` object is refused
+(`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). A byte write or a copy
+over a struct can leave any byte in a `bool` member, so a read owes that the
+byte is 0 or 1
+([the rule](../../concepts/undefined-behavior.md#a-_bool-read-owes-a-byte-of-0-or-1)). Pointers to boolean
 objects and boolean pointer arithmetic are not modeled.
 
 ## Supported expressions and statements
@@ -2177,6 +2178,20 @@ A resource that owns bytes of two occurrences is therefore not lent as a view
 (`mdtests/two_string_literals_do_not_back_a_view_of_a_pair.md`,
 `mdtests/a_folded_pair_of_string_literals_is_not_lent.md`).
 Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
+A function views its literals, those of the functions it calls directly, and
+those the contracts of these functions name
+(`mdtests/a_string_literal_returned_through_two_functions_is_read.md`), and never
+owns them. It cannot fold one into a resource that owns it, or `produces` it for a
+caller (`mdtests/a_returned_string_literal_is_not_owned.md`,
+`mdtests/two_folded_string_literals_are_not_separate.md`). A contract returns a
+literal by naming it, as in `ensures result == f.string_literal(0);`, and the
+caller can then read its bytes (`mdtests/string_literals_call.md`,
+`mdtests/a_returned_choice_of_string_literals_is_read_by_the_caller.md`) and pass the
+pointer to a function that views them
+(`mdtests/a_returned_string_literal_is_passed_to_a_callee_that_views_it.md`).
+A view of a literal or of a file-scope constant ends inside the object
+(`mdtests/a_callee_does_not_view_a_string_literal_past_its_end.md`,
+`mdtests/a_callee_views_constant_storage_up_to_its_end.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
 through that pointer is undefined behavior. A literal is never a local or
@@ -3010,10 +3025,14 @@ own local. Build C that returns one with
 An object may be read or written only through its own type, up to signedness
 and qualifiers, or through a character type (C11 6.5p7). GCC at `-O2` assumes
 nothing else happens, so Click refuses such an access even when a `void *`
-round trip hides the conversion from the frontend. The object's type comes
-from its declaration: a local or local array, or a pointer parameter's
-pointee type. A pointer read from memory designates an object of its own
-pointee type unless it carries the declaration that formed it. `long` and
+variable hides the conversion from the frontend. A `void *` that a function
+returns carries no type, so an access through it is not checked against the
+object the pointer came from; optimizing builds pass `-fno-strict-aliasing`
+and do not rely on this check
+([optimization level](../cli/capture.md#optimization-level)). The object's
+type comes from its declaration: a local or local array, or a pointer
+parameter's pointee type. A pointer read from memory designates an object of
+its own pointee type unless it carries the declaration that formed it. `long` and
 `long long` are distinct, and so are pointer types with different pointees,
 signedness included: `unsigned long **` may not read a `long *` cell. `void *`
 cells may be read through any pointer type and the reverse. The diagnostic

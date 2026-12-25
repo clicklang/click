@@ -127,6 +127,20 @@ impl PreparedProgram {
         }
     }
 
+    /// The program's functions as `other` would hold them. A Rust crate's
+    /// locals and literals name its source, so it is read as `other`'s source.
+    pub fn execution_comparable_with(
+        &self,
+        other: &Self,
+    ) -> Result<std::sync::Arc<PreparedExecution>, String> {
+        match (self, other) {
+            (Self::Rust(import), Self::Rust(other)) => {
+                import.read_as(other.logical_source()).prepared_execution()
+            }
+            _ => self.prepare_execution(),
+        }
+    }
+
     /// The sources the program verifies, as the sidecar names them.
     pub fn logical_sources(&self) -> Vec<&str> {
         match self {
@@ -240,6 +254,9 @@ pub struct PreparedExecution {
     /// The virtual methods each polymorphic C++ class declares, by its name;
     /// `None` when its capture was made before they were recorded.
     pub cpp_virtual_methods: std::collections::BTreeMap<String, Option<Vec<String>>>,
+    /// The size and alignment the compiler gave each datatype the program
+    /// holds, bound while the program is lowered and verified.
+    pub value_layouts: crate::kernel::ValueLayouts,
 }
 
 /// `text` with every whole importer name it contains spelled as its source

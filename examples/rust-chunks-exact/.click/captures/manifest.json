@@ -23,11 +23,11 @@
         "sources": {
           "chunks.rs": {
             "artifact": {
-              "bytes": 404640,
+              "bytes": 404787,
               "path": ".click/captures/chunks/chunks.rs.ullbc",
-              "sha256": "1675617c07c9d0ca49e2ff056114d474431fff7869d7f7179f3032d87c97cc54"
+              "sha256": "34de5814219283bb35a9c899e7a41bfe03139c05a9f0f1392da22b3ba6768e6f"
             },
-            "identity": "8d3fed6d97449d6d30a3592962d0127acec663ccfb9c60f91315dec94ef05bc6",
+            "identity": "09911b673999279ae1dcebfc5ea225b8e4e4cea781fa1ac89c9b135af1959cbe",
             "inputs": {
               "chunks.rs": "8e06f0311715da73c6328a862d5bf4a1c36cb612ea46fc1ac65cd2202f0620c4"
             }

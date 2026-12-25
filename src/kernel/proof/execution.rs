@@ -1750,6 +1750,7 @@ impl CheckedResourceRewrite {
         selected: &ResourceFact,
         after_state: &ExecutionState,
         after_facts: &PureFactStore,
+        definitions: &[CompositeResourceDefinition],
         definition: &CompositeResourceDefinition,
         selected_children: Option<Arc<[(String, InstanceId)]>>,
     ) -> Result<Self, String> {
@@ -1861,9 +1862,12 @@ impl CheckedResourceRewrite {
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         for child in expanded.facts() {
             if let Some(owned) = child.owned_resource() {
+                let state = before_state.description();
+                let described =
+                    |resource: &Resource| Box::new(resource.described_in(definitions, &state));
                 allowed.push(Proposition::ResourceContains {
-                    parent: Box::new(selected.resource().clone()),
-                    child: Box::new(owned.clone()),
+                    parent: described(selected.resource()),
+                    child: described(owned),
                 })
             }
         }
@@ -2085,6 +2089,7 @@ impl CheckedResourceRewrite {
                     selected,
                     after_state,
                     after_facts,
+                    function.composite_resource_definitions(),
                     definition,
                     selected_children.clone(),
                 );
@@ -2237,6 +2242,7 @@ impl CheckedResourceRewrite {
                         selected,
                         function.composite_resource_definitions(),
                         &after_state.program_point(),
+                        &after_state.description(),
                         assumptions,
                     )
                 {
@@ -2739,14 +2745,17 @@ fn observed_containment_facts(
     parent: &Resource,
     children: &[ResourceFact],
     witnesses: &crate::kernel::functions::PrivateResourceWitnesses,
+    definitions: &[CompositeResourceDefinition],
+    state: &crate::kernel::StateDescription,
 ) -> Vec<Proposition> {
+    let described = |resource: &Resource| Box::new(resource.described_in(definitions, state));
     children
         .iter()
         .filter_map(ResourceFact::owned_resource)
         .map(|child| {
             witnesses.close(Proposition::ResourceContains {
-                parent: Box::new(parent.clone()),
-                child: Box::new(child.clone()),
+                parent: described(parent),
+                child: described(child),
             })
         })
         .collect()
@@ -2933,6 +2942,7 @@ impl CheckedResourceObservation {
             (body.children, body.raw_children, body.anonymous_witnesses)
         };
         let observed_at = after_state.program_point();
+        let described = after_state.description();
         let body_is_already_exposed = raw_children.iter().any(ResourceFact::is_own)
             && raw_children
                 .iter()
@@ -3045,8 +3055,13 @@ impl CheckedResourceObservation {
             anonymous_witnesses,
             [observed.resource()],
         );
-        let containment =
-            observed_containment_facts(observed.resource(), &raw_children, &witnesses);
+        let containment = observed_containment_facts(
+            observed.resource(),
+            &raw_children,
+            &witnesses,
+            function.composite_resource_definitions(),
+            &described,
+        );
         if projects_body
             && let Some(propositions) =
                 crate::kernel::functions::evaluate_composite_resource_loadable_propositions(
@@ -7013,6 +7028,7 @@ fn retain_return_context(
                     &authority,
                     definition,
                     &published.program_point(),
+                    &published.description(),
                     executed_under,
                 )
             {
@@ -8158,7 +8174,11 @@ impl ExecutionProofCore {
         let footprint_bound = self.last_footprint.as_ref().and_then(|footprint| {
             let bound = footprint.resource_bound.as_ref()?;
             Some(Proposition::ResourceContains {
-                parent: Box::new(bound.clone()),
+                // The region's footprint is what the bound covered at its entry.
+                parent: Box::new(bound.described_in(
+                    function.composite_resource_definitions(),
+                    &footprint.entry_description(),
+                )),
                 child: Box::new(Resource::Footprint(footprint.clone())),
             })
         });

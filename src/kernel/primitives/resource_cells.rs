@@ -9,6 +9,8 @@ pub struct ResourceCellLayout {
     pub field_count: Option<u32>,
     pub fields: Option<Arc<[(u32, ProgramType, u32)]>>,
     pub plain_integer: bool,
+    /// The gaps in each element, which the clause does not promise written.
+    pub padding: Option<ObjectPadding>,
 }
 
 /// Names one cell of an opened body. Naming is not a write: a cell whose bytes
@@ -34,7 +36,22 @@ fn name_cell(
 }
 
 impl ResourceCellLayout {
+    /// `memory` with the clause's cells named and its padding unwritten.
     pub fn name_range(
+        &self,
+        memory: SymbolicMemory,
+        naming_point: &ProgramPoint,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> SymbolicMemory {
+        let memory = match &self.padding {
+            Some(padding) => memory.with_range_padding(range, padding),
+            None => memory,
+        };
+        self.name_cells(memory, naming_point, range, assumptions)
+    }
+
+    fn name_cells(
         &self,
         mut memory: SymbolicMemory,
         naming_point: &ProgramPoint,
@@ -248,6 +265,12 @@ impl ExecutionState {
             crate::instrumentation::record_deterministic_work(1);
             memory = layout.name_range(memory, point, range, assumptions);
         }
+        self.viewing_memory_at_point(memory)
+    }
+
+    /// This state seeing `memory`, which records more about the same program
+    /// memory, at the point where it stands.
+    pub(super) fn viewing_memory_at_point(&self, mut memory: SymbolicMemory) -> Self {
         let mut state = self.clone();
         let source = super::intern_memory_ref(self.memory());
         let view = super::intern_memory_ref(&memory);
@@ -293,10 +316,32 @@ mod tests {
             field_count: Some(1),
             fields: None,
             plain_integer: false,
+            padding: None,
         };
         assert_eq!(range.parameter_object(), Some(parameter));
         let named = layout.name_range(memory, &point, &range, &PureFactContext::new());
         assert!(named.known_value(&base).is_some());
+    }
+
+    /// A view of a whole abstract value permits reading it, and no write to
+    /// it or read of a value of another type.
+    #[test]
+    fn a_view_of_a_whole_abstract_value_permits_reading_it() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::new(
+            AddressBase::Symbolic(crate::kernel::Variable(7)),
+            AddressOffset::constant(0),
+        );
+        let object = |name| {
+            let ty = ProgramType::Parameter(TypeParameterName::intern(name));
+            MemoryRange::access(base.clone(), ty)
+        };
+        let resources = crate::kernel::ResourceContext::new()
+            .unchecked_with_fact(ResourceFact::view_memory(object("T")));
+        let facts = crate::kernel::PureFactContext::new();
+        assert!(resources.permits_object_access(&object("T"), false, &facts));
+        assert!(!resources.permits_object_access(&object("T"), true, &facts));
+        assert!(!resources.permits_object_access(&object("U"), false, &facts));
     }
 
     /// Names the bytes `pointer[0..count]`.
@@ -313,6 +358,7 @@ mod tests {
             field_count: None,
             fields: None,
             plain_integer: false,
+            padding: None,
         };
         layout.name_range(memory.clone(), point, &range, assumptions)
     }

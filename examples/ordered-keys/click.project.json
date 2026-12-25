@@ -1,0 +1,20 @@
+{
+  "units": {
+    "boolean": {
+      "language": "c++",
+      "args": [
+        "-funsigned-char",
+        "-ffreestanding",
+        "-nostdinc",
+        "-nostdinc++"
+      ],
+      "sources": {
+        "boolean.cpp": {
+          "functions": [
+            "caller"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -23,11 +23,11 @@
         "sources": {
           "options.rs": {
             "artifact": {
-              "bytes": 177523,
+              "bytes": 177807,
               "path": ".click/captures/option_boxes/options.rs.ullbc",
-              "sha256": "cc371fe3e8e9642f4bf61008a5a16d42620df6715f3c0b4ef152a21da3c9fe05"
+              "sha256": "32dd6f263bb1e571d67df581a540467040817a8a6fcec7797ea8ff2189e93d6d"
             },
-            "identity": "814dff80fd09dc48903869802528ee10abc1e50ad62e3536a9db7cc6fa6519e0",
+            "identity": "ff4cc8809c4a0cbab3859b58e9c45f410f9a2ce46815466d556aa644669183fe",
             "inputs": {
               "options.rs": "1b47685174e592a14bce6b098adb36c8596c8df6a0821adc8e50551eb4eec8c5"
             }
