@@ -18,6 +18,7 @@ keys even when two records have different payloads.
 | [C](search.click) | `ByKey` relates the sign of the callback result to the order. The caller borrows both key fields and supplies a separate writable comparison counter. A negative result excludes the earlier key. |
 | [C++](boolean.click) | `LessKey` gives both directions of a Boolean comparison. `caller` excludes each earlier key and `tied_keys` derives equality when both directions are false. |
 | [Rust](compare.click) | The crate trait `Compare` models a counter and relates a signed result to the same key order. `Counted` inherits `before` and `Direct` overrides it. The `dyn` call retains its count and proves prefix exclusion without knowing the implementer. |
+| [C++ templates](configured.click) | Clang checks the `KeyOrder` expression and selects an overload per specialization. The two `Search` bodies each verify against the selected relation. One uses the order on the inputs and the other reverses it. |
 
 The order lives on projected keys. No comparison acquires permission to
 read the records from an order law. Each call needs its own contract and

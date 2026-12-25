@@ -34,6 +34,22 @@
           "compare.rs"
         ]
       }
+    },
+    "configured": {
+      "language": "c++",
+      "args": [
+        "-funsigned-char",
+        "-ffreestanding",
+        "-nostdinc",
+        "-nostdinc++"
+      ],
+      "sources": {
+        "configured.cpp": {
+          "functions": [
+            "opposite"
+          ]
+        }
+      }
     }
   }
 }

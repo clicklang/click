@@ -1115,6 +1115,19 @@ The importer retains the class and method identities from Clang. The artifact
 contains no allocator layout, object fields, or library body
 (`tests/cpp_import.rs::byte_vector_size_uses_a_layout_free_catalog_contract`).
 
+### Constrained templates at concrete types
+
+For a comparison that depends on overload resolution, export the calling
+function with its concrete specializations. Check a separate method
+contract at each specialization. In [ordered keys](https://github.com/clicklang/click/blob/master/examples/ordered-keys/configured.cpp),
+`KeyOrder` requires a well-formed nonthrowing comparison expression.
+[The sidecar](https://github.com/clicklang/click/blob/master/examples/ordered-keys/configured.click) checks that the signed policy orders
+inputs in one direction and the unsigned policy in the other. Inferring
+direction from concept satisfaction alone would give the wrong answer
+for one of them. See `mdtests/cpp_concept_selected_overload.md` for that
+failed obligation. This approach uses concrete instantiations, outside
+the uniform-body `templates` mode below.
+
 ### Class templates verified once
 
 A class template a source lists in `templates`, `Cell<T>`, is also exported at
