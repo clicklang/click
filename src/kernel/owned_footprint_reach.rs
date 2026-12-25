@@ -44,11 +44,15 @@ pub(super) fn propagate_footprint_reads(
 
 /// The cells a body owns whenever its clauses hold, by root pointer and
 /// constant byte offset, with the constant width owned there. Empty for a
-/// term that must be the same in every state.
+/// term that must be the same in every state. An arm of a `match` also owns
+/// the `outer` cells of the clauses outside it.
 #[derive(Default)]
-struct OwnedCells<'a>(HashMap<(&'a super::ProgramExpression, u64), u64>);
+struct OwnedCells<'a, 'outer> {
+    cells: HashMap<(&'a super::ProgramExpression, u64), u64>,
+    outer: Option<&'outer OwnedCells<'a, 'outer>>,
+}
 
-impl<'a> OwnedCells<'a> {
+impl<'a> OwnedCells<'a, '_> {
     fn own(&mut self, segment: &'a super::MemorySegment) {
         let (Some(start), Some(end)) = (constant(&segment.start), constant(&segment.end)) else {
             return;
@@ -56,14 +60,17 @@ impl<'a> OwnedCells<'a> {
         let (root, offset) = root_and_offset(&segment.base);
         let width = u64::from(segment.element_width);
         if start < end {
-            self.0
+            self.cells
                 .insert((root, offset + start * width), (end - start) * width);
         }
     }
 
     fn cover(&self, pointer: &'a super::ProgramExpression, width: u32) -> bool {
-        self.0
-            .get(&root_and_offset(pointer))
+        crate::instrumentation::record_deterministic_work(1);
+        let cell = root_and_offset(pointer);
+        self.cells
+            .get(&cell)
+            .or_else(|| self.outer?.cells.get(&cell))
             .is_some_and(|owned| u64::from(width) <= *owned)
     }
 }
@@ -102,7 +109,7 @@ fn root_and_offset(mut pointer: &super::ProgramExpression) -> (&super::ProgramEx
 
 /// Whether a program term of a definition reads only `owned` cells. Every
 /// form not listed counts as another read.
-fn fixed_program<'a>(expression: &'a super::ProgramExpression, owned: &OwnedCells<'a>) -> bool {
+fn fixed_program<'a>(expression: &'a super::ProgramExpression, owned: &OwnedCells<'a, '_>) -> bool {
     use super::ProgramExpression as E;
     match expression {
         E::Value(_) | E::Variable(_) => true,
@@ -129,7 +136,7 @@ fn fixed_program<'a>(expression: &'a super::ProgramExpression, owned: &OwnedCell
 }
 
 /// The same for a specification term.
-fn fixed_spec<'a>(expression: &'a super::SpecExpression, owned: &OwnedCells<'a>) -> bool {
+fn fixed_spec<'a>(expression: &'a super::SpecExpression, owned: &OwnedCells<'a, '_>) -> bool {
     use super::SpecExpression as E;
     match expression {
         E::Value(_) => true,
@@ -169,7 +176,7 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
 
 /// Whether the clause's own terms read only `owned` cells. A contained family
 /// is judged by its own definition.
-fn fixed_clause<'a>(spec: &'a super::ResourceSpec, owned: &OwnedCells<'a>) -> bool {
+fn fixed_clause<'a>(spec: &'a super::ResourceSpec, owned: &OwnedCells<'a, '_>) -> bool {
     use super::{ResourceQuantity, ResourceTerm};
     (match spec.quantity() {
         ResourceQuantity::One => true,
@@ -207,11 +214,14 @@ fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
 /// Whether every clause of the body is owned outright and reads only cells an
 /// earlier clause owns. Then no write can change what the instance covers
 /// while it is held folded: the first clause that would differ is read from
-/// cells that are the instance's own. Linear in the body.
-fn body_reads_only_owned_cells(definition: &CompositeResourceDefinition) -> bool {
-    if definition.matched.is_some()
-        || !definition.witnesses.is_empty()
-        || !definition.children.is_empty()
+/// cells that are the instance's own. The arm of a `match`, and every field of
+/// a named child, is chosen by the instance's fields, which are part of what is
+/// held. Linear in the body.
+fn body_reads_only_owned_cells(
+    definition: &CompositeResourceDefinition,
+    names: &BTreeSet<String>,
+) -> bool {
+    if !definition.witnesses.is_empty()
         || definition
             .condition
             .as_ref()
@@ -220,11 +230,41 @@ fn body_reads_only_owned_cells(definition: &CompositeResourceDefinition) -> bool
         return false;
     }
     let mut owned = OwnedCells::default();
-    definition.contains.iter().all(|spec| {
+    clauses_read_only_owned_cells(
+        &definition.contains,
+        &definition.children,
+        names,
+        &mut owned,
+    ) && definition.matched.iter().all(|body| {
+        body.arms.iter().all(|arm| {
+            let mut inside = OwnedCells {
+                cells: HashMap::new(),
+                outer: Some(&owned),
+            };
+            clauses_read_only_owned_cells(&arm.contains, &arm.children, names, &mut inside)
+        })
+    })
+}
+
+/// The same for the clauses of the unmatched body or of one arm, adding the
+/// cells they own to `owned`. Named children come after the other clauses. A
+/// family `names` lacks has no body to judge.
+fn clauses_read_only_owned_cells<'a>(
+    contains: &'a [super::ResourceSpec],
+    children: &'a [super::ResourceChildSpec],
+    names: &BTreeSet<String>,
+    owned: &mut OwnedCells<'a, '_>,
+) -> bool {
+    contains.iter().all(|spec| {
+        crate::instrumentation::record_deterministic_work(1);
         let plain = spec.access() == super::ResourceAccessMode::Own
             && spec.guard().is_none()
             && spec.view_iteration.is_none();
-        if !plain || !fixed_clause(spec, &owned) {
+        let defined = !matches!(spec.term(), super::ResourceTerm::Composite { .. })
+            || spec
+                .contained_definition_name()
+                .is_some_and(|name| names.contains(name));
+        if !plain || !defined || !fixed_clause(spec, owned) {
             return false;
         }
         // A counted clause may own nothing.
@@ -234,11 +274,20 @@ fn body_reads_only_owned_cells(definition: &CompositeResourceDefinition) -> bool
             owned.own(segment);
         }
         true
+    }) && children.iter().all(|child| {
+        crate::instrumentation::record_deterministic_work(1);
+        names.contains(&child.resource)
+            && child
+                .arguments
+                .iter()
+                .all(|argument| fixed_spec(argument, owned))
     })
 }
 
 /// Mark each definition that owns every cell its footprint is read from,
-/// itself and through every family it contains.
+/// itself and through every family it contains or names as a child. One pass
+/// over the bodies, then each definition is unmarked at most once, so a
+/// recursive family is not unrolled.
 fn propagate_reads_of_owned_cells(
     definitions: &mut [CompositeResourceDefinition],
     dependents: &[Vec<usize>],
@@ -248,19 +297,15 @@ fn propagate_reads_of_owned_cells(
         .map(|definition| definition.name().to_owned())
         .collect();
     for definition in definitions.iter_mut() {
-        definition.footprint_reads_only_owned_cells = body_reads_only_owned_cells(definition)
-            && definition.contains.iter().all(|spec| {
-                !matches!(spec.term(), super::ResourceTerm::Composite { .. })
-                    || spec
-                        .contained_definition_name()
-                        .is_some_and(|name| names.contains(name))
-            });
+        definition.footprint_reads_only_owned_cells =
+            body_reads_only_owned_cells(definition, &names);
     }
     let mut reaching: VecDeque<usize> = (0..definitions.len())
         .filter(|&index| !definitions[index].footprint_reads_only_owned_cells)
         .collect();
     while let Some(child) = reaching.pop_front() {
         for &parent in &dependents[child] {
+            crate::instrumentation::record_deterministic_work(1);
             if definitions[parent].footprint_reads_only_owned_cells {
                 definitions[parent].footprint_reads_only_owned_cells = false;
                 reaching.push_back(parent);
@@ -377,4 +422,9 @@ pub fn strongly_connected_components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
         components.push(component);
     }
     components
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../scaling_tests/kernel/owned_footprint_reach.rs");
 }
