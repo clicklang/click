@@ -3015,6 +3015,16 @@ fn generic_click_types_compatible(actual: &ClickType, expected: &ClickType) -> b
         (ClickType::Program(actual), ClickType::Program(expected)) => {
             click_types_compatible(*actual, *expected)
         }
+        // A value read through `T*` has the program carrier of `T`; a written
+        // `T` is the lexical parameter. Both are the declaration's one `T`.
+        (
+            ClickType::Program(InterfaceType::Parameter(element)),
+            ClickType::Parameter(parameter),
+        )
+        | (
+            ClickType::Parameter(parameter),
+            ClickType::Program(InterfaceType::Parameter(element)),
+        ) => element.is_type_parameter() && element.name() == parameter,
         _ => actual == expected,
     }
 }

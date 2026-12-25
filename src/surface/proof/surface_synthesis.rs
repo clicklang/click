@@ -6529,12 +6529,11 @@ fn raise_kernel_term_unaudited(
             }
             // A shift count keeps its own type; every other operand of a signed
             // operation is read signed, whatever format produced its word.
-            if *format == MachineIntegerType::Int64
-                && !matches!(
-                    operator,
-                    MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
-                )
-            {
+            let shift_count = matches!(
+                operator,
+                MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
+            ) && std::ptr::eq(child, &arguments[1]);
+            if *format == MachineIntegerType::Int64 && !shift_count {
                 synthesize_signed_wide_operand(child, expression, parameter_binding, state)
             } else {
                 Some(expression)
@@ -8710,6 +8709,13 @@ fn raise_kernel_term_dispatch(
         }
         Node::ArrayReference { point, pointer } => {
             let raise = |selected: &ExecutionState| {
+                if let Some(element) = term.ty().array_reference_element()
+                    && let Some(ProgramValue::Pointer(value)) = pointer.old_pointer_value()
+                    && let Some(member) =
+                        raise_member_byte_view(value, element.ptr(), parameter_binding, selected)
+                {
+                    return Some(member);
+                }
                 let expression = match raise_call_argument(
                     pointer,
                     SynthesisInputs {
@@ -8729,13 +8735,11 @@ fn raise_kernel_term_dispatch(
                 let element = term.ty().array_reference_element()?;
                 // An opaque local has no conflicting declared element type.
                 // Raw loads still need the explicit view handled below.
-                if spelled_declared_type(&expression, parameter_binding, selected).is_some_and(
-                    |ty| {
-                        ty.is_thin_pointer()
-                            && ty != ProgramType::Opaque.ptr()
-                            && ty != element.ptr()
-                    },
-                ) {
+                // `byte_offset(s, 4)` keeps the type of `s`.
+                let typed = byte_offset_base(&expression);
+                if spelled_declared_type(&typed, parameter_binding, selected).is_some_and(|ty| {
+                    ty.is_thin_pointer() && ty != ProgramType::Opaque.ptr() && ty != element.ptr()
+                }) {
                     let expression = synthesize_observation_operand(expression, element.ptr())?;
                     return match pointer.pointer_payload() {
                         Some(value) => spelled_with_kept_bounds(
@@ -12650,9 +12654,8 @@ fn synthesize_spelled_point_read(
             .as_ref()
             == Some(version)
     };
-    // The plain read of the place at `state` is named at the newest point
-    // after which nothing changed the cell; when that is this version, the
-    // plain read lowers back to this load.
+    // The cell walk selects the newest point after which nothing changed
+    // the cell. A materialized read of the same cell can take precedence.
     let unchanged_at = |state: &ExecutionState| {
         // A symbolic typed Bool read uses its observation point, even
         // though its truth test reads a UInt8 carrier.
@@ -12676,6 +12679,15 @@ fn synthesize_spelled_point_read(
     };
     let exact_names = |state: &ExecutionState| {
         version.is_exact_read() && state.program_point().names_exact_read(version)
+    };
+    let holds_other_read = |state: &ExecutionState, ty: ProgramType| {
+        MachineIntegerType::from_program_type(ty)
+            .and_then(|format| {
+                state
+                    .program_point()
+                    .materialized_word_read(pointer, format)
+            })
+            .is_some_and(|held| held != *version)
     };
     let expression = |state: &ExecutionState| {
         let (expression, ty) = place(state)?;
@@ -12701,13 +12713,10 @@ fn synthesize_spelled_point_read(
         // inferred version when that walk selects it: pinning it with exact
         // would prevent a later address rewrite from reselecting the cell.
         if matches!(expression, SyntaxTerm::MemoryLoad { .. })
-            && let Some(format) = MachineIntegerType::from_program_type(ty)
+            && MachineIntegerType::from_program_type(ty).is_some()
             && version.is_cell_version()
             && state.program_point().names_exact_read(version)
-            && (state
-                .program_point()
-                .materialized_word_read(pointer, format)
-                .is_some_and(|held| held != *version)
+            && (holds_other_read(state, ty)
                 || matches!(pointer.base, AddressBase::Load(_))
                     && !selects_at(state, ty)
                     && !unchanged_at(state))
@@ -12749,7 +12758,12 @@ fn synthesize_spelled_point_read(
                     .is_some_and(|(_, ty)| place_names(state, ty) || selects_at(state, ty));
         }
         if unchanged_at(state) {
-            true
+            // A call can leave the cell holding its pre-call read. If
+            // the plain load would return that read, only the version's
+            // own point can spell the later read with `exact`.
+            exact_names(state)
+                || !holds_other_read(state, value_type)
+                || selects_at(state, value_type)
         } else if version.is_exact_read() {
             point.names_exact_read(version)
         } else if untyped {
@@ -16668,7 +16682,8 @@ fn spelled_with_kept_bounds(
         } if shape.target_type == program_type => operand,
         _ => inner,
     };
-    if !spelled_declared_type(source, parameter_binding, state).is_some_and(|ty| {
+    let typed = byte_offset_base(source);
+    if !spelled_declared_type(&typed, parameter_binding, state).is_some_and(|ty| {
         ty.is_thin_pointer() && !ty.is_character_pointer() && ty != ProgramType::Opaque.ptr()
     }) {
         return Some(expression);
@@ -16694,6 +16709,61 @@ fn spelled_with_kept_bounds(
         };
     }
     Some(kept)
+}
+
+/// The pointer whose type `byte_offset(p, k)` keeps, or the term itself.
+fn byte_offset_base(expression: &SyntaxTerm) -> std::borrow::Cow<'_, SyntaxTerm> {
+    use std::borrow::Cow;
+    match expression {
+        SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::PointerOffsetBytes(_),
+        } => Cow::Borrowed(operand),
+        SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
+            pointer, ..
+        }) => Cow::Owned(SyntaxTerm::ProgramExpression((**pointer).clone())),
+        _ => Cow::Borrowed(expression),
+    }
+}
+
+/// The bytes of one struct member, as `decode_signed(&s->y)` reads them. The
+/// pointer's bounds are the member's extent, so they select the member, and
+/// `s` or an offset from it would name wider bounds. `None` when the bounds
+/// are not a scalar member's, or the member already has the view's type.
+fn raise_member_byte_view(
+    pointer: &crate::kernel::Pointer,
+    view: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if !view.is_character_pointer() {
+        return None;
+    }
+    let address = pointer.address();
+    let bounds = pointer.bounds()?;
+    if bounds.start() != address {
+        return None;
+    }
+    let width = bounds.constant_width()?;
+    let member = |program_type| {
+        synthesize_member_subobject_address(address, width, program_type, parameter_binding, state)
+    };
+    if member(view).is_some() {
+        return None;
+    }
+    // The lookup at `void *` finds the member whatever its type, and writes
+    // that conversion around it.
+    let SyntaxTerm::CUnary {
+        operand,
+        op: CUnaryOp::Cast(_),
+    } = member(ProgramType::Void.ptr())?
+    else {
+        return None;
+    };
+    synthesize_observation_operand(
+        synthesize_observation_operand(*operand, ProgramType::Opaque.ptr())?,
+        view,
+    )
 }
 
 fn synthesize_pointer_equality_address(

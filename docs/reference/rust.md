@@ -1075,6 +1075,18 @@ numbers. Two fields of one object are apart by the layout whatever their
 offsets, and each lies inside the object's bytes; a claim that such a size
 or offset is one number does not hold for every `T`.
 
+A call through `Keep<i32>` may run a generic implementation, so one
+answers to the instance blocks too: at each instance of the trait the crate
+names and the implementation covers, its contract, read at the instance's
+types, must imply that instance's interface. A block for `Keep<i32>` may add
+`requires`, and promises that repeat the generic contract's or are one
+comparison it decides, `result <= x` from `result == x`. Others are refused
+even when they follow, such as an `or`, an `implies`, a quantifier or
+arithmetic that relates `result` to `x`: write the promise in the
+implementation's own contract, if it holds for every `T`, or write a concrete
+implementation
+(`charon_generic_implementations_refine_each_instance_block`).
+
 A generic trait's object may carry state, as any trait's does (below). Its
 object is a generic resource of the trait's type parameters,
 `bags::Bag::object<T>`, whose fields are the generic block's functions:
@@ -2631,7 +2643,9 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 A box can hold a record with a `Drop` implementation, as in `latched`
 above. Import refuses a struct that has both its own `Drop` implementation
 and compiler-generated drop glue for its fields
-("destructor of a struct holding a box").
+("destructor of a struct holding a box"). A struct with its own `Drop`
+that holds a vector is refused too ("destructor of a struct holding a
+vector").
 
 ## Option values
 
@@ -2816,6 +2830,16 @@ entry and exit values. An explicit resource clause for a parameter
 replaces its defaults. In particular, `owns *v;` alone covers the vector
 header. Indexing, pushing and popping also require access to the buffer.
 
+A struct owns the vectors in its fields, `Vec<T>`, `Option<Vec<T>>` or a
+`Result` of one: `m::Log(log)` is `Vec<u32>(log.entries)`. A by-value struct
+parameter consumes it, a struct result produces it, and dropping the struct,
+at the end of its scope or by `drop`, is a call of `mem::drop<m::Log>` that consumes it. A struct whose field is
+built as `Some(v)` holds the option's resource, so a proof folds
+`Option<Vec<u32>>(Option<Vec<u32>>::Some(v))` before the drop, and a
+`Result` field's likewise. In
+[`design/charon-trial/struct-vectors`](https://github.com/clicklang/click/blob/master/design/charon-trial/struct-vectors/logs.click),
+`left` moves one vector out of a struct of two and drops the other.
+
 - `Vec::new()` and `Vec::with_capacity(n)` produce an empty vector.
 - `v.push(x)` moves `T(x)` into the vector. The old vector owner is
   consumed and the extended vector owner returned. The length must be
@@ -2860,6 +2884,27 @@ leaving only `x == x` for the match to use.
 to show that the allocation is separate from the vector header. That
 [separation](tactics/index.md#preservation) lets the proof identify the
 header at exit with the header returned at the call's effect.
+
+The record examples in the same fixture exercise both kinds of loan.
+`read_right` copies one field through `&v[i]`. In
+`match old(v[i]) { Option::Some(p) => (result == old(p.right)), ... }`,
+the declared result of `vec::get<T>` supplies the element type, so the
+arm reads `right` at its offset in `Pair`. In `write_right`, the binding
+from `&mut v[i]` permits a store to `b.right`. The proof keeps `b.left`,
+the box pointer and every other slot unchanged. Neither field access
+requires `Pair: Copy`.
+
+For the call's separation facts, `memory((&p.left)[0..1])` names the
+bytes of one field value. This also works when `memory(p.left)` includes
+padding up to the next field. The same proof works if Rust reorders
+the fields, since their offsets come from the captured layout.
+
+`replace_marker` calls `inline_read` and then `update` on the same slot.
+The first call reborrows the mutable vector as shared. Its borrow ends
+before the second call, even when the copied argument is a zero-sized
+record. Expansion spells the value of this fieldless record as
+`borrowed_vectors::Marker {}`. A record with fields still requires each
+field exactly once.
 
 The importer saves the evaluated arguments and result of the index
 call. It invokes the library's `on_expiry` contract

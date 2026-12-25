@@ -843,7 +843,7 @@ pub(super) fn lower_with_types(
         for field in &record.fields {
             if matches!(
                 field.value_type,
-                Type::Enum { .. } | Type::Box { .. } | Type::Parameter { .. }
+                Type::Enum { .. } | Type::Box { .. } | Type::Parameter { .. } | Type::Vec { .. }
             ) && let Some(name) = field.value_type.resource_type_name()
             {
                 layout = layout.with_rust_field_type(&field.name, name);
@@ -1095,7 +1095,8 @@ fn lower_function(
         }
         let generic = instance_of.is_some();
         let mut declaration = ImportedFunction::external(return_type, f.name.clone(), parameters)
-            .with_generic_instance(instance_of);
+            .with_generic_instance(instance_of)
+            .with_trait_interface(f.implements.clone());
         if let Some((name, layout)) = return_layout {
             declaration = declaration.with_struct_return(name.clone(), layout.clone());
         }

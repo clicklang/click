@@ -1951,6 +1951,40 @@ impl PureFactContext {
         };
         let base = pointer.with_offset(AddressOffset::constant(0));
         self.proves_loadable_cell_from_region(&base, bytes, pointer, byte_width)
+            || bytes.word32_constant().is_some_and(|size| {
+                self.proves_offset_within_constant_size(&pointer.offset, size, byte_width)
+            })
+    }
+
+    /// Whether every byte an access at `offset` can reach lies in a block of
+    /// `size` bytes: the offset's summands, each an index times its stride,
+    /// are added as exact integer intervals from the recorded bounds of the
+    /// indexes. This reads an index of any integer type, a shift by whole
+    /// elements, and a sum of indexes.
+    fn proves_offset_within_constant_size(
+        &self,
+        offset: &AddressOffset,
+        size: u32,
+        byte_width: u32,
+    ) -> bool {
+        let mut constant = 0i128;
+        let mut indexes = Vec::new();
+        let mut pending = vec![offset];
+        while let Some(term) = pending.pop() {
+            match term.view() {
+                OffsetView::Add(left, right) => pending.extend([left, right]),
+                OffsetView::Constant(bytes) => constant += i128::from(bytes),
+                _ => match crate::kernel::reasoning::scaled_element_offset(term) {
+                    Some(element) => indexes.push(element),
+                    None => return false,
+                },
+            }
+        }
+        self.condition_difference_graph()
+            .scaled_index_sum(&indexes)
+            .is_some_and(|(low, high)| {
+                low + constant >= 0 && high + constant + i128::from(byte_width) <= i128::from(size)
+            })
     }
 
     /// Coverage through an element count whose byte span has its validity
@@ -5773,6 +5807,10 @@ impl PureFactContext {
             {
                 return outside;
             }
+            if let Some(proposition) = self.stated_apart_from_access(range, pointer, byte_width) {
+                record_implicit_consulted_premises(self, proposition);
+                return true;
+            }
             // Each certificate shape has a side that holds the access,
             // shallowly in `pointer`'s block or directly in a block of its
             // class (`pointer_in_block`), and a side that contains `range`
@@ -5830,6 +5868,51 @@ impl PureFactContext {
                 range.element_width(),
                 self,
             )
+        })
+    }
+
+    /// The separation stated between `range`'s object and the one that holds
+    /// the `bytes` bytes at `pointer`, by the pair of their addresses. Every
+    /// parameter of a function shares one block, so the facts filed by block
+    /// are all of them, and a call asks this for each cell it may write.
+    fn stated_apart_from_access(
+        &self,
+        range: &MemoryRange,
+        pointer: &Address,
+        bytes: u32,
+    ) -> Option<&Proposition> {
+        let alias = self
+            .equality_graph
+            .unique_exact_pointer_alias(range.base())
+            .map(|alias| range.with_base(alias.clone()));
+        let root = pointer.object_base();
+        std::iter::once(range).chain(&alias).find_map(|near| {
+            let apart_by = std::iter::once(pointer)
+                .chain((root != *pointer).then_some(&root))
+                .flat_map(|at| self.anchored_memory_separation_candidates(near.base(), at))
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .find(|proposition| {
+                    let Some((left, right)) = proposition.memory_separation() else {
+                        return false;
+                    };
+                    let apart = |held: &MemoryRange, far: &MemoryRange| {
+                        self.access_within_memory_range(pointer, bytes, far)
+                            && memory_range_shallowly_contained_with_facts(near, held, self)
+                    };
+                    (apart(left, right) || apart(right, left))
+                        && !self.memory_ranges_overlap_after_base_equality(left, right)
+                })?;
+            // The equality is a premise too.
+            if let Some(alias) = self
+                .equality_graph
+                .exact_alias_source(range.base(), near.base())
+            {
+                record_implicit_consulted_premises(
+                    self,
+                    &Proposition::condition_is(alias.clone(), true),
+                );
+            }
+            Some(apart_by)
         })
     }
 
