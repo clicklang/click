@@ -2540,3 +2540,4 @@ generated in resource bodies. Speed not measured.
 - 08:22 (real, 12-25): #7710 repair (local claude/soundness-14-kept-pointers on 9a71784188): nested child covered, 1,128 + 458 clean; gate etc running; waits #7710 + row 346 fix + USER.
 - 08:23 (real, 12-25): row 295 a0e97895a4: lane 24 clean (777 new + 1,193 old; +8 gained, 0 lost of old). THIRD small loss (place under A or B / not(..) / c+1==2); in pr295.md; check with lane 23 that 'and' is followed. Lanes 11, 19 left.
 - 08:24 (real, 12-25): row 349 found and fixed by the user's session, PR #7966 (theirs, not ours to touch). Found 347, fixed 303.
+- 08:24 (real, 12-25): row 338 cJSON cost clean: ALL own checks done; waits lane 25 combined, lane 22 trial with #7966, USER.
