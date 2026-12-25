@@ -157,7 +157,6 @@ pub use memory_loads::is_verified_load_variable_defining_fact;
 pub(crate) use memory_loads::latest_pointer_read_observation;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use memory_loads::load_registry_entry_count;
-pub use memory_loads::load_term_access_width_at;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory_loads::load_variable_fact_census;
 #[cfg(test)]
@@ -224,6 +223,7 @@ pub(crate) use memory_loads::{is_selected_scalar_read, registered_scalar_read_te
 pub(in crate::kernel) use memory_loads::{
     latest_scalar_read_observation, latest_wide_load_read, registered_load_origin_read_for_variable,
 };
+pub use memory_loads::{load_term_access_extent_at, load_term_access_width_at};
 pub(crate) use memory_loads::{
     loaded_pointer_read_heap_identities, loaded_pointer_read_predates_block,
     record_pointer_load_source, typed_pointer_read_variable,

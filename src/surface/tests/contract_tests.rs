@@ -4916,11 +4916,11 @@ fn an_allocation_carried_range_raises_through_its_byte_view() {
 }
 
 /// A heap node's viewable bytes, `sizeof(Node<T>)` of them, raise at the
-/// state whose memory the fact reads: in `Stack<T>::push`, after the new
-/// node is linked, `at(function.entry, viewable(memory((this->head as
-/// (uint8 *))[0..sizeof(Node<T>)])))` round-trips. The raiser used to spell
-/// only a byte count that is a constant multiple of four, so this fact had
-/// no spelling.
+/// state whose memory the fact reads: in `Stack<T>::push`, where the opening
+/// `unfold(state)` adds the fact, that is the current state, so
+/// `viewable(memory((this->head as (uint8 *))[0..sizeof(Node<T>)]))` needs no
+/// `at(..)` and round-trips. The raiser used to spell only a byte count that
+/// is a constant multiple of four, so this fact had no spelling.
 #[test]
 #[ignore = "nightly: 2.0s in the parallel gate"]
 fn a_symbolic_sizeof_viewable_range_raises_at_its_reading_state() {
@@ -4958,10 +4958,9 @@ fn a_symbolic_sizeof_viewable_range_raises_at_its_reading_state() {
         .filter(|line| line.contains("[0..sizeof(Node<T>)]") && line.contains("viewable("))
         .collect::<Vec<_>>();
     assert!(
-        ranges.iter().any(|line| line.contains(
-            "at(function.entry, viewable(memory((this->head as (uint8 *))[0..sizeof(Node<T>)])))"
-        )),
-        "the entry range is raised: {lines:#?}"
+        ranges.iter().any(|line| line
+            .contains("\tviewable(memory((this->head as (uint8 *))[0..sizeof(Node<T>)]))\t")),
+        "the range is raised at the current state: {lines:#?}"
     );
     for line in &ranges {
         assert!(line.starts_with("same\t"), "the range round-trips: {line}");

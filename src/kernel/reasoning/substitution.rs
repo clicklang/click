@@ -6978,7 +6978,10 @@ fn substitute_through_load_variable(
         return None;
     }
     let bytes = crate::kernel::registered_load_bytes_for_variable(&variable);
-    let point = registered.reread_at_site(&substituted_pointer, bytes.or(Some(kind.byte_width())));
+    let point = registered.reread_at_site(
+        &substituted_pointer,
+        Some(kind.access_extent(bytes.unwrap_or_else(|| kind.byte_width()))),
+    );
     // Instantiation preserves the original read's byte dependency: the read
     // at the rewritten address accesses what the registered read did.
     if let Some(bytes) = bytes {
@@ -7030,7 +7033,7 @@ fn substitute_structural_read(
             if bytes == kind.byte_width() {
                 memory.point_for_read(&rewritten_pointer, kind)
             } else {
-                memory.unchanged_since(&rewritten_pointer, bytes)
+                memory.unchanged_since_extent(&rewritten_pointer, kind.access_extent(bytes))
             }
         } else {
             None
@@ -7044,7 +7047,7 @@ fn substitute_structural_read(
     }
     // Select the rewritten cell's version at the original read site.
     let bytes = observed_width();
-    let point = memory.reread_at_site(&rewritten_pointer, Some(bytes));
+    let point = memory.reread_at_site(&rewritten_pointer, Some(kind.access_extent(bytes)));
     Some(exact(&point, &rewritten_pointer, kind, bytes))
 }
 

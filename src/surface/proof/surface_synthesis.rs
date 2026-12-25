@@ -8751,7 +8751,7 @@ fn raise_kernel_term_dispatch(
                     {
                         SyntaxTerm::Old(Box::new(raise(&entry)?))
                     } else {
-                        synthesize_at_read_origin(point, state, raise)?
+                        synthesize_at_first_point(point, state, raise)?
                     }
                 }
                 // An array read at no state is an argument of a function
@@ -13586,6 +13586,29 @@ fn synthesize_at_read_origin(
     } else {
         synthesize_at_memory(&point.seen_memory(), state, raise)
     }
+}
+
+/// An array argument at the first name of the point it is read at. Assigning
+/// the pointer makes no point, so the state and the point's later names can
+/// have lost it. Kept out of the recursive raiser's stack frame.
+#[inline(never)]
+fn synthesize_at_first_point(
+    point: &crate::kernel::ProgramPoint,
+    state: &ExecutionState,
+    raise: impl Fn(&ExecutionState) -> Option<SyntaxTerm>,
+) -> Option<SyntaxTerm> {
+    let first = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let slot = slot.borrow();
+        let (selector, recorded) = slot.as_ref()?.first_point_naming_read(point)?;
+        Some((selector.clone(), recorded.clone()))
+    });
+    let Some((selector, recorded)) = first else {
+        return synthesize_at_read_origin(point, state, raise);
+    };
+    Some(SyntaxTerm::At {
+        selector,
+        expression: Box::new(raise(&recorded)?),
+    })
 }
 
 /// A state-bearing argument selects its memory by identity. An intermediate

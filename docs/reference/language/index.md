@@ -2277,7 +2277,10 @@ the element's read
 in the object the operand designates: all of member `c`, or the position
 `p + i`, which may be one past the end. Converting the address, as in
 `defined((p + i) as (int32 *))`, does not change the claim
-(`mdtests/defined_of_a_converted_address_claims_the_address.md`). The claim is
+(`mdtests/defined_of_a_converted_address_claims_the_address.md`). For a sum on
+a member, such as `&q->c + i`, the claim is the range of `i` that stays in the
+member or one past its end
+(`mdtests/defined_of_a_member_position_bounds_the_index.md`). The claim is
 the same in every position. A requirement tells the body the bounds, so the C may form the
 pointer, and each call shows them; a postcondition is proved before the caller
 learns it. A pointer parameter alone does not show the claim. A held range of
@@ -2537,8 +2540,11 @@ memory of a recursive resource such as a list. Consuming one takes away every
 earlier write that may lie in it, except where the caller still knows the value
 (`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Whichever
 way the bytes are lost, they are lost under every pointer equal to theirs
-(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). A function
-that lends out memory it holds as `owns` and gets it back unwritten must store
+(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). An equality
+about one address places the bytes beside it too: under `q + 2 == a + 2`, `q[3]`
+is `a[3]`
+(`mdtests/an_unwritten_byte_is_not_read_beside_an_address_a_call_related.md`).
+A function that lends out memory it holds as `owns` and gets it back unwritten must store
 to it before returning.
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->

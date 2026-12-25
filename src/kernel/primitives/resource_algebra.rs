@@ -1815,6 +1815,10 @@ fn memory_load_cell_footprint(
         return None;
     };
     *source_memory_state = Some(retained_state);
+    let extent = kind.access_extent(width);
+    if extent.bytes().is_none() {
+        return Some(MemoryRange::of_access(address, extent));
+    }
     Some(MemoryRange::from_bound_operands(
         address.clone(),
         0u32.into(),
@@ -8768,6 +8772,11 @@ impl ResourceContext {
             .is_some_and(|d| !assumptions.access_provenance_matches_bytes(d, pointer, bytes, range))
         {
             return false;
+        }
+        // An object range holds its size as an `int32`: from 2 GiB on it would
+        // be a range of no bytes, which any resource entails.
+        if i32::try_from(bytes).is_err() {
+            return assumptions.pointer_access_in_held_range(&address, bytes, range);
         }
         let required = ResourceFact::view_memory(
             MemoryRange::object(address, crate::kernel::LayoutSize::Bytes(bytes))

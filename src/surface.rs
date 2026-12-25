@@ -4052,6 +4052,13 @@ impl RecordedPointNames {
         self.older.insert(rank, previous);
     }
 
+    fn oldest(&self) -> &ProgramPointSelector {
+        self.older
+            .iter()
+            .next()
+            .map_or(&self.newest, |(_, selector)| selector)
+    }
+
     /// Returns true when the last spelling was removed.
     fn remove(&mut self, selector: &ProgramPointSelector) -> bool {
         let rank = if selector == &self.newest {
@@ -6678,6 +6685,22 @@ impl RecordedStates {
     ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
         crate::instrumentation::record_deterministic_work(1);
         let selector = self.point_name(point.id()?)?;
+        let state = self.get_exact(selector)?;
+        state
+            .program_point()
+            .names_read_view(point)
+            .then_some((selector, state))
+    }
+
+    /// As [`Self::point_naming_read`], at the point's oldest name: the
+    /// locals there are the ones the point was reached with, before any
+    /// later assignment that made no point of its own.
+    fn first_point_naming_read(
+        &self,
+        point: &crate::kernel::ProgramPoint,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let selector = self.point_names.get(&point.id()?)?.oldest();
         let state = self.get_exact(selector)?;
         state
             .program_point()
