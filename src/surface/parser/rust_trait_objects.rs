@@ -995,16 +995,9 @@ fn rewrite_implementation(
         .iter()
         .map(|(function, _)| (function.clone(), definitions[function].clone()))
         .collect::<Vec<_>>();
-    let on_memory = |clause: &[Spanned], kept: bool| {
-        rewrite_calls(clause, "self", &functions, kept, &|function, position| {
-            let mut tokens = vec![(Token::LParen, position.clone())];
-            tokens.extend(definitions[function].iter().cloned());
-            tokens.push((Token::RParen, position.clone()));
-            tokens
-        })
-    };
+    let state = ObjectState { functions, held };
     output.extend(source[index..=open].iter().cloned());
-    let mut interfaces = Vec::new();
+    let mut implemented = Vec::new();
     let mut item = open + 1;
     while item < close {
         if is_ident(source.get(item), "resource") {
@@ -1031,78 +1024,25 @@ fn rewrite_implementation(
         let position = source[body_open].1.clone();
         let own = parameters(&source[list_open + 1..list_close]);
         let receiver = own.first().and_then(|parameter| parameter.receiver);
-        let interface = object.methods.get(method);
-        let renames = interface
-            .filter(|interface| interface.parameters.len() == own.len())
-            .map(|interface| {
-                interface
-                    .parameters
-                    .iter()
-                    .zip(&own)
-                    .filter(|(from, to)| *from != &to.name)
-                    .map(|(from, to)| (from.clone(), to.name.clone()))
-                    .collect::<BTreeMap<_, _>>()
-            })
-            .unwrap_or_default();
-        // A shared receiver only views its memory, so a caller keeps every
-        // field across the call, not only the functions' definitions.
-        // A method with a receiver holds the struct's memory and the
-        // resources holding the rest of its object's state.
-        let memory = receiver.map(|mutable| {
-            let mut tokens = at(
-                &position,
-                vec![
-                    ident(if mutable { "owns" } else { "views" }),
-                    Token::Star,
-                    ident("self"),
-                    Token::Semicolon,
-                ],
-            );
-            for (name, resource) in &held {
-                tokens.extend(at(
-                    &position,
-                    vec![ident("owns"), ident(name), Token::Colon],
-                ));
-                tokens.extend(resource.iter().cloned());
-                tokens.push((Token::Semicolon, position.clone()));
-            }
-            tokens
-        });
+        let method = ImplementedMethod {
+            name: method.clone(),
+            parameters: own,
+            receiver,
+            head: source[list_close..=body_open].to_vec(),
+        };
+        let memory = state.memory(receiver, &position);
         let own_clauses = split_clauses(&source[body_open + 1..body_close])
             .iter()
-            .map(|clause| on_memory(clause, receiver == Some(false)))
+            .map(|clause| state.read(clause, receiver == Some(false)))
             .collect::<Vec<_>>();
         let writes_requires = own_clauses
             .iter()
             .any(|clause| is_ident(clause.first(), "requires"));
-        // The interface read on this object's memory: its own clauses, then
-        // that a shared receiver keeps the functions' values.
-        let mut interface_clauses = Vec::new();
-        for original in interface.map_or(&[][..], |interface| &interface.clauses) {
-            let clause = on_memory(&rename(original, &renames), receiver == Some(false));
-            let inherited = if is_ident(clause.first(), "ensures") {
-                inherited_ensure(
-                    clause.clone(),
-                    original,
-                    format!("{}::{method}", trait_segments.join("::")),
-                )
-            } else {
-                clause.clone()
-            };
-            interface_clauses.push((clause, inherited));
-        }
-        if receiver == Some(false) {
-            for (function, _) in &object.functions {
-                let definition = &definitions[function];
-                interface_clauses.push(preservation_clause(&position, function, definition));
-            }
-        }
+        let interface_clauses = state.interface_clauses(object, trait_segments, &method);
         // The method's own contract on the object's memory, with the
         // interface's clauses it does not already state.
         output.extend(source[item..=body_open].iter().cloned());
-        if let Some(memory) = &memory {
-            output.extend(memory.iter().cloned());
-        }
+        output.extend(memory);
         for clause in &own_clauses {
             output.extend(clause.iter().cloned());
             output.push((Token::Semicolon, position.clone()));
@@ -1118,57 +1058,22 @@ fn rewrite_implementation(
             output.push((Token::Semicolon, position.clone()));
         }
         output.push(source[body_close].clone());
-        // The interface as a `contract fn` of this implementation's
-        // parameters, with a receiver of this type.
-        let implementation =
-            crate::languages::rust::names::trait_method_name(&type_name, trait_name, method);
-        let mut contract = at(
-            &position,
-            vec![
-                Token::OverrideContract,
-                ident("contract"),
-                ident("fn"),
-                ident(&implementation),
-            ],
-        );
-        // A generic implementation's interface is stated once for every
-        // type, as its methods are verified.
-        if let Some(generics) = generics {
-            contract.extend(generics.tokens.iter().cloned());
-        }
-        contract.push((Token::LParen, position.clone()));
-        for (number, parameter) in own.iter().enumerate() {
-            if number > 0 {
-                contract.push((Token::Comma, position.clone()));
-            }
-            match parameter.receiver {
-                Some(mutable) => {
-                    contract.extend(at(&position, vec![ident("self"), Token::Colon, Token::Amp]));
-                    if mutable {
-                        contract.push((ident("mut"), position.clone()));
-                    }
-                    contract.extend(path_tokens(type_segments, &BTreeMap::new(), &position));
-                }
-                None => contract.extend(parameter.tokens.iter().cloned()),
-            }
-        }
-        contract.extend(source[list_close..=body_open].iter().cloned());
-        if let Some(memory) = &memory {
-            contract.extend(memory.iter().cloned());
-        }
-        for (plain, _) in &interface_clauses {
-            contract.extend(plain.iter().cloned());
-            contract.push((Token::Semicolon, position.clone()));
-        }
-        contract.push((Token::RBrace, position.clone()));
-        if interface.is_some() {
-            interfaces.push(contract);
+        if object.methods.contains_key(&method.name) {
+            implemented.push(method);
         }
         item = body_close + 1;
     }
     output.push(source[close].clone());
-    for contract in interfaces {
-        output.extend(contract);
+    // A generic implementation's interface is stated once for every type, as
+    // its methods are verified.
+    for method in &implemented {
+        output.extend(state.interface_contract(
+            object,
+            trait_segments,
+            type_segments,
+            generics,
+            method,
+        ));
     }
     let position = &source[index].1;
     let Some(generics) = generics else {
@@ -1177,8 +1082,8 @@ fn rewrite_implementation(
             trait_name,
             &type_name,
             type_segments,
-            &functions,
-            &held,
+            &state.functions,
+            &state.held,
             position,
         ));
         return Ok(close + 1);
@@ -1212,25 +1117,197 @@ fn rewrite_implementation(
             continue;
         };
         let instance_segments = substituted_segments(type_segments, &substitution);
-        let definitions = functions
-            .iter()
-            .map(|(function, definition)| (function.clone(), rename(definition, &substitution)))
-            .collect::<Vec<_>>();
-        let held = held
-            .iter()
-            .map(|(name, resource)| (name.clone(), rename(resource, &substitution)))
-            .collect::<Vec<_>>();
+        let state = state.substituted(&substitution);
         output.extend(coercion_contracts(
             instance_object,
             &instance_trait,
             &path_name(&instance_segments),
             &instance_segments,
-            &definitions,
-            &held,
+            &state.functions,
+            &state.held,
             position,
         ));
     }
     Ok(close + 1)
+}
+
+/// A method an `impl` block writes: its name, its parameters, how it takes its
+/// receiver, and its head's tokens from its parameter list's `)` to its
+/// contract's `{`.
+struct ImplementedMethod {
+    name: String,
+    parameters: Vec<Parameter>,
+    receiver: Option<bool>,
+    head: Vec<Spanned>,
+}
+
+/// How an implementation holds its object's state: its definitions of the
+/// trait's functions, and the resources beside the struct's memory.
+struct ObjectState {
+    functions: Vec<(String, Vec<Spanned>)>,
+    held: Vec<(String, Vec<Spanned>)>,
+}
+
+impl ObjectState {
+    fn substituted(&self, substitution: &BTreeMap<String, String>) -> Self {
+        let renamed = |items: &[(String, Vec<Spanned>)]| {
+            items
+                .iter()
+                .map(|(name, tokens)| (name.clone(), rename(tokens, substitution)))
+                .collect()
+        };
+        Self {
+            functions: renamed(&self.functions),
+            held: renamed(&self.held),
+        }
+    }
+
+    /// `clause` with each of the trait's functions read by its definition.
+    fn read(&self, clause: &[Spanned], kept: bool) -> Vec<Spanned> {
+        rewrite_calls(
+            clause,
+            "self",
+            &self.functions,
+            kept,
+            &|function, position| {
+                let definition = self
+                    .functions
+                    .iter()
+                    .find(|(name, _)| name == function)
+                    .map_or(&[][..], |(_, definition)| definition);
+                let mut tokens = vec![(Token::LParen, position.clone())];
+                tokens.extend(definition.iter().cloned());
+                tokens.push((Token::RParen, position.clone()));
+                tokens
+            },
+        )
+    }
+
+    /// A method with a receiver holds the struct's memory and the resources
+    /// holding the rest of its object's state. A shared receiver only views
+    /// its memory, so a caller keeps every field across the call, not only
+    /// the functions' definitions.
+    fn memory(&self, receiver: Option<bool>, position: &SourcePosition) -> Vec<Spanned> {
+        let Some(mutable) = receiver else {
+            return Vec::new();
+        };
+        let mut tokens = at(
+            position,
+            vec![
+                ident(if mutable { "owns" } else { "views" }),
+                Token::Star,
+                ident("self"),
+                Token::Semicolon,
+            ],
+        );
+        for (name, resource) in &self.held {
+            tokens.extend(at(position, vec![ident("owns"), ident(name), Token::Colon]));
+            tokens.extend(resource.iter().cloned());
+            tokens.push((Token::Semicolon, position.clone()));
+        }
+        tokens
+    }
+
+    /// The method's interface read on this object's memory: its own clauses,
+    /// then that a shared receiver keeps the functions' values. Each is given
+    /// as it is and as the method inherits it.
+    fn interface_clauses(
+        &self,
+        object: &ObjectModel,
+        trait_segments: &[String],
+        method: &ImplementedMethod,
+    ) -> Vec<(Vec<Spanned>, Vec<Spanned>)> {
+        let own = &method.parameters;
+        let position = &method.head[method.head.len() - 1].1;
+        let kept = method.receiver == Some(false);
+        let interface = object.methods.get(&method.name);
+        let renames = interface
+            .filter(|interface| interface.parameters.len() == own.len())
+            .map(|interface| {
+                interface
+                    .parameters
+                    .iter()
+                    .zip(own)
+                    .filter(|(from, to)| *from != &to.name)
+                    .map(|(from, to)| (from.clone(), to.name.clone()))
+                    .collect::<BTreeMap<_, _>>()
+            })
+            .unwrap_or_default();
+        let mut clauses = Vec::new();
+        for original in interface.map_or(&[][..], |interface| &interface.clauses) {
+            let clause = self.read(&rename(original, &renames), kept);
+            let inherited = if is_ident(clause.first(), "ensures") {
+                inherited_ensure(
+                    clause.clone(),
+                    original,
+                    format!("{}::{}", trait_segments.join("::"), method.name),
+                )
+            } else {
+                clause.clone()
+            };
+            clauses.push((clause, inherited));
+        }
+        if kept {
+            for (function, definition) in &self.functions {
+                clauses.push(preservation_clause(position, function, definition));
+            }
+        }
+        clauses
+    }
+
+    /// The method's interface as a `contract fn` of the implementation's
+    /// parameters, with a receiver of the implementing type.
+    fn interface_contract(
+        &self,
+        object: &ObjectModel,
+        trait_segments: &[String],
+        type_segments: &[String],
+        generics: Option<&Generics>,
+        method: &ImplementedMethod,
+    ) -> Vec<Spanned> {
+        let position = &method.head[method.head.len() - 1].1;
+        let implementation = crate::languages::rust::names::trait_method_name(
+            &path_name(type_segments),
+            &path_name(trait_segments),
+            &method.name,
+        );
+        let mut contract = at(
+            position,
+            vec![
+                Token::OverrideContract,
+                ident("contract"),
+                ident("fn"),
+                ident(&implementation),
+            ],
+        );
+        if let Some(generics) = generics {
+            contract.extend(generics.tokens.iter().cloned());
+        }
+        contract.push((Token::LParen, position.clone()));
+        for (number, parameter) in method.parameters.iter().enumerate() {
+            if number > 0 {
+                contract.push((Token::Comma, position.clone()));
+            }
+            match parameter.receiver {
+                Some(mutable) => {
+                    contract.extend(at(position, vec![ident("self"), Token::Colon, Token::Amp]));
+                    if mutable {
+                        contract.push((ident("mut"), position.clone()));
+                    }
+                    contract.extend(path_tokens(type_segments, &BTreeMap::new(), position));
+                }
+                None => contract.extend(parameter.tokens.iter().cloned()),
+            }
+        }
+        contract.extend(method.head.iter().cloned());
+        contract.extend(self.memory(method.receiver, position));
+        for (plain, _) in self.interface_clauses(object, trait_segments, method) {
+            contract.extend(plain);
+            contract.push((Token::Semicolon, position.clone()));
+        }
+        contract.push((Token::RBrace, position.clone()));
+        contract
+    }
 }
 
 /// The `fn` at `item` before `close`: its name, its parameter list's
