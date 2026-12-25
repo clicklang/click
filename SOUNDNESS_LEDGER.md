@@ -2462,3 +2462,4 @@ generated in resource bodies. Speed not measured.
 - 06:33 (real, 12-25): lane 5 merged head b42a8eaafd; lanes 26, 3 recheck; 08e6d2dae0: 131 false refused, 26 correct lost, 106 gained. ASKED USER: #7938 at +325/-76 (747f0463e0).
 - 06:34 (real, 12-25): lane 15 work-count fix ready (63898e66b0 local, +9/-1, 1 test) -> ASKED USER. Nightly test a_symbolic_sizeof_viewable_range... fails on master: lane 15 traces.
 - 06:37 (real, 12-25): lane 27 final on 337: 42 false closed, 0 through; loss = non-int index into local/global arrays only (heap and owned params fine), loops too. METHOD: two lanes (25, 27) had a build silently reuse another tree's kernel; use separate target dirs.
+- 06:39 (real, 12-25): #7710 final head bd417b2d9b; lane 14 gate/audits, lane 11 Rust suite, lane 3 attack.
