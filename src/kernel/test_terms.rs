@@ -656,3 +656,12 @@ pub(in crate::kernel) fn own_local_block(
     let resources = state.resources().clone().unchecked_with_fact(owner);
     state.with_resource_context(resources)
 }
+
+/// `pointer` with the provenance of another object, which no source
+/// expression produces: the fixture for reports that must name it.
+pub fn pointer_with_provenance(
+    pointer: crate::kernel::Pointer,
+    provenance: crate::kernel::Address,
+) -> crate::kernel::Pointer {
+    pointer.with_provenance(provenance)
+}
