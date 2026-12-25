@@ -4642,6 +4642,14 @@ impl PureFactContext {
         }
     }
 
+    /// Files the padded objects `state` holds under their names in this
+    /// context, as a lookup of one does. What a lookup files in a clone is lost
+    /// with it, so a context kept from step to step asks for it itself.
+    pub fn file_padded_objects(&self, state: &ExecutionState) {
+        self.equality_graph
+            .file_padded_starts(&state.memory().heap.padded_objects);
+    }
+
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
         self.equality_graph.exact_pointer_aliases(pointer)
     }

@@ -877,6 +877,14 @@ impl SymbolicMemory {
         if self.heap.padded_objects.is_empty() {
             return;
         }
+        // With no pointer stated, a local's fixed bytes have their own name
+        // alone. A write missed here only leaves its byte refused.
+        if pointer.base.is_local_block()
+            && pointer.offset.as_const().is_some()
+            && !assumptions.equality_graph.has_stated_pointers()
+        {
+            return self.write_padding(pointer, width);
+        }
         for name in crate::kernel::functions::padded_object_spellings(self, pointer, assumptions) {
             self.write_padding(&name, width);
         }
