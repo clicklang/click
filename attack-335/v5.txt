@@ -1,0 +1,40 @@
+=== shrink_top F
+void lose(unsigned char *a) { }
+void init(unsigned char *a) { a[0] = 1; lose(a); a[0] = 1; }
+int top(void) { unsigned char x[4]; init(x); return x[3]; }
+---
+void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+void init(uint8* a) { consumes uninitialized(a[0..4]); produces a[0..4]; }
+int32 top() { ensures result == result; }
+=== shrink_one F
+void lose(unsigned char *a) { }
+void init(unsigned char *a) { lose(a); a[0] = 1; }
+int top(void) { unsigned char x[4]; x[0] = 1; init(x); return x[3]; }
+---
+void lose(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+void init(uint8* a) { consumes uninitialized(a[0..4]); produces a[0..4]; }
+int32 top() { ensures result == result; }
+=== shrink_n F
+void lose(unsigned char *a) { }
+void init(unsigned char *a, unsigned long n) { a[0] = 1; lose(a); a[0] = 1; }
+int top(void) { unsigned char x[4]; init(x, 4); return x[3]; }
+---
+void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+void init(uint8* a, uint64 n) { requires 1 <= n; requires n < 50; consumes uninitialized(a[0..n]); produces a[0..n]; }
+int32 top() { ensures result == result; }
+=== shrink_lend F
+void lose(unsigned char *a) { }
+int rd(unsigned char *a) { return a[3]; }
+int init(unsigned char *a) { a[0] = 1; lose(a); a[0] = 1; return rd(a); }
+---
+void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+int32 rd(uint8* a) { views a[0..4]; }
+int32 init(uint8* a) { owns uninitialized(a[0..4]); ensures result == result; }
+=== shrink_none F
+void lose(unsigned char *a) { }
+void init(unsigned char *a) { a[0] = 1; }
+int top(void) { unsigned char x[4]; init(x); return x[3]; }
+---
+void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+void init(uint8* a) { consumes uninitialized(a[0..4]); produces a[0..4]; }
+int32 top() { ensures result == result; }

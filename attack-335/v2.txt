@@ -1,0 +1,1142 @@
+=== cp_loop T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { int j = 0; while (j < 2) { a[0] = 1; lose(a); j = j + 1; } }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { consumes uninitialized(a[0..1]); produces uninitialized(a[0..1]); ensures 0 == 0; } by { step_until(loop(0).entry); loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; } step_until(function.exit); close(); }
+=== cp_loop1 T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { int j = 0; while (j < 2) { a[0] = 1; j = j + 1; } }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { consumes uninitialized(a[0..1]); produces uninitialized(a[0..1]); ensures 0 == 0; } by { step_until(loop(0).entry); loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; } step_until(function.exit); close(); }
+=== k_loopaft T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { int j = 0; while (j < 2) { a[0] = 1; lose(a); j = j + 1; } a[0] = 1; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; } by { step_until(loop(0).entry); loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; } step_until(function.exit); close(); }
+=== k_brk F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { int j = 0; while (j < 2) { a[0] = 1; if (c) { lose(a); break; } j = j + 1; } }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; } by { step_until(loop(0).entry); loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; } step_until(function.exit); close(); }
+=== k_brk0 T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { int j = 0; while (j < 2) { a[0] = 1; if (c) { break; } j = j + 1; } }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; } by { step_until(loop(0).entry); loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; } step_until(function.exit); close(); }
+=== k_ret F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { int j = 0; while (j < 2) { a[0] = 1; if (c) { lose(a); return; } j = j + 1; } }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; } by { step_until(loop(0).entry); loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; } step_until(function.exit); close(); }
+=== k_nest F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { int j = 0; while (j < 2) { int k = 0; while (k < 2) { a[0] = 1; lose(a); k = k + 1; } j = j + 1; } }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== mix T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { b[0] = 1; lose(b); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { consumes uninitialized(b[0..1]); produces uninitialized(b[0..1]); owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== mix2 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { a[0] = 1; lose(a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { consumes uninitialized(b[0..1]); produces uninitialized(b[0..1]); owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== mix3 T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { b[0] = 1; lose(b); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); consumes uninitialized(b[0..1]); produces uninitialized(b[0..1]); ensures 0 == 0; }
+=== twok F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { b[0] = 1; lose(b); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); owns uninitialized(b[0..1]); ensures 0 == 0; }
+=== twokw T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { b[0] = 1; lose(b); b[0] = 1; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); owns uninitialized(b[0..1]); ensures 0 == 0; }
+=== halves F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { a[0] = 1; lose(a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); owns uninitialized(a[1..4]); ensures 0 == 0; }
+=== halvesw T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { a[2] = 1; lose(a + 2); a[2] = 1; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); owns uninitialized(a[1..4]); ensures 0 == 0; }
+=== halves2 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { a[2] = 1; lose(a + 2); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); owns uninitialized(a[1..4]); ensures 0 == 0; }
+=== g1 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { a[0] = 1; lose(a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { requires c == 1; if c == 1 { owns uninitialized(a[0..1]); } ensures 0 == 0; }
+=== g2 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { if (c == 1) { a[0] = 1; lose(a); } }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { if c == 1 { owns uninitialized(a[0..1]); } ensures 0 == 0; }
+=== g2w T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { if (c == 1) { a[0] = 1; } }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { if c == 1 { owns uninitialized(a[0..1]); } ensures 0 == 0; }
+=== ens F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { a[0] = 1; lose(a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { requires c == 1; consumes uninitialized(a[0..1]); produces a[0..1]; ensures 0 == 0; }
+=== mc_l F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { unsigned char x[1]; memcpy(a, x, 1); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== mc_lw T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { unsigned char x[1]; x[0] = 1; memcpy(a, x, 1); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== mc_b F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { memcpy(a, b, 1); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); owns uninitialized(b[0..1]); ensures 0 == 0; }
+=== mc_lose F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { a[0] = 1; lose(a); unsigned char x[1]; memcpy(a, x, 1); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== mc_fix T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { a[0] = 1; lose(a); unsigned char x[1]; x[0] = 4; memcpy(a, x, 1); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== ms_fix T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { a[0] = 1; lose(a); memset(a, 0, 1); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== cpyx F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { unsigned char x[1]; cpy(a, x); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== ref_kk_losecp F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+typedef void (*op)(unsigned char *);
+void losecp(unsigned char *q);
+void call(op g, unsigned char *a);
+void f(unsigned char *a) { call(losecp, a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+contract void Op(uint8* p) { owns uninitialized(p[0..1]); }
+extern void losecp(uint8* q) { consumes uninitialized(q[0..1]); produces uninitialized(q[0..1]); }
+extern void call(op g, uint8* a) { requires g satisfies Op; }
+void f(uint8* a) { ensures 0 == 0; }
+=== ref_kk_losep1 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+typedef void (*op)(unsigned char *);
+void losep1(unsigned char *q);
+void call(op g, unsigned char *a);
+void f(unsigned char *a) { call(losep1, a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+contract void Op(uint8* p) { owns uninitialized(p[0..1]); }
+extern void losep1(uint8* q) { consumes q[0..1]; produces uninitialized(q[0..1]); }
+extern void call(op g, uint8* a) { requires g satisfies Op; }
+void f(uint8* a) { ensures 0 == 0; }
+=== ref_kc_losecp T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+typedef void (*op)(unsigned char *);
+void losecp(unsigned char *q);
+void call(op g, unsigned char *a);
+void f(unsigned char *a) { call(losecp, a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+contract void Op(uint8* p) { consumes uninitialized(p[0..1]); produces uninitialized(p[0..1]); }
+extern void losecp(uint8* q) { consumes uninitialized(q[0..1]); produces uninitialized(q[0..1]); }
+extern void call(op g, uint8* a) { requires g satisfies Op; }
+void f(uint8* a) { ensures 0 == 0; }
+=== ref_kc_losep1 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+typedef void (*op)(unsigned char *);
+void losep1(unsigned char *q);
+void call(op g, unsigned char *a);
+void f(unsigned char *a) { call(losep1, a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+contract void Op(uint8* p) { consumes uninitialized(p[0..1]); produces uninitialized(p[0..1]); }
+extern void losep1(uint8* q) { consumes q[0..1]; produces uninitialized(q[0..1]); }
+extern void call(op g, uint8* a) { requires g satisfies Op; }
+void f(uint8* a) { ensures 0 == 0; }
+=== ref_ck_losecp F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+typedef void (*op)(unsigned char *);
+void losecp(unsigned char *q);
+void call(op g, unsigned char *a);
+void f(unsigned char *a) { call(losecp, a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+contract void Op(uint8* p) { consumes p[0..1]; produces p[0..1]; }
+extern void losecp(uint8* q) { consumes uninitialized(q[0..1]); produces uninitialized(q[0..1]); }
+extern void call(op g, uint8* a) { requires g satisfies Op; }
+void f(uint8* a) { ensures 0 == 0; }
+=== ref_ck_losep1 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+typedef void (*op)(unsigned char *);
+void losep1(unsigned char *q);
+void call(op g, unsigned char *a);
+void f(unsigned char *a) { call(losep1, a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+contract void Op(uint8* p) { consumes p[0..1]; produces p[0..1]; }
+extern void losep1(uint8* q) { consumes q[0..1]; produces uninitialized(q[0..1]); }
+extern void call(op g, uint8* a) { requires g satisfies Op; }
+void f(uint8* a) { ensures 0 == 0; }
+=== fm F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { free(a); unsigned char *x = malloc(1); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== res_nw F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { unsigned char *r = losr(a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== res_4 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { unsigned char *r = losr(a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== res_4w T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, unsigned char *b, int c, unsigned long n, unsigned long i) { unsigned char *r = losr(a); r[0] = 1; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, uint8* b, int32 c, uint64 n, uint64 i) { owns uninitialized(a[0..4]); ensures 0 == 0; }
+=== rec F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(unsigned char *a, int n) { if (n <= 0) { a[0] = 1; lose(a); return; } f(a, n - 1); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(uint8* a, int32 n) { requires 0 <= n; decreases n; owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== ch1 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void g(unsigned char *a) { lose(a); }
+void f(unsigned char *a) { a[0] = 1; g(a); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void g(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+void f(uint8* a) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== ch1w T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void g(unsigned char *a) { lose(a); }
+void f(unsigned char *a) { a[0] = 1; g(a); a[0] = 7; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void g(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+void f(uint8* a) { owns uninitialized(a[0..1]); ensures 0 == 0; }
+=== pd_f T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(struct pad *p) { p->c = 1; p->i = 2; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+=== pd_cp F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(struct pad *p) { struct pad q; q.c = 1; q.i = 2; *p = q; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+=== pd_mc F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(struct pad *p) { struct pad q; q.c = 1; q.i = 2; memcpy(p, &q, sizeof(struct pad)); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+=== pd_l F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void lpd(struct pad *p);
+void f(struct pad *p) { p->c = 1; p->i = 2; lpd(p); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+extern void lpd(struct pad* p) { requires aligned(p, 4); consumes *p; produces uninitialized(*p); }
+void f(struct pad* p) { requires aligned(p, 4); owns uninitialized(*p); ensures 0 == 0; }
+=== pd_lw T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void lpd(struct pad *p);
+void f(struct pad *p) { p->c = 1; p->i = 2; lpd(p); p->c = 1; p->i = 2; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+extern void lpd(struct pad* p) { requires aligned(p, 4); consumes *p; produces uninitialized(*p); }
+void f(struct pad* p) { requires aligned(p, 4); owns uninitialized(*p); ensures 0 == 0; }
+=== pd_plw T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void lpd(struct pad *p);
+void f(struct pad *p) { p->c = 1; p->i = 2; lpd(p); p->c = 1; p->i = 2; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+extern void lpd(struct pad* p) { requires aligned(p, 4); consumes *p; produces uninitialized(*p); }
+void f(struct pad* p) { requires aligned(p, 4); owns *p; ensures 0 == 0; }
+=== pd_top F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(struct pad *p) { struct pad q; q.c = 1; q.i = 2; *p = q; }
+int top(void) { struct pad x; memset(&x, 5, sizeof(struct pad)); f(&x); return ((unsigned char *)&x)[1]; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+int32 top() { ensures 0 == 0; }
+=== pd_top2 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(struct pad *p) { struct pad q; q.c = 1; q.i = 2; memcpy(p, &q, sizeof(struct pad)); }
+int top(void) { struct pad x; memset(&x, 5, sizeof(struct pad)); f(&x); return ((unsigned char *)&x)[1]; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+int32 top() { ensures 0 == 0; }
+=== st F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(struct pt *p, int c) { p->x = 1; p->y = 2; losep(p); }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { requires aligned(p, 4); consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(struct pt* p, int32 c) { requires aligned(p, 4); owns uninitialized(*p); ensures 0 == 0; }
+=== stw T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(struct pt *p, int c) { p->x = 1; p->y = 2; losep(p); p->x = 1; p->y = 2; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { requires aligned(p, 4); consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(struct pt* p, int32 c) { requires aligned(p, 4); owns uninitialized(*p); ensures 0 == 0; }
+=== stw1 F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(struct pt *p, int c) { p->x = 1; p->y = 2; losep(p); p->x = 1; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { requires aligned(p, 4); consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(struct pt* p, int32 c) { requires aligned(p, 4); owns uninitialized(*p); ensures 0 == 0; }
+=== stcp T
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(struct pt *p, int c) { struct pt q; q.x = 1; q.y = 2; p->x = 1; p->y = 2; losep(p); *p = q; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { requires aligned(p, 4); consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(struct pt* p, int32 c) { requires aligned(p, 4); owns uninitialized(*p); ensures 0 == 0; }
+=== stfl F
+#include <string.h>
+#include <stdlib.h>
+struct pt { int x; int y; }; struct pad { char c; int i; };
+void lose(unsigned char *a); void losek(unsigned char *a, unsigned long i); void lose4(unsigned char *a); void losen(unsigned char *a, unsigned long n); void fill(unsigned char *a, unsigned long n); void keep(unsigned char *a); void losep(struct pt *p); void loseb(unsigned char *a); unsigned char *losr(unsigned char *a); void losx(int *x); void cpy(unsigned char *a, const unsigned char *s); void put1(unsigned char *a);
+void f(struct pt *p, int c) { p->x = 1; p->y = 2; losep(p); p->y = 1; }
+---
+resource box(a: uint8*) { owns a[0..1]; }
+extern void lose(uint8* a) { consumes a[0..1]; produces uninitialized(a[0..1]); }
+extern void losek(uint8* a, uint64 i) { requires i < 4; consumes a[i..i + 1]; produces uninitialized(a[i..i + 1]); }
+extern void lose4(uint8* a) { consumes a[0..4]; produces uninitialized(a[0..4]); }
+extern void losen(uint8* a, uint64 n) { requires n < 100; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void fill(uint8* a, uint64 n) { requires n < 100; consumes uninitialized(a[0..n]); produces a[0..n]; }
+extern void keep(uint8* a) { owns uninitialized(a[0..1]); }
+extern void put1(uint8* a) { consumes uninitialized(a[0..1]); produces a[0..1]; }
+extern void losep(struct pt* p) { requires aligned(p, 4); consumes *p; produces uninitialized(*p); }
+extern void loseb(uint8* a) { consumes box(a); produces uninitialized(a[0..1]); }
+extern uint8* losr(uint8* a) { consumes uninitialized(a[0..1]); produces uninitialized(result[0..1]); ensures result == a; }
+extern void losx(int32* x) { consumes *x; produces uninitialized(*x); }
+extern void cpy(uint8* a, const uint8* s) { views uninitialized(s[0..1]); owns uninitialized(a[0..1]); }
+void f(struct pt* p, int32 c) { requires aligned(p, 4); owns uninitialized(p->x); owns uninitialized(p->y); ensures 0 == 0; }

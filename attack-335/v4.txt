@@ -1,0 +1,14 @@
+=== pad_unw F
+struct record { char c; int x; };
+void copy(struct record *d);
+int caller(void) { struct record a; unsigned char *p = (unsigned char *)(void *)&a; a.c = 1; a.x = 2; p[1] = 5; copy(&a); return p[1]; }
+---
+extern void copy(struct record* d) { owns uninitialized(*d); }
+int32 caller() { ensures result == result; }
+=== pad_unw_c T
+struct record { char c; int x; };
+void copy(struct record *d);
+int caller(void) { struct record a; unsigned char *p = (unsigned char *)(void *)&a; a.c = 1; a.x = 2; p[1] = 5; copy(&a); return a.c; }
+---
+extern void copy(struct record* d) { owns uninitialized(*d); }
+int32 caller() { ensures result == result; }

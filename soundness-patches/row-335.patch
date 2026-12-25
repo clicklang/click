@@ -1,0 +1,1226 @@
+From 234a908232224e1d2a262c280f8b924decbb229c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 04:34:04 +0000
+Subject: [PATCH] Refuse to return borrowed unwritten memory a call took away
+
+A function that holds `owns uninitialized(r)` promises its caller that what
+the caller wrote there stays readable. A call it makes may hand bytes of `r`
+back unwritten, and returning them so broke that promise.
+
+Record what calls hand back unwritten, join it over branches and loop exits,
+and ask for those bytes to be written again at the return and at a loop's
+back edge. A function used for a named contract is held to the same.
+
+Handing back one byte unwritten also no longer shortens a longer unwritten
+range recorded at the same address, which let the rest count as written.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43KQjZ8S7h38ySBg1xz
+---
+ docs/reference/language/index.md              |  11 +-
+ ...ange_of_any_length_is_not_returned_lost.md |  31 ++++++
+ ...truct_is_not_returned_with_a_lost_field.md |  31 ++++++
+ ...unwritten_range_is_not_lost_on_one_path.md |  23 +++++
+ ...n_range_is_not_returned_with_lost_bytes.md |  29 ++++++
+ ...ten_range_may_be_lost_and_written_again.md |  83 +++++++++++++++
+ ..._may_not_lose_what_its_contract_borrows.md |  34 ++++++
+ .../a_loop_exit_keeps_borrowed_bytes_lost.md  |  35 +++++++
+ ...p_may_lose_bytes_a_later_write_produces.md |  34 ++++++
+ ...pass_does_not_leave_borrowed_bytes_lost.md |  32 ++++++
+ ...a_read_beside_a_buffer_filled_in_pieces.md |   4 +-
+ ...emset_writes_borrowed_bytes_a_call_lost.md |  35 +++++++
+ .../nightly-report.cpython-313.pyc            | Bin 38913 -> 38939 bytes
+ src/kernel/api.rs                             |   3 +-
+ src/kernel/functions.rs                       |   7 +-
+ src/kernel/functions/call_initialization.rs   |  97 +++++++++++++++++-
+ .../functions/refinement_initialization.rs    |  29 +++++-
+ src/kernel/loops.rs                           |  31 +++++-
+ src/kernel/mod.rs                             |   4 +-
+ src/kernel/primitives.rs                      |  13 +++
+ src/kernel/primitives/contracts.rs            |  15 +++
+ src/kernel/primitives/memory_state.rs         |  64 +++++++++++-
+ src/kernel/reasoning/substitution.rs          |  17 +++
+ .../verified_call_initialization_tests.rs     |  47 +++++++++
+ src/surface/checking.rs                       |  66 ++++++++----
+ .../proof/execution_planning/loop_planning.rs |   1 +
+ 26 files changed, 739 insertions(+), 37 deletions(-)
+ create mode 100644 mdtests/a_borrowed_range_of_any_length_is_not_returned_lost.md
+ create mode 100644 mdtests/a_borrowed_struct_is_not_returned_with_a_lost_field.md
+ create mode 100644 mdtests/a_borrowed_unwritten_range_is_not_lost_on_one_path.md
+ create mode 100644 mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md
+ create mode 100644 mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md
+ create mode 100644 mdtests/a_callback_may_not_lose_what_its_contract_borrows.md
+ create mode 100644 mdtests/a_loop_exit_keeps_borrowed_bytes_lost.md
+ create mode 100644 mdtests/a_loop_may_lose_bytes_a_later_write_produces.md
+ create mode 100644 mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md
+ create mode 100644 mdtests/memset_writes_borrowed_bytes_a_call_lost.md
+
+diff --git a/docs/reference/language/index.md b/docs/reference/language/index.md
+index 22225ac03d..53f1d0576c 100644
+--- a/docs/reference/language/index.md
++++ b/docs/reference/language/index.md
+@@ -2528,7 +2528,16 @@ earlier write that may lie in it, except where the caller still knows the value
+ way the bytes are lost, they are lost under every pointer equal to theirs
+ (`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). A function
+ that lends out memory it holds as `owns` and gets it back unwritten must store
+-to it before returning.
++to it before returning. So must one that holds it as `owns uninitialized`, since
++its own caller may have written there
++(`mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md`); bytes
++no call took away may stay unwritten
++(`mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md`). A loop
++pass that loses such bytes stores to them before it ends
++(`mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md`), unless the
++function `produces` them written
++(`mdtests/a_loop_may_lose_bytes_a_later_write_produces.md`). A function that
++also borrows a raw view may leave them lost.
+ 
+ <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
+ ```click
+diff --git a/mdtests/a_borrowed_range_of_any_length_is_not_returned_lost.md b/mdtests/a_borrowed_range_of_any_length_is_not_returned_lost.md
+new file mode 100644
+index 0000000000..f0030fc272
+--- /dev/null
++++ b/mdtests/a_borrowed_range_of_any_length_is_not_returned_lost.md
+@@ -0,0 +1,31 @@
++# A borrowed range of any length is not returned lost
++
++The length is known only at the call. What `take` returns is lost whatever it is.
++
++```c filename=t.c
++void fill(unsigned char *a, unsigned long n);
++void take(unsigned char *a, unsigned long n);
++void borrow(unsigned char *a, unsigned long n) { fill(a, n); take(a, n); }
++```
++
++```click
++verifying "t.c";
++extern void fill(uint8* a, uint64 n) {
++    requires n < 100;
++    consumes uninitialized(a[0..n]);
++    produces a[0..n];
++}
++extern void take(uint8* a, uint64 n) {
++    requires n < 100;
++    consumes a[0..n];
++    produces uninitialized(a[0..n]);
++}
++void borrow(uint8* a, uint64 n) {
++    requires n < 50;
++    owns uninitialized(a[0..n]);
++}
++```
++
++```expect
++fail: a call it made returned bytes of it unwritten
++```
+diff --git a/mdtests/a_borrowed_struct_is_not_returned_with_a_lost_field.md b/mdtests/a_borrowed_struct_is_not_returned_with_a_lost_field.md
+new file mode 100644
+index 0000000000..f3726aafb0
+--- /dev/null
++++ b/mdtests/a_borrowed_struct_is_not_returned_with_a_lost_field.md
+@@ -0,0 +1,31 @@
++# A borrowed struct is not returned with a lost field
++
++`take` hands the whole struct back unwritten and only one field is written again.
++
++```c filename=t.c
++struct pair { int x; int y; };
++void take(struct pair *p);
++void both(struct pair *p) { p->x = 1; p->y = 2; take(p); p->x = 3; p->y = 4; }
++void one(struct pair *p) { p->x = 1; p->y = 2; take(p); p->x = 3; }
++```
++
++```click
++verifying "t.c";
++extern void take(struct pair* p) {
++    requires aligned(p, 4);
++    consumes *p;
++    produces uninitialized(*p);
++}
++void both(struct pair* p) {
++    requires aligned(p, 4);
++    owns uninitialized(*p);
++}
++void one(struct pair* p) {
++    requires aligned(p, 4);
++    owns uninitialized(*p);
++}
++```
++
++```expect
++fail: (in one)
++```
+diff --git a/mdtests/a_borrowed_unwritten_range_is_not_lost_on_one_path.md b/mdtests/a_borrowed_unwritten_range_is_not_lost_on_one_path.md
+new file mode 100644
+index 0000000000..49a1a2ae16
+--- /dev/null
++++ b/mdtests/a_borrowed_unwritten_range_is_not_lost_on_one_path.md
+@@ -0,0 +1,23 @@
++# A borrowed unwritten range is not lost on one path
++
++Only one arm lets the byte go, so after the join it may be unwritten.
++
++```c filename=t.c
++void take(unsigned char *a);
++void borrow(unsigned char *a, int c) { a[0] = 1; if (c) { take(a); } }
++```
++
++```click
++verifying "t.c";
++extern void take(uint8* a) {
++    consumes a[0..1];
++    produces uninitialized(a[0..1]);
++}
++void borrow(uint8* a, int32 c) {
++    owns uninitialized(a[0..1]);
++}
++```
++
++```expect
++fail: the function borrows `uninitialized(a[0])`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning
++```
+diff --git a/mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md b/mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md
+new file mode 100644
+index 0000000000..8ac6cefabc
+--- /dev/null
++++ b/mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md
+@@ -0,0 +1,29 @@
++# A borrowed unwritten range is not returned with lost bytes
++
++`borrow` holds `owns uninitialized(a[0..1])`, so its caller goes on reading what
++it wrote there before the call. `take` hands the byte back unwritten, and `borrow`
++returns without writing it again.
++
++```c filename=t.c
++void take(unsigned char *a);
++void borrow(unsigned char *a) { a[0] = 1; take(a); }
++int f(unsigned char *a) { a[0] = 7; borrow(a); return a[0]; }
++```
++
++```click
++verifying "t.c";
++extern void take(uint8* a) {
++    consumes a[0..1];
++    produces uninitialized(a[0..1]);
++}
++void borrow(uint8* a) {
++    owns uninitialized(a[0..1]);
++}
++int32 f(uint8* a) {
++    owns a[0..1];
++}
++```
++
++```expect
++fail: the function borrows `uninitialized(a[0])`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning
++```
+diff --git a/mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md b/mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md
+new file mode 100644
+index 0000000000..0b5c4d573b
+--- /dev/null
++++ b/mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md
+@@ -0,0 +1,83 @@
++# A borrowed unwritten range may be lost and written again
++
++A byte a call hands back unwritten is written again before the return, on every
++path that lost it. Bytes the function never wrote stay as its caller left them.
++
++```c filename=t.c
++void take(unsigned char *a);
++void rewrite(unsigned char *a) { a[0] = 1; take(a); a[0] = 2; }
++void untouched(unsigned char *a) { }
++void one_arm(unsigned char *a, int c) {
++    if (c) { a[0] = 1; take(a); a[0] = 2; }
++}
++void after_join(unsigned char *a, int c) {
++    a[0] = 1;
++    if (c) { take(a); }
++    a[0] = 2;
++}
++void each_pass(unsigned char *a) {
++    int j = 0;
++    while (j < 2) { a[0] = 1; take(a); a[0] = 2; j = j + 1; }
++}
++void after_break(unsigned char *a, int c) {
++    int j = 0;
++    while (j < 2) {
++        if (c) { a[0] = 1; take(a); break; }
++        j = j + 1;
++    }
++    a[0] = 2;
++}
++int f(unsigned char *a) {
++    a[3] = 7;
++    rewrite(a);
++    untouched(a);
++    one_arm(a, 1);
++    after_join(a, 1);
++    each_pass(a);
++    after_break(a, 1);
++    return a[3];
++}
++```
++
++```click
++verifying "t.c";
++extern void take(uint8* a) {
++    consumes a[0..1];
++    produces uninitialized(a[0..1]);
++}
++void rewrite(uint8* a) {
++    owns uninitialized(a[0..4]);
++}
++void untouched(uint8* a) {
++    owns uninitialized(a[0..4]);
++}
++void one_arm(uint8* a, int32 c) {
++    owns uninitialized(a[0..4]);
++}
++void after_join(uint8* a, int32 c) {
++    owns uninitialized(a[0..4]);
++}
++void each_pass(uint8* a) {
++    owns uninitialized(a[0..4]);
++} by {
++    step_until(loop(0).entry);
++    loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; }
++    step_until(function.exit);
++    close();
++}
++void after_break(uint8* a, int32 c) {
++    owns uninitialized(a[0..4]);
++} by {
++    step_until(loop(0).entry);
++    loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; }
++    step_until(function.exit);
++    close();
++}
++int32 f(uint8* a) {
++    owns a[0..4];
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_callback_may_not_lose_what_its_contract_borrows.md b/mdtests/a_callback_may_not_lose_what_its_contract_borrows.md
+new file mode 100644
+index 0000000000..87f594bf26
+--- /dev/null
++++ b/mdtests/a_callback_may_not_lose_what_its_contract_borrows.md
+@@ -0,0 +1,34 @@
++# A callback may not lose what its contract borrows
++
++`Keep` borrows both cells, so `use` still counts on what it wrote there. `drop`
++returns them as `uninitialized(...)`, which takes that away.
++
++```c filename=callback.c
++void drop(int32 *p) { return; }
++int32 use(void (*f)(int32 *)) { int32 x[2]; x[0] = 1; x[1] = 1; f(x); return x[1]; }
++int32 top(void) { return use(&drop); }
++```
++
++```click
++verifying "callback.c";
++
++contract void Keep(int32* p) {
++    owns uninitialized(p[0..2]);
++}
++void drop(int32* p) {
++    consumes uninitialized(p[0..2]);
++    produces uninitialized(p[0..1]);
++    produces uninitialized(p[1..2]);
++}
++int32 use(void (*f)(int32*)) {
++    requires Keep(f);
++    ensures result == result;
++}
++int32 top() {
++    ensures result == result;
++}
++```
++
++```expect
++fail: function `drop` does not satisfy named contract `Keep` automatically
++```
+diff --git a/mdtests/a_loop_exit_keeps_borrowed_bytes_lost.md b/mdtests/a_loop_exit_keeps_borrowed_bytes_lost.md
+new file mode 100644
+index 0000000000..bc5293fe7b
+--- /dev/null
++++ b/mdtests/a_loop_exit_keeps_borrowed_bytes_lost.md
+@@ -0,0 +1,35 @@
++# A loop exit keeps borrowed bytes lost
++
++The path that leaves by `break` lost the byte, and the one that ends the loop did
++not. After the loop it may be lost.
++
++```c filename=t.c
++void take(unsigned char *a);
++void borrow(unsigned char *a, int c) {
++    int j = 0;
++    while (j < 2) {
++        if (c) { a[0] = 1; take(a); break; }
++        j = j + 1;
++    }
++}
++```
++
++```click
++verifying "t.c";
++extern void take(uint8* a) {
++    consumes a[0..1];
++    produces uninitialized(a[0..1]);
++}
++void borrow(uint8* a, int32 c) {
++    owns uninitialized(a[0..1]);
++} by {
++    step_until(loop(0).entry);
++    loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: the function borrows `uninitialized(a[0])`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning
++```
+diff --git a/mdtests/a_loop_may_lose_bytes_a_later_write_produces.md b/mdtests/a_loop_may_lose_bytes_a_later_write_produces.md
+new file mode 100644
+index 0000000000..0a5fa00e20
+--- /dev/null
++++ b/mdtests/a_loop_may_lose_bytes_a_later_write_produces.md
+@@ -0,0 +1,34 @@
++# A loop may lose bytes a later write produces
++
++Every pass leaves the byte lost and only the store after the loop writes it.
++The contract says the function gives the byte back written, so no pass owes it.
++
++```c filename=t.c
++void take(unsigned char *a);
++void fill(unsigned char *a) {
++    int j = 0;
++    while (j < 2) { a[0] = 1; take(a); j = j + 1; }
++    a[0] = 2;
++}
++```
++
++```click
++verifying "t.c";
++extern void take(uint8* a) {
++    consumes a[0..1];
++    produces uninitialized(a[0..1]);
++}
++void fill(uint8* a) {
++    consumes uninitialized(a[0..1]);
++    produces a[0..1];
++} by {
++    step_until(loop(0).entry);
++    loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md b/mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md
+new file mode 100644
+index 0000000000..cbba8d07de
+--- /dev/null
++++ b/mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md
+@@ -0,0 +1,32 @@
++# A loop pass does not leave borrowed bytes lost
++
++The loop head stands for every pass and says only that the function has not
++written the byte. A pass that lost it would leave no trace after the loop.
++
++```c filename=t.c
++void take(unsigned char *a);
++void borrow(unsigned char *a) {
++    int j = 0;
++    while (j < 2) { a[0] = 1; take(a); j = j + 1; }
++}
++```
++
++```click
++verifying "t.c";
++extern void take(uint8* a) {
++    consumes a[0..1];
++    produces uninitialized(a[0..1]);
++}
++void borrow(uint8* a) {
++    owns uninitialized(a[0..1]);
++} by {
++    step_until(loop(0).entry);
++    loop { invariant 0 <= j; invariant j <= 2; decreases 2 - j; }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: a call in the loop body returned bytes unwritten that the function's caller may have written
++```
+diff --git a/mdtests/a_read_beside_a_buffer_filled_in_pieces.md b/mdtests/a_read_beside_a_buffer_filled_in_pieces.md
+index 6b50a45d95..bda810feb4 100644
+--- a/mdtests/a_read_beside_a_buffer_filled_in_pieces.md
++++ b/mdtests/a_read_beside_a_buffer_filled_in_pieces.md
+@@ -25,9 +25,9 @@ void spl(uint8* q, int32 n) {
+ }
+ void ini(uint8* q, int32 n) {
+     requires 2 <= n;
+-    consumes uninitialized(q[0..n]);
++    consumes uninitialized(q[0..1]);
+     produces q[0..1];
+-    produces uninitialized(q[1..n]);
++    owns uninitialized(q[1..n]);
+ }
+ int32 f(int32* w, uint8** out, uint8** pp, uint8* a, uint8* b, uint8* c, uint8* d) {
+     owns w[0..1];
+diff --git a/mdtests/memset_writes_borrowed_bytes_a_call_lost.md b/mdtests/memset_writes_borrowed_bytes_a_call_lost.md
+new file mode 100644
+index 0000000000..0968896d70
+--- /dev/null
++++ b/mdtests/memset_writes_borrowed_bytes_a_call_lost.md
+@@ -0,0 +1,35 @@
++# `memset` writes borrowed bytes a call lost
++
++`memset` promises each byte written, and the proof names the bytes the function
++owes its caller.
++
++```c filename=t.c
++#include <string.h>
++void take(unsigned char *a);
++void rewrite(unsigned char *a) {
++    a[0] = 1;
++    a[1] = 1;
++    take(a);
++    memset(a, 0, 2);
++}
++```
++
++```click
++verifying "t.c";
++extern void take(uint8* a) {
++    consumes a[0..2];
++    produces uninitialized(a[0..2]);
++}
++void rewrite(uint8* a) {
++    owns uninitialized(a[0..4]);
++} by {
++    step_until(function.exit);
++    instantiate((0u64..2u64).all(|k| { defined(a[k]) and a[k] == (0 as uint8) }), 0u64);
++    instantiate((0u64..2u64).all(|k| { defined(a[k]) and a[k] == (0 as uint8) }), 1u64);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/scripts/__pycache__/nightly-report.cpython-313.pyc b/scripts/__pycache__/nightly-report.cpython-313.pyc
+index f7c564ca4cd82cb59707ee60788baa73b77f7dab..c45acded2c338d69a26abbfe14c3be81739f638b 100644
+GIT binary patch
+delta 71
+zcmZqNz%+XU6ZdCcUM>b8&=J$y$i1FZ+eN=5w?IERC$TgoRo6hjSl`gx+`!n-$jrjP
+Z(n7yDxhSzDIinykMZes1^Jz}AJ^;vG6(;}y
+
+delta 45
+zcmbQefvIr=6ZdCcUM>b8u!z#$$i1FZP)k1}KQ~psv^cd$KRG8eIeYU{PP0A$E?Ew5
+
+diff --git a/src/kernel/api.rs b/src/kernel/api.rs
+index c3d1f47dac..2413720a97 100644
+--- a/src/kernel/api.rs
++++ b/src/kernel/api.rs
+@@ -1208,11 +1208,12 @@ impl LoopPreservationContext {
+     /// head's abstraction still holds at its loop-entry value.
+     pub fn unabstracted_write(
+         &self,
++        function: &FunctionContractInterface,
+         state: &ExecutionState,
+         definitions: &[CompositeResourceDefinition],
+         assumptions: &PureFactContext,
+     ) -> Option<String> {
+-        super::loops::unabstracted_loop_write(&self.head, state, definitions, assumptions)
++        super::loops::unabstracted_loop_write(&self.head, function, state, definitions, assumptions)
+     }
+ 
+     pub fn restored_exit(
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index 12345d06a9..843db58d94 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -15060,7 +15060,7 @@ fn initialize_produced_memory(
+             {
+                 unwritten_starts.push(start.clone());
+             }
+-            memory = memory.with_uninitialized_object(start, span);
++            memory = memory.with_dropped_object(start, span);
+             continue;
+         }
+         let Some(byte_span) = byte_span else {
+@@ -25929,8 +25929,11 @@ mod unwritten_overlap;
+ #[cfg(test)]
+ mod verified_call_initialization_tests;
+ pub(super) use call_initialization::bind_raw_outputs;
++pub(super) use call_initialization::dropped_memory_is_written_again;
+ pub(in crate::kernel) use call_initialization::opened_padding;
+-pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
++pub use call_initialization::{
++    borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
++};
+ pub(in crate::kernel) use unwritten_overlap::{
+     bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
+     cell_is_unwritten_through_an_alias, loop_body_loses_written_padding, padded_object_spellings,
+diff --git a/src/kernel/functions/call_initialization.rs b/src/kernel/functions/call_initialization.rs
+index 64ff2b0b51..931715c3b1 100644
+--- a/src/kernel/functions/call_initialization.rs
++++ b/src/kernel/functions/call_initialization.rs
+@@ -636,6 +636,83 @@ pub fn returned_range_is_initialized(
+     )
+ }
+ 
++/// Whether memory a function borrows as `uninitialized(...)` comes back with
++/// what its caller wrote there. The caller goes on reading that, so bytes a
++/// call took away have to be written again. What the function never wrote it
++/// may leave unwritten. Asks only about what was dropped since `entry`.
++pub fn borrowed_range_keeps_initialization(
++    entry: &ExecutionState,
++    state: &ExecutionState,
++    range: &MemoryRange,
++    value_runs: Option<&[(u32, u32)]>,
++    assumptions: &PureFactContext,
++) -> bool {
++    let held = [state.resources(), entry.resources()];
++    let asked = Asked::Returned(held);
++    let (memory, point) = (state.memory(), state.memory_point());
++    let mut lost = memory
++        .objects_dropped_since(entry.memory())
++        .into_iter()
++        .filter(|(object, size)| {
++            !dropped_object_is_written_again(memory, &point, object, *size, assumptions, asked)
++        })
++        .filter(|(object, size)| {
++            let dropped = memory.with_only_unwritten_object(object.clone(), *size);
++            super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
++                &dropped,
++                held,
++                range,
++                assumptions,
++            ) || super::unwritten_overlap::range_may_meet_unwritten_object(
++                &dropped,
++                range,
++                Some(held),
++                assumptions,
++            )
++        });
++    // The padding of a struct written field by field is asked of no one.
++    lost.next().is_none() || range_is_written(memory, &point, range, value_runs, assumptions, asked)
++}
++
++/// Whether the bytes a call handed back unwritten were all written since. A
++/// write that covers an object of unknown length takes it off the record.
++fn dropped_object_is_written_again(
++    memory: &SymbolicMemory,
++    point: &crate::kernel::program_point::PathLink,
++    object: &Address,
++    size: u32,
++    assumptions: &PureFactContext,
++    asked: Asked<'_>,
++) -> bool {
++    if i32::try_from(size).is_err() {
++        return false;
++    }
++    let bytes = MemoryRange::new_with_element_width(
++        object.clone(),
++        &KernelTerm::int32_literal(0),
++        &KernelTerm::int32_literal(size),
++        1,
++    );
++    range_is_written(memory, point, &bytes, None, assumptions, asked)
++}
++
++/// Whether everything dropped between two states was written again by the
++/// second. A loop head stands for every pass, so it cannot say what one took.
++pub(in crate::kernel) fn dropped_memory_is_written_again(
++    head: &ExecutionState,
++    end: &ExecutionState,
++    assumptions: &PureFactContext,
++) -> bool {
++    let asked = Asked::Returned([end.resources(), head.resources()]);
++    let point = end.memory_point();
++    end.memory()
++        .objects_dropped_since(head.memory())
++        .into_iter()
++        .all(|(object, size)| {
++            dropped_object_is_written_again(end.memory(), &point, &object, size, assumptions, asked)
++        })
++}
++
+ /// What a range is asked about for.
+ #[derive(Clone, Copy)]
+ enum Asked<'a> {
+@@ -765,12 +842,28 @@ fn check_range_initialization(
+     asked: Asked<'_>,
+ ) -> bool {
+     let start = range.start_pointer();
+-    let bytes = range.constant_byte_count();
+     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
+         || may_hold_unwritten_storage(memory, range, value_runs, asked, assumptions);
+-    if !tracked || (bytes.is_none() && super::unwritten_overlap::is_empty(range, assumptions)) {
++    if !tracked
++        || (range.constant_byte_count().is_none()
++            && super::unwritten_overlap::is_empty(range, assumptions))
++    {
+         return true;
+     }
++    range_is_written(memory, point, range, value_runs, assumptions, asked)
++}
++
++/// Whether every byte of the range that holds a value is known to be written.
++fn range_is_written(
++    memory: &SymbolicMemory,
++    point: &crate::kernel::program_point::PathLink,
++    range: &MemoryRange,
++    value_runs: Option<&[(u32, u32)]>,
++    assumptions: &PureFactContext,
++    asked: Asked<'_>,
++) -> bool {
++    let start = range.start_pointer();
++    let bytes = range.constant_byte_count();
+     let width = range.element_width();
+     match (bytes, value_runs) {
+         (Some(0), _) => true,
+diff --git a/src/kernel/functions/refinement_initialization.rs b/src/kernel/functions/refinement_initialization.rs
+index df7fdbe2cb..1b0740ecf8 100644
+--- a/src/kernel/functions/refinement_initialization.rs
++++ b/src/kernel/functions/refinement_initialization.rs
+@@ -69,10 +69,11 @@ fn clauses_agree_on_initialization(
+                 .is_some_and(MemorySegment::is_uninitialized)
+         };
+         supplier.len() == receiver.len()
+-            && supplier
+-                .iter()
+-                .zip(receiver)
+-                .all(|(supplier, receiver)| !unwritten(supplier) || unwritten(receiver))
++            && supplier.iter().zip(receiver).all(|(supplier, receiver)| {
++                !unwritten(supplier)
++                        // What a contract only borrows keeps what was written.
++                        || (unwritten(receiver) && supplier.role() == receiver.role())
++            })
+     };
+     supplies(contract.resource_requires(), function.resource_requires())
+         && supplies(function.resource_ensures(), contract.resource_ensures())
+@@ -221,6 +222,26 @@ pub(super) fn refinement_preserves_initialization(
+     else {
+         return Ok(false);
+     };
++    // What the contract only borrows comes back as its caller wrote it.
++    if contract.borrows_memory_its_caller_may_have_written()
++        && promised.iter().any(|output| {
++            output.role == ResourceTransferRole::Borrow
++                && memory_clauses(contract.resource_ensures(), std::slice::from_ref(output)).any(
++                    |(segment, range)| {
++                        segment.is_uninitialized()
++                            && !borrowed_range_keeps_initialization(
++                                &entry,
++                                &returned,
++                                range,
++                                segment.value_runs(),
++                                assumptions,
++                            )
++                    },
++                )
++        })
++    {
++        return Ok(false);
++    }
+     Ok(memory_clauses(contract.resource_ensures(), &promised)
+         .filter(|(segment, _)| !segment.is_uninitialized())
+         .all(|(segment, range)| {
+diff --git a/src/kernel/loops.rs b/src/kernel/loops.rs
+index 533e64879d..47b17a4427 100644
+--- a/src/kernel/loops.rs
++++ b/src/kernel/loops.rs
+@@ -2943,6 +2943,8 @@ fn abstract_loop_exit_initialization(
+ ///   (in `heap.initialized`, or in a dropped automatic cell that exit still
+ ///   caches).
+ ///
++/// - **Memory a call handed back unwritten: the union.**
++///
+ /// Applied only when an exit differs from the successor in one of these, so
+ /// a loop whose exits agree keeps its memory's identity and every read
+ /// equality through it. Returns whether it applied.
+@@ -2960,6 +2962,13 @@ fn join_loop_exit_storage_bookkeeping(
+     let initialized_differ = exits
+         .iter()
+         .any(|state| state.memory().heap.initialized != successor.memory().heap.initialized);
++    let dropped = crate::kernel::primitives::join_dropped_objects(
++        &successor.memory().heap.dropped_objects,
++        exits
++            .iter()
++            .map(|state| &state.memory().heap.dropped_objects),
++    );
++    let dropped_differ = dropped != successor.memory().heap.dropped_objects;
+     let counter = exits
+         .iter()
+         .map(|state| state.next_local_lifetime)
+@@ -2988,6 +2997,7 @@ fn join_loop_exit_storage_bookkeeping(
+     let markers_differ = !marker_delta.is_empty();
+     if !forgotten_differ
+         && !initialized_differ
++        && !dropped_differ
+         && !counters_differ
+         && !frames_differ
+         && !markers_differ
+@@ -2996,8 +3006,9 @@ fn join_loop_exit_storage_bookkeeping(
+     }
+     successor.next_local_lifetime = counter;
+     successor.next_local_frame = frame_counter;
+-    if forgotten_differ || markers_differ || initialized_differ {
++    if forgotten_differ || markers_differ || initialized_differ || dropped_differ {
+         let mut memory = successor.memory().clone();
++        std::sync::Arc::make_mut(&mut memory.heap).dropped_objects = dropped;
+         if forgotten_differ || markers_differ {
+             for key in marker_delta {
+                 std::sync::Arc::make_mut(&mut memory.blocks).remove(&key);
+@@ -3472,8 +3483,9 @@ fn loop_exit_residual_difference(
+         witness.next_local_lifetime = seated.next_local_lifetime;
+         let diagnostic_base = witness.memory().clone();
+         witness.memory_mut().forgotten = seated.memory().forgotten.clone();
+-        std::sync::Arc::make_mut(&mut witness.memory_mut().heap).initialized =
+-            seated.memory().heap.initialized.clone();
++        let heap = std::sync::Arc::make_mut(&mut witness.memory_mut().heap);
++        heap.initialized = seated.memory().heap.initialized.clone();
++        heap.dropped_objects = seated.memory().heap.dropped_objects.clone();
+         let changes = witness
+             .memory()
+             .blocks
+@@ -7210,6 +7222,7 @@ fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
+ /// `produces`, is owned at the head and outside that set.
+ pub(super) fn unabstracted_loop_write(
+     head: &LoopHead,
++    function: &FunctionContractInterface,
+     state: &ExecutionState,
+     definitions: &[CompositeResourceDefinition],
+     assumptions: &PureFactContext,
+@@ -7247,6 +7260,18 @@ pub(super) fn unabstracted_loop_write(
+                 .to_owned(),
+         );
+     }
++    if function.borrows_memory_its_caller_may_have_written()
++        && !crate::kernel::functions::dropped_memory_is_written_again(
++            &head.body,
++            state,
++            assumptions,
++        )
++    {
++        return Some(
++            "a call in the loop body returned bytes unwritten that the function's caller may have written; write them again before the pass ends, or produce them as initialized memory"
++                .to_owned(),
++        );
++    }
+     // A head without a write set kept no other memory.
+     let forgotten = head.forgotten.as_ref()?;
+     let recorded = crate::kernel::RecordedWrites::between(head.body.path_link(), state.path_link())
+diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
+index 380d462f80..060faf1b9f 100644
+--- a/src/kernel/mod.rs
++++ b/src/kernel/mod.rs
+@@ -67,7 +67,9 @@ pub use functions::{
+     instantiate_private_member_body_facts, lower_composite_resource_condition,
+     lower_composite_resource_contained, lower_composite_resource_required_facts,
+ };
+-pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
++pub use functions::{
++    borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
++};
+ pub use resource_description::{ResourceDescription, ResourceReference};
+ pub use thread_confinement::propagate_body_reach;
+ mod iterated;
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index 7ad2e213be..9ac4d7ee09 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -418,6 +418,7 @@ pub(crate) use memory_state::StepResults;
+ pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
+ pub(crate) use memory_state::held_read_fingerprint;
+ pub(in crate::kernel) use memory_state::indexed_byte_bounds;
++pub(in crate::kernel) use memory_state::join_dropped_objects;
+ pub(crate) use memory_state::placing_kept_range;
+ pub use memory_state::{
+     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
+@@ -10067,6 +10068,11 @@ pub(super) struct HeapMemory {
+     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
+     /// allocations these carry neither freshness nor deallocation authority.
+     pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
++    /// How many bytes from the start of an object of `uninitialized_objects`
++    /// a call handed back unwritten. The object may have been recorded first
++    /// as an input the function never wrote. Only grows: whether the bytes
++    /// were written since is asked of `initialized`.
++    pub(super) dropped_objects: HashedOrdMap<Address, u32>,
+     /// The padding of objects a clause names, unwritten until a store meets
+     /// it; see [`object_padding`].
+     pub(super) padded_objects: PaddedObjectMap,
+@@ -10129,6 +10135,10 @@ impl std::hash::Hash for HeapMemory {
+             "uninitialized_objects".hash(state);
+             self.uninitialized_objects.hash(state);
+         }
++        if !self.dropped_objects.is_empty() {
++            "dropped_objects".hash(state);
++            self.dropped_objects.hash(state);
++        }
+         if !self.padded_objects.is_empty() {
+             "padded_objects".hash(state);
+             self.padded_objects.hash(state);
+@@ -10159,6 +10169,9 @@ impl HeapMemory {
+             && self
+                 .uninitialized_objects
+                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
++            && self
++                .dropped_objects
++                .eq_relative_to(&other.dropped_objects, &base.dropped_objects)
+             && self
+                 .padded_objects
+                 .eq_relative_to(&other.padded_objects, &base.padded_objects)
+diff --git a/src/kernel/primitives/contracts.rs b/src/kernel/primitives/contracts.rs
+index d36f5f7f91..d762b2c060 100644
+--- a/src/kernel/primitives/contracts.rs
++++ b/src/kernel/primitives/contracts.rs
+@@ -1215,6 +1215,21 @@ impl FunctionContractInterface {
+         &self.resource_requires
+     }
+ 
++    /// Whether some memory is borrowed as `uninitialized(...)` by a contract
++    /// that takes no initialization away, so its caller still counts on what
++    /// it wrote there. One that also borrows a raw view may take it away.
++    pub fn borrows_memory_its_caller_may_have_written(&self) -> bool {
++        self.resource_transfer_rule.raw_outputs.is_empty()
++            && self.resource_requires.iter().any(|resource| {
++                resource.role() == ResourceTransferRole::Borrow
++                    && !resource.is_view()
++                    && resource
++                        .term()
++                        .memory_segment()
++                        .is_some_and(MemorySegment::is_uninitialized)
++            })
++    }
++
+     pub fn resource_ensures(&self) -> &[ResourceSpec] {
+         &self.resource_ensures
+     }
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 201b4ba15f..04d1c8721b 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -4915,6 +4915,23 @@ where
+     Ok(union)
+ }
+ 
++/// What one path dropped is dropped after a join. Visits only what differs.
++pub(in crate::kernel) fn join_dropped_objects<'a>(
++    first: &HashedOrdMap<Address, u32>,
++    others: impl Iterator<Item = &'a HashedOrdMap<Address, u32>>,
++) -> HashedOrdMap<Address, u32> {
++    let mut joined = first.clone();
++    for other in others {
++        for change in first.diff(other) {
++            let pointer = change.key();
++            if let Some(&bytes) = other.get(pointer).max(joined.get(pointer)) {
++                joined.insert(pointer.clone(), bytes);
++            }
++        }
++    }
++    joined
++}
++
+ /// The union of the arms' sets, visiting only what an arm holds that the
+ /// first does not, or the reverse.
+ fn union_of_arm_sets<'a, K>(
+@@ -5429,9 +5446,9 @@ impl SymbolicMemory {
+     /// Drops the marker at `pointer`: every byte it stood for was written.
+     pub(in crate::kernel) fn without_uninitialized_object(mut self, pointer: &Address) -> Self {
+         if self.heap.uninitialized_objects.contains_key(pointer) {
+-            std::sync::Arc::make_mut(&mut self.heap)
+-                .uninitialized_objects
+-                .remove(pointer);
++            let heap = std::sync::Arc::make_mut(&mut self.heap);
++            heap.uninitialized_objects.remove(pointer);
++            heap.dropped_objects.remove(pointer);
+         }
+         self
+     }
+@@ -5444,6 +5461,41 @@ impl SymbolicMemory {
+             .map(|(start, _)| start)
+     }
+ 
++    /// The same for memory a call handed back unwritten, on top of what is
++    /// recorded: a longer object at the address stays as long as it was.
++    pub(in crate::kernel) fn with_dropped_object(mut self, pointer: Address, size: u32) -> Self {
++        let heap = std::sync::Arc::make_mut(&mut self.heap);
++        let grown = |held: Option<&u32>| held.map_or(size, |held| size.max(*held));
++        let dropped = grown(heap.dropped_objects.get(&pointer));
++        let unwritten = grown(heap.uninitialized_objects.get(&pointer));
++        heap.dropped_objects.insert(pointer.clone(), dropped);
++        self.with_uninitialized_object(pointer, unwritten)
++    }
++
++    /// The objects of which more was dropped than at `earlier`, each with how
++    /// much. Visits what differs between the two.
++    pub(in crate::kernel) fn objects_dropped_since(&self, earlier: &Self) -> Vec<(Address, u32)> {
++        let (before, after) = (&earlier.heap.dropped_objects, &self.heap.dropped_objects);
++        let grown = before.diff(after).filter_map(|change| {
++            crate::instrumentation::record_deterministic_work(1);
++            let start = change.key();
++            let bytes = *after.get(start)?;
++            before
++                .get(start)
++                .is_none_or(|before| *before < bytes)
++                .then(|| (start.clone(), bytes))
++        });
++        grown.collect()
++    }
++
++    /// This memory with `object` as the only one unwritten.
++    pub(in crate::kernel) fn with_only_unwritten_object(&self, object: Address, size: u32) -> Self {
++        let mut memory = self.clone();
++        std::sync::Arc::make_mut(&mut memory.heap).uninitialized_objects =
++            [(object, size)].into_iter().collect();
++        memory
++    }
++
+     /// Drops the evidence that the `size` bytes at `pointer` were written: a
+     /// call took them, so a read needs a store, a produced clause or `defined`
+     /// evidence after it. Evidence at an offset of the same object that is not
+@@ -7070,6 +7122,11 @@ impl SymbolicMemory {
+         )
+         .map_err(|base| format!("interface arms disagree on unwritten object size at {base:?}"))?;
+ 
++        let dropped_objects = join_dropped_objects(
++            &first.heap.dropped_objects,
++            others.iter().map(|memory| &memory.heap.dropped_objects),
++        );
++
+         let padded_objects = super::object_padding::join_padded_objects(
+             &first.heap.padded_objects,
+             others.iter().map(|memory| &memory.heap.padded_objects),
+@@ -7289,6 +7346,7 @@ impl SymbolicMemory {
+             pending_object_classes,
+             uninitialized_allocations,
+             uninitialized_objects,
++            dropped_objects,
+             padded_objects,
+             initialized,
+             zeroed_allocations,
+diff --git a/src/kernel/reasoning/substitution.rs b/src/kernel/reasoning/substitution.rs
+index 3f2649a1b7..31a69ddf52 100644
+--- a/src/kernel/reasoning/substitution.rs
++++ b/src/kernel/reasoning/substitution.rs
+@@ -7593,6 +7593,12 @@ fn substitute_bitvector_variable_in_memory_contents(
+                 .iter()
+                 .map(|(base, bytes)| (substitution.pointer(base), *bytes))
+                 .collect(),
++            dropped_objects: memory
++                .heap
++                .dropped_objects
++                .iter()
++                .map(|(base, bytes)| (substitution.pointer(base), *bytes))
++                .collect(),
+             padded_objects: crate::kernel::primitives::map_padded_objects(
+                 &memory.heap.padded_objects,
+                 |start| substitution.pointer(start),
+@@ -8019,6 +8025,17 @@ pub(crate) fn substitute_pointer_variable_in_memory(
+                     )
+                 })
+                 .collect(),
++            dropped_objects: memory
++                .heap
++                .dropped_objects
++                .iter()
++                .map(|(base, bytes)| {
++                    (
++                        substitute_pointer_variable_in_pointer(base, from, to),
++                        *bytes,
++                    )
++                })
++                .collect(),
+             padded_objects: crate::kernel::primitives::map_padded_objects(
+                 &memory.heap.padded_objects,
+                 |start| substitute_pointer_variable_in_pointer(start, from, to),
+diff --git a/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs b/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
+index d64a64726f..6d7c337c82 100644
+--- a/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
++++ b/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
+@@ -639,3 +639,50 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
+         assert_eq!(second, small[2], "{records}");
+     }
+ }
++
++/// Returning a borrowed range asks only about what calls dropped since entry,
++/// not about the unwritten objects beside it.
++#[test]
++fn returning_a_borrowed_range_visits_only_what_was_dropped() {
++    let work = |unwritten: u32, dropped: u32| {
++        let _session = crate::kernel::VerificationSession::enter();
++        let at = |start: u64, index: u32| parameter_address(start + u64::from(index));
++        let owned = |at: Address| {
++            let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
++            MemoryRange::new_with_element_width(at, &first, &end, 4)
++        };
++        let range = owned(parameter_address(990_000));
++        let mut memory = SymbolicMemory::new().with_uninitialized_object(range.start_pointer(), 4);
++        let mut owners =
++            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone()));
++        for index in 0..unwritten {
++            memory = memory.with_uninitialized_object(at(1_000_000, index), 4);
++        }
++        let entry = ExecutionState::new().with_memory(memory.clone());
++        for index in 0..dropped {
++            let object = at(1_100_000, index);
++            memory = memory.with_dropped_object(object.clone(), 4);
++            owners = owners.unchecked_with_fact(ResourceFact::own_memory(owned(object)));
++        }
++        let state = ExecutionState::new()
++            .with_memory(memory)
++            .with_resource_context(owners);
++        let assumptions = PureFactContext::new();
++        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
++            borrowed_range_keeps_initialization(&entry, &state, &range, None, &assumptions)
++        });
++        assert!(kept);
++        work
++    };
++    let beside = [8, 32, 128, 512].map(|unwritten| work(unwritten, 4));
++    assert!(
++        beside.iter().all(|&work| work <= beside[0] * 2),
++        "{beside:?}"
++    );
++    let dropped = [32, 64, 128].map(|dropped| work(8, dropped));
++    assert!(dropped[1] > dropped[0], "{dropped:?}");
++    assert!(
++        dropped[2] - dropped[1] <= (dropped[1] - dropped[0]) * 3,
++        "{dropped:?}"
++    );
++}
+diff --git a/src/surface/checking.rs b/src/surface/checking.rs
+index 9d89883723..aa79971a33 100644
+--- a/src/surface/checking.rs
++++ b/src/surface/checking.rs
+@@ -86,9 +86,13 @@ impl CheckedResourceClaim<'_> {
+ }
+ 
+ /// A plain produced memory clause hands the caller initialized bytes, so the
+-/// function must have written every byte of it that holds a value. The first
+-/// range it has not, rendered for a diagnostic.
+-fn produced_range_left_uninitialized(
++/// function must have written every byte of it that holds a value. One that
++/// only borrows `uninitialized(...)` memory must have written again what a
++/// call it made took away, since its caller may have written there before. The
++/// first range it has not, rendered for a diagnostic.
++fn returned_range_left_uninitialized(
++    function: &crate::kernel::ProgramFunction,
++    borrowed: bool,
+     resource: &ResourceClause,
+     expected: &[ResourceFact],
+     parameter_binding: ParameterBinding<'_>,
+@@ -100,7 +104,13 @@ fn produced_range_left_uninitialized(
+         ResourceClause::MemoryAggregate { segments, .. } => segments.as_slice(),
+         _ => return None,
+     };
+-    if segments.iter().any(ContractSegment::is_uninitialized) {
++    let unwritten = segments.iter().any(ContractSegment::is_uninitialized);
++    if unwritten
++        && !(borrowed
++            && function
++                .contract_interface()
++                .borrows_memory_its_caller_may_have_written())
++    {
+         return None;
+     }
+     expected.iter().enumerate().find_map(|(index, fact)| {
+@@ -114,20 +124,33 @@ fn produced_range_left_uninitialized(
+                 segment,
+             )
+         });
+-        let padding = segment.and_then(crate::surface::lowering::contract_segment_padding);
+-        (!crate::kernel::returned_range_is_initialized(
+-            entry_state,
+-            post_state,
+-            range,
+-            runs.as_deref(),
+-            padding.as_ref(),
+-            assumptions,
+-        ))
+-        .then(|| {
++        let initialized = if unwritten {
++            crate::kernel::borrowed_range_keeps_initialization(
++                entry_state,
++                post_state,
++                range,
++                runs.as_deref(),
++                assumptions,
++            )
++        } else {
++            let padding = segment.and_then(crate::surface::lowering::contract_segment_padding);
++            crate::kernel::returned_range_is_initialized(
++                entry_state,
++                post_state,
++                range,
++                runs.as_deref(),
++                padding.as_ref(),
++                assumptions,
++            )
++        };
++        (!initialized).then(|| {
+             let rendered = render_resource_fact_diagnostic(fact, parameter_binding);
+-            rendered
+-                .strip_prefix("owns ")
+-                .map_or(rendered.clone(), str::to_string)
++            let range = rendered.strip_prefix("owns ").unwrap_or(&rendered);
++            if unwritten {
++                format!("uninitialized({range})")
++            } else {
++                range.to_owned()
++            }
+         })
+     })
+ }
+@@ -292,13 +315,20 @@ pub(super) fn prove_ensure_resource<'e>(
+                 .resources()
+                 .satisfies_fact(expected, &assumptions)
+         }) {
+-            if let Some(uninitialized) = produced_range_left_uninitialized(
++            if let Some(uninitialized) = returned_range_left_uninitialized(
++                checked_execution.function(),
++                borrowed,
+                 resource,
+                 &expected,
+                 parameter_binding,
+                 [entry_state, post_state],
+                 &assumptions,
+             ) {
++                if uninitialized.starts_with("uninitialized(") {
++                    return Err(ClickError::new(format!(
++                        "`{claim_label}` failed on path {path_index}: the function borrows `{uninitialized}`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning"
++                    )));
++                }
+                 requirement = Some(uninitialized.clone());
+                 return Err(ClickError::new(format!(
+                     "`{claim_label}` failed on path {path_index}: the function produces `{uninitialized}` as initialized memory, but has not initialized every byte of it; memory a function returns unwritten is produced as `uninitialized(...)`"
+diff --git a/src/surface/proof/execution_planning/loop_planning.rs b/src/surface/proof/execution_planning/loop_planning.rs
+index 2a1c843bb6..4c734a711b 100644
+--- a/src/surface/proof/execution_planning/loop_planning.rs
++++ b/src/surface/proof/execution_planning/loop_planning.rs
+@@ -1662,6 +1662,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
+             && (boundary.back_edge_state().is_some() || boundary.exits_at_head())
+         {
+             if let Some(reason) = preservation.unabstracted_write(
++                environment.function.contract_interface(),
+                 boundary.state(),
+                 environment.function.composite_resource_definitions(),
+                 boundary.prepared_edge().assumptions(),
+-- 
+2.43.0
+

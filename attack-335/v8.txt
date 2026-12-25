@@ -1,0 +1,81 @@
+=== same T
+void drop(int32 *p) { return; }
+int32 use(void (*f)(int32 *)) { int32 x; x = 1; f(&x); return x; }
+int32 top(void) { return use(&drop); }
+---
+contract void Keep(int32* p) { owns uninitialized(p[0..1]); }
+void drop(int32* p) { owns uninitialized(p[0..1]); }
+int32 use(void (*f)(int32*)) { requires Keep(f); ensures result == result; }
+int32 top() { ensures result == result; }
+=== def F
+void drop(int32 *p) { return; }
+int32 use(void (*f)(int32 *)) { int32 x; x = 1; f(&x); return x; }
+int32 top(void) { return use(&drop); }
+---
+contract void Keep(int32* p) { owns uninitialized(p[0..1]); requires defined(p[0]); }
+void drop(int32* p) { consumes p[0..1]; produces uninitialized(p[0..1]); }
+int32 use(void (*f)(int32*)) { requires Keep(f); ensures result == result; }
+int32 top() { ensures result == result; }
+=== defr F
+void drop(int32 *p) { return; }
+int32 use(void (*f)(int32 *)) { int32 x; x = 1; f(&x); return x; }
+int32 top(void) { return use(&drop); }
+---
+contract void Keep(int32* p) { owns uninitialized(p[0..1]); requires defined(p[0]); }
+void drop(int32* p) { requires defined(p[0]); consumes p[0..1]; produces uninitialized(p[0..1]); }
+int32 use(void (*f)(int32*)) { requires Keep(f); ensures result == result; }
+int32 top() { ensures result == result; }
+=== split F
+void drop(int32 *p) { return; }
+int32 use(void (*f)(int32 *)) { int32 x[2]; x[0] = 1; x[1] = 1; f(x); return x[1]; }
+int32 top(void) { return use(&drop); }
+---
+contract void Keep(int32* p) { owns uninitialized(p[0..2]); }
+void drop(int32* p) { consumes uninitialized(p[0..2]); produces uninitialized(p[0..1]); produces uninitialized(p[1..2]); }
+int32 use(void (*f)(int32*)) { requires Keep(f); ensures result == result; }
+int32 top() { ensures result == result; }
+=== split2 F
+void drop(int32 *p) { return; }
+int32 use(void (*f)(int32 *)) { int32 x[2]; x[0] = 1; x[1] = 1; f(x); return x[1]; }
+int32 top(void) { return use(&drop); }
+---
+contract void Keep(int32* p) { owns uninitialized(p[0..1]); owns uninitialized(p[1..2]); }
+void drop(int32* p) { consumes uninitialized(p[0..2]); produces uninitialized(p[0..1]); produces uninitialized(p[1..2]); }
+int32 use(void (*f)(int32*)) { requires Keep(f); ensures result == result; }
+int32 top() { ensures result == result; }
+=== merge F
+void drop(int32 *p) { return; }
+int32 use(void (*f)(int32 *)) { int32 x[2]; x[0] = 1; x[1] = 1; f(x); return x[1]; }
+int32 top(void) { return use(&drop); }
+---
+contract void Keep(int32* p) { owns uninitialized(p[0..1]); owns uninitialized(p[1..2]); }
+void drop(int32* p) { consumes uninitialized(p[0..1]); consumes uninitialized(p[1..2]); produces uninitialized(p[0..2]); }
+int32 use(void (*f)(int32*)) { requires Keep(f); ensures result == result; }
+int32 top() { ensures result == result; }
+=== guard F
+void drop(int32 *p) { return; }
+int32 use(void (*f)(int32 *)) { int32 x; x = 1; f(&x); return x; }
+int32 top(void) { return use(&drop); }
+---
+contract void Keep(int32* p) { owns uninitialized(p[0..1]); }
+void drop(int32* p) { consumes uninitialized(p[0..1]); if p == p { produces uninitialized(p[0..1]); } }
+int32 use(void (*f)(int32*)) { requires Keep(f); ensures result == result; }
+int32 top() { ensures result == result; }
+=== wr T
+void drop(int32 *p) { *p = 2; }
+int32 use(void (*f)(int32 *)) { int32 x; x = 1; f(&x); return x; }
+int32 top(void) { return use(&drop); }
+---
+contract void Keep(int32* p) { owns uninitialized(p[0..1]); }
+void drop(int32* p) { owns uninitialized(p[0..1]); }
+int32 use(void (*f)(int32*)) { requires Keep(f); ensures result == result; }
+int32 top() { ensures result == result; }
+=== prod T
+void drop(int32 *p) { *p = 2; }
+int32 use(void (*f)(int32 *)) { int32 x; x = 1; f(&x); return x; }
+int32 top(void) { return use(&drop); }
+---
+contract void Keep(int32* p) { owns uninitialized(p[0..1]); }
+void drop(int32* p) { consumes uninitialized(p[0..1]); produces p[0..1]; }
+int32 use(void (*f)(int32*)) { requires Keep(f); ensures result == result; }
+int32 top() { ensures result == result; }

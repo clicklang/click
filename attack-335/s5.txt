@@ -1,0 +1,42 @@
+=== pdr F
+struct pad { char c; int i; };
+void f(struct pad *p) { struct pad q; q.c = 1; q.i = 2; *p = q; }
+int g(struct pad *p) { unsigned char *v = (unsigned char *)(void *)p; v[1] = 7; f(p); return v[1]; }
+---
+void f(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+int32 g(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+=== pdr7 F
+struct pad { char c; int i; };
+void f(struct pad *p) { struct pad q; q.c = 1; q.i = 2; *p = q; }
+int g(struct pad *p) { unsigned char *v = (unsigned char *)(void *)p; v[1] = 7; f(p); return v[1]; }
+---
+void f(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+int32 g(struct pad* p) { owns *p; ensures 0 == 0; }
+=== pdb F
+struct pad { char c; int i; };
+void f(struct pad *p) { struct pad q; q.c = 1; q.i = 2; *p = q; }
+int g(struct pad *p) { unsigned char *v = (unsigned char *)(void *)p; v[1] = 7; f(p); return v[1]; }
+---
+void f(struct pad* p) { let a: uint8* = (p as uint8*); owns uninitialized((p as uint8*)[0..8]); ensures 0 == 0; }
+int32 g(struct pad* p) { owns uninitialized((p as uint8*)[0..8]); ensures 0 == 0; }
+=== pdb2 F
+struct pad { char c; int i; };
+void f(struct pad *p) { struct pad q; q.c = 1; q.i = 2; *p = q; }
+int g(struct pad *p) { unsigned char *v = (unsigned char *)(void *)p; v[1] = 7; f(p); return v[1]; }
+---
+void f(struct pad* p) { owns uninitialized((p as (uint8*))[0..8]); ensures 0 == 0; }
+int32 g(struct pad* p) { owns uninitialized((p as (uint8*))[0..8]); ensures 0 == 0; }
+=== pdctl T
+struct pad { char c; int i; };
+void f(struct pad *p) { p->c = 1; p->i = 2; }
+int g(struct pad *p) { unsigned char *v = (unsigned char *)(void *)p; v[1] = 7; f(p); return v[1]; }
+---
+void f(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+int32 g(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+=== pdlocal F
+struct pad { char c; int i; };
+void f(struct pad *p) { struct pad q; q.c = 1; q.i = 2; *p = q; }
+int g(void) { struct pad l; unsigned char *v = (unsigned char *)(void *)&l; v[1] = 7; f(&l); return v[1]; }
+---
+void f(struct pad* p) { owns uninitialized(*p); ensures 0 == 0; }
+int32 g() { ensures 0 == 0; }
