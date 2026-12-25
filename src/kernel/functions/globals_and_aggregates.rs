@@ -1239,6 +1239,49 @@ pub(in crate::kernel) fn padding_gaps(layout: &AggregateLayout) -> Vec<(u32, u32
     gaps
 }
 
+/// The padding bytes a struct assignment leaves written, whichever object's
+/// each one keeps. A local's own padding starts unwritten and assignment
+/// writes none of it.
+fn padding_written_on_both_sides(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    source: &Address,
+    destination: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> Vec<u32> {
+    /// Longer gaps are taken as unwritten.
+    const GAP_LIMIT: u32 = 64;
+    if destination.base.is_local_block()
+        || super::unwritten_overlap::base_spellings(destination, assumptions)
+            .iter()
+            .any(|name| name.base.is_local_block())
+    {
+        return Vec::new();
+    }
+    let written = |object: &Address, byte: u32| {
+        crate::instrumentation::record_deterministic_work(1);
+        let at = MemoryRange::of_access(
+            &object.offset_by_bytes(byte),
+            crate::kernel::AccessExtent::Bytes(1),
+        );
+        super::call_initialization::memory_range_is_initialized(
+            memory,
+            point,
+            &at,
+            None,
+            None,
+            assumptions,
+        )
+    };
+    padding_gaps(layout)
+        .into_iter()
+        .filter(|&(_, bytes)| bytes <= GAP_LIMIT)
+        .flat_map(|(offset, bytes)| offset..offset + bytes)
+        .filter(|&byte| written(source, byte) && written(destination, byte))
+        .collect()
+}
+
 /// Read uncached source fields at `naming` when the caller supplies its
 /// point before argument preparation, or at `site` where the copy began.
 ///
@@ -1263,9 +1306,17 @@ pub(super) fn copy_aggregate_fields_from(
     // The copy may leave any value in the padding. One write of the whole
     // object says so, and the fields are stored over it.
     if let Some(size) = layout.size().bytes()
-        && !padding_gaps(layout).is_empty()
+        && let Some(padding) = ObjectPadding::of_gaps(size, padding_gaps(layout))
     {
-        memory = memory.forget_object_values(destination, size, assumptions);
+        let written = padding_written_on_both_sides(
+            &source_memory,
+            site.path_link(),
+            source,
+            destination,
+            layout,
+            assumptions,
+        );
+        memory = memory.forget_object_values(destination, size, &padding, &written, assumptions);
     }
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
@@ -1338,6 +1389,7 @@ pub(super) fn copy_aggregate_fields_from(
                 .is_some_and(|value| value.byte_width() != element_type.byte_width());
             if let Some(value) = known.filter(|_| !holds_other_width) {
                 let value = copied_cell_value(value, source_point, &source_field);
+                let value = copied_member(element_type, value, source_point, &source_field);
                 memory = memory.store_retained_invalidating_with_context(
                     destination_field,
                     value,
@@ -1456,8 +1508,12 @@ pub(super) fn copy_aggregate_fields_from(
                 )
             });
             if let Some(value) = value {
-                memory =
-                    memory.store_invalidating_with_context(destination_field, value, assumptions);
+                let value = copied_member(element_type, value.into(), source_point, &source_field);
+                memory = memory.store_retained_invalidating_with_context(
+                    destination_field,
+                    value,
+                    assumptions,
+                );
             }
         }
     }
@@ -1493,6 +1549,20 @@ pub(super) fn copy_aggregate_fields_from(
         );
     }
     memory
+}
+
+/// The value a copy stores for a `member`-typed field: a `_Bool` member may
+/// carry a byte that is no value of its type.
+fn copied_member(
+    member: ProgramType,
+    value: ExecutionValue,
+    source_point: &ProgramPoint,
+    source_field: &Address,
+) -> ExecutionValue {
+    if member != ProgramType::Bool {
+        return value;
+    }
+    crate::kernel::eval::copied_boolean_member(source_point, source_field, value)
 }
 
 /// The cell a copy writes for a field whose source cell holds `value`. A

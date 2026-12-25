@@ -3532,6 +3532,17 @@ impl<'a> Proof<'a> {
             else {
                 return Ok(literal_requirement_spelling(requirement));
             };
+            let registry_surface = match registry_surface {
+                Ok(surface) => surface,
+                Err(UnnamedCallResource { callee, binder }) => {
+                    if let Some(literal) = literal_requirement_spelling(requirement) {
+                        return Ok(Some(literal));
+                    }
+                    return Err(self.step_error(format!(
+                        "a requirement of `{callee}` reads the unnamed resource supplied for `{binder}`. Bind the resource at the step that produces it"
+                    )).with_proof_refusal(crate::surface::ProofRefusal::ImplicitStatementSearch));
+                }
+            };
             let direct_caller =
                 source_backed_direct_caller_requirement(requirement, step, execution, context);
             let candidate = match &direct_caller {
@@ -4350,12 +4361,20 @@ fn with_written_byte_view(argument: &ProgramExpression) -> ProgramExpression {
     written
 }
 
+// An unbound result is a normal proof state. The source clause is
+// known but a field in it cannot be cited until the caller names the
+// instance. Keep this distinct from a failure to recover a source clause.
+struct UnnamedCallResource {
+    callee: String,
+    binder: String,
+}
+
 fn source_backed_call_requirement_surface(
     requirement: &UnresolvedRequirement,
     step: &ProofStep,
     execution: &ExecutionProofState,
     context: &ExecutionProofContext<'_>,
-) -> Option<SourceBackedCallSurface> {
+) -> Option<Result<SourceBackedCallSurface, UnnamedCallResource>> {
     let source = requirement.call_site.as_ref()?;
     let source_ordinal = source.source_requirement_ordinal;
     let site = source.site.as_ref();
@@ -4807,7 +4826,7 @@ fn source_backed_call_requirement_surface(
                 ))
             })
             .collect::<BTreeMap<_, _>>(),
-        _ => site
+        _ => match site
             .resource_arguments
             .iter()
             // Only instance binders these reads reference are renamed.
@@ -4826,8 +4845,12 @@ fn source_backed_call_requirement_surface(
                     .presentation
                     .recorded_states
                     .scope_names()
-                    .name_of(actual)?;
-                Some((
+                    .name_of(actual)
+                    .ok_or_else(|| UnnamedCallResource {
+                        callee: site.callee.to_string(),
+                        binder: binder.clone(),
+                    })?;
+                Ok((
                     binder.clone(),
                     crate::surface::lowering::InstanceRename {
                         name: name.to_string(),
@@ -4836,7 +4859,11 @@ fn source_backed_call_requirement_surface(
                     },
                 ))
             })
-            .collect::<Option<BTreeMap<_, _>>>()?,
+            .collect::<Result<BTreeMap<_, _>, _>>()
+        {
+            Ok(renames) => renames,
+            Err(missing) => return Some(Err(missing)),
+        },
     };
 
     let proposition = crate::surface::lowering::substitute_click_proposition_in(
@@ -4847,11 +4874,11 @@ fn source_backed_call_requirement_surface(
         ),
     )
     .ok()?;
-    Some(SourceBackedCallSurface {
+    Some(Ok(SourceBackedCallSurface {
         arguments,
         source_proposition,
         proposition,
-    })
+    }))
 }
 
 /// State the byte-read check using the selected contract range, before
@@ -4969,7 +4996,8 @@ pub(in crate::surface::proof) fn source_backed_direct_caller_requirement(
     {
         return None;
     }
-    let resolved = source_backed_call_requirement_surface(requirement, step, execution, context)?;
+    let resolved =
+        source_backed_call_requirement_surface(requirement, step, execution, context)?.ok()?;
     let SyntaxProposition::PredicateCall { arguments, .. } = &resolved.source_proposition else {
         return None;
     };

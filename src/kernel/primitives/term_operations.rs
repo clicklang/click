@@ -1887,6 +1887,23 @@ impl ProgramType {
                 ));
                 crate::kernel::wrap_machine_root(MachineIntegerType::Int64, &cast)
             }
+            (Self::Bool, ProgramValue::UInt8(byte)) => {
+                // The read owes that the byte is 0 or 1, so its value must
+                // still show the byte, or be a byte known to be one of them.
+                let byte = byte.operand_root();
+                let view = MachineOperandView::Shared(byte);
+                let value = crate::kernel::bool_value(byte.clone());
+                let valid = view.boolean_conversion().is_some()
+                    || matches!(
+                        view.written_literal_bits(),
+                        Some((MachineIntegerType::UInt8, 0..=1))
+                    );
+                let shown = || {
+                    let truth = crate::kernel::ExecutionValue::from(value.clone()).boolean()?;
+                    crate::kernel::eval::tested_boolean_byte(&truth)
+                };
+                (valid || shown().as_ref() == Some(byte)).then_some(value)
+            }
             _ => None,
         }
     }

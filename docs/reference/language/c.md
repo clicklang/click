@@ -868,10 +868,11 @@ another `bool`; its integer value is written `flag as int32`.
 
 Boolean objects use Click's one-byte LP64 layout. A store writes the byte
 `b as uint8`, `1` or `0`, and a read of a byte `β` is the `Bool` `β != 0`.
-Nothing else writes a `bool` object's byte: a pointer of another type to one
-and a byte copy into one are refused
-(`mdtests/a_bool_cell_is_not_written_through_another_type.md`,
-`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). Pointers to boolean
+A `memcpy` straight into a `bool` object is refused
+(`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). A byte write or a copy
+over a struct can leave any byte in a `bool` member, so a read owes that the
+byte is 0 or 1
+([the rule](../../concepts/undefined-behavior.md#a-_bool-read-owes-a-byte-of-0-or-1)). Pointers to boolean
 objects and boolean pointer arithmetic are not modeled.
 
 ## Supported expressions and statements
@@ -1626,7 +1627,11 @@ expressions used for their values are outside this subset.
 Copies between same-type local records, including `struct tag copy = object`
 and `*destination = *source`, transfer the named fields and their initialization
 state. Assigning a record with an unwritten field leaves that field unwritten
-in the destination. Typed assignment supplies no padding bits.
+in the destination. Typed assignment supplies no padding bits: the
+destination may keep a padding byte or take the source's, so the byte is
+written afterwards only where both were
+(`mdtests/a_struct_assignment_leaves_written_padding_unwritten.md`). A local's
+padding is always unwritten after it.
 
 A character pointer cast from the address of a local record observes that
 record's representation. A byte write initializes all eight bits of its

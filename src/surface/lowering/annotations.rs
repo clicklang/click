@@ -4302,7 +4302,7 @@ impl<'a> AnnotationLowerer<'a> {
     }
 }
 
-struct AnnotationLowerer<'a> {
+pub(in crate::surface) struct AnnotationLowerer<'a> {
     /// Local declarations shared by all clauses and loop annotations.
     local_types: Arc<BTreeMap<crate::kernel::BindingName, InterfaceType>>,
     capture_referenced_names: Option<Arc<BTreeSet<String>>>,
@@ -8163,7 +8163,7 @@ impl AnnotationLowerer<'_> {
 
     /// Whether `name` is a name-table entry of the built-in slice or `str`
     /// type, which lowering reads as the kernel's slice operation.
-    pub(super) fn is_slice_operation(name: &str) -> bool {
+    pub(in crate::surface) fn is_slice_operation(name: &str) -> bool {
         matches!(
             generic_instance_source_name(name),
             crate::surface::RUST_STR_LEN

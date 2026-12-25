@@ -5405,8 +5405,12 @@ impl SymbolicMemory {
 
     /// Record an unwritten object footprint without declaring or resizing its
     /// containing allocation. Proof-entry ownership supplies its storage
-    /// authority and liveness separately; this marker supplies neither.
+    /// authority and liveness separately; this marker supplies neither. Two
+    /// clauses can name one address, such as `p[0..1]` beside `p[m..4]`, so the
+    /// longer footprint stays.
     pub fn with_uninitialized_object(mut self, pointer: Address, size: u32) -> Self {
+        let recorded = self.heap.uninitialized_objects.get(&pointer);
+        let size = recorded.map_or(size, |recorded| size.max(*recorded));
         let diagnostic_base = self.clone();
         std::sync::Arc::make_mut(&mut self.heap)
             .uninitialized_objects
@@ -7485,9 +7489,13 @@ impl SymbolicMemory {
                 bytes,
                 unwritten,
             }) => {
-                self.write_padding(destination, *bytes);
-                for &(offset, length) in unwritten {
-                    self.forget_written_padding(&destination.offset_by_bytes(offset), length);
+                for name in
+                    crate::kernel::functions::padded_object_spellings(destination, assumptions)
+                {
+                    self.write_padding(&name, *bytes);
+                    for &(offset, length) in unwritten {
+                        self.forget_written_padding(&name.offset_by_bytes(offset), length);
+                    }
                 }
             }
             Some(CallInitialization::Padding { .. }) | None => {}
@@ -7636,10 +7644,15 @@ impl SymbolicMemory {
     /// Writes unspecified values over an object, as a struct assignment does
     /// to its padding (C11 6.2.6.1p6) before its fields are stored. The write
     /// is recorded, so a later read of other storage still sees past it.
+    /// Assignment supplies no padding bits: it may keep a byte or copy the
+    /// source's, so only the padding bytes at the offsets `written`, which
+    /// both sides hold written, stay so.
     pub(in crate::kernel) fn forget_object_values(
         mut self,
         destination: &Address,
         bytes: u32,
+        padding: &ObjectPadding,
+        written: &[u32],
         context: &PureFactContext,
     ) -> Self {
         let base = intern_derivation_base(&mut self);
@@ -7651,8 +7664,25 @@ impl SymbolicMemory {
             }
             self = prepared;
         }
-        // An unspecified value is still a value: bytes that were initialized
-        // stay so. Only the known bits of a partly written byte are lost.
+        // Without a record, no other name of a local's bytes needs one.
+        let names = if destination.base.is_local_block() && !self.has_padded_objects() {
+            vec![destination.clone()]
+        } else {
+            crate::kernel::functions::padded_object_spellings(destination, context)
+        };
+        for name in &names {
+            self.open_padding(name, Some(1), padding);
+        }
+        for (name, byte) in names
+            .iter()
+            .flat_map(|name| written.iter().map(move |byte| (name, *byte)))
+        {
+            let at = name.offset_by_bytes(byte);
+            self.write_padding(&at, 1);
+            if matches!(at.base, AddressBase::Heap(_)) {
+                Arc::make_mut(&mut self.heap).initialized.record(&at, 1);
+            }
+        }
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized
@@ -9008,7 +9038,7 @@ impl SymbolicMemory {
         }
         self.retains_written_cells |= value.keeps_written_machine_producer();
         std::sync::Arc::make_mut(&mut self.cells).insert_retained(pointer.clone(), value.clone());
-        self.write_padding(&pointer, value.byte_width());
+        self.write_padding_under_every_name(&pointer, value.byte_width(), context);
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized

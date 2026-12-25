@@ -10250,6 +10250,8 @@ mod array_lengths;
 mod array_values;
 #[path = "rust_import/assignment_order.rs"]
 mod assignment_order;
+#[path = "rust_import/bool_references.rs"]
+mod bool_references;
 #[path = "rust_import/capturing_closures.rs"]
 mod capturing_closures;
 #[path = "rust_import/closures.rs"]

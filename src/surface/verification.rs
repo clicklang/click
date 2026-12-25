@@ -24,7 +24,6 @@ use c_frontend::file_scope_object_names;
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ProofArtifactIdentity {
     digest: [u8; 32],
-    pub resource_semantics_version: u32,
 }
 
 impl ProofArtifactIdentity {
@@ -33,18 +32,13 @@ impl ProofArtifactIdentity {
     }
 
     fn for_components(input_digest: [u8; 32], click_digest: [u8; 32], target: &str) -> Self {
-        let version = crate::kernel::RESOURCE_SEMANTICS_VERSION.to_be_bytes();
         let digest = digest_framed_parts([
             b"click-c-proof-artifact-v3".as_slice(),
             &input_digest,
             &click_digest,
             target.as_bytes(),
-            &version,
         ]);
-        Self {
-            digest,
-            resource_semantics_version: crate::kernel::RESOURCE_SEMANTICS_VERSION,
-        }
+        Self { digest }
     }
 }
 
@@ -1889,7 +1883,7 @@ fn ensure_environment_identity(
         return Ok(());
     }
     Err(ClickError::new(format!(
-        "verification session identity mismatch: inputs, view semantics, or resource semantics version changed (expected {:?}, got {:?})",
+        "verification session identity mismatch: the inputs, target or runtime changed (expected {:?}, got {:?})",
         expected, actual
     )))
 }
@@ -8632,10 +8626,12 @@ pub(in crate::surface) fn check_signature(
         .zip(parsed_function.parameters())
         .enumerate()
     {
+        // An unnamed source parameter has only a position. The sidecar
+        // supplies its binding name; named source parameters still match.
         if expected.interface_type() != actual.interface_type()
             || expected.pointee_is_constant() != actual.pointee_is_constant()
             || expected.is_reference() != actual.is_reference()
-            || expected.name() != actual.name()
+            || (!actual.name().is_empty() && expected.name() != actual.name())
         {
             return Err(ClickError::new(format!(
                 "signature mismatch for `{}` parameter {} in `{source_path}`: .click has `{}`, C has `{}`",
@@ -9103,13 +9099,7 @@ int32 answer() {
             verify_c_sources_at(CLICK, &sources, line, column).expect("targeted verification");
         assert_eq!(direct.len(), targeted.len());
         assert_eq!(direct[0].artifact_identity, targeted[0].artifact_identity);
-        assert_eq!(
-            direct[0]
-                .artifact_identity
-                .unwrap()
-                .resource_semantics_version,
-            crate::kernel::RESOURCE_SEMANTICS_VERSION
-        );
+        assert!(direct[0].artifact_identity.is_some());
         assert!(
             std::mem::size_of::<ProofArtifactIdentity>() <= 64,
             "artifact identity must remain a fixed-size comparison token"
@@ -9868,30 +9858,6 @@ int32 f(int32 n) {
                 error.message()
             );
         }
-    }
-
-    #[test]
-    fn a_surface_proof_carries_the_current_resource_semantics_version() {
-        let click = r#"
-verifying "reader.c";
-
-int32 reader(int32 p[]) {
-    owns p[0..1];
-    ensures result == p[0];
-}
-"#;
-        let source = "int reader(int *p) { return p[0]; }";
-        let sources = ProgramSourceContext::bundle(&[("reader.c", source)]);
-        let verified = verify_program_with_context(click, &sources, None, None, None, None)
-            .expect("the surface route should use the kernel's stable view semantics");
-        assert!(!verified.0.is_empty());
-        assert_eq!(
-            verified.0[0]
-                .artifact_identity
-                .unwrap()
-                .resource_semantics_version,
-            crate::kernel::RESOURCE_SEMANTICS_VERSION
-        );
     }
 
     /// A one-call execution theorem whose conclusion is `goal`, proved from

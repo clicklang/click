@@ -161,14 +161,14 @@ fn charon_parity_migrated_proof_inventory_is_explicit() {
     );
     assert_eq!(
         entries.iter().filter(|e| e.outcome == "verified").count(),
-        16
+        17
     );
     assert_eq!(
         entries
             .iter()
             .filter(|e| e.outcome == "verified" || e.migrated_sidecar.is_some())
             .count(),
-        19
+        20
     );
 }
 
@@ -190,8 +190,8 @@ fn charon_canonical_examples_use_locked_native_artifacts() {
         adopted += 1;
     }
     assert_eq!(
-        adopted, 19,
-        "all 19 canonical Rust examples use locked artifacts"
+        adopted, 20,
+        "all 20 canonical Rust examples use locked artifacts"
     );
 }
 

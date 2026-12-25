@@ -569,7 +569,10 @@ In the program, a Rust `bool` is Click's `Bool`. A comparison, `!`, `&&` or
 split: `let c = a < b;` and `match o { Some(b) => !b, None => true }` need no
 written case split, and `a != b` over two `bool`s is their logical
 disequality. `b as u8` and `b as i32` are 1 when `b` holds and 0 otherwise.
-`&bool` parameters and slices of `bool` are not supported.
+Slices of `bool` are not supported. Reading a `bool` through a reference `b`
+owes that its byte is 0 or 1. The clause `views *b;` or `owns *b;`, written or
+derived from the signature, says so. A `loop` block whose body writes `*b` and
+reads it again needs its own `owns *b;`.
 
 ### Integer literals
 
@@ -839,6 +842,13 @@ method-interface rules below
 ([`design/charon-trial/impl-fn`](https://github.com/clicklang/click/blob/master/design/charon-trial/impl-fn/closure.click)).
 
 ### Trait method interfaces
+
+In [ordered keys](https://github.com/clicklang/click/blob/master/examples/ordered-keys/compare.click) the method contracts refer to
+`TotalOrder::lt` on the keys. Each `impl` checks its own method bodies.
+The proof of `dynamic` uses the [prefix lemma](https://github.com/clicklang/click/blob/master/examples/ordered-keys/order.click) under
+the comparison contract. The caller still needs the borrow and the
+precondition on the comparison counter. The verifier reports the
+abstract `Compare::cmp` contract as an external assumption.
 
 A method of a crate trait, `pub trait Shape { fn area(&self, scale: i32) ->
 i32; }`, has a contract in a `trait` block. Put required methods in an

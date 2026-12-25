@@ -501,6 +501,11 @@ opens that definition. See
 
 ### Bound laws
 
+See the [checked order](https://github.com/clicklang/click/blob/master/examples/ordered-keys/order.click) for a complete declaration,
+an instance and a generic proof. [C](https://github.com/clicklang/click/blob/master/examples/ordered-keys/search.click) and
+[C++](https://github.com/clicklang/click/blob/master/examples/ordered-keys/boolean.click) use the proof on keys. Each call requires the
+callback's own result and resource guarantees.
+
 A law is a conditional theorem schema. After the operations, declare the
 required propositions with ordinary pure theorem parameters, `requires`
 and `ensures`. Use short names for the bound's own operations, including
