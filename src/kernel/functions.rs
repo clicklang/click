@@ -15409,6 +15409,11 @@ fn initialize_produced_memory(
                         .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
                     for spelling in unwritten_overlap::spellings_on_its_line(&taken, assumptions) {
                         memory = memory.without_written_record(&spelling, span);
+                        // The record of a value of unknown size covers only its
+                        // first bytes, so the others it lost are named.
+                        if memory.is_in_whole_value_block(&spelling) {
+                            memory = memory.with_uninitialized_object(spelling, span);
+                        }
                     }
                 }
             }

@@ -790,6 +790,7 @@ fn check_range_initialization(
         (Some(bytes), None) => {
             bytes_are_initialized(memory, point, &start, bytes, width, assumptions)
         }
+        (None, _) if memory.holds_whole_value(&start) => true,
         // A length known only at the call: every byte from the start to the
         // end of a constant-size object covers it.
         (None, _) => {
