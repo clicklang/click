@@ -3159,3 +3159,77 @@ fn placing_resources_at_passed_record_fields_is_linear_in_outputs_plus_fields() 
         "outputs and fields should add, not multiply: {both:?}"
     );
 }
+
+/// `n` calls that each return a record and hand back moved memory, with a
+/// read of the folded global `s` after each. The caller keeps `s`, so every
+/// read is carried back over the call before it.
+fn record_calls_beside_a_folded_global(n: usize) -> (String, String) {
+    let calls = lines(n, |_| {
+        "    hide(b);\n    r = give(b);\n    t = s;".to_string()
+    });
+    let c = format!(
+        "int s;
+struct slot {{ int *p; }};
+void hide(int *d);
+struct slot give(int *x);
+int caller(int *b) {{
+    struct slot r;
+    int t;
+    t = 0;
+{calls}
+    return t;
+}}"
+    );
+    let steps = lines(n, |_| {
+        "    step();\n    step();\n    with (box(&file::s)) { step(); }".to_string()
+    });
+    let click = format!(
+        "verifying \"hunt.c\" as file;
+
+abstract resource stash(d: int32*);
+resource box(q: int32*) {{ owns *q; }}
+
+extern void hide(int32* d) {{ consumes box(d); produces stash(d); }}
+extern struct slot give(int32* x) {{ consumes stash(x); produces box(x); ensures 0 == 0; }}
+
+int32 caller(int32* b) {{
+    owns box(b);
+    owns box(&file::s);
+    requires file::s == 0;
+    ensures result == 0;
+}} by {{
+    step_until(call(hide, 0).entry);
+{steps}
+    step_until(function.exit);
+    close();
+}}"
+    );
+    (c, click)
+}
+
+#[test]
+fn a_read_is_carried_back_over_each_call_that_returns_a_record_in_constant_work() {
+    // `close` reads `s` at the exit back to the entry, over every call.
+    let work = [2, 4, 8, 16, 32].map(|n| {
+        let (c, click) = record_calls_beside_a_folded_global(n);
+        let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&click, &[("hunt.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("size {n}: {}", error.report()));
+        tactics
+            .iter()
+            .rfind(|sample| sample.tactic.tactic_name == "close")
+            .expect("the final close is measured")
+            .work
+    });
+    let added = work
+        .windows(2)
+        .map(|sizes| sizes[1] - sizes[0])
+        .collect::<Vec<_>>();
+    assert!(
+        added
+            .windows(2)
+            .all(|pair| pair[1] <= 2 * pair[0] + band(pair[0])),
+        "each call should add the same work: {work:?}"
+    );
+}
