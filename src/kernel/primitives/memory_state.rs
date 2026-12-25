@@ -9206,8 +9206,14 @@ impl SymbolicMemory {
         if !self.heap.deallocated_allocations.is_empty() || self.is_ended_local_address(pointer) {
             return false;
         }
-        if !self.heap.uninitialized_allocations.is_empty()
-            || !self.heap.zeroed_prefix_allocations.is_empty()
+        // Only fresh heap blocks enter the unwritten allocation indexes.
+        // A caller's argument object predates them. Its exact typed cells
+        // below remain usable, but an opaque pointer can name a fresh block.
+        if !matches!(
+            pointer.base,
+            AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
+        ) && (!self.heap.uninitialized_allocations.is_empty()
+            || !self.heap.zeroed_prefix_allocations.is_empty())
         {
             // The allocation can still have an unwritten tail. Require the
             // exact stored type and initialization of the entire selected

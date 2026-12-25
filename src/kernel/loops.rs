@@ -4158,7 +4158,7 @@ fn execute_program_loop_exit_paths(
             })
         };
         if let Some(((state, mut facts, mut obligations, evidence, _), points_index)) = false_exit {
-            let proven = prove(&head.entry, &state, &facts, points_index);
+            let proven = prove(&head.entry, &state, &head.iterations, &facts, points_index);
             let finishes = matches!(proven, Some(LoopOtherwiseExit::Finishing(_)));
             facts = facts.filtered(ExecutionPureFact::is_public);
             match proven {
