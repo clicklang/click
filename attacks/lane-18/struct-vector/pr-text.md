@@ -91,6 +91,11 @@ Run:
     `struct_vectors::count`: Click cannot read back a fact about `log.entries`
     after a push into a local struct's vector. One is in `value_sizes::pair`.
 
+- 363 attack programs written separately from this change: master accepts 205
+  false claims, this change none. 60 correct claims in them need the `fold` above,
+  and two programs hit the destructor refusal. 128 checked-in sidecars give the
+  same results as on master.
+
 Not run: the rest of the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
