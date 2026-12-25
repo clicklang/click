@@ -1,0 +1,57 @@
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index c8e4e0cecb..d8858eb07d 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -10685,11 +10685,16 @@ impl SymbolicMemory {
+                 .is_some_and(|block| block.declared_scalar_type == Some(ty))
+     }
+ 
+-    /// Whether the block at `start` was declared for one value of a type whose
+-    /// size is not known, and holds one. A store writes such a value whole, and
+-    /// the record of it covers its first bytes. A call can leave any part of it
+-    /// unwritten since, which the block's unwritten objects say.
+-    pub(in crate::kernel) fn holds_whole_value(&self, start: &Address) -> bool {
++    /// Whether `at` is in a block declared for one value of a type whose size
++    /// is not known, and the block holds one, so all its bytes are written. A
++    /// store writes such a value whole, and the record of it covers its first
++    /// bytes. A call can leave any part of it unwritten since, which the
++    /// block's unwritten objects say.
++    pub(in crate::kernel) fn holds_whole_value(&self, at: &Address) -> bool {
++        if at.offset.as_const().is_none_or(|offset| offset < 0) {
++            return false;
++        }
++        let start = &at.with_offset(AddressOffset::constant(0));
+         let Some(ty @ ProgramType::Parameter(parameter)) = self
+             .blocks
+             .get(&start.base)
+@@ -14654,7 +14659,8 @@ mod initialization_record_tests {
+         assert!(!memory.holds_whole_value(&start));
+         let stored = memory.clone().store(start.clone(), value.clone());
+         assert!(stored.holds_whole_value(&start));
+-        assert!(!stored.holds_whole_value(&start.offset_by_bytes(1)));
++        assert!(stored.holds_whole_value(&start.offset_by_bytes(9)));
++        assert!(!stored.holds_whole_value(&start.with_offset(AddressOffset::constant(-1))));
+         let recorded = memory.with_initialized_object(&start, 8);
+         assert!(recorded.holds_whole_value(&start));
+         for written in [stored, recorded] {
+diff --git a/tests/rust_import/generic_layouts.rs b/tests/rust_import/generic_layouts.rs
+index b3077f69a3..89cb6af4ab 100644
+--- a/tests/rust_import/generic_layouts.rs
++++ b/tests/rust_import/generic_layouts.rs
+@@ -196,6 +196,16 @@ fn borrow::look<T>(p: &Option<T>) { views *p; ensures 0 == 0; }
+ fn borrow::lend<T>(a: Option<T>, y: Option<T>) { ensures 0 == 0; }
+ ";
+     ProgramVerificationSession::new_program_prepared(lend, &p.prepared().unwrap()).unwrap();
++    // So can one that takes its tail.
++    let tail = lend.replace(
++        "views *p; ensures 0 == 0;",
++        "requires sizeof(Option<T>) >= 16; views (p as (uint8 *))[8..sizeof(Option<T>)]; ensures 0 == 0;",
++    );
++    let tail = tail.replace(
++        "y: Option<T>) { ensures",
++        "y: Option<T>) { requires sizeof(Option<T>) >= 16; ensures",
++    );
++    ProgramVerificationSession::new_program_prepared(&tail, &p.prepared().unwrap()).unwrap();
+     let two = "requires sizeof(Option<T>) == 2;";
+     let past = "viewable((p as (uint8 *))[2..3])";
+     for (signature, old, entry) in [
