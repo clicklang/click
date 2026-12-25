@@ -23,6 +23,9 @@ tests, and not meant to be merged.
 - `bool-read-rule.patch`: the `_Bool` read rule (row 139). Base commit
   d144cd4a; apply with `git am`. It replaces the older version in this
   branch's own sources. Its results are in the PR text.
+- `bool-reference-clauses.patch`: a fix on top of the rule, for Rust `&bool`
+  and `&mut bool`. Base commit fe4a97066c, the head of PR #7918. Its gate run
+  is not finished. `p7/x.py` holds its Rust cases, `p10/cpp.py` the C++ ones.
 - `bool-read-rule-pr.md`: title and body for its pull request.
 - `p8/b.py`: programs that put a bad byte in a `_Bool` by a copy, a wrapper or
   a byte write. Run `python3 b.py <old>,<new> [regex]`.
