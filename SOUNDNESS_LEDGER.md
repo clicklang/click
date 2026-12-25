@@ -2907,3 +2907,4 @@ generated in resource bodies. Speed not measured.
 - 22:20 (real, 12-25): 370 now ~25 lines (carry viewed cells across free), 39/39 + writes/loops/calls refused; checks running. Row 372 filed (369 found). #7994 waits lane 29 on way round + id(p)+1 gap.
 - 22:19 (real, 12-25): 337 rerun clean. LATER: 'could not raise the generated statement safety obligation' internal error for pointer step 4 + (j % 3) + 1 + (j >> 1).
 - 22:26 (real, 12-25): 94b15b92b2 WITHDRAWN (3 leaks at exit master refuses). Asked lane 14: merge with #7710 into one PR? Lane 1 -> 8fafa+master 4162852cd9.
+- 22:27 (real, 12-25): nightly on master: only a_call_result_is_refused_in_a_definition_opened_at_entry left (from user's #7973; no false claim) -> USER's choice: restore refusal or drop enum half of the test. Lane 7: 328 onto 8fafa+master w/ audit+cost, then #7942 loss.
