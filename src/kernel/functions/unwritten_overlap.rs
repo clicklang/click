@@ -346,15 +346,19 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
 ) -> bool {
     let width = value_type.byte_width();
     // Bytes written through the read's own spelling are written under every
-    // other one, and so are those kept at the storage a store through it
-    // reaches: `q[i] = 1` is kept under `a + i`.
-    let is_written = |at: &Address| {
-        written.has_initialized_bytes_under(at, width, assumptions)
-            || assumptions.holds_written_cell(written, at, value_type)
-    };
-    if is_written(pointer) || is_written(&assumptions.equality_graph.storage_address(pointer)) {
+    // other one.
+    if written.has_initialized_bytes_under(pointer, width, assumptions) {
         return false;
     }
+    // So are those kept at the storage a store through it reaches: `q[i] = 1`
+    // is kept under `a + i`. Asked only of a read about to be refused.
+    let stored_through_it = || {
+        let storage = assumptions.equality_graph.storage_address(pointer);
+        [pointer, &storage].into_iter().any(|at| {
+            written.has_initialized_bytes_under(at, width, assumptions)
+                || assumptions.holds_written_cell(written, at, value_type)
+        })
+    };
     // `q + 2 == a + 2` places `q + 3` as well.
     spellings_on_its_line(pointer, assumptions)
         .iter()
@@ -367,6 +371,7 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
                 && !assumptions
                     .has_memory_read_defined_evidence(written, read_point, alias, value_type)
         })
+        && !stored_through_it()
 }
 
 /// Whether a stated equality places the cell at `pointer` in storage not known
