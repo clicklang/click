@@ -1085,6 +1085,18 @@ pub fn held_range_is_written(
     if range.is_empty_under(assumptions) {
         return true;
     }
+    // A callee that took the bytes as a struct may have left its padding
+    // unwritten. The clause they rejoined does not say so; memory does.
+    if !padding_is_initialized(
+        state.memory(),
+        &state.memory_point(),
+        range,
+        None,
+        None,
+        assumptions,
+    ) {
+        return false;
+    }
     let is_supplied_written = |range: &MemoryRange| {
         let asked = ResourceFact::view_memory(range.clone());
         state
