@@ -2243,3 +2243,4 @@ generated in resource bodies. Speed not measured.
 - 00:39 (real, 12-25): lane 3: row 325 v2 closes 3 routes (~180 programs), FOURTH route via cast = row 326 -> follow-up PR; land v2 first (strict progress), USER asked. 320: symbolic START inside value still keeps it (q[n..m], 1<=n), lane 28 fixes.
 - 00:41 (real, 12-25): #7902 0d77e639 lane 19 PASS (rbtree, json-c, Bitcoin). Left: 21 gate, 26, 1 cJSON, USER YES. Lane 19 builds 325+321+72+139 on it (~00:57).
 - 00:42 (real, 12-25): #7902 local gate 11,056+5 PASS, clippy ok (cf77016e). PR body filled. Left: lane 26, lane 1 cJSON on 0d77e639, USER YES.
+- 00:48 (real, 12-25): #7902 cJSON 30/30 on 0d77e639: only lane 26 + USER YES left. Lane 8: slice fix uses existing table is_slice_operation; heads 1901687fed (slice), 46feaee130 (expansion) local only, may push only to its designated branch -> patches; tests running.
