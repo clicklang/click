@@ -2733,3 +2733,4 @@ generated in resource bodies. Speed not measured.
 - 15:45 (real, 12-25): lane 10 attack on #7710 repair: 0 of 118 false accepted (master 62), 1 correct lost vs master (owns 2 of two(0), open one, not refolded).
 - 15:46 (real, 12-25): #7710 head f29bc1d786, body updated; USER question now TEN (adds 7710); held: 7956, lane 5's.
 - 15:49 (real, 12-25): row 362 filed. 358 commits e772f7b1+f91a426a LOCAL in session 27 only: push blocked by its permission check, needs the USER's ok there. 337: lane 27 no new false; 66 of 230 lost programs still refused, details asked.
+- 15:58 (real, 12-25): row 335 READY (row-335.patch + row-335-pair.patch at afc2d1949a, claude/soundness-03-7710-programs), after lane 5's; needs USER: 1 mdtest contract edit, losses table, new contract pair; pr335.md; lane 26 attacks the pair.
