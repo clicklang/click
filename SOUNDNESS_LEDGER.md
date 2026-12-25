@@ -2474,3 +2474,4 @@ generated in resource bodies. Speed not measured.
 - 06:54 (real, 12-25): row 295: cost now 4-11% for ordinary calls, ~1.5x when place is worked out from ensures; limit 33 returned resources (master 43; repo max 7). Checks running, then final head -> USER.
 - 06:55 (real, 12-25): #7956: p == &s closed locally (kernel +91/-31 total), gate running; 4th open shape: comparison AFTER the call. ASKED USER for size + shape. #7902 fact-stability: one-condition fix under attack.
 - 06:56 (real, 12-25): row 313 ready (lane 17 f6d8738a7e patch; +192/-18 src, 1 checked-in proof line moved, two losses of row 72's kinds). Lane 18 attacks, lane 1 cJSON, lane 17 drops version + trial on #7710 -> USER.
+- 06:57 (real, 12-25): row 337 index gap fixed (+45/-16 on top of +91/-5): lane 27's 124 programs 0 wrong either way, 45 gained; gate running. ASKED USER. Row 343 not closed by #7959 or 336: lane 4 design. #7959 2023f144a9 clean from lane 28.
