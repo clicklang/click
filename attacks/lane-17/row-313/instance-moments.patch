@@ -1,6 +1,6 @@
-From 2748173d0d8d35e9771d3f27fe23d4be32c6efe8 Mon Sep 17 00:00:00 2001
+From f03b6ff4b34dd24a02fe99477115bf457def2bdf Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Fri, 25 Dec 2026 04:13:47 +0000
+Date: Fri, 25 Dec 2026 05:24:45 +0000
 Subject: [PATCH] Name the state a separation of a resource with fields
  describes it in
 
@@ -14,24 +14,26 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
 ---
  docs/reference/program-points.md              |  3 +
  ..._not_outlive_a_refolded_member_instance.md | 34 +++++++++
- ...instance_survives_writes_to_other_cells.md | 26 +++++++
+ ...instance_survives_writes_to_other_cells.md | 30 ++++++++
  ...ed_instance_does_not_outlive_its_length.md | 34 +++++++++
+ ...tance_stays_refused_after_a_later_write.md | 36 +++++++++
  ...ource_is_not_separate_from_another_view.md | 24 ++++++
  mdtests/cpp_record_pointers.md                |  2 +-
  src/kernel/assumptions/memory_reasoning.rs    | 10 ++-
  .../functions/instance_case_selection.rs      |  4 +-
  src/kernel/mod.rs                             |  2 +-
  src/kernel/primitives.rs                      |  4 +-
- src/kernel/primitives/held_since.rs           | 68 +++++++++++++++--
+ src/kernel/primitives/held_since.rs           | 73 ++++++++++++++++--
  src/kernel/primitives/resource_algebra.rs     |  1 +
  src/kernel/spec.rs                            |  9 ++-
  .../kernel/primitives/held_since.rs           | 43 +++++++++--
  src/surface/lowering/annotations.rs           | 32 +++++++-
  src/surface/proof/surface_synthesis.rs        | 75 +++++++++++++++++++
- 16 files changed, 349 insertions(+), 22 deletions(-)
+ 17 files changed, 392 insertions(+), 24 deletions(-)
  create mode 100644 mdtests/a_separation_does_not_outlive_a_refolded_member_instance.md
  create mode 100644 mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md
  create mode 100644 mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md
+ create mode 100644 mdtests/a_separation_of_a_refolded_instance_stays_refused_after_a_later_write.md
  create mode 100644 mdtests/a_viewed_resource_is_not_separate_from_another_view.md
 
 diff --git a/docs/reference/program-points.md b/docs/reference/program-points.md
@@ -95,10 +97,10 @@ index 0000000000..d253c18c13
 +```
 diff --git a/mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md b/mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md
 new file mode 100644
-index 0000000000..4a10ea1ebf
+index 0000000000..9540910039
 --- /dev/null
 +++ b/mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,30 @@
 +# A separation of a held instance survives writes to other cells
 +
 +The instance stays folded and owns the length its range is read from, so neither
@@ -124,6 +126,10 @@ index 0000000000..4a10ea1ebf
 +    step();
 +    close();
 +}
++```
++
++```expect
++pass
 +```
 diff --git a/mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md b/mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md
 new file mode 100644
@@ -155,6 +161,48 @@ index 0000000000..ded5eb05b5
 +    unfold(v);
 +    step();
 +    fold(v);
++    have separate(v, memory(*slot)) by close();
++    unfold(v);
++    step();
++    close();
++}
++```
++
++```expect
++fail: could not establish `separate(v, memory(
++```
+diff --git a/mdtests/a_separation_of_a_refolded_instance_stays_refused_after_a_later_write.md b/mdtests/a_separation_of_a_refolded_instance_stays_refused_after_a_later_write.md
+new file mode 100644
+index 0000000000..5d729a649f
+--- /dev/null
++++ b/mdtests/a_separation_of_a_refolded_instance_stays_refused_after_a_later_write.md
+@@ -0,0 +1,36 @@
++# A separation of a refolded instance stays refused after a later write
++
++The first store makes the vector cover `d[1]`, which is `*slot`. The store after the
++refold is elsewhere, and does not date the new `v` back to the old one.
++
++```c filename=a_separation_of_a_refolded_instance_stays_refused_after_a_later_write.c
++void f(int *n, int *d, int *slot, int *q) { *n = 2; *q = 0; }
++```
++
++```click
++verifying "a_separation_of_a_refolded_instance_stays_refused_after_a_later_write.c";
++resource vec(n: int32*, d: int32*) { field tag: int32; owns *n; owns d[0..*n]; }
++void f(int32* n, int32* d, int32* slot, int32* q) {
++    consumes v: vec(n, d);
++    consumes d[1..2];
++    owns *q;
++    requires *n == 1;
++    requires slot == &d[1];
++    requires separate(v, memory(*slot));
++    produces *n;
++    produces d[0..2];
++} by {
++    unfold(v);
++    step();
++    fold(v);
++    step();
 +    have separate(v, memory(*slot)) by close();
 +    unfold(v);
 +    step();
@@ -210,7 +258,7 @@ index fa8b9d5e79..56ca1644a5 100644
      have separate(memory(first->next), call(first_or, 0).footprint) by { close(); }
      have at(region(11).exit, first->next) == at(region(11).entry, first->next) by {
 diff --git a/src/kernel/assumptions/memory_reasoning.rs b/src/kernel/assumptions/memory_reasoning.rs
-index 5a81270e51..2bdac18410 100644
+index 51364f8262..9ff5d034d6 100644
 --- a/src/kernel/assumptions/memory_reasoning.rs
 +++ b/src/kernel/assumptions/memory_reasoning.rs
 @@ -3894,8 +3894,14 @@ impl PureFactContext {
@@ -246,7 +294,7 @@ index c3abe98b5b..0d1ca5366a 100644
              });
          }
 diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
-index 2cf9367979..8495b89ee9 100644
+index 7594a5e6c9..18ab4d3e00 100644
 --- a/src/kernel/mod.rs
 +++ b/src/kernel/mod.rs
 @@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
@@ -259,7 +307,7 @@ index 2cf9367979..8495b89ee9 100644
  pub mod assumptions;
  mod difference_graph;
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index 634928b313..c5bc52ee32 100644
+index 07cfea01be..774b14775a 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
 @@ -407,7 +407,7 @@ mod memory_blocks;
@@ -281,9 +329,18 @@ index 634928b313..c5bc52ee32 100644
      Value(Resource),
      Memory {
 diff --git a/src/kernel/primitives/held_since.rs b/src/kernel/primitives/held_since.rs
-index 102811e193..2df5128f3e 100644
+index 102811e193..1eb8752663 100644
 --- a/src/kernel/primitives/held_since.rs
 +++ b/src/kernel/primitives/held_since.rs
+@@ -95,7 +95,7 @@ impl HeldSince {
+                 ended.push(occurrence);
+                 continue;
+             }
+-            let Some(resource @ Resource::Composite { .. }) =
++            let Some(resource @ (Resource::Composite { .. } | Resource::Instance(_))) =
+                 resources.resource_of_occurrence(occurrence)
+             else {
+                 continue;
 @@ -211,6 +211,41 @@ impl std::hash::Hash for HeldRecord {
      fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
  }
@@ -388,11 +445,21 @@ index 102811e193..2df5128f3e 100644
              _ => self.clone(),
          }
      }
+@@ -477,7 +535,8 @@ fn declared_first_states(
+     let mut first = PersistentMap::default();
+     for fact in body.resources().facts() {
+         crate::instrumentation::record_deterministic_work(1);
+-        if let ResourceFact::Own(resource @ Resource::Composite { .. }, _) = fact
++        if let ResourceFact::Own(resource @ (Resource::Composite { .. } | Resource::Instance(_)), _) =
++            fact
+             && let Some((occurrence, _)) = body.resources().unique_owned_occurrence_for_fact(fact)
+             && let Some(moment) = record.first_state(resource)
+         {
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 9a8e6af639..baf266496b 100644
+index 782a222a23..35401a102a 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
-@@ -11542,6 +11542,7 @@ fn exact_resources_proven_equal(
+@@ -11556,6 +11556,7 @@ fn exact_resources_proven_equal(
                  && left.name == right.name
                  && left.schema == right.schema
                  && left.resource_arguments == right.resource_arguments
@@ -428,7 +495,7 @@ index 5105209c5a..44b47815d4 100644
          }
          SpecResource::Value(value) => {
 diff --git a/src/scaling_tests/kernel/primitives/held_since.rs b/src/scaling_tests/kernel/primitives/held_since.rs
-index 29f278fe70..9f00f64261 100644
+index 29f278fe70..d36e49982d 100644
 --- a/src/scaling_tests/kernel/primitives/held_since.rs
 +++ b/src/scaling_tests/kernel/primitives/held_since.rs
 @@ -4,7 +4,10 @@
@@ -452,7 +519,7 @@ index 29f278fe70..9f00f64261 100644
 +    Resource::Instance(
 +        ResourceInstance::new(
 +            InstanceId::from_variable(Variable(950_000 + index)),
-+            format!("folded_{index:05}").into(),
++            format!("folded_{index:05}"),
 +            Vec::<crate::kernel::AlgebraicValue>::new().into(),
 +            ResourceFieldSchema::new(vec![("tag".into(), ResourceFieldType::Integer)]).unwrap(),
 +            vec![AlgebraicValue::Integer(IntegerTerm::Variable(Variable(
@@ -562,7 +629,7 @@ index e5612566e9..b763474ef7 100644
              })
          }
 diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
-index 8cd56b5d1e..e0f9a9808d 100644
+index a973f1ac87..6fc9d82e05 100644
 --- a/src/surface/proof/surface_synthesis.rs
 +++ b/src/surface/proof/surface_synthesis.rs
 @@ -10489,6 +10489,81 @@ pub(super) fn synthesize_surface_resource_subject(
