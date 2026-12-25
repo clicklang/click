@@ -22,3 +22,9 @@ A few generated programs are refused by every version, for example because a
 The ten `*__callret__freshz` programs are not lost proofs. They carry a claim
 about a cell nobody owns over a call that owns the resource. The callee may
 change what the resource covers, so refusing them is right.
+
+`gen4.py` writes `g4/`: writes while a resource is open. Programs ending in
+`__FALSE` move what the resource covers and must be refused. Each has an `__ok`
+twin without the claim, which must verify. The `vec__with_elem__*` and
+`vec__with_mix__*` programs are refused by every version, for a reason
+unrelated to separation.
