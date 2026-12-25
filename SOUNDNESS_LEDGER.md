@@ -2839,3 +2839,4 @@ generated in resource bodies. Speed not measured.
 - 19:01 (real, 12-25): row 363 fix 143 lines, loses ONE correct shape (use of r after `branch ensuring` join when only the other arm freed; master refuses same for p) -> not standing, USER. Gate running on c40bee73b0.
 - 19:03 (real, 12-25): 367+369 fix 80b5e52c13 (claude/soundness-14-loop-units, +193) -> USER (loses unfold/fold beside equal unit; symbolic n with inner count). Gate+attacks running. 370 design ok'd, lane 29 after 363. Lane 13 active (another loop unwritten form closed). prep/337 merge with master local in wt-pr.
 - 19:06 (real, 12-25): #7907 lane 15 attack CLEAN: 2,959 programs, 0 new false, 12 true gained; 42 false = row 322's class (also master). Left: lane 23 reruns, lane 19 projects.
+- 19:08 (real, 12-25): lane 5 own old set 0 of 355 false, 0 lost, +75; take_glob to recheck on merge with #7956. LATER: range lookup design (LANE5_RANGE_LOOKUP_DESIGN.md, ~115 lines, fixes hang only).
