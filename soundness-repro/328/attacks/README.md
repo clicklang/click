@@ -8,3 +8,6 @@ Each script works in a new temporary directory.
 - `python3 overwrite.py BIN...`: 32 callers that may rewrite the value after a call; labelled.
 
 A `V` or `ACCEPTED` on a false claim is a hole.
+
+Binaries passed together share one capture. A version before a3896bd437 records no sizes in it,
+so run such a version by itself.
