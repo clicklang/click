@@ -2861,3 +2861,4 @@ generated in resource bodies. Speed not measured.
 - 19:52 (real, 12-25): #7983 PULLED from queue: attack was on 10ea5a5762 and missed one spot; lane 26 reruns on 6c3ed78290, then ready+auto-merge again.
 - 19:54 (real, 12-25): 337 (#7986) lane 12: 1,400 generated copies, master 19 false, fix 0; gate ok; NEW LOSS: copy at right-shift index (a + (i >> 1)); one-line have. ASKED USER.
 - 19:59 (real, 12-25): USER 'Yes' to 337 (#7986) w/ right-shift loss: auto-merge ON.
+- 20:01 (real, 12-25): #7907 232eaab053 projects PASS (lane 19). Work ~20:20 (expect option-boxes 7.8, owned-generics 5.0, owned-options 2.1: fix text). Waits lane 26 combo.
