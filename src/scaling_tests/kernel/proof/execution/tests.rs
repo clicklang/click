@@ -1592,7 +1592,7 @@ fn naming_a_resource_range_visits_its_cells_and_preserves_existing_values() {
             let range =
                 crate::kernel::test_terms::int32_width_range(base.clone(), 0, length, stride);
             let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
-                before.naming_resource_cells([(&layout, &range)])
+                before.naming_resource_cells([(&layout, &range)], &PureFactContext::new())
             });
             assert_eq!(
                 after.memory().known_value(&base),

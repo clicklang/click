@@ -1827,6 +1827,69 @@ impl MemorySplitOrigins {
     }
 }
 
+/// Whether the resources held permit a read, and the entry that does.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) struct ReadAuthority<'a> {
+    pub(in crate::kernel) held: bool,
+    supplier: Option<(&'a ResourceContext, ResourceEntryId)>,
+    /// Contract text is read without asking for permission. It names a value
+    /// and never makes an unwritten byte readable in the program.
+    pub(in crate::kernel) is_contract_text: bool,
+}
+
+impl From<bool> for ReadAuthority<'_> {
+    fn from(held: bool) -> Self {
+        Self {
+            held,
+            supplier: None,
+            is_contract_text: false,
+        }
+    }
+}
+
+impl ReadAuthority<'_> {
+    pub(in crate::kernel) fn contract_text() -> Self {
+        Self {
+            is_contract_text: true,
+            ..true.into()
+        }
+    }
+
+    /// Whether the permitting entry holds none of the `size` bytes at `object`.
+    pub(in crate::kernel) fn is_apart_from(
+        self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.held
+            && self.supplier.is_some_and(|(resources, entry)| {
+                resources.supplier_is_apart(entry, object, size, assumptions)
+            })
+    }
+}
+
+/// The owners that together supply a range.
+pub(in crate::kernel) struct RangeOwners<'a> {
+    resources: &'a ResourceContext,
+    owners: Vec<(ResourceEntryId, &'a MemoryRange)>,
+}
+
+impl RangeOwners<'_> {
+    /// Whether none of them holds any of the `size` bytes at `object`.
+    pub(in crate::kernel) fn are_apart_from(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.owners.iter().all(|(owner, _)| {
+            self.resources
+                .supplier_is_apart(*owner, object, size, assumptions)
+        })
+    }
+}
+
 impl ResourceContext {
     /// Install transferred guard custody using its exact authority key.
     /// The owning rule has consumed its supplier; this checks exclusivity
@@ -3150,6 +3213,7 @@ impl ResourceContext {
             self.storage.nonmemory_projections_by_fact.clone()
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.with_inserted(entry, fact.clone()),
             next_entry_id,
             occurrence_by_entry: self
@@ -3435,6 +3499,7 @@ impl ResourceContext {
             self.storage.nonmemory_projections_by_fact.clone()
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.without_key(&entry),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.without_key(&entry),
@@ -3516,6 +3581,7 @@ impl ResourceContext {
         history: Option<Arc<ResourceContextChange>>,
     ) {
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.clone(),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
@@ -3635,6 +3701,7 @@ impl ResourceContext {
             }));
         }
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: replacement_facts,
             next_entry_id,
             occurrence_by_entry: replacement_occurrences,
@@ -8248,28 +8315,205 @@ impl ResourceContext {
         byte_width: u32,
         assumptions: &PureFactContext,
     ) -> bool {
+        self.designated_memory_read(pointer, provenance, byte_width, assumptions)
+            .held
+    }
+
+    /// Whether the read is permitted, and by which held entry.
+    pub(in crate::kernel) fn designated_memory_read(
+        &self,
+        pointer: &Address,
+        provenance: Option<(&Address, Option<&Address>)>,
+        byte_width: u32,
+        assumptions: &PureFactContext,
+    ) -> ReadAuthority<'_> {
         if self.symbolic_object_holds_field(pointer, provenance, byte_width, assumptions) {
-            return true;
+            return true.into();
         }
-        if let Some(entries) = self.read_access(pointer, byte_width, assumptions) {
-            let entry = entries.entry();
-            crate::instrumentation::record_deterministic_work(1);
-            let resource = self.fact(entry);
-            let Some(address) = entries.address() else {
-                return false;
-            };
-            if provenance.is_some_and(|provenance| {
-                resource.memory_range().is_none_or(|range| {
-                    !assumptions
-                        .access_provenance_matches_bytes(provenance, pointer, byte_width, range)
-                })
-            }) {
-                return false;
+        let Some(entries) = self.read_access(pointer, byte_width, assumptions) else {
+            return false.into();
+        };
+        let entry = entries.entry();
+        crate::instrumentation::record_deterministic_work(1);
+        let resource = self.fact(entry);
+        let Some(address) = entries.address() else {
+            return false.into();
+        };
+        if provenance.is_some_and(|provenance| {
+            resource.memory_range().is_none_or(|range| {
+                !assumptions.access_provenance_matches_bytes(provenance, pointer, byte_width, range)
+            })
+        }) {
+            return false.into();
+        }
+        ReadAuthority {
+            held: memory_resource_fact_permits_read(resource, &address, byte_width, assumptions),
+            supplier: Some((self, entry)),
+            is_contract_text: false,
+        }
+    }
+
+    /// Records what the enclosing frame keeps while a loop body runs.
+    pub(in crate::kernel) fn with_withheld(mut self, withheld: Self) -> Self {
+        std::sync::Arc::make_mut(&mut self.storage).withheld = Some(std::sync::Arc::new(withheld));
+        self
+    }
+
+    /// The independent entry an entry's bytes come from. What an owner lets
+    /// one observe is that owner's own bytes.
+    fn source_entry(&self, entry: ResourceEntryId) -> Option<ResourceEntryId> {
+        let storage = &self.storage;
+        match storage.support_occurrence_by_projection.get(&entry) {
+            Some(occurrence) => storage.entry_by_occurrence.get(occurrence).copied(),
+            None => (!storage.supported_by.contains_key(&entry)).then_some(entry),
+        }
+    }
+
+    /// The owner whose range is written from the object's own pointer, as the
+    /// clause that left the object unwritten is: one index lookup, which asks
+    /// the facts nothing about places.
+    fn owner_written_at_object(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> Option<(ResourceEntryId, &MemoryRange)> {
+        let held_at = |base: &Address| {
+            let entries = self.storage.index.memory_by_base.get(base)?;
+            // Few clauses share a base. A longer list is left to the search.
+            entries.iter().take(4).find_map(|entry| {
+                let fact = self.fact(*entry);
+                let range = fact.memory_own_range()?;
+                (range.constant_byte_access(object, size) == Some(true)
+                    && fact.has_proven_positive_quantity(assumptions))
+                .then_some((*entry, range))
+            })
+        };
+        held_at(object).or_else(|| {
+            let base = object.object_base();
+            (base != *object).then(|| held_at(&base)).flatten()
+        })
+    }
+
+    /// The independent owners that together hold the `size` bytes at
+    /// `object`. A call can hand an object back in consecutive pieces, so
+    /// there may be several; the cost is one lookup for each.
+    fn owners_of_object(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
+        let independent = |(owner, range): (ResourceEntryId, _)| {
+            (self.source_entry(owner) == Some(owner)).then_some((owner, range))
+        };
+        let whole = self
+            .owner_written_at_object(object, size, assumptions)
+            .or_else(|| self.owned_memory_member_covering_access(object, size, assumptions));
+        if let Some(whole) = whole {
+            return Some(vec![independent(whole)?]);
+        }
+        let mut owners = Vec::new();
+        let mut start = 0;
+        while start < size {
+            let at = object.offset_by_bytes(start);
+            let piece = self.owned_memory_member_covering_access(&at, 1, assumptions)?;
+            let range = piece.1;
+            let bytes = range
+                .constant_end()?
+                .checked_sub(range.constant_start()?)?
+                .checked_mul(range.element_width())?;
+            let from = range.start_pointer().offset_from_base(object)?.as_const()?;
+            let end = from.checked_add(i64::from(bytes))?;
+            if end <= i64::from(start) {
+                return None;
             }
-            if memory_resource_fact_permits_read(resource, &address, byte_width, assumptions) {
-                return true;
+            owners.push(independent(piece)?);
+            start = u32::try_from(end).unwrap_or(u32::MAX);
+        }
+        Some(owners)
+    }
+
+    /// The owners that together supply `range`, where the facts decide them.
+    pub(in crate::kernel) fn owners_of_range<'a>(
+        &'a self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<RangeOwners<'a>> {
+        let owners = match range.constant_byte_count() {
+            Some(bytes) => self
+                .owners_of_object(&range.start_pointer(), bytes, assumptions)?
+                .into_iter()
+                .collect(),
+            None => {
+                let own = ResourceFact::own_memory(range.clone());
+                let entry = *self.storage.index.exact.get(&own)?.iter().next()?;
+                vec![(entry, self.fact(entry).memory_own_range()?)]
             }
+        };
+        Some(RangeOwners {
+            resources: self,
+            owners,
+        })
+    }
+
+    /// Whether what permits a read holds none of the `size` bytes at
+    /// `object`: the two are stated separate, or other entries own those
+    /// bytes and the read's is owned too or is a live borrow, which lends no
+    /// byte an owner keeps. No index within either entry takes part.
+    fn supplier_is_apart(
+        &self,
+        supplier: ResourceEntryId,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let Some(source) = self.source_entry(supplier) else {
             return false;
+        };
+        let read = self.fact(source);
+        let range = read.memory_range().or_else(|| read.memory_view_range());
+        let stated = |unwritten: &MemoryRange| {
+            range.is_some_and(|range| {
+                [[unwritten, range], [range, unwritten]]
+                    .into_iter()
+                    .any(|[left, right]| {
+                        let separate = Proposition::ResourceSeparate {
+                            left: Box::new(Resource::Memory(left.clone())),
+                            right: Box::new(Resource::Memory(right.clone())),
+                        };
+                        assumptions.states_prepared_memory_separation(&separate)
+                            || assumptions.proves_exact(&separate)
+                    })
+            })
+        };
+        // A live borrow lends its views, and any part of one that a loop
+        // holds. A view opened from a resource this frame owns names no
+        // lender: it was held apart from the frame's other clauses. In a loop
+        // body, such a view may be of what the enclosing frame kept.
+        let lent = self.borrow_dependency(self.occurrence(source)).is_some();
+        let borrowed = !read.is_own() && (lent || self.storage.withheld.is_none());
+        if let Some(owners) = self.owners_of_object(object, size, assumptions) {
+            return owners.into_iter().all(|(owner, owned)| {
+                source != owner && (read.is_own() || borrowed || stated(owned))
+            });
+        }
+        // A loop body holds none of what the enclosing frame kept, except as
+        // views of it and copies of its scalar owners.
+        let mut withheld = self.storage.withheld.as_deref();
+        while let Some(frame) = withheld {
+            if let Some(owners) = frame.owners_of_object(object, size, assumptions) {
+                let kept = range.and_then(|range| {
+                    let own = ResourceFact::own_memory(range.clone());
+                    let entries = frame.storage.index.exact.get(&own)?;
+                    entries.iter().next().copied()
+                });
+                return owners.into_iter().all(|(owner, owned)| match kept {
+                    Some(kept) => frame.source_entry(kept) == Some(kept) && kept != owner,
+                    None => read.is_own() || borrowed || stated(owned),
+                });
+            }
+            withheld = frame.storage.withheld.as_deref();
         }
         false
     }

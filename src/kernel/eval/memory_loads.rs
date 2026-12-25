@@ -99,14 +99,14 @@ impl<'a> ReadContext<'a> {
 
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
-pub(in crate::kernel) fn evaluate_memory_load_paths(
+pub(in crate::kernel) fn evaluate_memory_load_paths<'a>(
     memory: &SymbolicMemory,
     pointer: Address,
     value_type: ProgramType,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: impl Into<ReadAuthority<'a>>,
     volatile: bool,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
@@ -118,7 +118,7 @@ pub(in crate::kernel) fn evaluate_memory_load_paths(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority,
         volatile,
         source,
         byte_order,
@@ -130,19 +130,20 @@ pub(in crate::kernel) fn evaluate_memory_load_paths(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
+pub(in crate::kernel) fn evaluate_retained_memory_load_paths<'a>(
     point: &ProgramPoint,
     pointer: Address,
     value_type: ProgramType,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: impl Into<ReadAuthority<'a>>,
     volatile: bool,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
     uses_recorded_point: bool,
 ) -> Vec<ExecutionValuePath> {
+    let read_authority = read_authority.into();
     let first_case_fact = facts.len();
     let mut compact = None;
     // Volatile reads are observations, not values: each one is a new event.
@@ -154,7 +155,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             facts,
             obligations,
             assumptions,
-            has_external_read_resource,
+            read_authority,
             volatile,
             source,
             byte_order,
@@ -173,7 +174,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
         facts,
         obligations.clone(),
         assumptions,
-        has_external_read_resource,
+        read_authority,
         volatile,
         source,
         byte_order,
@@ -189,7 +190,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             ExecutionFacts::new(),
             obligations,
             &assumptions.without_facts(),
-            has_external_read_resource,
+            read_authority,
             volatile,
             source,
             byte_order,
@@ -424,7 +425,7 @@ fn evaluate_retained_memory_load_cases(
     facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     volatile: bool,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
@@ -470,7 +471,7 @@ fn evaluate_retained_memory_load_cases(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority,
         if volatile {
             LoadPurpose::VolatileProgram
         } else {
@@ -1129,7 +1130,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
             facts,
             obligations,
             assumptions,
-            assumptions.should_force_symbolic_external_loads(),
+            assumptions.should_force_symbolic_external_loads().into(),
             LoadPurpose::Logical,
             &mut MemoryLoadAliasCache::default(),
             None,
@@ -1601,14 +1602,14 @@ enum LoadPurpose {
 /// of this loop. The cases are the ones a recursion per cell produced, in
 /// the same order, on one stack frame.
 #[allow(clippy::too_many_arguments)]
-fn evaluate_memory_load_paths_with_alias_cache(
+fn evaluate_memory_load_paths_with_alias_cache<'a>(
     memory: &SymbolicMemory,
     pointer: Address,
     value_type: ProgramType,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: impl Into<ReadAuthority<'a>>,
     purpose: LoadPurpose,
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
@@ -1622,7 +1623,7 @@ fn evaluate_memory_load_paths_with_alias_cache(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority.into(),
         purpose,
         alias_cache,
         source,
@@ -1643,7 +1644,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     purpose: LoadPurpose,
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
@@ -1668,7 +1669,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
         obligations,
         assumptions,
         fact_free.as_ref().unwrap_or(assumptions),
-        has_external_read_resource,
+        read_authority,
         purpose,
         alias_cache,
         source,
@@ -1720,7 +1721,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
             obligations,
             case_assumptions.as_ref().unwrap_or(assumptions),
             &split,
-            has_external_read_resource,
+            read_authority,
             purpose,
             alias_cache,
             source,
@@ -1804,7 +1805,11 @@ struct DistinctLoadCase {
 /// read still yields its value, and checking discharges the obligation or
 /// reports it as the uninitialized read it would be. The facts decide only
 /// whether the obligation is owed, never the value read.
+///
+/// The evaluation a `defined` question makes keeps the obligation open: to
+/// discharge it here would ask that same question again, without end.
 fn owe_initialized_read(
+    purpose: LoadPurpose,
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
     written: &SymbolicMemory,
@@ -1816,18 +1821,21 @@ fn owe_initialized_read(
         "undefined behavior: {}",
         UndefinedBehavior::UninitializedRead.description()
     );
-    let _ = add_proof_obligation_with_context(
-        obligations,
-        assumptions,
-        Proposition::MemoryReadDefined {
-            at: None,
-            memory: written.clone(),
-            point: read_point.clone(),
-            pointer: pointer.clone(),
-            value_type,
-        },
-        Some(&context),
-    );
+    let proposition = Proposition::MemoryReadDefined {
+        at: None,
+        memory: written.clone(),
+        point: read_point.clone(),
+        pointer: pointer.clone(),
+        value_type,
+    };
+    if purpose == LoadPurpose::Validity {
+        if !assumptions.holds_written_cell(written, pointer, value_type) {
+            obligations.push(ProofObligation::new(proposition).with_context(&context));
+        }
+        return;
+    }
+    let _ =
+        add_proof_obligation_with_context(obligations, assumptions, proposition, Some(&context));
 }
 
 /// One turn of [`evaluate_memory_load_paths_with_alias_cache`]: the paths
@@ -1847,7 +1855,7 @@ fn evaluate_retained_memory_load_case(
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     split: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     purpose: LoadPurpose,
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
@@ -1993,7 +2001,7 @@ fn evaluate_retained_memory_load_case(
                 value_type,
             )
     };
-    let allow_symbolic_external_load = has_external_read_resource
+    let allow_symbolic_external_load = read_authority.held
         && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
             || purpose == LoadPurpose::Logical
             || bytes_are_written());
@@ -2005,6 +2013,7 @@ fn evaluate_retained_memory_load_case(
             memory,
             &pointer,
             value_type.byte_width(),
+            read_authority,
             assumptions,
         )
         && !bytes_are_written()
@@ -2016,6 +2025,7 @@ fn evaluate_retained_memory_load_case(
         )
     {
         owe_initialized_read(
+            purpose,
             &mut obligations,
             assumptions,
             written,
@@ -2088,7 +2098,7 @@ fn evaluate_retained_memory_load_case(
                     | ProgramValue::UInt64(_)
             )))
             && value_type.is_thin_pointer()
-            && has_external_read_resource
+            && read_authority.held
             && (assumptions.should_prefer_symbolic_external_loads()
                 || matches!(
                     value_type,
@@ -2525,27 +2535,32 @@ fn evaluate_retained_memory_load_case(
     // A read that splits first splits off every written cell it may hit,
     // decided without the facts; the case past them, whose memory no longer
     // holds such a cell, is the one this asks about.
-    if purpose != LoadPurpose::Logical
-        && ((memory.is_uninitialized_heap_address(&pointer, value_type.byte_width(), assumptions)
-            && !written.has_initialized_bytes_under(
+    let source_memory = memory;
+    let may_read_unwritten_heap = || {
+        purpose != LoadPurpose::Logical
+            && ((source_memory.is_uninitialized_heap_address(
                 &pointer,
                 value_type.byte_width(),
                 assumptions,
-            )
-            && !assumptions.has_memory_read_defined_evidence(
+            ) && !written.has_initialized_bytes_under(
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            ) && !assumptions.has_memory_read_defined_evidence(
                 written,
                 &read_point,
                 &pointer,
                 value_type,
-            ))
-            || crate::kernel::functions::read_meets_unwritten_storage_through_an_alias(
-                memory,
+            )) || crate::kernel::functions::read_meets_unwritten_storage_through_an_alias(
+                source_memory,
                 written,
                 &read_point,
                 &pointer,
                 value_type,
                 assumptions,
             ))
+    };
+    if may_read_unwritten_heap()
         && !(branches_on_unresolved_aliases
             && memory
                 .cells
@@ -2562,6 +2577,7 @@ fn evaluate_retained_memory_load_case(
                 }))
     {
         owe_initialized_read(
+            purpose,
             &mut obligations,
             assumptions,
             written,
@@ -2748,7 +2764,7 @@ fn evaluate_retained_memory_load_case(
                     facts,
                     obligations,
                     context,
-                    has_external_read_resource,
+                    read_authority,
                     false,
                     purpose,
                     origin,
@@ -2966,14 +2982,37 @@ fn evaluate_retained_memory_load_case(
                             .assume_proposition(distinct_case_condition(&pointer, &stored_pointer)),
                     });
             } else {
+                if may_read_unwritten_heap() {
+                    owe_initialized_read(
+                        purpose,
+                        &mut obligations,
+                        assumptions,
+                        written,
+                        &read_point,
+                        &pointer,
+                        value_type,
+                    );
+                }
                 // The cell may still hold some of the loaded bytes, so the
                 // load's value is its load over this state, which keeps
-                // the cell, and no further case is split from it.
-                paths.push(symbolic_path(
+                // the cell, and no further case is split from it. The other
+                // bytes still owe their bounds and initialization. The cell
+                // may cover zeroed bytes, so none is read as zero, and no
+                // earlier version of the read is named.
+                paths.extend(finish_unresolved_load(
                     &memory,
+                    written,
+                    &pointer,
+                    value_type,
                     distinct_facts,
                     obligations,
                     assumptions,
+                    read_authority,
+                    true,
+                    purpose,
+                    None,
+                    &read_point,
+                    symbolic_path,
                 ));
             }
         }
@@ -3017,7 +3056,7 @@ fn evaluate_retained_memory_load_case(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority,
         zeros_undecided,
         purpose,
         origin,
@@ -3070,6 +3109,28 @@ fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
     })
 }
 
+/// Whether each byte a scalar read takes was written on its own. Writes at an
+/// offset that is not constant are recorded apart, so a value stored byte by
+/// byte through an equal pointer has no one record covering the whole read.
+fn each_byte_is_initialized(
+    written: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    width > 1
+        && (0..width).all(|at| {
+            let byte = pointer.offset_by_bytes(at);
+            written.has_initialized_bytes_under(&byte, 1, assumptions)
+                || crate::kernel::functions::bytes_are_written_through_an_alias(
+                    written,
+                    &byte,
+                    1,
+                    assumptions,
+                )
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_unresolved_load(
     memory: &SymbolicMemory,
@@ -3079,7 +3140,7 @@ fn finish_unresolved_load(
     facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     zeros_undecided: bool,
     purpose: LoadPurpose,
     origin: Option<&ProgramPoint>,
@@ -3117,7 +3178,7 @@ fn finish_unresolved_load(
         return vec![symbolic_path(memory, facts, obligations, assumptions)];
     }
 
-    if purpose != LoadPurpose::Logical && !has_external_read_resource {
+    if purpose != LoadPurpose::Logical && !read_authority.held {
         // Alias resolution may have discarded disjoint cells (such as
         // another field of this record). A validity query checks liveness
         // at the requested state, the same one it checks for initialization.
@@ -3176,12 +3237,15 @@ fn finish_unresolved_load(
                 memory,
                 pointer,
                 value_type.byte_width(),
+                read_authority,
                 assumptions,
             ))
         && !written.has_initialized_bytes_under(pointer, value_type.byte_width(), assumptions)
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
+        && !each_byte_is_initialized(written, pointer, value_type.byte_width(), assumptions)
     {
         owe_initialized_read(
+            purpose,
             &mut obligations,
             assumptions,
             written,
@@ -3633,7 +3697,7 @@ mod compact_index_read_tests {
             ExecutionFacts::new(),
             Vec::new(),
             &PureFactContext::new(),
-            false,
+            false.into(),
             false,
             None,
             None,
