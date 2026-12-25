@@ -47,15 +47,18 @@ Offsets with an index in them, such as `p[i]`, stay as they are.
   `copy_exact_range_from`, `forget_symbolic_offsets` and `retain_candidates`. The last
   two decide by the entry's start and must drop the whole run if any of it may be
   concerned.
-- **Substitution** can turn two symbolic parts into one, or a symbolic part into a
-  constant. The result must go through `record`, or runs would overlap.
+- **Substitution** can turn two symbolic parts into one. `map_pointers` already
+  records every entry afresh, so runs merge there without a change.
+- **Padding** visits a block's symbolic entries one by one
+  (`indexed_runs`, `object_padding.rs`). A run is one wider entry there, and a cut
+  must leave the rest of it.
 - Two spellings of one address (`p + 4` and `q + 4` with `q == p`) are no more equal
   than today.
 
 ## Size, estimated
 
 - about 90 lines added and 30 removed in `initialized_bytes.rs`, about 15 in
-  `memory_state.rs`, and up to 20 in `substitution.rs`
+  `memory_state.rs`, and perhaps 10 in `object_padding.rs`
 - unit tests for record, cut, join and substitution of runs
 - 1 scaling test
 - 3 mdtests: the slow program; an element read back after the call; one wiped element
