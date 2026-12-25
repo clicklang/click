@@ -8,4 +8,5 @@ On lane 12's generated programs (`attacks/lane-12/lost-separations`), against
 master 7cd2653e01: 211 more verify and none is lost. 114 that master refuses
 are still refused, among them the ten that are right to be refused.
 
-Gate results are not in yet.
+Unit tests, gate mdtests, example projects, both audits and the attack set are
+clean against that master. `pr-text.md` has the results.

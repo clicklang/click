@@ -1,0 +1,507 @@
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index 23e4572ea2..af8710e340 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -18224,7 +18224,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+         );
+     }
+     let mut seen = BTreeSet::new();
+-    let semantic_facts = if unfold {
++    let mut semantic_facts: Vec<Proposition> = if unfold {
+         // These are consequences of the held instance, already justified by
+         // this exchange. Deduplicate only the produced batch; ordinary fact
+         // admission handles facts already held by the caller. Asking whether
+@@ -18395,6 +18395,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+         );
+         next.keep_memory_of(&named);
+     }
++    // A member's rewrite publishes only its own checked facts.
++    if !definition.is_authorized() {
++        let children = introduced_children
++            .into_iter()
++            .map(|child| ResourceFact::own(Resource::Instance(child)))
++            .collect::<Vec<_>>();
++        let extent = evaluated
++            .iter()
++            .map(|checked| &checked.fact)
++            .chain(&children);
++        if unfold {
++            next.remember_opened_extent(state, folded.resource(), extent, definitions);
++        } else {
++            semantic_facts.extend(next.extents_kept_since_opened(
++                state,
++                folded.resource(),
++                extent,
++                definitions,
++                assumptions,
++            ));
++        }
++    }
+     Ok(ResourceInstanceRewriteResult {
+         state: next,
+         semantic_facts,
+diff --git a/src/kernel/functions/composite_expansion.rs b/src/kernel/functions/composite_expansion.rs
+index 9e12a311aa..1175640b04 100644
+--- a/src/kernel/functions/composite_expansion.rs
++++ b/src/kernel/functions/composite_expansion.rs
+@@ -1040,6 +1040,68 @@ pub fn lower_composite_resource_contained(
+     Ok(children)
+ }
+ 
++/// What opening `composite` exposes, or folding it packs, at `state`, where
++/// the bytes it covers are read from memory, no witness or match chooses its
++/// body, and its guard is decided. A false guard leaves an empty body. A
++/// member of an authorized family publishes only its own checked facts and
++/// gives none.
++fn composite_extent(
++    composite: &Resource,
++    definitions: &[CompositeResourceDefinition],
++    state: &ExecutionState,
++    assumptions: &PureFactContext,
++) -> Option<Vec<ResourceFact>> {
++    let Resource::Composite { name, .. } = composite else {
++        return None;
++    };
++    let index = definitions
++        .binary_search_by(|definition| definition.name().cmp(name))
++        .ok()?;
++    let definition = &definitions[index];
++    if !definition.footprint_reads_memory
++        || definition.is_authorized()
++        || definition.matched.is_some()
++        || !definition.witnesses.is_empty()
++        || !definition.children.is_empty()
++    {
++        return None;
++    }
++    let (_, bound) = bind_composite_resource_parameters(composite, definitions, state).ok()?;
++    let mut budget = ExecutionBudget::beside_live_state();
++    if !evaluate_composite_resource_body_condition(definition, &bound, assumptions, &mut budget)? {
++        return Some(Vec::new());
++    }
++    lower_composite_resource_contained(composite, definitions, state, assumptions).ok()
++}
++
++/// Remember in `after`, which is `before` with `composite` open, what the
++/// opening exposed.
++pub fn remember_opened_composite(
++    composite: &Resource,
++    definitions: &[CompositeResourceDefinition],
++    before: &ExecutionState,
++    after: &mut ExecutionState,
++    assumptions: &PureFactContext,
++) {
++    if let Some(body) = composite_extent(composite, definitions, after, assumptions) {
++        after.remember_opened_extent(before, composite, &body, definitions);
++    }
++}
++
++/// What folding `composite` from the body `before` holds says of the bytes it
++/// covered when it was last opened.
++pub fn composite_extents_kept_since_opened(
++    composite: &Resource,
++    definitions: &[CompositeResourceDefinition],
++    before: &ExecutionState,
++    after: &ExecutionState,
++    assumptions: &PureFactContext,
++) -> Vec<Proposition> {
++    composite_extent(composite, definitions, before, assumptions).map_or_else(Vec::new, |body| {
++        after.extents_kept_since_opened(before, composite, &body, definitions, assumptions)
++    })
++}
++
+ /// The memory children of a held instance's body that its premises decide,
+ /// each with the arm variant and the index of the clause that produced it.
+ ///
+diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
+index 380d462f80..e91fbe0916 100644
+--- a/src/kernel/mod.rs
++++ b/src/kernel/mod.rs
+@@ -62,10 +62,11 @@ pub use functions::unfold_resource_instance_naming_cells;
+ pub use functions::with_program_function_result;
+ pub use functions::{
+     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
+-    composite_resource_contained_value_domains, instance_body_memory_children,
+-    instantiate_composite_resource_facts_at, instantiate_composite_resource_facts_in,
+-    instantiate_private_member_body_facts, lower_composite_resource_condition,
+-    lower_composite_resource_contained, lower_composite_resource_required_facts,
++    composite_extents_kept_since_opened, composite_resource_contained_value_domains,
++    instance_body_memory_children, instantiate_composite_resource_facts_at,
++    instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
++    lower_composite_resource_condition, lower_composite_resource_contained,
++    lower_composite_resource_required_facts, remember_opened_composite,
+ };
+ pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
+ pub use resource_description::{ResourceDescription, ResourceReference};
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index 83f998d0ba..92da719a97 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -406,6 +406,7 @@ pub(in crate::kernel) use object_padding::{
+ mod memory_blocks;
+ pub(crate) use memory_blocks::MemoryBlocks;
+ mod held_since;
++mod opened_extent;
+ pub(in crate::kernel) use held_since::HeldSince;
+ pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, StateDescription};
+ mod memory_state;
+diff --git a/src/kernel/primitives/held_since.rs b/src/kernel/primitives/held_since.rs
+index bbf587ab38..0f9dca8841 100644
+--- a/src/kernel/primitives/held_since.rs
++++ b/src/kernel/primitives/held_since.rs
+@@ -18,6 +18,7 @@
+ //! reached in any other way has no record and describes everything in its
+ //! current memory: a missing extension loses facts and never keeps a false
+ //! one.
++use super::opened_extent::{OpenedExtent, OpenedKey};
+ use super::program_point::ProgramPointId;
+ use super::{
+     CompositeResourceDefinition, ExecutionState, MemoryDerivation, ProgramPoint, Resource,
+@@ -50,6 +51,8 @@ pub(in crate::kernel) struct HeldSince {
+     /// In a loop body, the record of what the loop leaves with the enclosing
+     /// frame, which the body cannot open or write.
+     withheld: Option<Arc<HeldSince>>,
++    /// What each resource opened on this path covered when it was last opened.
++    opened: PersistentMap<OpenedKey, Arc<OpenedExtent>>,
+ }
+ 
+ impl HeldSince {
+@@ -63,6 +66,7 @@ impl HeldSince {
+             scopes: PopulationAccess::default(),
+             open: PersistentMap::default(),
+             withheld: None,
++            opened: PersistentMap::default(),
+             base: base.clone(),
+         };
+         started.see_scopes(&state.population_access, &base);
+@@ -490,6 +494,26 @@ impl ExecutionState {
+         }
+     }
+ 
++    /// File what opening a resource of `before` exposed. The record otherwise
++    /// stays as it was extended.
++    pub(super) fn file_opened_extent(
++        &mut self,
++        before: &Self,
++        key: OpenedKey,
++        extent: Arc<OpenedExtent>,
++    ) {
++        let mut record = match self.live_held_since() {
++            Some(record) => (**record).clone(),
++            None => before.held_since_here(),
++        };
++        record.opened.insert(key, extent);
++        self.held_since = Some(Arc::new(record));
++    }
++
++    pub(super) fn opened_extent(&self, key: &OpenedKey) -> Option<&OpenedExtent> {
++        Some(self.live_held_since()?.opened.get(key)?)
++    }
++
+     /// Extend `before`'s record to this state, one executed step later. The
+     /// step writes only memory `before` holds in raw form or gives up, so a
+     /// resource held through it covers what it did.
+@@ -559,6 +583,10 @@ impl ExecutionState {
+             if !first.shares_frame_with(&arm) || first.scopes != arm.scopes {
+                 return;
+             }
++            // What an opening exposed was read under its own path's facts.
++            if !joined.opened.shares_root_with(&arm.opened) {
++                joined.opened = PersistentMap::default();
++            }
+             for occurrence in first.differences_from(&arm) {
+                 let Some(resource) = first.seen.resource_of_occurrence(occurrence) else {
+                     continue;
+diff --git a/src/kernel/primitives/opened_extent.rs b/src/kernel/primitives/opened_extent.rs
+new file mode 100644
+index 0000000000..4a2638d890
+--- /dev/null
++++ b/src/kernel/primitives/opened_extent.rs
+@@ -0,0 +1,152 @@
++//! What a resource covered when it was opened, compared with what it covers
++//! when it is folded or closed again.
++//!
++//! Folding starts a new stretch ([`super::held_since`]), because the body can
++//! have been written while it was open. When the body given back covers the
++//! bytes the opening exposed, the fold says so with ordinary `contains` facts
++//! between the two descriptions, and a `separate` or `contains` fact about the
++//! old one carries over in checking. The description itself never depends on
++//! what is known.
++use super::{
++    CompositeResourceDefinition, ExecutionState, Proposition, PureFactContext, Resource,
++    ResourceArguments, ResourceFact, StateDescription,
++};
++use std::sync::Arc;
++
++/// The family and arguments an opening is filed under. This only nominates a
++/// record: what the record says is true of the resource it describes, whatever
++/// is folded.
++pub(super) type OpenedKey = (String, ResourceArguments);
++
++#[derive(Debug)]
++pub(in crate::kernel) struct OpenedExtent {
++    /// The opened resource, described in the state it was opened in.
++    resource: Resource,
++    clauses: Vec<BodyClause>,
++}
++
++/// One clause of a body: whether it is a view, and what it covers, described
++/// in the state the body was evaluated in.
++type BodyClause = (bool, Resource);
++
++fn opened_key(resource: &Resource) -> Option<OpenedKey> {
++    match resource.undescribed() {
++        Resource::Composite { name, arguments } => Some((name, arguments)),
++        Resource::Instance(instance) => Some((instance.name().to_string(), instance.arguments)),
++        _ => None,
++    }
++}
++
++/// `body` as `state` describes it, or `None` when a clause covers something
++/// other than one memory range or one named resource.
++fn described_clauses<'a>(
++    body: impl IntoIterator<Item = &'a ResourceFact>,
++    definitions: &[CompositeResourceDefinition],
++    state: &StateDescription,
++) -> Option<Vec<BodyClause>> {
++    body.into_iter()
++        .map(|clause| {
++            crate::instrumentation::record_deterministic_work(1);
++            let single = match (clause.resource(), clause) {
++                (Resource::Memory(_), _) => true,
++                (
++                    Resource::Composite { .. } | Resource::Instance(_),
++                    ResourceFact::Own(_, count),
++                ) => count.as_const() == Some(1),
++                (Resource::Composite { .. } | Resource::Instance(_), _) => true,
++                _ => false,
++            };
++            single.then(|| {
++                let resource = clause.resource().described_in(definitions, state);
++                (clause.is_view(), resource)
++            })
++        })
++        .collect()
++}
++
++/// Whether each clause of `inner` lies within the clause of `outer` in the
++/// same place. One indexed question per clause.
++fn clauses_within(outer: &[BodyClause], inner: &[BodyClause], facts: &PureFactContext) -> bool {
++    outer.len() == inner.len()
++        && outer.iter().zip(inner).all(|(outer, inner)| {
++            crate::instrumentation::record_deterministic_work(1);
++            outer.0 == inner.0
++                && match (&outer.1, &inner.1) {
++                    (Resource::Memory(outer), Resource::Memory(inner)) => {
++                        crate::kernel::memory_range_covers(outer, inner, facts)
++                    }
++                    (outer, inner) => {
++                        outer == inner || facts.contains_assumed_exact(&contains(outer, inner))
++                    }
++                }
++        })
++}
++
++fn contains(parent: &Resource, child: &Resource) -> Proposition {
++    Proposition::ResourceContains {
++        parent: Box::new(parent.clone()),
++        child: Box::new(child.clone()),
++    }
++}
++
++impl ExecutionState {
++    /// Remember that opening `resource`, held in `before`, exposed `body`. This
++    /// state is `before` with the resource open. The cost is the body.
++    pub fn remember_opened_extent<'a>(
++        &mut self,
++        before: &Self,
++        resource: &Resource,
++        body: impl IntoIterator<Item = &'a ResourceFact>,
++        definitions: &[CompositeResourceDefinition],
++    ) {
++        let Some(key) = opened_key(resource) else {
++            return;
++        };
++        let described = resource.described_in(definitions, &before.description());
++        if described.moment().is_none() {
++            return;
++        }
++        let Some(clauses) = described_clauses(body, definitions, &self.description()) else {
++            return;
++        };
++        self.file_opened_extent(
++            before,
++            key,
++            Arc::new(OpenedExtent {
++                resource: described,
++                clauses,
++            }),
++        );
++    }
++
++    /// What folding `resource` from `body` says of the bytes it covered when it
++    /// was last opened. `before` is the state the body is held in and this one
++    /// holds the folded resource. The cost is the body.
++    pub fn extents_kept_since_opened<'a>(
++        &self,
++        before: &Self,
++        resource: &Resource,
++        body: impl IntoIterator<Item = &'a ResourceFact>,
++        definitions: &[CompositeResourceDefinition],
++        assumptions: &PureFactContext,
++    ) -> Vec<Proposition> {
++        let Some(opened) = opened_key(resource).and_then(|key| before.opened_extent(&key)) else {
++            return Vec::new();
++        };
++        let folded = resource.described_in(definitions, &self.description());
++        if folded == opened.resource {
++            return Vec::new();
++        }
++        let Some(clauses) = described_clauses(body, definitions, &before.description()) else {
++            return Vec::new();
++        };
++        let mut kept = Vec::new();
++        if clauses_within(&opened.clauses, &clauses, assumptions) {
++            kept.push(contains(&opened.resource, &folded));
++        }
++        if clauses_within(&clauses, &opened.clauses, assumptions) {
++            kept.push(contains(&folded, &opened.resource));
++        }
++        kept
++    }
++}
+diff --git a/src/surface/proof/resources.rs b/src/surface/proof/resources.rs
+index f219a05f0d..7f32a73a19 100644
+--- a/src/surface/proof/resources.rs
++++ b/src/surface/proof/resources.rs
+@@ -2613,8 +2613,9 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
+     materialize_memory: bool,
+ ) -> Result<CheckedResourceUnfold, ClickError> {
+     let before_facts = facts.clone();
++    let before_state = state.clone();
+     let mut facts = ProofResourcePureFacts::new(facts);
+-    let unfolded = unfold_composite_resource_with_facts(
++    let mut unfolded = unfold_composite_resource_with_facts(
+         resource_environment,
+         kernel_source.map(|(function, before)| (function, before, &before_facts)),
+         resource,
+@@ -2631,6 +2632,18 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
+         witness_names,
+         materialize_memory,
+     )?;
++    if unfolded.selected.is_own() {
++        crate::kernel::remember_opened_composite(
++            unfolded.selected.resource(),
++            crate::surface::verification::compiled_composite_resource_definitions(
++                resource_environment,
++                spec_definitions,
++            )?,
++            &before_state,
++            &mut unfolded.state,
++            facts.assumptions(),
++        );
++    }
+     Ok(CheckedResourceUnfold {
+         witnesses: unfolded.witnesses,
+         published_facts: facts.published,
+@@ -4670,6 +4683,7 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
+     family_reaches_population: bool,
+ ) -> Result<CheckedOutcomeResourceFold, ClickError> {
+     let mut facts = ProofResourcePureFacts::new(facts);
++    let before = outcome_state(&outcome).cloned();
+     // A return fold's ledger change, if any, is not presented to the kernel
+     // as a hold: the return rewrite check keeps refusing it.
+     let (outcome, mut selections, _) = fold_composite_resources_on_outcome_with_facts(
+@@ -4690,6 +4704,16 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
+     let selected = selections
+         .pop()
+         .expect("one fold has one selected resource");
++    if let (Some(before), Some(after)) = (&before, outcome_state(&outcome)) {
++        insert_extents_kept_since_opened(
++            resource_environment,
++            &selected,
++            before,
++            after,
++            &mut facts,
++            spec_definitions,
++        )?;
++    }
+     // A scope close exposes only its restored composite's observations.
+     // Unrelated resources and their observation laws are unchanged; do not
+     // scan/reproject the whole outcome for each closed scope.
+@@ -4777,7 +4801,8 @@ fn fold_composite_resource_for_proof_with_closure(
+     closure: ResourceBodyClosure,
+     family_reaches_population: bool,
+ ) -> Result<CheckedResourceFold, ClickError> {
+-    let facts = ProofResourcePureFacts::new(facts);
++    let mut facts = ProofResourcePureFacts::new(facts);
++    let before = state.clone();
+     let outcome = FunctionOutcome::Return {
+         value: crate::kernel::int32(0).into(),
+         state: Box::new(state),
+@@ -4800,16 +4825,62 @@ fn fold_composite_resource_for_proof_with_closure(
+     let FunctionOutcome::Return { state, .. } = outcome else {
+         unreachable!("folding a synthetic return outcome preserves its outcome kind")
+     };
++    let selected = selections
++        .pop()
++        .expect("one fold has one selected resource");
++    insert_extents_kept_since_opened(
++        resource_environment,
++        &selected,
++        &before,
++        &state,
++        &mut facts,
++        spec_definitions,
++    )?;
+     Ok(CheckedResourceFold {
+-        selected: selections
+-            .pop()
+-            .expect("one fold has one selected resource"),
++        selected,
+         state: *state,
+         facts: facts.facts,
+         borrow_holds,
+     })
+ }
+ 
++fn outcome_state(outcome: &FunctionOutcome) -> Option<&ExecutionState> {
++    match outcome {
++        FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } => Some(state),
++        _ => None,
++    }
++}
++
++/// Publish what a fold from `before` to `after` keeps of the bytes `folded`
++/// covered when it was last opened.
++fn insert_extents_kept_since_opened(
++    resource_environment: &ResourceEnvironment,
++    folded: &ResourceFact,
++    before: &ExecutionState,
++    after: &ExecutionState,
++    facts: &mut ProofResourcePureFacts,
++    spec_definitions: SpecDefinitions<'_>,
++) -> Result<(), ClickError> {
++    if !folded.is_own() {
++        return Ok(());
++    }
++    let definitions = crate::surface::verification::compiled_composite_resource_definitions(
++        resource_environment,
++        spec_definitions,
++    )?;
++    let kept = crate::kernel::composite_extents_kept_since_opened(
++        folded.resource(),
++        definitions,
++        before,
++        after,
++        facts.assumptions(),
++    );
++    for fact in kept {
++        facts.insert(fact);
++    }
++    Ok(())
++}
++
+ /// Lower the iterated clause of the named resource with the tactic's arguments.
+ pub(super) fn iterated_template_for_resource(
+     resource_environment: &ResourceEnvironment,

@@ -1,0 +1,3 @@
+verifying "t_plain_with_q.c";
+resource vec(p: struct h*, d: int32*) { owns *p; owns d[0..p->len]; }
+void f(struct h* p, int32* d, int32* q, int32* z) { owns vec(p, d); owns *q; requires separate(vec(p, d), memory(*z)); ensures separate(vec(p, d), memory(*z)); } by { with (vec(p, d)) { step(); }step_until(function.exit); close(); }
