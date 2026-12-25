@@ -454,6 +454,7 @@ local libc++ copy, which is not included.
 | 348 | 17 | inside `with (cell(p)) { have separate(cell(p), memory(*p)) by close(); }` a resource without fields is proved separate from its own open body; the false fact is usable after the scope; no write needed; also Rust | the open resource and its body count as two owners | on master f9b0b5d7d7; older than #7927 | OPEN, lane 17, one fix with 346 |
 | 349 | user's session | in a generic C++ method `produces p[0u64..sizeof(T)]` on a `T*` is proved as bytes but read at `Box<int>` as 4 ints: a caller claims memory it never got back | the range's unit depends on the instance | on master 86c7faf888 | FIXED, PR #7966 merged |
 | 350 | A caller shows `defined(n->z)` by checking only where member `z` starts, but the callee may form pointers across all of `z`: malloc(4), then `n->z + 6` in the callee verifies (UB; no wrong value reached). Also across a nested struct. Low to medium. Lane 6, on master 9e636dcb2b and ed28584d6d |  |  |  | OPEN, lane 6 |
+| 351 | A contract's `requires q == n->z` lets the callee form pointers across all of `z` (`q + 6`), though naming `n->z` claims nothing about the block: malloc(4) verifies (UB pointer only; no read, no defined(), no 0 == 1). Low. Masters 2af8df7833, 9e636dcb2b | OPEN, lane 6 after 350 |
 
 ## Large findings
 
@@ -2573,3 +2574,4 @@ generated in resource bodies. Speed not measured.
 - 09:25 (real, 12-25): row 295 new head 35e395b245 (kernel +432/-77; src +566/-79; all +2183/-94), or/not/arithmetic conditions work; losses: 2 equal params (approved), 34-43 resources, representation snapshot of other memory after such a call. Lanes 11, 19, 24 rerun -> USER; #7907 not yet moved.
 - 09:29 (real, 12-25): lane 19 four-way: projects pass; only #7710 costs (runtime-int32-allocation +6.4%, linked-list +5.2%, large files level). #7710 refuses separate(...) naming a resource that hides a pointer (marked-linked-list, 4 proof lines deleted). Lane 15 test edit c9deac1a31 (+8/-9) local.
 - 09:30 (real, 12-25): lane 18: 313/346/348 patch 4c097b4d5d: 90 new false all refused (master accepts 69); 1 extra loss (separation naming an open resource inside its own with; claim before/after works). Gate of lane 17 running -> USER.
+- 09:32 (real, 12-25): row 350 v2 keeps the struct hack (check moved to claims), no user decision needed; gate running. Row 351 filed. #7710 repair sent to lane 18 as patch.
