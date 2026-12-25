@@ -2736,3 +2736,4 @@ generated in resource bodies. Speed not measured.
 - 15:58 (real, 12-25): row 335 READY (row-335.patch + row-335-pair.patch at afc2d1949a, claude/soundness-03-7710-programs), after lane 5's; needs USER: 1 mdtest contract edit, losses table, new contract pair; pr335.md; lane 26 attacks the pair.
 - 16:00 (real, 12-25): lane 6 pointer hunt: ~5,760 random programs on master, 0 false accepted. Next: calls with aliased arguments.
 - 16:00 (real, 12-25): 355: 'and' and sibling modules recovered (local f3d753e75d, ~380 lines, checks running); arithmetic/or/implies/forall stay refused on generic impls. Match repair b28e98b346 ~75 lines.
+- 16:03 (real, 12-25): #7710 f29bc1d786: GitHub green; lane 10: 265 programs, 0/154 false, 1 correct lost vs master; READY. Lane 10 now hunts 'constant vs variable meaning' (pattern of 358, 362).
