@@ -2774,3 +2774,4 @@ generated in resource bodies. Speed not measured.
 - 17:18 (real, 12-25): number 10 head cad0f7f92e, mdtests pass, +756/-75 src; lanes 15 (gate, audits), 1 (cJSON), 4, 3 (merged), 26 (attack), 12 (with 313, commit from lane 5).
 - 17:18 (real, 12-25): 337 head f643b35419 (+213/-6, 14 mdtests, 6 messages + 1 unit test change; gate, cJSON, json-c, rbtree ok). 339: +52/-11, sizeof(B)<0 in C, C++, Rust; standing approval if clean. 357 prototype 4 lines, 2 messages change -> USER.
 - 17:23 (real, 12-25): 335 pair: 0 new holes of 1,235; lost correct shape (halves p[0..2]/p[2..4]) -> lane 3 mends. 347: 6,000 random 0 false, 12 correct lost vs master being sorted. Lane 8 general address printer af473e0e89 (+119 net).
+- 17:24 (real, 12-25): lane 4 call-beside-views fix works (55 lines, linear: 141,058 -> 29,976 at 64), local; needs gate + attack (26). 347 merges with cad0f7f92e, merged gate running.
