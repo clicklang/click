@@ -2424,3 +2424,4 @@ generated in resource bodies. Speed not measured.
 - 05:19 (real, 12-25): lane 26 on bc3dcccee9: 0 false of ~4,500; correct 3,787: 178 newly refused (152 one line, 2 per byte, 24 nothing), 263 newly accepted. Lane 5 redesigning variable-length return (breaks with a local declared); rerun on next head.
 - 05:23 (real, 12-25): #7918 merged (row 139).
 - 05:25 (real, 12-25): 313: lane 17 found+fixed a hole in its own patch (refolded instance dated wrongly after one step); new patch at dfb6add4bf attacks/lane-17/row-313/instance-moments.patch; full run ~07:05; raise-lower 120 vs 91 to explain. Lane 19: combined set projects clean, gate 05:43.
+- 05:33 (real, 12-25): USER "Yes to each": #7938 at +294/-58, narrow 327 (three gaps, arr[1]/arr[2] cost), #7950 with audit entry, design D (+35/-19) for the speed test; each once checks clean. #7950 auto-merge ON.
