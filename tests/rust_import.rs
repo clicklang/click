@@ -10266,6 +10266,8 @@ mod expression_temporaries;
 mod extern_functions;
 #[path = "rust_import/function_pointers.rs"]
 mod function_pointers;
+#[path = "rust_import/generic_layouts.rs"]
+mod generic_layouts;
 #[path = "rust_import/generic_traits.rs"]
 mod generic_traits;
 #[path = "rust_import/impl_fn.rs"]
@@ -10300,6 +10302,9 @@ mod trait_objects;
 mod tuples;
 #[path = "rust_import/user_iterators.rs"]
 mod user_iterators;
+#[cfg(not(feature = "fast-gate"))]
+#[path = "rust_import/value_sizes.rs"]
+mod value_sizes;
 
 #[path = "rust_import/loop_headers.rs"]
 mod loop_headers;

@@ -23,11 +23,11 @@
         "sources": {
           "nested.rs": {
             "artifact": {
-              "bytes": 477685,
+              "bytes": 477832,
               "path": ".click/captures/nested/nested.rs.ullbc",
-              "sha256": "8d2ac82f482eef199c76a59efd96e16cf448024aff9aafb3692839fbb170590d"
+              "sha256": "9be0f0e33046d095540d63af3faa987b51258d4c5e01096d4e2d0fe910785165"
             },
-            "identity": "0e3fd562e059999f7d2eb366efd02449c1cd9962a700089c4f63e39e494568dc",
+            "identity": "204d0641f1772ba42f33d01f52f2fe5d2948226469c240f572d14695752a6466",
             "inputs": {
               "nested.rs": "a758bdee7c60de9602a67e25f8dfec3308620d409f0c4a39b4adedd59fc87af7"
             }

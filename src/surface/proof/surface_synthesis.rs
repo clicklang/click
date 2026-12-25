@@ -10691,6 +10691,9 @@ pub(super) fn synthesize_surface_resource_subject(
     {
         return Some(subject);
     }
+    if let Some(field) = synthesize_value_field_range(range, parameter_binding, state) {
+        return Some(ResourceSubject::Memory(field));
+    }
     if let Some(field) =
         synthesize_symbolic_field_slot(range, parameter_binding, state, bound_variables)
     {
@@ -11218,6 +11221,56 @@ fn synthesize_record_field_slot(
                     },
                 })
             })?
+        })
+}
+
+/// Spell the cell of a struct field that holds a datatype value by the
+/// field, `memory((&p.f)[0..1])`. No scalar pointer type steps by such a
+/// value's size, and a range on the struct pointer would count whole structs.
+fn synthesize_value_field_range(
+    range: &crate::kernel::MemoryRange,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<ContractSegment> {
+    let width = range.element_width();
+    if range.has_wide_bounds() || matches!(width, 1 | 2 | 4 | 8) {
+        return None;
+    }
+    let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
+    if start.word32_constant() != Some(0) || end.word32_constant() != Some(1) {
+        return None;
+    }
+    range_struct_owners(parameter_binding, state)
+        .into_iter()
+        .find_map(|owner| {
+            let (name, field) = owner.layout.fields().iter().find(|(_, field)| {
+                matches!(
+                    field.interface_type().to_kernel_type(),
+                    ProgramType::Parameter(_)
+                ) && field.byte_width() == width
+                    && owner.pointer.address().offset_by_layout(field.offset()) == *range.base()
+            })?;
+            let (member, member_surface) =
+                scalar_array_member_place(&owner.base, name, field, field.offset());
+            let address = ProgramExpression::AddressOf(Box::new(member));
+            let zero = crate::kernel::program_expression::int32_literal(0);
+            let one = crate::kernel::program_expression::int32_literal(1);
+            Some(ContractSegment {
+                element_type: None,
+                uninitialized: false,
+                state: ContractSegmentState::Current,
+                base: address,
+                start: zero.clone(),
+                end: one.clone(),
+                surface: ContractSegmentSurface::Range {
+                    base: SyntaxTerm::CUnary {
+                        operand: Box::new(member_surface),
+                        op: CUnaryOp::AddressOf { member: None },
+                    },
+                    start: SyntaxTerm::ProgramExpression(zero),
+                    end: SyntaxTerm::ProgramExpression(one),
+                },
+            })
         })
 }
 

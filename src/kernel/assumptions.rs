@@ -3147,7 +3147,10 @@ impl<'a> MemoryLoadCollector<'a> {
             } => {
                 let read =
                     AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
-                self.memory_read_descriptor(read.written_read_parts(), Some(ABSTRACT_VALUE_WIDTH))
+                self.memory_read_descriptor(
+                    read.written_read_parts(),
+                    Some(TypeParameterName::of(&term.algebraic_type).cell_width()),
+                )
             }
             AlgebraicTermNode::If {
                 condition,

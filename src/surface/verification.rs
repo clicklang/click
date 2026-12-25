@@ -121,6 +121,9 @@ pub(in crate::surface) struct ProgramSourceContext<'a> {
     /// Keeps a prepared program's model accessors bound for printing while
     /// this context lives.
     _model_accessors: Option<super::diagnostics::ModelAccessorScope>,
+    /// Keeps a prepared program's datatype sizes bound while this context
+    /// lives.
+    _value_layouts: Option<crate::kernel::ValueLayoutScope>,
     #[cfg(test)]
     prepared_parse_count: Cell<usize>,
 }
@@ -183,6 +186,7 @@ impl<'a> ProgramSourceContext<'a> {
             imported_captures: Default::default(),
             comparable_units: Default::default(),
             _model_accessors: None,
+            _value_layouts: None,
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
         }
@@ -249,6 +253,7 @@ impl<'a> ProgramSourceContext<'a> {
             imported_captures: Default::default(),
             comparable_units: Default::default(),
             _model_accessors: None,
+            _value_layouts: None,
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
         }
@@ -278,6 +283,7 @@ impl<'a> ProgramSourceContext<'a> {
         let program_execution = program.prepare_execution().map_err(ClickError::new)?;
         let model_accessors =
             super::diagnostics::ModelAccessorScope::enter(&program_execution.layouts);
+        let value_layouts = program_execution.value_layouts.clone().enter();
         let input_digest = digest_framed_parts([
             b"click-typed-prepared-project-v1".as_slice(),
             program.language().name().as_bytes(),
@@ -299,6 +305,7 @@ impl<'a> ProgramSourceContext<'a> {
             imported_captures: Default::default(),
             comparable_units: Default::default(),
             _model_accessors: model_accessors,
+            _value_layouts: Some(value_layouts),
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
         })

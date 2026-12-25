@@ -23,11 +23,11 @@
         "sources": {
           "headers.rs": {
             "artifact": {
-              "bytes": 37183,
+              "bytes": 37253,
               "path": ".click/captures/headers/headers.rs.ullbc",
-              "sha256": "b58879a5569924b161f380f6dbe79cf8131245f6de478993dd3d15e1ac5b68a1"
+              "sha256": "d91fd61872078c5d22e1804c84a565ad6d8e6a8293752864d6ee76a4d8d2f699"
             },
-            "identity": "6c05820251189e07fd4ed7b8b4a630608b00642077c35233b18dd1da43dc171d",
+            "identity": "2dc95c373197e8f99366924fbc9c0a32d2be40e3e56b72463ab1c982f8a17ecb",
             "inputs": {
               "headers.rs": "964bf3f4e263e595c860f05c1ac4cc2b462516ef1d75f60cde15f9f09faea52d"
             }
@@ -58,11 +58,11 @@
         "sources": {
           "loops.rs": {
             "artifact": {
-              "bytes": 44592,
+              "bytes": 44706,
               "path": ".click/captures/loops/loops.rs.ullbc",
-              "sha256": "9165838a73ab7023818278e889e0c1b206fc3d868e578bb5f1fd98a55a13d14e"
+              "sha256": "cf75f824eb94a934ca9059afb1ad0033587cdc67dd4ce56bf074e5820c2c0a7b"
             },
-            "identity": "a06c5987d36ee111ff4045a3f09633e1d5eb5eaf11aa7a282ae638668f4550d7",
+            "identity": "904cd333f3baa1e95042a0473af59d89cb95a872885810129435c75440e716a6",
             "inputs": {
               "loops.rs": "1b7f514516c8a2b381b5ca4138ee1e51adbda6e2b0875ff613eeaf7aa94541f8"
             }
@@ -93,11 +93,11 @@
         "sources": {
           "sum.rs": {
             "artifact": {
-              "bytes": 31708,
+              "bytes": 31822,
               "path": ".click/captures/sum/sum.rs.ullbc",
-              "sha256": "80879652d4e3863ef2a512b5cdd1fcba524b22d5352ca1c0d6bca1c593b00a13"
+              "sha256": "32f629e11fbde8681e2ac6b37217749016048e6a39fff0bf58a340fc91b1b5d5"
             },
-            "identity": "2b72049b2fbfb0b649d672493631fb32d631fb749c3871da8bae7b8ace4de3f0",
+            "identity": "f46d51b7f2c58bcaf0a5446b1528838769b1bc0ea8a3c585ca60371223565fd7",
             "inputs": {
               "sum.rs": "fae89e2b272df23617da336a4859f07a7a3bbddb69020d1d454a86d95237310b"
             }
