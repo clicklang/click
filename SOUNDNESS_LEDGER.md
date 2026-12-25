@@ -2582,3 +2582,4 @@ generated in resource bodies. Speed not measured.
 - 09:39 (real, 12-25): #7956 bf2cb02553 lane 29: 469 identical, READY. USER asked for nine (7956, 7710, 338, work-count, expand, lane5/331, 328, test wording, 325). Display defect a5d72d4bc6 (+66/-11, lane 22) -> next list, after 338.
 - 09:52 (real, 12-25): #7938 GitHub green on 8a8394872f. Row 352 filed (same offset both sides). Lane 26 sets on lane 5: 0 new false, 59 lost all via linked stored pointers (one line, being confirmed), 145 gained.
 - 09:58 (real, 12-25): lane 25 combined FINISHED clean (Stack::pop 3/3, 74 new mdtests, only row 337's three messages). So #7956, #7710, 338 wait ONLY for USER.
+- 10:05 (real, 12-25): display fix + 338 trial gate clean; text pr-display-generic-byte.md (title: Name a byte of a generic value by its offset). By-value C++ record error reproduced, cause found (lane 22), repair in test.
