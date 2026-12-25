@@ -12898,6 +12898,9 @@ struct PastHoldings {
     /// left it unwritten, or `None` where more than one did. A record is a clone
     /// of the context, which shares its facts.
     held_when_unwritten: UnwrittenHoldings,
+    /// What the function held as its body started, where a clause of known
+    /// length left memory unwritten. Two entries held then are apart for good.
+    held_at_entry: Option<std::sync::Arc<ResourceContext>>,
 }
 
 type UnwrittenHoldings = PersistentMap<Address, Option<std::sync::Arc<ResourceContext>>>;

@@ -1632,6 +1632,23 @@ mod forget_cached_values_tests {
         assert!(!from_wrote.is_zeroed_heap_address(&beside, 4, &PureFactContext::new()));
         assert_eq!(from_wrote.heap, from_untouched.heap);
     }
+
+    /// An object one arm wrote and another left unwritten is unwritten at the
+    /// join, whichever arm comes first.
+    #[test]
+    fn interface_join_keeps_an_object_one_arm_left_unwritten() {
+        let object = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let unwritten = SymbolicMemory::new().with_uninitialized_object(object.clone(), 8);
+        let wrote = unwritten.clone().without_uninitialized_object(&object);
+        assert_eq!(wrote.heap.uninitialized_objects.get(&object), Some(&0));
+        for arms in [[&wrote, &unwritten], [&unwritten, &wrote]] {
+            let joined = union_of_unwritten_objects(
+                &arms[0].heap.uninitialized_objects,
+                std::iter::once(&arms[1].heap.uninitialized_objects),
+            );
+            assert_eq!(joined.expect("one size").get(&object), Some(&8));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4920,6 +4937,27 @@ where
     Ok(union)
 }
 
+/// The same for markers of unwritten objects, where an empty one gives way: an
+/// arm wrote the object and another did not.
+fn union_of_unwritten_objects<'a>(
+    first: &HashedOrdMap<Address, u32>,
+    others: impl Iterator<Item = &'a HashedOrdMap<Address, u32>>,
+) -> Result<HashedOrdMap<Address, u32>, Address> {
+    let mut union = first.clone();
+    for other in others {
+        for change in first.diff(other) {
+            let key = change.key();
+            let size = other.get(key).copied().unwrap_or(0);
+            let held = union.get(key).copied().unwrap_or(0);
+            if size != 0 && held != 0 && size != held {
+                return Err(key.clone());
+            }
+            union.insert(key.clone(), size.max(held));
+        }
+    }
+    Ok(union)
+}
+
 /// The union of the arms' sets, visiting only what an arm holds that the
 /// first does not, or the reverse.
 fn union_of_arm_sets<'a, K>(
@@ -5435,7 +5473,9 @@ impl SymbolicMemory {
     /// longer footprint stays.
     pub fn with_uninitialized_object(mut self, pointer: Address, size: u32) -> Self {
         let recorded = self.heap.uninitialized_objects.get(&pointer);
-        let size = recorded.map_or(size, |recorded| size.max(*recorded));
+        if recorded.is_some_and(|recorded| *recorded >= size) {
+            return self;
+        }
         let diagnostic_base = self.clone();
         std::sync::Arc::make_mut(&mut self.heap)
             .uninitialized_objects
@@ -5451,12 +5491,18 @@ impl SymbolicMemory {
         self
     }
 
-    /// Drops the marker at `pointer`: every byte it stood for was written.
+    /// Empties the marker at `pointer`: every byte it stood for was written.
+    /// No stored value changes, so every load reads what it read before. The
+    /// empty marker stays, so that writes and dropped cells go on being
+    /// recorded for a later unwritten object to be told apart from them.
     pub(in crate::kernel) fn without_uninitialized_object(mut self, pointer: &Address) -> Self {
-        if self.heap.uninitialized_objects.contains_key(pointer) {
+        let marked = self.heap.uninitialized_objects.get(pointer);
+        if marked.is_some_and(|size| *size != 0) {
+            let base = intern_derivation_base(&mut self);
             std::sync::Arc::make_mut(&mut self.heap)
                 .uninitialized_objects
-                .remove(pointer);
+                .insert(pointer.clone(), 0);
+            record_memory_derivation(&mut self, MemoryDerivation::CellsForgotten { base });
         }
         self
     }
@@ -5551,6 +5597,9 @@ impl SymbolicMemory {
         let Some(&span) = self.heap.uninitialized_objects.get(&start) else {
             return false;
         };
+        if span == 0 {
+            return false;
+        }
         if span != Self::UNBOUNDED_UNWRITTEN_SPAN
             && range.constant_byte_count().is_none_or(|bytes| bytes > span)
         {
@@ -7141,7 +7190,7 @@ impl SymbolicMemory {
             super::HeapEffectiveTypes::default()
         };
 
-        let uninitialized_objects = union_of_arm_maps(
+        let uninitialized_objects = union_of_unwritten_objects(
             &first.heap.uninitialized_objects,
             others
                 .iter()
@@ -13681,9 +13730,12 @@ impl ExecutionState {
         self
     }
 
-    /// Records what a function holds as its body starts, where a clause of
-    /// unknown length left memory unwritten.
+    /// Records what a function holds as its body starts, where a clause left
+    /// memory unwritten.
     pub fn recording_unwritten_holdings(mut self) -> Self {
+        if self.memory().has_unwritten_objects() {
+            self.resources = self.resources.recording_entry_holdings();
+        }
         let starts = self.memory().unwritten_starts_of_unknown_length().cloned();
         let starts = starts.collect::<Vec<_>>();
         self.record_unwritten_holdings(starts);
