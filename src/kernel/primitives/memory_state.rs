@@ -4962,7 +4962,7 @@ fn union_overlay_widths(memory: &SymbolicMemory) -> BTreeMap<Address, u32> {
 /// `pointer` stays within, for an offset that is one scaled index and a
 /// constant: the index's signed interval, or for an unsigned 64-bit index its
 /// unsigned interval, as the facts bound it.
-fn indexed_byte_bounds(
+pub(in crate::kernel) fn indexed_byte_bounds(
     pointer: &Address,
     byte_width: u32,
     assumptions: &PureFactContext,
@@ -5000,7 +5000,11 @@ pub(super) fn scaled_index_bounds(
             byte_width: scale,
             unsigned: true,
         } => (
-            assumptions.unsigned_wide_index_interval_view(value.operand_view()),
+            assumptions
+                .wide_constant_from_equalities_view(value.operand_view())
+                .and_then(|value| i64::try_from(value).ok())
+                .map(|value| (value, value))
+                .or_else(|| assumptions.unsigned_wide_index_interval_view(value.operand_view())),
             scale,
         ),
         _ => return None,

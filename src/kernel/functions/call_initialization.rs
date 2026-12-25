@@ -285,7 +285,7 @@ impl RawCopySource<'_> {
     ) -> bool {
         self.raw
             && self.view.is_none_or(|view| {
-                may_hold_unwritten_storage(memory, view, Asked::Copied, assumptions)
+                may_hold_unwritten_storage(memory, view, None, Asked::Copied, assumptions)
             })
     }
 }
@@ -399,6 +399,7 @@ pub(super) fn opened_padding(
 /// proof obligation when their initialization records are insufficient.
 pub(super) fn call_input_initialization<'a>(
     state: &ExecutionState,
+    caller: Option<&ResourceContext>,
     interface: &FunctionContractInterface,
     inputs: impl Iterator<Item = &'a CheckedResourceFact>,
     assumptions: &PureFactContext,
@@ -434,11 +435,20 @@ pub(super) fn call_input_initialization<'a>(
         {
             continue;
         }
-        if memory_range_is_initialized(
+        let point = state.memory_point();
+        let value_runs = segment.and_then(MemorySegment::value_runs);
+        if check_range_initialization(
             state.memory(),
-            &state.memory_point(),
+            &point,
             range,
-            segment.and_then(MemorySegment::value_runs),
+            value_runs,
+            assumptions,
+            Asked::Lent(caller),
+        ) && padding_is_initialized(
+            state.memory(),
+            &point,
+            range,
+            value_runs,
             segment.and_then(MemorySegment::padding),
             assumptions,
         ) {
@@ -494,8 +504,14 @@ pub fn memory_range_is_initialized(
     padding: Option<&ObjectPadding>,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, value_runs, assumptions, Asked::Lent)
-        && padding_is_initialized(memory, point, range, value_runs, padding, assumptions)
+    check_range_initialization(
+        memory,
+        point,
+        range,
+        value_runs,
+        assumptions,
+        Asked::Lent(None),
+    ) && padding_is_initialized(memory, point, range, value_runs, padding, assumptions)
 }
 
 /// Whether the padding this proof's own clauses leave open under `range` was
@@ -577,7 +593,8 @@ pub fn returned_range_is_initialized(
 /// What a range is asked about for.
 #[derive(Clone, Copy)]
 enum Asked<'a> {
-    Lent,
+    /// A call's input, with what the caller holds where that is known.
+    Lent(Option<&'a ResourceContext>),
     /// Handed back by a function that holds the first resources and held the
     /// second at its entry.
     Returned([&'a ResourceContext; 2]),
@@ -602,6 +619,7 @@ fn representation_copy_source_is_initialized(
 fn may_hold_unwritten_storage(
     memory: &SymbolicMemory,
     range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
     asked: Asked<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
@@ -621,20 +639,56 @@ fn may_hold_unwritten_storage(
             .and_then(|at| u32::try_from(at).ok());
         u32::MAX - offset.unwrap_or(0)
     });
-    (if let Asked::Returned(held) = asked {
-        super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+    // A call's input is apart from unwritten bytes as a read of it would be:
+    // by the caller's clause that supplies it.
+    let meets_unwritten = || {
+        let (Some(bytes @ 1..), Asked::Lent(Some(resources))) = (bytes, asked) else {
+            return if bytes.is_none() && start.base == AddressBase::ExternalArgument {
+                // The range question below places the objects of this block.
+                memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
+            } else {
+                memory.may_read_uninitialized_object(&start, tracked_width)
+            };
+        };
+        let meets = |&(offset, length): &(u32, u32)| {
+            let at = start.offset_by_bytes(offset);
+            let authority = resources.designated_memory_read(&at, None, length, assumptions);
+            super::unwritten_overlap::read_may_meet_unwritten_object(
+                memory,
+                &at,
+                length,
+                authority,
+                assumptions,
+            )
+        };
+        // The fields are asked one by one only when the whole may meet some.
+        memory.has_unwritten_objects()
+            && meets(&(0, bytes))
+            && value_runs.is_none_or(|runs| runs.iter().any(meets))
+    };
+    let returned_by = match asked {
+        Asked::Returned(held) => Some(held),
+        Asked::Lent(_) | Asked::Copied => None,
+    };
+    let recorded = match asked {
+        Asked::Returned(resources) => {
+            super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+                memory,
+                resources,
+                range,
+                assumptions,
+            )
+        }
+        Asked::Lent(_) | Asked::Copied => meets_unwritten(),
+    };
+    recorded
+        || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
+        || super::unwritten_overlap::range_may_meet_unwritten_object(
             memory,
-            held,
             range,
+            returned_by,
             assumptions,
         )
-    } else if bytes.is_none() && start.base == AddressBase::ExternalArgument {
-        // The range question below places the objects of this block.
-        memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
-    } else {
-        memory.may_read_uninitialized_object(&start, tracked_width)
-    }) || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
-        || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
         || super::unwritten_overlap::base_spellings(&start, assumptions)
             .iter()
             .skip(1)
@@ -657,7 +711,7 @@ fn check_range_initialization(
     let start = range.start_pointer();
     let bytes = range.constant_byte_count();
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || may_hold_unwritten_storage(memory, range, asked, assumptions);
+        || may_hold_unwritten_storage(memory, range, value_runs, asked, assumptions);
     if !tracked {
         return true;
     }
