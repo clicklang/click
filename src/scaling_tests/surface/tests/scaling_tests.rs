@@ -13761,6 +13761,67 @@ fn equal_instances_that_hide_pointers_are_linear_in_the_instances() {
     assert_near_linear_scaling("equal instances", &samples);
 }
 
+/// Work to return `units` of a resource that owns an allocation, each opened
+/// and folded again first if `reopen`, beside `unrelated` resources.
+fn returned_units_sample(
+    units: usize,
+    unrelated: usize,
+    returned: &str,
+    reopen: bool,
+) -> ScalingSample {
+    let click = format!(
+        "resource cell(p: int32*) {{ owns allocation(p, 4); owns *p; }}
+        resource r(k: int32) {{ let q: int32* where 0 == 0; owns cell(q); }}
+        resource w(k: int32) {{ {} }}
+        verifying \"probe.c\";
+        int32 f() {{ consumes w(0); {} {returned} ensures result == 0; }} by {{
+            unfold(w(0)); {} step(); close();
+        }}",
+        "owns r(k); ".repeat(units),
+        (1..=unrelated)
+            .map(|key| format!("owns r({key}); "))
+            .collect::<String>(),
+        if reopen {
+            "unfold(r(0)); fold(r(0)); ".repeat(units)
+        } else {
+            String::new()
+        },
+    );
+    let (verified, sample) = scaling_sample(units + unrelated, || {
+        verify_c_sources(&click, &[("probe.c", "int f(void) { return 0; }")])
+    });
+    verified.unwrap_or_else(|error| panic!("{units} units, {returned}: {}", error.message()));
+    sample
+}
+
+/// The allocation check at an exit pairs returned units with held ones. Its
+/// work follows the units, however they are written, and what is held beside.
+#[test]
+fn returned_units_that_own_allocations_are_linear_in_the_units() {
+    let sizes = [4, 8, 16, 32];
+    let grouped = sizes
+        .map(|size| returned_units_sample(size, 0, &format!("produces {size} of r(0);"), false));
+    assert_near_linear_scaling("units returned as one clause", &grouped);
+    let pairs = sizes.map(|size| {
+        returned_units_sample(size, 0, &"produces 2 of r(0); ".repeat(size / 2), false)
+    });
+    assert_near_linear_scaling("units returned two by two", &pairs);
+    let unrelated = sizes.map(|size| returned_units_sample(4, size, "produces 4 of r(0);", false));
+    assert_near_linear_scaling_at_sampled_sizes("resources beside the units", &unrelated);
+}
+
+/// The same for units whose bodies were opened.
+#[test]
+fn returned_units_that_were_opened_are_linear_in_the_units() {
+    let sizes = [4, 8, 16, 32];
+    let grouped = sizes
+        .map(|size| returned_units_sample(size, 0, &format!("produces {size} of r(0);"), true));
+    assert_near_linear_scaling("opened units returned as one clause", &grouped);
+    let single =
+        sizes.map(|size| returned_units_sample(size, 0, &"produces r(0); ".repeat(size), true));
+    assert_near_linear_scaling("opened units returned one by one", &single);
+}
+
 /// Equal clauses of one body that hide a pointer stay as many resources when
 /// it is opened, and telling them apart does not compare them pairwise.
 #[test]
@@ -13784,40 +13845,6 @@ fn opening_equal_children_that_hide_pointers_is_linear_in_the_children() {
         samples.push(sample);
     }
     assert_near_linear_scaling("equal children", &samples);
-}
-
-/// An exit pairs each returned unit with a held one by index, however the two
-/// are grouped, so a leak check costs the same for each unit.
-#[test]
-fn returning_equal_units_that_own_heap_memory_is_linear_in_the_units() {
-    for (grouping, of_two) in [("one clause each", false), ("two in a clause", true)] {
-        let mut samples = Vec::new();
-        for size in [4, 8, 16, 32] {
-            let returned = if of_two {
-                "produces 2 of box(0); ".repeat(size / 2)
-            } else {
-                "produces box(0); ".repeat(size)
-            };
-            let click = format!(
-                "resource box(k: int32) {{
-                    let q: int32* where 0 == 0; owns allocation(q, 4); owns *q;
-                }}
-                verifying \"probe.c\";
-                extern void get() {{ produces box(0); }}
-                void f() {{ {returned} }} by {{ {} step(); close(); }}",
-                "step(); ".repeat(size),
-            );
-            let c = format!(
-                "void get(void); void f(void) {{ {} }}",
-                "get(); ".repeat(size)
-            );
-            let (verified, sample) =
-                scaling_sample(size, || verify_c_sources(&click, &[("probe.c", &c)]));
-            verified.unwrap_or_else(|error| panic!("{size} units: {}", error.message()));
-            samples.push(sample);
-        }
-        assert_near_linear_scaling(grouping, &samples);
-    }
 }
 
 /// Each produced claim needs every returned clause to have a meaning at the
