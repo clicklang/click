@@ -3019,6 +3019,8 @@ pub(crate) fn propositions_alpha_equivalent_under_binders(
 /// Aligns a quantified fact with a goal binder only when that target name is
 /// not a free variable of the fact body. Reusing the goal binder otherwise
 /// would capture an unrelated free variable; callers must reject that match.
+/// Search runs this per candidate fact, so a body whose walk exhausts the
+/// tactic's budget is no match either: the exhaustion is already recorded.
 pub(crate) fn substitute_quantified_body_capture_free(
     body: &Proposition,
     binder: Variable,
@@ -3034,17 +3036,19 @@ pub(crate) fn substitute_quantified_body_capture_free(
     {
         return None;
     }
-    Some(if let Sort::Pointer(domain) = sort {
+    if let Sort::Pointer(domain) = sort {
         let pointer = domain.symbolic_address(target);
         let body = crate::kernel::quantifiers::rename_slice_count(body, binder, target, sort);
-        substitute_pointer_variable_in_proposition(&body, binder, &pointer)
+        Some(substitute_pointer_variable_in_proposition(
+            &body, binder, &pointer,
+        ))
     } else {
-        substitute_bitvector_variable_in_proposition(
+        try_substitute_bitvector_variable_in_proposition(
             body,
             binder,
             &crate::kernel::proof::term_rewrite::machine_variable_root(target),
         )
-    })
+    }
 }
 
 pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposition) -> bool {
