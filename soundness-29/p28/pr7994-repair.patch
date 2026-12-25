@@ -1,0 +1,389 @@
+From db7967ad162f8592fdc7744ffdaf99f88b5366ea Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 23:23:37 +0000
+Subject: [PATCH] Follow offsets to a freed block and read known index bounds
+
+A pointer two displacements or a call result and an offset away from a
+freed block was still usable. And a pointer at `p + n` was refused even when
+a precondition put `n` outside the block.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
+---
+ docs/concepts/undefined-behavior.md           | 11 ++++
+ ...through_a_call_and_an_offset_is_refused.md | 39 +++++++++++++
+ ..._reached_through_two_offsets_is_refused.md | 26 +++++++++
+ ...unded_outside_a_freed_block_is_compared.md | 28 +++++++++
+ .../condition_reasoning/overflow_intervals.rs | 44 ++++++++++++++
+ src/kernel/equality_graph.rs                  | 57 +++++++++++++++----
+ src/kernel/primitives/memory_state.rs         | 16 +++---
+ src/scaling_tests/kernel/tests/heap_tests.rs  | 53 +++++++++++++++++
+ 8 files changed, 256 insertions(+), 18 deletions(-)
+ create mode 100644 mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md
+ create mode 100644 mdtests/a_freed_pointer_reached_through_two_offsets_is_refused.md
+ create mode 100644 mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md
+
+diff --git a/docs/concepts/undefined-behavior.md b/docs/concepts/undefined-behavior.md
+index e724d58a0e..35907f1a80 100644
+--- a/docs/concepts/undefined-behavior.md
++++ b/docs/concepts/undefined-behavior.md
+@@ -143,6 +143,17 @@ where the freed one ended
+ (`mdtests/a_live_neighbour_of_a_freed_block_is_compared.md`). When the
+ verifier cannot tell whether the place is inside, it refuses the use.
+ 
++A place at a variable index, `r == p + n`, is outside when a constant or a
++constant bound is known for `n`: `n == 3`, `n >= 3` or `n < 0` for a block of
++three elements
++(`mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md`).
++A lower bound on an unsigned 64-bit `n` is not used yet; state its exact value.
++
++Up to three displacements are followed between a pointer and the block, with any
++equalities between them, such as `u == r` and `r == p + 1`
++(`mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md`).
++A use reached only through a longer chain is not refused.
++
+ A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
+ meaning. That includes a pointer returned by a call whose contract does not say
+ which block it points into. It also includes a pointer read from memory after
+diff --git a/mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md b/mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md
+new file mode 100644
+index 0000000000..f5137086a5
+--- /dev/null
++++ b/mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md
+@@ -0,0 +1,39 @@
++# A freed pointer reached through a call and an offset is refused
++
++`u` equals `r`, and `r` is `p + 1`, so two equalities lie between `u` and the
++freed block. gcc assumes `u` differs from the new block's `z`: when the new
++block reuses the address, it returns 1 at `-O2`, not 7.
++
++```c filename=t.c
++#include <stdlib.h>
++int *id(int *x) { return x; }
++int f(int *p, int *r) {
++    int *u = id(r);
++    free(p);
++    int *q = malloc(12);
++    if (q == 0) return 7;
++    int *z = q + 1;
++    int *t = u;
++    if (u == z) t = z;
++    *z = 1;
++    if (u == z) *t = 7; else *z = 7;
++    int x = *z;
++    free(q);
++    return x;
++}
++```
++
++```click
++verifying "t.c";
++int32* id(int32* x) { ensures result == x; }
++int32 f(int32* p, int32* r) {
++    requires r == p + 1;
++    consumes p[0..3];
++    consumes allocation(p, 12);
++    ensures result == 7;
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation
++```
+diff --git a/mdtests/a_freed_pointer_reached_through_two_offsets_is_refused.md b/mdtests/a_freed_pointer_reached_through_two_offsets_is_refused.md
+new file mode 100644
+index 0000000000..0bddde586d
+--- /dev/null
++++ b/mdtests/a_freed_pointer_reached_through_two_offsets_is_refused.md
+@@ -0,0 +1,26 @@
++# A freed pointer reached through two offsets is refused
++
++Each precondition gives one displacement; together they place `r` inside the block.
++
++```c filename=t.c
++#include <stdlib.h>
++int f(int *p, int *q, int *r) {
++    free(p);
++    return r == 0;
++}
++```
++
++```click
++verifying "t.c";
++int32 f(int32* p, int32* q, int32* r) {
++    requires q == p + 1;
++    requires r == q + 1;
++    consumes p[0..3];
++    consumes allocation(p, 12);
++    ensures result == 0 or result == 1;
++}
++```
++
++```expect
++fail: use of a pointer into a freed allocation
++```
+diff --git a/mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md b/mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md
+new file mode 100644
+index 0000000000..1d06f82015
+--- /dev/null
++++ b/mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md
+@@ -0,0 +1,28 @@
++# A pointer at an index bounded outside a freed block is compared
++
++`n` is a variable, but its lower bound puts `r` at or past the end of the freed
++block, so `r` stays usable.
++
++```c filename=t.c
++#include <stdlib.h>
++int f(int *p, int *r, int n) {
++    free(p);
++    return r == 0;
++}
++```
++
++```click
++verifying "t.c";
++int32 f(int32* p, int32* r, int32 n) {
++    requires r == p + n;
++    requires n >= 3;
++    consumes p[0..3];
++    consumes allocation(p, 12);
++    views r[0..1];
++    ensures result == 0 or result == 1;
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/assumptions/condition_reasoning/overflow_intervals.rs b/src/kernel/assumptions/condition_reasoning/overflow_intervals.rs
+index 5a32c12984..5351fd997a 100644
+--- a/src/kernel/assumptions/condition_reasoning/overflow_intervals.rs
++++ b/src/kernel/assumptions/condition_reasoning/overflow_intervals.rs
+@@ -65,6 +65,50 @@ impl PureFactContext {
+         Some((0, i64::try_from(upper).ok()?))
+     }
+ 
++    /// The range of a byte displacement, from the constant or the recorded
++    /// constant bounds of each index in it. Keyed lookups per index.
++    pub(in crate::kernel) fn indexed_byte_displacement(
++        &self,
++        offset: &crate::kernel::AddressOffset,
++    ) -> Option<(i64, i64)> {
++        use crate::kernel::{OffsetTree, OffsetView};
++        let (byte_width, range) = match offset.view() {
++            OffsetView::Constant(bytes) => return Some((bytes, bytes)),
++            OffsetView::Variable(_) => return None,
++            OffsetView::Add(left, right) => {
++                let left = self.indexed_byte_displacement(left)?;
++                let right = self.indexed_byte_displacement(right)?;
++                return Some((left.0.checked_add(right.0)?, left.1.checked_add(right.1)?));
++            }
++            OffsetView::Int32Scaled { index, byte_width } => {
++                let term = index.operand_view();
++                let range = match self.equality_graph.scalar_normalization_class_view(term) {
++                    Some((_, SignedConstantResolution::Known(value))) => Some((value, value)),
++                    _ => self.indexed_constant_interval_view(term, false),
++                };
++                (byte_width, range)
++            }
++            OffsetView::Int64Scaled {
++                index,
++                byte_width,
++                unsigned,
++            } => {
++                let term = index.operand_view();
++                let constant = self.equality_graph.uint64_constant_view(term);
++                let range = match constant {
++                    Some(value) if unsigned => i64::try_from(value).ok().map(|v| (v, v)),
++                    Some(value) => Some((value as i64, value as i64)),
++                    None if unsigned => self.unsigned_wide_index_interval_view(term),
++                    None => self.indexed_signed_wide_constant_interval_view(term),
++                };
++                (byte_width, range)
++            }
++        };
++        let (low, high) = range?;
++        (byte_width >= 0)
++            .then(|| Some((low.checked_mul(byte_width)?, high.checked_mul(byte_width)?)))?
++    }
++
+     pub(in crate::kernel) fn indexed_unsigned_wide_upper_bound_view(
+         &self,
+         term: MachineOperandView<'_>,
+diff --git a/src/kernel/equality_graph.rs b/src/kernel/equality_graph.rs
+index b7abb1215e..0d183b1be1 100644
+--- a/src/kernel/equality_graph.rs
++++ b/src/kernel/equality_graph.rs
+@@ -613,6 +613,10 @@ pub fn logical_pointer_read_cell(value: &Address) -> Option<crate::kernel::Kerne
+         &load.defining_address,
+     ))
+ }
++/// How many places are asked for a freed block: a pointer's own, then each one
++/// it was displaced from.
++const FREED_PLACES: usize = 4;
++
+ impl EqualityGraph {
+     /// Naming consumes producer definitions, but cannot ask for stored-value
+     /// equations: establishing those equations itself calls the naming walk.
+@@ -1408,7 +1412,7 @@ impl EqualityGraph {
+         }
+     }
+ 
+-    /// Up to four spellings of `pointer`, through the equalities this graph
++    /// A few spellings of `pointer`, through the equalities this graph
+     /// holds, that may lie in one of the `freed` allocations. They select what
+     /// to ask the memory and prove nothing. After [`Self::file_freed`] a query
+     /// is a fixed number of lookups. A class keeps the last freed base it is
+@@ -1430,17 +1434,50 @@ impl EqualityGraph {
+             .cloned()
+             .into_iter()
+             .collect();
+-        if let Some(sum) = additive {
+-            // `sum` is its left operand displaced: find that operand's class.
+-            if let OffsetView::Add(left, right) = sum.offset.view() {
+-                let id = state.register_pointer_address(&sum.with_offset(left.clone()));
+-                spellings.extend(state.terms.freed_address(id).map(|base| {
+-                    base.with_offset(AddressOffset::raw_add(base.offset.clone(), right.clone()))
+-                }));
++        let coordinate = state.canonical(pointer);
++        // A call's result has a base of its own. Its equality to a pointer the
++        // caller passed in gives its place among the caller's pointers.
++        let (outside, delta) = state.find(&AddressBase::ExternalArgument);
++        let translated = coordinate.as_ref().and_then(|at| {
++            let offset = (at.representative == outside)
++                .then(|| at.offset.checked_sub(&delta))??
++                .to_offset_term()?;
++            Some(Address::new(AddressBase::ExternalArgument, offset))
++        });
++        for start in additive.into_iter().chain(translated) {
++            let mut place = start.clone();
++            let mut displaced: Option<AddressOffset> = None;
++            for _ in 0..FREED_PLACES {
++                let id = state.register_pointer_address(&place);
++                if let Some(base) = state.terms.freed_address(id) {
++                    let offset = match displaced {
++                        Some(by) => AddressOffset::raw_add(base.offset.clone(), by),
++                        None => base.offset.clone(),
++                    };
++                    spellings.push(base.with_offset(offset));
++                    break;
++                }
++                // A sum is its left operand displaced: go on from that operand.
++                if !matches!(place.offset.view(), OffsetView::Add(..)) {
++                    let sum = state.terms.additive_address(id).or_else(|| {
++                        let offset = state.terms.additive_offset(&place.offset, false)?;
++                        Some(place.with_offset(offset))
++                    });
++                    let Some(sum) = sum else { break };
++                    place = sum;
++                }
++                let OffsetView::Add(left, right) = place.offset.view() else {
++                    break;
++                };
++                displaced = Some(match displaced {
++                    Some(outer) => AddressOffset::raw_add(right.clone(), outer),
++                    None => right.clone(),
++                });
++                place = place.with_offset(left.clone());
+             }
+-            spellings.push(sum);
++            spellings.push(start);
+         }
+-        spellings.extend(state.canonical(pointer).and_then(|coordinate| {
++        spellings.extend(coordinate.and_then(|coordinate| {
+             let base = state.freed_anchors.get(&coordinate.representative)?;
+             let (_, delta) = state.find(&base.base);
+             let offset = coordinate.offset.checked_sub(&delta)?.to_offset_term()?;
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 30c94eca7e..fec0c1ed14 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -6309,15 +6309,15 @@ impl SymbolicMemory {
+                     crate::kernel::reasoning::shared_pointer_byte_offset_from_base(spelling, &base);
+                 let at_end = distance.is_some()
+                     && size.byte_operand().try_retain(MachineIntegerType::Int32) == distance;
+-                let offset = spelling
++                let outside = spelling
+                     .offset_from_base(&base)
+-                    .and_then(|by| by.as_const());
+-                let outside = offset.is_some_and(|offset| {
+-                    offset < 0
+-                        || size
+-                            .constant_bytes()
+-                            .is_some_and(|size| offset >= i64::from(size))
+-                });
++                    .and_then(|by| assumptions.indexed_byte_displacement(&by))
++                    .is_some_and(|(low, high)| {
++                        high < 0
++                            || size
++                                .constant_bytes()
++                                .is_some_and(|size| low >= i64::from(size))
++                    });
+                 (!at_end && !outside).then_some(base)
+             })
+     }
+diff --git a/src/scaling_tests/kernel/tests/heap_tests.rs b/src/scaling_tests/kernel/tests/heap_tests.rs
+index 9d83dfc79b..8941554ec4 100644
+--- a/src/scaling_tests/kernel/tests/heap_tests.rs
++++ b/src/scaling_tests/kernel/tests/heap_tests.rs
+@@ -812,3 +812,56 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
+         );
+     }
+ }
++
++/// Asks whether a pointer displaced from a freed block through equalities is
++/// freed, as the chain of displacements it ends, and its class, grow.
++#[test]
++fn a_freed_pointer_query_through_displacements_ignores_the_chain_and_the_class() {
++    let place = |id: u64| {
++        Address::new(
++            AddressBase::ExternalArgument,
++            AddressOffset::variable(Variable(985_000 + id)),
++        )
++    };
++    let mut samples = Vec::new();
++    for count in [16, 64, 256] {
++        let mut facts = PureFactContext::new();
++        let mut equal = |left: &Address, right: &Address| {
++            facts = facts.assume_proposition(Proposition::condition_is(
++                StoredConditionTerm::address_equal(left, right),
++                true,
++            ));
++        };
++        for index in 0..count {
++            equal(&place(index + 1), &place(index).offset_by_bytes(4));
++            let alias = Address::symbolic(Variable(986_000 + index));
++            equal(&alias, &place(1));
++        }
++        let freed = place(0);
++        let memory = SymbolicMemory::new()
++            .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(int32_literal(8)))
++            .expect("a fresh claim")
++            .free_heap_block(&freed, &facts)
++            .expect("a live block");
++        let near = Address::symbolic(Variable(986_000));
++        let far = place(count);
++        let mut ask = || {
++            assert_eq!(
++                memory.deallocated_heap_allocation_equal_to(&near, &facts),
++                Some(freed.clone())
++            );
++            assert_eq!(
++                memory.deallocated_heap_allocation_equal_to(&far, &facts),
++                None
++            );
++        };
++        // The first query files the free.
++        ask();
++        let ((), work) = crate::instrumentation::measure_deterministic_work(ask);
++        samples.push(work);
++    }
++    assert!(
++        samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
++        "{samples:?}"
++    );
++}
+-- 
+2.43.0
+
