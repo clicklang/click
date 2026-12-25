@@ -15,5 +15,8 @@ could not type this algebraic term". The read's `lowered` load has the type.
 No user-visible effect found: the same facts written by hand are accepted, and
 verification and the expansion audit pass.
 
-Left: for a struct with a second field, one `contains` fact reads back with
-`memory(l)` in place of `memory(l[0..1])` (`vec2nd` in `cx.py`). A different cause.
+Together with the row 356 patch: `struct-vectors` goes from 8 failing facts to 0,
+and the gate passes (11,125 tests).
+
+Left (`vec2nd` in `cx.py`): a range over a local struct's vector field (24 bytes
+at offset 0) is written back as the whole struct, `(&l)[0..1]` (32 bytes).
