@@ -2854,3 +2854,4 @@ generated in resource bodies. Speed not measured.
 - 19:44 (real, 12-25): #7990 MERGED (212 lost programs back; no row).
 - 19:45 (real, 12-25): draft #7992 = 358+362 (84b7dabd71). USER ASKED: its two untold losses (128-bit branch beside other type; defined() of int32 fold w/ accumulator condition over non-constant range), row 368 choice A, 128-bit if crash 3a8ecd86, signed shift 81c61ce3 (patch in notification 7e9e9b11).
 - 19:48 (real, 12-25): row 371 added. Lane 14 tip 1c6a1a515f (278 lines total, 367/369/371): ordinary loss gone; false 9 on master ->0; still loses 1 random + lending t from symbolic `n of w3` whose body holds 3 of t.
+- 19:49 (real, 12-25): USER 'Yes' = #7992 w/ extra losses, row 368 choice A, 128-bit if + signed shift (#7993, 6735b45531, auto-merge ON). Number 10 (8fafa18727) gate 11,125 OK (lane 15), audits running.
