@@ -2235,3 +2235,4 @@ generated in resource bodies. Speed not measured.
 - 00:29 (real, 12-25): #7902 0d77e639 CI GREEN. #7917 head 46a9cffe fixed its test, auto-merge ON, may merge ~00:50; user pinged by push notification. Lane 2: #7869 slowdown option 1 = remove EntrySetup::Seeded branch (+3/-30, 849b9e09fb) but contradicts test a_seeded_entry_and_its_unfold_quote_the_same_loadability_state -> USER; full nightly on prototype started.
 - 00:30 (real, 12-25): lane 11 attack: #7902 dd5dc0e0 holds (675 programs, 5 correct won back); lane 5 4da53130 holds (676; 37 more false refused). Rust tests in minutes.
 - 00:30 (real, 12-25): row 320 HOLD: lane 3 found write to q[n..m] with 1 <= n still keeps the int; lane 28 fixes. Merge with #7902 ok otherwise.
+- 00:32 (real, 12-25): #7917 took v114 + merged master; CI restarted ~00:31, could merge ~00:55. That session also asks the user the order. #7902 Rust 437/441 ok on dd5dc0e0.
