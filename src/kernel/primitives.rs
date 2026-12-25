@@ -395,9 +395,14 @@ mod cell_version_intervals;
 mod derivations;
 mod heap_effective_types;
 mod initialized_bytes;
+mod object_padding;
 mod observed_population_families;
 pub(crate) use heap_effective_types::HeapEffectiveTypes;
 pub(crate) use initialized_bytes::InitializedBytes;
+pub use object_padding::ObjectPadding;
+pub(in crate::kernel) use object_padding::{
+    PaddedObjectMap, map_padded_objects, padded_starts, padded_starts_entering,
+};
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
 mod memory_state;
@@ -5953,7 +5958,12 @@ pub struct MemorySegment {
 /// two segments that differ only here are the same clause: an override's
 /// `views *this` is its interface's.
 #[derive(Clone, Debug, Default)]
-pub struct SegmentValueRuns(pub(super) Option<std::sync::Arc<[(u32, u32)]>>);
+pub struct SegmentValueRuns {
+    pub(super) runs: Option<std::sync::Arc<[(u32, u32)]>>,
+    /// The gaps those runs leave in each element, known whatever the number
+    /// of elements.
+    pub(super) padding: Option<ObjectPadding>,
+}
 
 impl PartialEq for SegmentValueRuns {
     fn eq(&self, _: &Self) -> bool {
@@ -7736,6 +7746,18 @@ pub(super) enum CallInitialization {
         bytes: u32,
     },
     Forget(Vec<(Address, u32)>),
+    /// A copy initializes this span but for the bytes of its source's padding
+    /// nothing wrote, given as offsets and lengths.
+    WrittenBut {
+        destination: Address,
+        bytes: u32,
+        unwritten: Vec<(u32, u32)>,
+    },
+    /// The callee returns padded objects, whose padding it may have changed.
+    Padding {
+        objects: Vec<(Address, Option<u32>, ObjectPadding)>,
+        rest: Option<Box<CallInitialization>>,
+    },
 }
 
 /// An exact byte span of a checked representation copy whose source may
@@ -10031,6 +10053,9 @@ pub(super) struct HeapMemory {
     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
     /// allocations these carry neither freshness nor deallocation authority.
     pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+    /// The padding of objects a clause names, unwritten until a store meets
+    /// it; see [`object_padding`].
+    pub(super) padded_objects: PaddedObjectMap,
     /// Bytes of storage with an initialization history — fresh heap
     /// allocations and automatic (`local:`) objects — that a C store has
     /// initialized, whether or not their cached value survives. A store the
@@ -10090,6 +10115,10 @@ impl std::hash::Hash for HeapMemory {
             "uninitialized_objects".hash(state);
             self.uninitialized_objects.hash(state);
         }
+        if !self.padded_objects.is_empty() {
+            "padded_objects".hash(state);
+            self.padded_objects.hash(state);
+        }
     }
 }
 
@@ -10116,6 +10145,9 @@ impl HeapMemory {
             && self
                 .uninitialized_objects
                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
+            && self
+                .padded_objects
+                .eq_relative_to(&other.padded_objects, &base.padded_objects)
             && self
                 .initialized
                 .eq_relative_to(&other.initialized, &base.initialized)

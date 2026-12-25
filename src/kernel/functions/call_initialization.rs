@@ -84,9 +84,19 @@ pub(super) fn borrowed_outputs(
         );
     }
     let memory = state.memory();
+    let returned = returned_padding(interface, borrowed, assumptions);
+    let with_padding = |rest: Option<CallInitialization>| {
+        if returned.is_empty() {
+            return rest;
+        }
+        Some(CallInitialization::Padding {
+            objects: returned,
+            rest: rest.map(Box::new),
+        })
+    };
     let raw_outputs = &interface.resource_transfer_rule.raw_outputs;
     if raw_outputs.is_empty() {
-        return Ok(None);
+        return Ok(with_padding(None));
     }
     let mut forgotten = Vec::new();
     for input in borrowed {
@@ -123,7 +133,9 @@ pub(super) fn borrowed_outputs(
         offset.checked_add(i64::from(bytes)).ok_or_else(refusal)?;
         forgotten.push((start, bytes));
     }
-    Ok((!forgotten.is_empty()).then_some(CallInitialization::Forget(forgotten)))
+    Ok(with_padding(
+        (!forgotten.is_empty()).then_some(CallInitialization::Forget(forgotten)),
+    ))
 }
 
 /// A source with every copied byte written initializes a local destination,
@@ -153,6 +165,21 @@ fn representation_copy_initialization(
     // bytes represent a valid Boolean. A zero-byte copy above writes none.
     if memory.has_boolean_cell_type(destination) {
         return Err(RuntimeError::TypeMismatch);
+    }
+    // Asked first: a clause opened since may have left padding unwritten that
+    // the initialization record still holds.
+    if let Some(copied) = copied_padding(state, destination, source, bytes, assumptions) {
+        // Storage held as unwritten claims nothing of the copied bytes.
+        if copied.is_none()
+            && let Some(range) = inputs
+                .get(effect.destination_input)
+                .filter(|input| input.section_index == Some(effect.destination_input))
+                .and_then(|input| input.fact.memory_own_range())
+            && unwritten_output(environment, memory, range)
+        {
+            return Ok(None);
+        }
+        return copied.map(Some).ok_or_else(refusal);
     }
     // Ask for evidence of each byte. A source with no initialization history
     // counts as initialized below, but its padding may never have been written.
@@ -220,6 +247,134 @@ fn representation_copy_initialization(
     })))
 }
 
+/// The effect of a copy whose source holds a clause's padded objects: their
+/// padding reaches the destination as unwritten as it is. `None` when the
+/// copy meets no such padding on either side. `Some(None)` when the unwritten
+/// bytes cannot be placed in the destination, or its own clause holds them
+/// written.
+fn copied_padding(
+    state: &ExecutionState,
+    destination: &Address,
+    source: &Address,
+    bytes: Option<i64>,
+    assumptions: &PureFactContext,
+) -> Option<Option<CallInitialization>> {
+    let memory = state.memory();
+    if !memory.has_padded_objects() {
+        return None;
+    }
+    let bytes = bytes.and_then(|bytes| u32::try_from(bytes).ok());
+    let width = bytes.unwrap_or(u32::MAX);
+    let copied_from = |source: &Address, bytes: u32| {
+        MemoryRange::new_with_element_width(
+            source.clone(),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(bytes),
+            1,
+        )
+    };
+    let spellings = super::unwritten_overlap::base_spellings(source, assumptions);
+    let mut named = spellings
+        .iter()
+        .filter(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)));
+    let Some(source) = named.next() else {
+        // Written bytes over the destination's padding write it.
+        let bytes = bytes.filter(|_| memory.names_padded_objects(destination))?;
+        let written = |source: &Address| {
+            source.base == AddressBase::ExternalArgument
+                && representation_copy_source_is_initialized(
+                    memory,
+                    &state.memory_point(),
+                    &copied_from(source, bytes),
+                    assumptions,
+                )
+        };
+        return written(source).then(|| {
+            Some(CallInitialization::WrittenBut {
+                destination: destination.clone(),
+                bytes,
+                unwritten: Vec::new(),
+            })
+        });
+    };
+    let meets_unwritten_object = match bytes {
+        Some(bytes) => super::unwritten_overlap::range_may_meet_unwritten_object(
+            memory,
+            &copied_from(source, bytes),
+            assumptions,
+        ),
+        // Nothing places a span of unknown length beside an unwritten object.
+        None => memory.has_unwritten_objects(),
+    };
+    if meets_unwritten_object || memory.may_read_uninitialized_object(source, width) {
+        return Some(None);
+    }
+    if let Some(bytes) = bytes
+        && let Some(unwritten) = memory.unwritten_padding_in(source, bytes)
+        && unwritten.iter().all(|&(offset, length)| {
+            memory.may_leave_unwritten(&destination.offset_by_bytes(offset), length)
+        })
+    {
+        return Some(Some(CallInitialization::WrittenBut {
+            destination: destination.clone(),
+            bytes,
+            unwritten,
+        }));
+    }
+    // A number of whole objects only the facts know. The destination must
+    // hold the same objects, or be a local, where the rest can be marked.
+    let whole = |padding: &ObjectPadding| {
+        memory.padding_lines_up(source, padding)
+            && if destination.base.is_local_block() {
+                destination.offset.as_const().is_some()
+            } else {
+                memory.names_padded_objects(destination)
+                    && memory.padding_lines_up(destination, padding)
+            }
+    };
+    Some(
+        memory
+            .padding_at(source)
+            .filter(|padding| whole(padding))
+            .map(|padding| CallInitialization::Padding {
+                objects: vec![(destination.clone(), None, padding.clone())],
+                rest: None,
+            }),
+    )
+}
+
+/// The padded objects a call lends out. Its contract promises their fields
+/// back and nothing about their padding.
+fn returned_padding(
+    interface: &FunctionContractInterface,
+    borrowed: &[CheckedResourceFact],
+    assumptions: &PureFactContext,
+) -> Vec<(Address, Option<u32>, ObjectPadding)> {
+    borrowed
+        .iter()
+        .filter_map(|input| {
+            let (index, range) = input.memory_section()?;
+            let segment = interface.resource_requires().get(index)?;
+            let padding = segment.term().memory_segment()?.padding()?;
+            input.fact.memory_own_range()?;
+            Some(opened_padding(range, padding, assumptions))
+        })
+        .collect()
+}
+
+/// The padded objects of a clause that names `range`, at their storage.
+pub(super) fn opened_padding(
+    range: &MemoryRange,
+    padding: &ObjectPadding,
+    assumptions: &PureFactContext,
+) -> (Address, Option<u32>, ObjectPadding) {
+    let count = padding.count_in(range);
+    let start = assumptions
+        .equality_graph
+        .storage_address(&range.start_pointer());
+    (start, count, padding.clone())
+}
+
 /// Check plain memory inputs, deferring symbolic byte ranges to a checked
 /// proof obligation when their initialization records are insufficient.
 pub(super) fn call_input_initialization<'a>(
@@ -264,6 +419,7 @@ pub(super) fn call_input_initialization<'a>(
             &state.memory_point(),
             range,
             segment.and_then(MemorySegment::value_runs),
+            segment.and_then(MemorySegment::padding),
             assumptions,
         ) {
             continue;
@@ -315,9 +471,11 @@ pub fn memory_range_is_initialized(
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
+    padding: Option<&ObjectPadding>,
     assumptions: &PureFactContext,
 ) -> bool {
     check_range_initialization(memory, point, range, value_runs, assumptions, Asked::Lent)
+        && padding_is_initialized(memory, point, range, value_runs, padding, assumptions)
 }
 
 /// The same for a range a function hands back at `state`. What it owns there
@@ -327,6 +485,7 @@ pub fn returned_range_is_initialized(
     state: &ExecutionState,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
+    padding: Option<&ObjectPadding>,
     assumptions: &PureFactContext,
 ) -> bool {
     check_range_initialization(
@@ -336,7 +495,62 @@ pub fn returned_range_is_initialized(
         value_runs,
         assumptions,
         Asked::Returned([state.resources(), entry.resources()]),
+    ) && padding_is_initialized(
+        state.memory(),
+        &state.memory_point(),
+        range,
+        value_runs,
+        padding,
+        assumptions,
     )
+}
+
+/// Whether the padding this proof's own clauses leave open under `range` was
+/// written, where the range claims it. A range of the same padded objects
+/// claims only their fields.
+fn padding_is_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    padding: Option<&ObjectPadding>,
+    assumptions: &PureFactContext,
+) -> bool {
+    if !memory.has_padded_objects() {
+        return true;
+    }
+    super::unwritten_overlap::base_spellings(&range.start_pointer(), assumptions)
+        .iter()
+        .filter(|start| memory.names_padded_objects(start))
+        .all(|start| {
+            if padding.is_some_and(|padding| memory.padding_lines_up(start, padding)) {
+                return true;
+            }
+            let initialized = |start: &Address, bytes: u32| {
+                !memory.may_meet_unwritten_padding(start, bytes, Some(assumptions))
+                    || memory
+                        .unwritten_padding_in(start, bytes)
+                        .is_some_and(|gaps| {
+                            gaps.iter().all(|&(offset, length)| {
+                                let gap = start.offset_by_bytes(offset);
+                                (0..length).all(|byte| {
+                                    assumptions.has_memory_read_defined_evidence(
+                                        memory,
+                                        point,
+                                        &gap.offset_by_bytes(byte),
+                                        ProgramType::UInt8,
+                                    )
+                                })
+                            })
+                        })
+            };
+            match (range.constant_byte_count(), value_runs) {
+                (Some(_), Some(runs)) => runs
+                    .iter()
+                    .all(|&(offset, length)| initialized(&start.offset_by_bytes(offset), length)),
+                (bytes, _) => initialized(start, bytes.unwrap_or(u32::MAX)),
+            }
+        })
 }
 
 /// What a range is asked about for.

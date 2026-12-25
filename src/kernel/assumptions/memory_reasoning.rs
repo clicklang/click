@@ -452,6 +452,12 @@ impl PureFactContext {
             && !memory.is_ended_local_address(pointer)
             && !memory.is_deallocated_heap_address(pointer, self)
             && !memory.is_uninitialized_heap_address(pointer, value_type.byte_width(), self)
+            && !crate::kernel::functions::read_may_meet_unwritten_padding(
+                memory,
+                pointer,
+                value_type.byte_width(),
+                self,
+            )
     }
 
     /// Typed read validity requires initialization as well as a live range.
@@ -465,6 +471,16 @@ impl PureFactContext {
     ) -> bool {
         if self.has_memory_read_defined_evidence(memory, point, pointer, value_type) {
             return true;
+        }
+        // A cell or an initialization record may be older than the clause
+        // whose padding it covers.
+        if crate::kernel::functions::read_may_meet_unwritten_padding(
+            memory,
+            pointer,
+            value_type.byte_width(),
+            self,
+        ) {
+            return false;
         }
         if self.holds_written_cell(memory, pointer, value_type) {
             return true;

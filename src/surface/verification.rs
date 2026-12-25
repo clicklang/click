@@ -8025,9 +8025,10 @@ fn resource_clause_to_resource_spec_with_metadata(
                 )
                 .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
                 .with_uninitialized(segment.is_uninitialized())
-                .with_value_runs(
-                    crate::surface::lowering::contract_segment_value_runs(parameters, segment),
-                ),
+                .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
+                    parameters, segment,
+                ))
+                .with_padding(crate::surface::lowering::contract_segment_padding(segment)),
                 if matches!(resource, ResourceClause::ViewMemory(_)) {
                     KernelResourceAccessMode::View
                 } else {

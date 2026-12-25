@@ -2034,6 +2034,28 @@ fn evaluate_retained_memory_load_case(
             value_type,
         );
     }
+    // Padding a clause's object holds is unwritten until a store in this
+    // proof meets it. Nothing older counts: the clause promises only fields.
+    if allow_symbolic_external_load
+        && purpose != LoadPurpose::Logical
+        && crate::kernel::functions::read_may_meet_unwritten_padding(
+            memory,
+            &pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
+        && !assumptions.has_memory_read_defined_evidence(written, &read_point, &pointer, value_type)
+    {
+        owe_initialized_read(
+            purpose,
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
+    }
     // An ordinary external scalar fallback names the written state even
     // when the alias-resolution case is examining a projection of it.
     let reads_written_state = allow_symbolic_external_load
@@ -3243,6 +3265,28 @@ fn finish_unresolved_load(
         && !written.has_initialized_bytes_under(pointer, value_type.byte_width(), assumptions)
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
         && !each_byte_is_initialized(written, pointer, value_type.byte_width(), assumptions)
+    {
+        owe_initialized_read(
+            purpose,
+            &mut obligations,
+            assumptions,
+            written,
+            read_point,
+            pointer,
+            value_type,
+        );
+    }
+
+    // Padding a clause's object holds is unwritten until a store in this
+    // proof meets it. Nothing older counts: the clause promises only fields.
+    if purpose != LoadPurpose::Logical
+        && crate::kernel::functions::read_may_meet_unwritten_padding(
+            memory,
+            pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
+        && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
     {
         owe_initialized_read(
             purpose,
