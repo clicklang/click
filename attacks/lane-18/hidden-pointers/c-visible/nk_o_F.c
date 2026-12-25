@@ -1,0 +1,1 @@
+int g(unsigned long *n, unsigned long w, int *q) { unsigned long a; unsigned long b; a = n[1]; q[0] = 1; b = n[1]; if (a == b) return 5; return 7; }

@@ -1,0 +1,3 @@
+verifying "l_unf_T.c";
+resource h(n: uint64*, w: uint64) { owns n[0..2]; let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell); }
+int32 g(uint64* n, uint64 w, int32* q) { consumes h(n, w); requires w == address(q) + 8u64; produces n[0..2];  } by { step(); step(); step(); with (h(n, w)) { step(); } step(); loop { decreases 1 - i; invariant 0 <= i; owns h(n, w); initialize by { close(); } maintain by { unfold(h(n, w)); step(); step(); fold(h(n, w)); step(); close(); } } unfold(h(n, w)); step(); if a == b { step_until(function.exit); close(); } else { step_until(function.exit); close(); } }
