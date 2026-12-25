@@ -2645,3 +2645,4 @@ generated in resource bodies. Speed not measured.
 - 12:47 (real, 12-25): lane 25 survey: 3 gate tests near stack limit (next blocker raise_kernel_term_dispatch, 34 KiB free) -> second pure move locally; C nested ~220-430 deep aborts click (no false proof), depth limit = USER choice later.
 - 12:49 (real, 12-25): large-run fix 64ef1cc618 gate done (only missing Rust tools), ok with lane 4's patch. Lane 10 rechecks all old open rows on master.
 - 12:51 (real, 12-25): lane 1 cJSON: #7938 270157b1 33/33, units flat (-0.0002%), +12.8% on calls gone; row 350 patch 33/33 +0.0003%. Lane 8 &gs.b fix ebb9d1f2b3 on claude/soundness-08-assumption-reasoning, rerunning C++/Rust tests (stale exporter).
+- 12:54 (real, 12-25): row 322 head 8e46b4fd39: B1-B3 + free(q) repaired, src +918/-95 (total +2192/-108), gate ok; 4 losses remain; lane 20 reruns, lane 1 cJSON queued, PR text + split requested. Lane 14 e71ce365b7 gate 11,123 ok, combining with 029d936bcf.
