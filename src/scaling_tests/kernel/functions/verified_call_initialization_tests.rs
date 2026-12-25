@@ -423,6 +423,46 @@ fn a_written_claim_is_found_beside_any_number_over_the_same_base() {
     );
 }
 
+/// A range split by calls is followed piece by piece, a fixed number of them.
+#[test]
+fn a_range_held_in_written_pieces_is_followed_a_bounded_way() {
+    let literal = crate::kernel::test_terms::int32_literal;
+    let elements = |start: i32, end: i32| {
+        MemoryRange::new(
+            parameter_address(990_000),
+            &literal(start as u32),
+            &literal(end as u32),
+        )
+        .claimed_written(true)
+    };
+    let follow = |count: i32, unwritten: Option<i32>| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pieces = (0..count).map(|index| {
+            ResourceFact::own_memory(
+                elements(index, index + 1).claimed_written(unwritten != Some(index)),
+            )
+        });
+        let resources = ResourceContext::new().unchecked_with_facts(pieces);
+        let state = ExecutionState::new().with_resource_context(resources);
+        crate::instrumentation::measure_deterministic_work(|| {
+            held_range_is_written(&state, &elements(0, count), &PureFactContext::new())
+        })
+    };
+    assert!(follow(1, None).0 && follow(3, None).0 && follow(8, None).0);
+    for missing in 0..3 {
+        assert!(!follow(3, Some(missing)).0, "{missing}");
+    }
+    let samples = [16, 64, 256, 1024].map(|count| {
+        let (written, work) = follow(count, None);
+        assert!(!written);
+        work
+    });
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] + 64),
+        "{samples:?}"
+    );
+}
+
 #[test]
 fn a_join_compares_only_the_clauses_an_arm_changed() {
     let mut samples = Vec::new();

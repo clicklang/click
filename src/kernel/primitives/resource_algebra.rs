@@ -6024,7 +6024,12 @@ impl ResourceContext {
             else {
                 continue;
             };
-            if !matches!(range.written, WrittenPart::Unknown)
+            let claims_as_much = match range.written {
+                WrittenPart::Unknown => false,
+                WrittenPart::Window(..) => range != written,
+                WrittenPart::All => true,
+            };
+            if claims_as_much
                 || range.element_width != written.element_width
                 || range.kind != written.kind
             {
@@ -6047,14 +6052,20 @@ impl ResourceContext {
 
     /// This context with the claims `holder` makes about the bytes `returned`
     /// names. Both describe one memory, so a claim true of it in one is true
-    /// in the other.
+    /// in the other. `is_written` says whether the holder shows all of a range
+    /// written, from several clauses where a call split it.
     pub(in crate::kernel) fn with_claims_of(
         mut self,
         holder: &Self,
         returned: &Self,
+        is_written: impl Fn(&MemoryRange) -> bool,
         assumptions: &PureFactContext,
     ) -> Self {
         for range in returned.iter().filter_map(ResourceFact::memory_range) {
+            if is_written(range) {
+                self = self.with_claimed_written(&range.clone().claimed_written(true));
+                continue;
+            }
             let claims = holder
                 .memory_ranges_beside(range)
                 .filter_map(|held| held.written_part(assumptions))

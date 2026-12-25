@@ -1070,8 +1070,10 @@ pub(in crate::kernel) fn segment_claims_whole_cells(
 
 /// Whether what the state holds shows every byte of `range` written: the
 /// written part of the clause named from the same base covers it, up to one
-/// more element at its end that this function wrote itself, as a push does.
-/// One indexed lookup of the clause.
+/// more element at its end that this function wrote itself, as a push does. A
+/// call that took a piece leaves several clauses side by side, which are
+/// followed from the start of `range`: at most [`WRITTEN_PIECE_LIMIT`] indexed
+/// lookups.
 pub fn held_range_is_written(
     state: &ExecutionState,
     range: &MemoryRange,
@@ -1083,12 +1085,45 @@ pub fn held_range_is_written(
     if range.is_empty_under(assumptions) {
         return true;
     }
-    let reached_from = |range: &MemoryRange| {
+    let is_supplied_written = |range: &MemoryRange| {
+        let asked = ResourceFact::view_memory(range.clone());
         state
             .resources()
-            .memory_ranges_beside(range)
-            .filter_map(|held| held.written_part(assumptions))
-            .any(|part| written_part_reaches(state, &part, range, assumptions))
+            .directly_supporting_fact(&asked, assumptions)
+            .is_some_and(|supplier| supplier.claims_written(&asked, assumptions))
+    };
+    let reached_from = |range: &MemoryRange| {
+        let mut rest = range.clone();
+        for _ in 0..WRITTEN_PIECE_LIMIT {
+            let parts: Vec<_> = state
+                .resources()
+                .memory_ranges_beside(&rest)
+                .filter_map(|held| held.written_part(assumptions))
+                .collect();
+            if parts
+                .iter()
+                .any(|part| written_part_reaches(state, part, &rest, assumptions))
+                || is_supplied_written(&rest)
+            {
+                return true;
+            }
+            let after_part = parts
+                .iter()
+                .find_map(|part| rest_after_written_part(part, &rest, assumptions));
+            // A piece taken as `p + i` is held under that name.
+            let after = after_part.or_else(|| {
+                let (first, after) = split_first_element(&rest, assumptions)?;
+                is_supplied_written(&first).then_some(after)
+            });
+            let Some(after) = after else {
+                return false;
+            };
+            if after.is_empty_under(assumptions) {
+                return true;
+            }
+            rest = after;
+        }
+        false
     };
     // The clause may name the bytes through a cell holding their base. Only
     // the one address the facts equate with it is tried.
@@ -1130,6 +1165,96 @@ pub fn range_is_stated_defined(
         })
 }
 
+/// The most adjacent clauses followed to show one range written.
+const WRITTEN_PIECE_LIMIT: usize = 8;
+
+/// Whether the facts order two bounds of `range`'s index type as stated.
+fn bounds_compare(
+    range: &MemoryRange,
+    relation: CompareRelation,
+    left: &StoredMachineTerm,
+    right: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
+    use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
+    let (left, right) = (left.operand_view(), right.operand_view());
+    let order = if range.has_wide_bounds() {
+        wide_index_comparison(relation, left, right)
+    } else {
+        index_comparison(relation, left, right)
+    };
+    assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+}
+
+/// The index after `bound` in `range`'s index type.
+fn bound_after(range: &MemoryRange, bound: &StoredMachineTerm) -> Option<StoredMachineTerm> {
+    use crate::kernel::assumptions::{index_binary, wide_index_binary};
+    let next = if range.has_wide_bounds() {
+        let one = SharedMachineIntegerTerm::literal(MachineIntegerType::UInt64, 1);
+        wide_index_binary(
+            MachineBinaryOp::Add,
+            bound.operand_view(),
+            one.operand_view(),
+        )
+    } else {
+        let one = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, 1);
+        index_binary(
+            MachineBinaryOp::Add,
+            bound.operand_view(),
+            one.operand_view(),
+        )
+    };
+    StoredMachineTerm::from_operand(next.operand_view())
+}
+
+/// The first element of a range the facts show nonempty, and the rest.
+fn split_first_element(
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<(MemoryRange, MemoryRange)> {
+    let [start, end] = range.stored_bounds();
+    if !bounds_compare(range, CompareRelation::LessThan, start, end, assumptions) {
+        return None;
+    }
+    let second = bound_after(range, start)?;
+    let part = |start: &StoredMachineTerm, end: &StoredMachineTerm| {
+        range.with_stored_bounds(range.base().clone(), start.clone(), end.clone())
+    };
+    // Named as a call taking one element at `p + i` names it.
+    let width = range.element_width();
+    let first = crate::kernel::range_element_address(
+        range.base(),
+        start.operand_view(),
+        width,
+        range.kind(),
+    );
+    let literal = |value| KernelTerm::machine_word(MachineIntegerType::Int32, value);
+    let first = MemoryRange::new_with_element_width(first, &literal(0), &literal(1), width);
+    Some((first, part(&second, end)))
+}
+
+/// What is left of `range` behind `part`, which holds its first element.
+fn rest_after_written_part(
+    part: &MemoryRange,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    if part.kind() != range.kind() || part.element_width() != range.element_width() {
+        return None;
+    }
+    let ([part_start, part_end], [start, end]) = (part.stored_bounds(), range.stored_bounds());
+    let holds = |relation, left: &StoredMachineTerm, right: &StoredMachineTerm| {
+        bounds_compare(part, relation, left, right, assumptions)
+    };
+    // From an equal start nothing is skipped even where `part` may be empty.
+    let begins_it = part_end != start
+        && (part_start == start
+            || holds(CompareRelation::Equal, part_start, start)
+            || (holds(CompareRelation::LessEqual, part_start, start)
+                && holds(CompareRelation::LessThan, start, part_end)));
+    begins_it.then(|| range.with_stored_bounds(range.base().clone(), part_end.clone(), end.clone()))
+}
+
 /// Whether `part`, which is written, covers `range` up to one more element at
 /// its end or its start that this function wrote itself.
 fn written_part_reaches(
@@ -1138,9 +1263,6 @@ fn written_part_reaches(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    use crate::kernel::assumptions::{
-        index_binary, index_comparison, wide_index_binary, wide_index_comparison,
-    };
     use crate::kernel::primitives::memory_range_covers;
     if memory_range_covers(part, range, assumptions) {
         return true;
@@ -1150,32 +1272,11 @@ fn written_part_reaches(
     }
     let wide = part.has_wide_bounds();
     let width = range.element_width();
-    let compare = |relation, left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
-        let order = if wide {
-            wide_index_comparison(relation, left, right)
-        } else {
-            index_comparison(relation, left, right)
-        };
-        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
-    };
     let ([part_start, part_end], [start, end]) = (part.stored_bounds(), range.stored_bounds());
-    let after = |bound: &StoredMachineTerm| {
-        if wide {
-            let one = SharedMachineIntegerTerm::literal(MachineIntegerType::UInt64, 1);
-            wide_index_binary(
-                MachineBinaryOp::Add,
-                bound.operand_view(),
-                one.operand_view(),
-            )
-        } else {
-            let one = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, 1);
-            index_binary(
-                MachineBinaryOp::Add,
-                bound.operand_view(),
-                one.operand_view(),
-            )
-        }
+    let compare = |relation, left: &StoredMachineTerm, right: &StoredMachineTerm| {
+        bounds_compare(part, relation, left, right, assumptions)
     };
+    let after = |bound: &StoredMachineTerm| bound_after(part, bound);
     let element_at = |bound: &StoredMachineTerm| {
         crate::kernel::range_element_address(part.base(), bound.operand_view(), width, part.kind())
     };
@@ -1184,47 +1285,34 @@ fn written_part_reaches(
     // indexes with it as it is: the same element where it is not negative.
     let signed_end = || {
         let (_, index_type, _, index) = part_end.operand_view().cast()?;
-        let largest = SharedMachineIntegerTerm::literal(
-            MachineIntegerType::UInt64,
-            u128::from(i64::MAX.unsigned_abs()),
-        );
+        let largest = StoredMachineTerm::from_operand(
+            SharedMachineIntegerTerm::literal(
+                MachineIntegerType::UInt64,
+                u128::from(i64::MAX.unsigned_abs()),
+            )
+            .operand_view(),
+        )?;
         (wide
             && index_type == MachineIntegerType::Int64
-            && compare(
-                CompareRelation::LessEqual,
-                part_end.operand_view(),
-                largest.operand_view(),
-            ))
+            && compare(CompareRelation::LessEqual, part_end, &largest))
         .then_some(index)
     };
     let grows_at_its_end = || {
-        compare(
-            CompareRelation::LessEqual,
-            part_start.operand_view(),
-            start.operand_view(),
-        ) && compare(
-            CompareRelation::Equal,
-            after(part_end).operand_view(),
-            end.operand_view(),
-        ) && (is_written(&element_at(part_end))
-            || signed_end().is_some_and(|index| {
-                is_written(
-                    &part
-                        .base()
-                        .offset_by_typed_elements(index, width, false, true),
-                )
-            }))
+        compare(CompareRelation::LessEqual, part_start, start)
+            && after(part_end).is_some_and(|next| compare(CompareRelation::Equal, &next, end))
+            && (is_written(&element_at(part_end))
+                || signed_end().is_some_and(|index| {
+                    is_written(
+                        &part
+                            .base()
+                            .offset_by_typed_elements(index, width, false, true),
+                    )
+                }))
     };
     let grows_at_its_start = || {
-        compare(
-            CompareRelation::LessEqual,
-            end.operand_view(),
-            part_end.operand_view(),
-        ) && compare(
-            CompareRelation::Equal,
-            after(start).operand_view(),
-            part_start.operand_view(),
-        ) && is_written(&element_at(start))
+        compare(CompareRelation::LessEqual, end, part_end)
+            && after(start).is_some_and(|next| compare(CompareRelation::Equal, &next, part_start))
+            && is_written(&element_at(start))
     };
     width == part.element_width() && (grows_at_its_end() || grows_at_its_start())
 }

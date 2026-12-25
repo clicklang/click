@@ -904,6 +904,35 @@ pub(super) fn transfer_population_call_facts<'a>(
     Ok(state)
 }
 
+/// The ranges a call borrowed through plain clauses and handed back as they
+/// were taken: the callee had to show each written where it returned. An
+/// output that names other bytes, or is written `uninitialized(...)`, says
+/// nothing about the bytes taken. One indexed lookup for each borrowed range.
+fn borrowed_ranges_returned_written(
+    transfer: &FunctionResourceTransfer,
+    interface: &FunctionContractInterface,
+    names: &ExecutionState,
+    outputs: &ResourceContext,
+) -> Vec<MemoryRange> {
+    transfer
+        .borrowed_inputs
+        .iter()
+        .filter_map(|input| {
+            let range = input.fact.memory_own_range()?;
+            let segment = interface
+                .resource_requires()
+                .get(input.section_index?)?
+                .term()
+                .memory_segment()?;
+            (segment_claims_whole_cells(names, segment, range)
+                && outputs
+                    .memory_ranges_beside(range)
+                    .any(|output| output == range && !output.promises_no_value))
+            .then(|| range.clone().claimed_written(true))
+        })
+        .collect()
+}
+
 /// Rejoins returned owned pieces with their immediate indexed neighbours on
 /// the non-stable-view route. Stable-view recovery restores each exact escrow
 /// without normalizing its block. Neither route rebuilds the caller frame.
@@ -5422,10 +5451,19 @@ fn execute_verified_function_applications_with_suspension(
         // A body may name its range through a cell another returned resource
         // holds, which the coordinate ensures identify, so all of them are
         // held while the bodies are read.
+        let returned_written = borrowed_ranges_returned_written(
+            &transfer,
+            interface,
+            &entry_resource_state,
+            &output_resources,
+        );
         let claiming_produced = |resources: &ResourceContext| {
-            produced.iter().fold(resources.clone(), |held, range| {
-                held.with_claimed_written(range)
-            })
+            produced
+                .iter()
+                .chain(&returned_written)
+                .fold(resources.clone(), |held, range| {
+                    held.with_claimed_written(range)
+                })
         };
         let held = post_state.resources().clone();
         post_state = with_folded_body_initialization(
@@ -5734,7 +5772,9 @@ fn execute_verified_function_applications_with_suspension(
             caller_state,
             &post_state,
             &transfer,
-            return_resources,
+            // Claimed before a returned piece rejoins the range it came from,
+            // which keeps one written part.
+            claiming_produced(&return_resources),
             escrow_boundary,
             &effective_assumptions,
             return_assumptions,
@@ -24848,6 +24888,7 @@ fn function_outcome_from_body_with_resource_transfer(
     let claimed = return_state.resources().clone().with_claims_of(
         state.resources(),
         &output_resources,
+        |range| call_initialization::held_range_is_written(&state, range, assumptions),
         assumptions,
     );
     return_state = return_state.with_resource_context(claimed);
