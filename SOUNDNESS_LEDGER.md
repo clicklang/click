@@ -2590,3 +2590,4 @@ generated in resource bodies. Speed not measured.
 - 10:09 (real, 12-25): row 352 included in lane 4's fix (~6 lines, pointer filed under each endpoint, no cancelling). Final version restarted all checks. One decision for USER: 347+345+352+padding holes 3,4.
 - 10:09 (real, 12-25): row 337 redesign (lane 28): one interval rule ~90 lines replaces the index edit, covers shifts/sums/nested and the 2 GiB hole; strided rule back to master.
 - 10:11 (real, 12-25): 46/95: late-guard hole fixed, 3871d01981 (src +2,676 + 196 scaling), 69 new bad refused, 0 lost of 78; open: owned-vector +26% time, 2 raise-lower, Rust untested, trial merges to redo. Lane 27 attacks.
+- 10:11 (real, 12-25): lane 10 memory growth fixed: 2f4a6e190a on claude/soundness-10-constant-range, +13/-11, 15 s/1.4 GB -> 0.15 s; cost: arrays of 65-200 elements written at symbolic place need have z[5] == v; -> next USER list. p == z+k ownership gap: direction 1 local.
