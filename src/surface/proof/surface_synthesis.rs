@@ -2118,22 +2118,19 @@ fn synthesize_surface_proposition_with_bound_variables_unaudited(
                     Proposition::Implies(..) => SyntaxProposition::Implies,
                     _ => unreachable!(),
                 };
-            let synthesized_left = synthesize_surface_proposition_with_bound_variables(
-                left,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?;
-            let synthesized_right = synthesize_surface_proposition_with_bound_variables(
-                right,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?;
-            Some(construct(
-                Box::new(synthesized_left),
-                Box::new(synthesized_right),
-            ))
+            // Box each side at once: a proposition held by value is copied
+            // several times into this recursive frame.
+            let side = |proposition| {
+                synthesize_surface_proposition_with_bound_variables(
+                    proposition,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+                .map(Box::new)
+            };
+            let left = side(left)?;
+            Some(construct(left, side(right)?))
         }
         Proposition::ForAll { .. } | Proposition::Exists { .. } => {
             synthesize_surface_quantified_proposition(
