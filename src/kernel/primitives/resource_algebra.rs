@@ -2175,6 +2175,49 @@ impl ResourceContext {
         Some((entry, self.fact(entry).memory_own_range()?))
     }
 
+    /// Whether this partition owns `resource` beside its own exposed body,
+    /// which covers the same cells. One opened from a view is not owned.
+    pub(in crate::kernel) fn lists_beside_its_body(&self, resource: &Resource) -> bool {
+        self.open_members()
+            .is_some_and(|open| open.contains(resource))
+            && self.owns_exactly(resource)
+    }
+
+    /// This partition with the members `source` lists beside their bodies,
+    /// each as `rename` writes it here.
+    pub(in crate::kernel) fn with_open_members_of(
+        mut self,
+        source: &Self,
+        rename: impl Fn(&Resource) -> Resource,
+    ) -> Self {
+        if let Some(open) = source.open_members() {
+            self.mark_open_members(open.renamed(rename));
+        }
+        self
+    }
+
+    fn owns_exactly(&self, resource: &Resource) -> bool {
+        self.storage
+            .index
+            .by_resource
+            .get(resource)
+            .is_some_and(|entries| entries.iter().any(|entry| self.fact(*entry).is_own()))
+    }
+
+    /// Whether `required` marks every member it owns that this partition
+    /// lists beside its own body.
+    pub(in crate::kernel) fn open_members_marked_in(&self, required: &Self) -> bool {
+        let marked = required.open_members();
+        self.open_members() == marked
+            || self.open_members().is_none_or(|open| {
+                open.members().all(|member| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    marked.is_some_and(|marked| marked.contains(&member))
+                        || !required.owns_exactly(&member)
+                })
+            })
+    }
+
     /// Separation of two explicitly selected, independently held resources.
     /// The valid partition supplies the authority; views alone do not separate.
     /// Inspect one exact occurrence per written representation. Cached body
@@ -2192,6 +2235,8 @@ impl ResourceContext {
         if left == right
             || matches!((left, right), (Resource::Memory(a), Resource::Memory(b))
             if a.spatial_key() == b.spatial_key())
+            || self.lists_beside_its_body(left)
+            || self.lists_beside_its_body(right)
         {
             return false;
         }
@@ -5966,12 +6011,18 @@ impl ResourceContext {
         let Some(right_positions) = self.direct_match_candidate_positions(&right_view) else {
             return false;
         };
+        // An open member shares its cells with the body listed beside it.
+        let open = self.open_members();
+        let owner = |entry: ResourceEntryId| {
+            let fact = self.fact(entry);
+            fact.is_own() && !open.is_some_and(|open| open.contains(fact.resource()))
+        };
         left_positions.iter().any(|left_entry| {
-            self.fact(*left_entry).is_own()
+            owner(*left_entry)
                 && resource_fact_entails(self.fact(*left_entry), &left_view, assumptions)
                 && right_positions.iter().any(|right_entry| {
                     left_entry != right_entry
-                        && self.fact(*right_entry).is_own()
+                        && owner(*right_entry)
                         && resource_fact_entails(self.fact(*right_entry), &right_view, assumptions)
                 })
         })

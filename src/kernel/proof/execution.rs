@@ -2287,7 +2287,7 @@ impl CheckedResourceRewrite {
                         && !resource_composition_is_supported_by(fact, &child_context, assumptions)
                         && !resource_composition_is_supported_by(
                             fact,
-                            after_state.resources(),
+                            &after_state.owner_partition(),
                             after_facts.assumptions(),
                         )
                 }) {
@@ -3129,6 +3129,9 @@ fn resource_composition_is_supported_by(
     // Observing the exact checked context needs no resource consumption.
     // In particular, a retained view and its owner can coexist in that
     // context even though consuming both in sequence would fail.
+    if !available.open_members_marked_in(required) {
+        return false;
+    }
     if available.shares_storage_with(required) || available.contains_exact_facts_of(required) {
         return true;
     }
@@ -6987,7 +6990,7 @@ fn retain_return_context(
         }
         let published = context.published_state()?;
         for fact in published
-            .resources()
+            .owner_partition()
             .observable_facts_assuming_valid(executed_under)
         {
             *executed_under = std::mem::take(executed_under).assume_proposition(fact);
@@ -7285,7 +7288,7 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                         && !executed_under.settles_exactly(fact)
                         && !resource_composition_is_supported_by(
                             fact,
-                            state.resources(),
+                            &state.owner_partition(),
                             executed_under,
                         )
                         && !matches!(fact, Proposition::ResourceComposition(resources)

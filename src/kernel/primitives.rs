@@ -12865,6 +12865,10 @@ struct PastHoldings {
     /// left it unwritten, or `None` where more than one did. A record is a clone
     /// of the context, which shares its facts.
     held_when_unwritten: UnwrittenHoldings,
+    /// The members listed here beside their own exposed bodies, in a
+    /// partition a state states (`ExecutionState::owner_partition`). Empty in
+    /// the resources the state itself holds.
+    open_members: super::population_access::OpenMembers,
 }
 
 type UnwrittenHoldings = PersistentMap<Address, Option<std::sync::Arc<ResourceContext>>>;
@@ -12883,6 +12887,10 @@ pub struct ResourceContext {
     /// What this path held before. Like `instance_consumptions`, this is path
     /// metadata omitted from semantic equality, hashing and ordering; it
     /// never grants ownership or supplies a fact.
+    ///
+    /// Behind the same pointer: the members a stated partition lists beside
+    /// their own bodies. That mark is part of what the partition says, and is
+    /// compared.
     past_holdings: Option<std::sync::Arc<PastHoldings>>,
     /// Derived trusted-kernel index. It never supplies ownership evidence.
     memory_equalities: std::sync::Mutex<memory_equality_index::MemoryPairings>,
@@ -12973,6 +12981,18 @@ impl ResourceContext {
         self.past_holdings_mut()
             .retired_instances
             .insert(instance.identity(), instance.clone());
+    }
+
+    /// The members this partition lists beside their own bodies, if any.
+    pub(super) fn open_members(&self) -> Option<&super::population_access::OpenMembers> {
+        let open = &self.past_holdings.as_deref()?.open_members;
+        (!open.is_empty()).then_some(open)
+    }
+
+    pub(super) fn mark_open_members(&mut self, open: super::population_access::OpenMembers) {
+        if !open.is_empty() || self.open_members().is_some() {
+            self.past_holdings_mut().open_members = open;
+        }
     }
 
     pub(super) fn record_instance_consumption(
@@ -13541,6 +13561,9 @@ impl std::fmt::Debug for ResourceContext {
 
 impl PartialEq for ResourceContext {
     fn eq(&self, other: &Self) -> bool {
+        if self.open_members() != other.open_members() {
+            return false;
+        }
         if std::sync::Arc::ptr_eq(&self.storage, &other.storage)
             && std::sync::Arc::ptr_eq(&self.borrow_dependencies, &other.borrow_dependencies)
         {
@@ -13603,7 +13626,7 @@ impl Ord for ResourceContext {
         if std::sync::Arc::ptr_eq(&self.storage, &other.storage)
             && std::sync::Arc::ptr_eq(&self.borrow_dependencies, &other.borrow_dependencies)
         {
-            return std::cmp::Ordering::Equal;
+            return self.open_members().cmp(&other.open_members());
         }
         let key = |context: &Self| {
             let index = &context.storage.index;
@@ -13631,6 +13654,7 @@ impl ResourceContext {
             .then_with(|| compare_support_graph(self, other))
             .then_with(|| compare_cached_expansions(self, other))
             .then_with(|| compare_borrow_dependencies(self, other))
+            .then_with(|| self.open_members().cmp(&other.open_members()))
     }
 }
 

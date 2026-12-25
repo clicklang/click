@@ -3890,6 +3890,8 @@ impl PureFactContext {
     ) -> bool {
         if left == right
             || left.is_string_literal() && right.is_string_literal()
+            || resources.lists_beside_its_body(left)
+            || resources.lists_beside_its_body(right)
             || self.resource_separation_conflicts_with_equalities(left, right)
         {
             return false;
