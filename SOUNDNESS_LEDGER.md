@@ -2587,3 +2587,4 @@ generated in resource bodies. Speed not measured.
 - 10:05 (real, 12-25): lane 4's 347+345 fix: rewritten f51cb079 gate pass at 8 MB (stack as master); a530ef80 also closes lane 26's stored-pointer form and padding hole 4; +180/-58 source now; gate running, then lane 26. Row 353 filed.
 - 10:08 (real, 12-25): 325's 7 raise-lower failures: repair +14/-6 in surface_synthesis.rs (lane 9, separate follow-up, on 8a8394872f) -> next list. Expand defect &load<int32>(..) -> lane 8.
 - 10:09 (real, 12-25): row 350 gate pass (11,031 + mdtests + examples), offsetof fine; Clippy/scaling/Rust/audits running; cJSON via lane 1. Row 351: bounds spread by whole-pointer equality.
+- 10:09 (real, 12-25): row 352 included in lane 4's fix (~6 lines, pointer filed under each endpoint, no cancelling). Final version restarted all checks. One decision for USER: 347+345+352+padding holes 3,4.
