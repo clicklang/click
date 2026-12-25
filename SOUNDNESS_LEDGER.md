@@ -459,6 +459,7 @@ local libc++ copy, which is not included.
 | 353 | 4 | padding nobody wrote is read when the struct is owned or viewed at a place entry can't evaluate yet (`owns o[k][0..1]` with a variable k; also `oo == o; owns oo[0][0..1]`): no caller yet | `mark_uninitialized_resource_memory` skips the clause silently (`Err(_) => continue`); left over from #7917 | OPEN, lane 4 after 347 |
 | 354 | 27 | a function with `owns uninitialized(p[0..1])` lets an extern take and return the bytes unwritten; it verifies, and its caller still reads `*p` as written | needs an `extern`; lending as uninitialized is assumed to keep initialization | on master f2cd06594b | probably DUPLICATE of 335 (extern form), lane 3 confirms |
 | 355 | 11 | SEVERE, closed safe Rust `0 == 1`: a promise added in an instance's trait block (`trait Keep<i32>`) is never checked against a generic `impl<T> Keep<T> for Echo`, but callers rely on it (static and dyn) | with a concrete impl it is refused | on master 7cd2653e01 and aeb20f2746 | OPEN, lane 11 finding the cause |
+| 356 | 18 | a plain Rust struct holding a `Vec` drops it, but Click treats the struct as owning nothing, so `fn g(v: Vec<u32>) { let w = W { v }; }` verifies with `owns Vec<u32>(v)`: a freed vector is handed back | safe Rust, no extern; no wrong value shown yet | on master 7cd2653e01 (rust_type_resources.rs `owned`, charon.rs `drops_abstractly`) | OPEN, lane 18 fix +64/-40 local -> USER (2 losses) |
 
 ## Large findings
 
@@ -2638,3 +2639,4 @@ generated in resource bodies. Speed not measured.
 - 12:23 (real, 12-25): stack repair READY lane 25 7898ba7f4d local, pr-stack.md -> USER list ELEVEN (land first).
 - 12:26 (real, 12-25): six-way set (7956 1620a0bcbc, 7710, 338, lane5, 7938 270157b1, 295) gate PASS 11,135/11,135; stack 8,180-8,184. #7938 GitHub green. All 4 PRs green.
 - 12:34 (real, 12-25): lane 24: both Rust fixes finished (audits ok). Later USER proposal: whole-T cell named at entry + search writes *p (true claims about T lost when another object is written; also bool in loops); (c) missing-spelling error in history_equalities.rs local fix. 351 option A prototype reverses a deliberate unit test (arithmetic_and_access_check_admitted_bounds_without_adopting_them).
+- 12:41 (real, 12-25): row 356 filed (lane 18).
