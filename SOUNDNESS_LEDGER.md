@@ -2804,3 +2804,4 @@ generated in resource bodies. Speed not measured.
 - 17:49 (real, 12-25): #7949 MERGED (307), master afc7b53072. #7956 pushed 44f365ba59, CI running, lane 19 gates it.
 - 17:50 (real, 12-25): saved lane 24's local-only patches: type-parameter-arithmetic.patch (base 86c7faf888), loop-facts-t.patch (7cd2653e01). Lane 24 PAUSED, nothing else local-only that matters. Lane 19 runs projects on 44f365ba59 (~18:20).
 - 17:51 (real, 12-25): cJSON: 337 f643b35419 33/33, work +0.000003%; 64ef1cc6 33/33. Lane 1 waits for lane 5.
+- 17:52 (real, 12-25): master separate regression = #7927 (lane 17's own). Struct part alone: +12/-6 owned_footprint_reach.rs + 2 mdtests, gating -> USER (regression repair needs yes). Shape B repair written (61/62), shape A not started.
