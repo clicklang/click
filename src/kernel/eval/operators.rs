@@ -4864,6 +4864,15 @@ fn address_base_bounds(
         return wide_block_bounds_of_32_bit_offset(&pointer.offset, &allocation_size);
     }
     let block_size = allocation_size.int32_byte_operand()?;
+    if block_size
+        .word32_constant()
+        .is_some_and(|bytes| i32::try_from(bytes).is_err())
+    {
+        // The 32-bit comparisons below would read 2 GiB or more as negative.
+        let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, block_size);
+        let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+        return subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width));
+    }
     if byte_width == 1
         && let Some(guards) = strided_block_bounds(&pointer.offset, block_size)
     {
