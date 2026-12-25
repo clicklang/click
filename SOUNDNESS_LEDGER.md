@@ -2483,3 +2483,4 @@ generated in resource bodies. Speed not measured.
 - 07:10 (real, 12-25): #7710 losses 1-3 not approved, 4 covered by 'a loop'. Repair of 1-3 ~80 lines local. ASKED USER: land #7710 with corrected docs + longer loss list, repair as follow-up PR.
 - 07:14 (real, 12-25): #7710 losses WIDER: any 'with' block renews every other hiding resource's pointer; ANY loop too (within approved words). Docs fix local 9a71784188. bd417b2d9b clean incl. integrations; open: raise-lower comparison, lane 11 Rust suite. User told.
 - 07:17 (real, 12-25): rows 46/95 answer (lane 13, c319612c11): closed false program proved (clang 0, Click 1); full fix +2,427 src (uninitialized(...) in resource bodies), 36 mdtests + 3 examples edited, 0 lost; stopgap 147 lines refuses 9 correct mdtests. Lane 13 measures overlap. -> USER next list.
+- 07:18 (real, 12-25): row 313 refreshed 6ac952d091 (on master 8d5895c64e), composes with #7710, loss 1 has three ways round.
