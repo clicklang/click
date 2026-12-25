@@ -2421,3 +2421,4 @@ generated in resource bodies. Speed not measured.
 - 05:11 (real, 12-25): #7918 (139) all checks clean; ready + auto-merge ON.
 - 05:12 (real, 12-25): #7945 merged; #7918 in queue. Lane 6 on b5367f3009: 0 false from the PR, full table ~06:00; 3 vacuous 'losses' (requirement was false on master). Row 341 added.
 - 05:17 (real, 12-25): #7938 branch now b5367f3009 + master (builds); auto-merge OFF; waits USER yes to +295/-59, lane 9 audits + body, lane 6 table. Gate 11085 green on b5367f3009. Combined set: cJSON 31/31. Row 339 also: row stride >= 2 GiB negative.
+- 05:19 (real, 12-25): lane 26 on bc3dcccee9: 0 false of ~4,500; correct 3,787: 178 newly refused (152 one line, 2 per byte, 24 nothing), 263 newly accepted. Lane 5 redesigning variable-length return (breaks with a local declared); rerun on next head.
