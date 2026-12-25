@@ -3695,7 +3695,10 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                 ));
             }
             Resource::Composite { .. } => {
-                if caller_resources.owned_occurrences_for_fact(owned).len() != 1
+                // Equal owners that hide a pointer are separate instances, of
+                // which the call borrows the selected one.
+                if !owned.instance_mark().hides_pointer
+                    && caller_resources.owned_occurrences_for_fact(owned).len() != 1
                     || !composite_backings
                         .get(&support)
                         .is_some_and(|backing| backing.support == support && backing.head == *owned)

@@ -797,6 +797,9 @@ impl ResourceContextIndex {
             }
         }
         result.exact = insert_resource_index_entry(&result.exact, fact.clone(), entry);
+        if let Some(instance) = fact.owned_held_instance() {
+            result.held_instances = result.held_instances.with_inserted(instance, entry);
+        }
         if let Some(key) = spatial_memory_fact_key(fact) {
             result.spatial_memory = insert_resource_index_entry(&result.spatial_memory, key, entry);
         }
@@ -1192,6 +1195,9 @@ impl ResourceContextIndex {
             }
         }
         result.exact = remove_resource_index_entry(&result.exact, fact, entry);
+        if let Some(instance) = fact.owned_held_instance() {
+            result.held_instances = result.held_instances.without_key(&instance);
+        }
         if let Some(key) = spatial_memory_fact_key(fact) {
             result.spatial_memory =
                 remove_resource_index_entry(&result.spatial_memory, &key, entry);
@@ -3092,6 +3098,178 @@ impl ResourceContext {
         );
     }
 
+    /// `fact` as this context holds it. One unit of a composite is an
+    /// instance: it keeps the identity it came with, or gets a new one. No two
+    /// entries share an identity. Several units are no one instance and have
+    /// none, so each opening of one is new.
+    fn identify_instance(&self, fact: ResourceFact) -> ResourceFact {
+        let mark = fact.instance_mark();
+        let identity = match &fact {
+            ResourceFact::Own(Resource::Composite { .. }, quantity) => (quantity.as_const()
+                == Some(1))
+            .then(|| {
+                mark.identity
+                    .filter(|instance| !self.storage.index.held_instances.contains_key(instance))
+                    .unwrap_or_else(HeldInstance::fresh)
+            }),
+            ResourceFact::View(Resource::Composite { .. }) => {
+                Some(mark.identity.unwrap_or_else(HeldInstance::fresh))
+            }
+            _ => return fact,
+        };
+        fact.with_instance_mark(InstanceMark { identity, ..mark })
+    }
+
+    /// The entry that holds the very instance `fact` was copied from.
+    fn entry_of_instance(&self, fact: &ResourceFact) -> Option<ResourceEntryId> {
+        let entry = *self
+            .storage
+            .index
+            .held_instances
+            .get(&fact.owned_held_instance()?)?;
+        (self.fact(entry) == fact).then_some(entry)
+    }
+
+    /// The held fact `fact` means: the instance it was copied from, or the
+    /// last taken in of those with its arguments. The choice between equal
+    /// instances is free, and this one is made by index.
+    pub fn held_instance_of(&self, fact: &ResourceFact) -> Option<&ResourceFact> {
+        self.take_held_instance(fact, &mut TakenInstances::default())
+    }
+
+    /// [`Self::held_instance_of`], for one fact after another: equal facts
+    /// take different instances, each found where the last search stopped.
+    pub fn take_held_instance(
+        &self,
+        fact: &ResourceFact,
+        taken: &mut TakenInstances,
+    ) -> Option<&ResourceFact> {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(entry) = self.entry_of_instance(fact) {
+            return Some(self.fact(entry));
+        }
+        let entries = self.storage.index.exact.get(fact)?;
+        let entry = match taken.0.get(fact) {
+            Some(last) => *entries.get_less_than(last)?,
+            None => *entries.last()?,
+        };
+        taken.0.insert(fact.clone(), entry);
+        Some(self.fact(entry))
+    }
+
+    /// `fact` with the identity of the instance `occurrence` holds, or of the
+    /// one the fact means here.
+    pub(in crate::kernel) fn identified(
+        &self,
+        fact: &ResourceFact,
+        occurrence: Option<ResourceOccurrenceId>,
+    ) -> ResourceFact {
+        let mark = fact.instance_mark();
+        if mark.identity.is_some() || !matches!(fact.resource(), Resource::Composite { .. }) {
+            return fact.clone();
+        }
+        let entry = occurrence
+            .or_else(|| self.first_exact_occurrence(fact))
+            .and_then(|occurrence| self.storage.entry_by_occurrence.get(&occurrence));
+        match entry.map(|entry| self.fact(*entry).instance_mark()) {
+            Some(held) => fact.clone().with_instance_mark(InstanceMark {
+                hides_pointer: held.hides_pointer || mark.hides_pointer,
+                ..held
+            }),
+            None => fact.clone(),
+        }
+    }
+
+    /// This context with the one entry that holds `folded`'s resource made the
+    /// instance `folded` is. The identity is no part of the fact's equality,
+    /// so no other index changes. Left alone when several entries hold it.
+    pub(in crate::kernel) fn with_held_instance_replaced(mut self, folded: &ResourceFact) -> Self {
+        let Some(identity) = folded.owned_held_instance() else {
+            return self;
+        };
+        let entry = match self.storage.index.exact.get(folded) {
+            Some(entries) if entries.len() == 1 => *entries.iter().next().expect("one entry"),
+            _ => return self,
+        };
+        self.set_instance_of_entry(entry, identity);
+        self
+    }
+
+    fn set_instance_of_entry(&mut self, entry: ResourceEntryId, identity: HeldInstance) {
+        let before = self.fact(entry).clone();
+        let mark = InstanceMark {
+            identity: Some(identity),
+            ..before.instance_mark()
+        };
+        let mut storage = (*self.storage).clone();
+        if let Some(before) = before.owned_held_instance() {
+            storage.index.held_instances = storage.index.held_instances.without_key(&before);
+        }
+        if before.is_own() {
+            storage.index.held_instances =
+                storage.index.held_instances.with_inserted(identity, entry);
+        }
+        storage.facts = storage
+            .facts
+            .with_inserted(entry, before.with_instance_mark(mark));
+        storage.materialized = std::sync::OnceLock::new();
+        self.storage = std::sync::Arc::new(storage);
+    }
+
+    /// This context, lowered from clauses that `held` supplies, with each
+    /// composite made the instance that supplies it. Equal clauses are
+    /// supplied by different instances.
+    pub(in crate::kernel) fn supplied_by(mut self, held: &Self) -> Self {
+        let mut taken = TakenInstances::default();
+        for entry in self.composite_entries() {
+            crate::instrumentation::record_deterministic_work(1);
+            let clause = self.fact(entry).clone().without_held_instance();
+            let supplier = if clause.is_own() {
+                held.take_held_instance(&clause, &mut taken)
+            } else {
+                // A view takes nothing: it is supplied by a held view, or by
+                // the owner it reads.
+                held.held_instance_of(&clause).or_else(|| {
+                    held.held_instance_of(&ResourceFact::own(clause.resource().clone()))
+                })
+            };
+            if let Some(supplier) = supplier.and_then(|supplier| supplier.instance_mark().identity)
+            {
+                if self.fact(entry).instance_mark().identity == Some(supplier) {
+                    continue;
+                }
+                // A body expanded for the clause names the pointers of the
+                // instance it was before.
+                let occurrence = self.occurrence(entry);
+                if self
+                    .storage
+                    .expansions_by_support_occurrence
+                    .get(&occurrence)
+                    .is_some()
+                {
+                    self = self.without_cached_supported_expansion_for_occurrence(occurrence);
+                }
+                self.set_instance_of_entry(entry, supplier);
+            }
+        }
+        self
+    }
+
+    /// `fact`, read for the body of one unit of it. A fact of several units is
+    /// no one instance, so the unit read is one nothing else names.
+    pub fn one_held_unit(fact: &ResourceFact) -> ResourceFact {
+        let mark = fact.instance_mark();
+        fact.clone().with_instance_mark(InstanceMark {
+            identity: Some(mark.identity.unwrap_or_else(HeldInstance::fresh)),
+            ..mark
+        })
+    }
+
+    /// Whether the instance is still here, folded.
+    pub fn holds_instance(&self, instance: HeldInstance) -> bool {
+        self.storage.index.held_instances.contains_key(&instance)
+    }
+
     fn insert_fact_with_support_at_entry(
         &mut self,
         fact: ResourceFact,
@@ -3102,6 +3280,7 @@ impl ResourceContext {
         entry: ResourceEntryId,
         prepare_footprint: bool,
     ) {
+        let fact = self.identify_instance(fact);
         let previous = self.storage.clone();
         let occurrence = occurrence_override.unwrap_or_else(ResourceOccurrenceId::fresh);
         let next_entry_id = entry
@@ -4470,6 +4649,9 @@ impl ResourceContext {
 
     /// Select one actual written occurrence without enumerating equal heads.
     pub fn first_exact_occurrence(&self, fact: &ResourceFact) -> Option<ResourceOccurrenceId> {
+        if let Some(entry) = self.entry_of_instance(fact) {
+            return Some(self.occurrence(entry));
+        }
         let entry = self.storage.index.exact.get(fact)?.iter().next()?;
         Some(self.occurrence(*entry))
     }
@@ -7883,19 +8065,21 @@ impl ResourceContext {
 
     /// Select folded composites without materializing unrelated memory facts.
     pub fn composite_facts(&self) -> impl Iterator<Item = &ResourceFact> {
-        let entries = self
-            .storage
+        self.composite_entries()
+            .into_iter()
+            .map(|entry| self.fact(entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    fn composite_entries(&self) -> BTreeSet<ResourceEntryId> {
+        self.storage
             .index
             .exact_shapes
             .iter()
             .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
             .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
             .flat_map(|(_, entries)| entries.iter().copied())
-            .collect::<BTreeSet<_>>();
-        entries
-            .into_iter()
-            .map(|entry| self.fact(entry))
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .collect::<BTreeSet<_>>()
     }
 
     /// Whether the context is a partition under `assumptions`, and the first
@@ -9745,7 +9929,10 @@ impl ResourceContext {
     }
 
     pub fn without_exact_representation(mut self, fact: &ResourceFact) -> Option<Self> {
-        let entry = *self.storage.index.exact.get(fact)?.iter().next()?;
+        let entry = match self.entry_of_instance(fact) {
+            Some(entry) => entry,
+            None => *self.storage.index.exact.get(fact)?.iter().next()?,
+        };
         self.remove_entry(entry);
         Some(self)
     }
@@ -9893,6 +10080,7 @@ impl ResourceContext {
                 continue;
             }
             if let Some(first) = &first
+                && !first.instance_mark().hides_pointer
                 && normalize_resource_fact_pair(first, unit, assumptions).is_none()
             {
                 continue;
@@ -9907,7 +10095,7 @@ impl ResourceContext {
                 continue;
             }
             let merged = ResourceFact::own_quantity(
-                fact.resource().clone(),
+                fact.clone().without_held_instance().resource().clone(),
                 crate::kernel::StoredMachineTerm::from(total),
             );
             if let Some(ResourceFactConsumption::Replace(residual)) =
@@ -9952,7 +10140,7 @@ impl ResourceContext {
         mut origins: Option<&mut MemorySplitOrigins>,
     ) -> bool {
         let algebra = resource_family_algebra(fact.family());
-        for entry in candidates {
+        for entry in self.entry_of_instance(fact).into_iter().chain(candidates) {
             crate::instrumentation::record_deterministic_work(1);
             // Exact representation is the common path and needs no algebraic
             // decomposition. In particular, splitting an exactly matching
@@ -10518,6 +10706,9 @@ enum NormalizationPosition {
 enum ResourceNormalizationKey {
     Instance(InstanceId),
     TrackedResource(Resource),
+    /// An owner that hides a pointer. It never merges with an equal owner, so
+    /// owners do not look for one another here; only views look for it.
+    HidingOwner(Resource),
     ExactShape(ResourceFamily, String, usize),
     /// A token or composite whose first argument is a pointer into a block
     /// proven distinct from every block but itself and a symbolic one.
@@ -10760,9 +10951,12 @@ struct ResourceNormalizationIndex {
 
 impl ResourceNormalizationIndex {
     fn keys(&self, fact: &ResourceFact) -> Vec<ResourceNormalizationKey> {
-        let mut keys = vec![ResourceNormalizationKey::TrackedResource(
-            fact.resource().clone(),
-        )];
+        let hiding_owner = fact.is_own() && fact.instance_mark().hides_pointer;
+        let mut keys = vec![if hiding_owner {
+            ResourceNormalizationKey::HidingOwner(fact.resource().clone())
+        } else {
+            ResourceNormalizationKey::TrackedResource(fact.resource().clone())
+        }];
         keys.extend(symbolic_field_keys(fact));
         match fact.resource() {
             Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
@@ -10915,6 +11109,11 @@ impl ResourceNormalizationIndex {
         let mut keys = vec![ResourceNormalizationKey::TrackedResource(
             fact.resource().clone(),
         )];
+        if fact.is_view() {
+            keys.push(ResourceNormalizationKey::HidingOwner(
+                fact.resource().clone(),
+            ));
+        }
         keys.extend(symbolic_field_keys(fact));
         match fact.resource() {
             Resource::Memory(range) if self.written_only => {
@@ -12337,19 +12536,27 @@ macro_rules! impl_exact_resource_algebra {
                     (
                         ResourceFact::Own(left, left_quantity),
                         ResourceFact::Own(right, right_quantity),
-                    ) if exact_resources_proven_equal(left, right, assumptions) => {
+                    ) if !left.instance_mark().hides_pointer
+                        && !right.instance_mark().hides_pointer
+                        && exact_resources_proven_equal(left, right, assumptions) =>
+                    {
+                        // Instances that hide a pointer hide different ones,
+                        // and several units are no one instance.
                         // A merge that cannot state the total exactly is
                         // declined rather than wrapped: leaving both facts
                         // in the state costs precision, and a wrapped
                         // quantity is a count that is not the population's.
-                        Some(ResourceFact::Own(
-                            left.clone(),
-                            Box::new(population_quantity_sum(
-                                left_quantity,
-                                right_quantity,
-                                assumptions,
-                            )?),
-                        ))
+                        Some(
+                            ResourceFact::Own(
+                                left.clone(),
+                                Box::new(population_quantity_sum(
+                                    left_quantity,
+                                    right_quantity,
+                                    assumptions,
+                                )?),
+                            )
+                            .without_held_instance(),
+                        )
                     }
                     _ => combine_exact_resource_facts(left, right, assumptions),
                 }
@@ -14980,7 +15187,66 @@ impl Resource {
     }
 }
 
+impl Resource {
+    pub(in crate::kernel) fn instance_mark(&self) -> InstanceMark {
+        match self {
+            Resource::Composite { arguments, .. } => arguments.mark(),
+            _ => InstanceMark::default(),
+        }
+    }
+}
+
 impl ResourceFact {
+    /// Which instance of a composite this fact is; see [`InstanceMark`].
+    pub(in crate::kernel) fn instance_mark(&self) -> InstanceMark {
+        self.resource().instance_mark()
+    }
+
+    /// The identity of the one owned composite this fact holds.
+    pub fn owned_held_instance(&self) -> Option<HeldInstance> {
+        self.is_own().then(|| self.instance_mark().identity)?
+    }
+
+    pub(in crate::kernel) fn with_identity(self, identity: HeldInstance) -> Self {
+        let mark = self.instance_mark();
+        self.with_instance_mark(InstanceMark {
+            identity: Some(identity),
+            ..mark
+        })
+    }
+
+    pub(in crate::kernel) fn with_instance_mark(mut self, mark: InstanceMark) -> Self {
+        let (ResourceFact::Own(resource, _) | ResourceFact::View(resource)) = &mut self;
+        if let Resource::Composite { arguments, .. } = resource {
+            *arguments = arguments.clone().with_mark(mark);
+        }
+        self
+    }
+
+    /// This lowered fact as the instance `folded` is.
+    pub fn as_instance_of(self, folded: &Self) -> Self {
+        self.with_instance_mark(folded.instance_mark())
+    }
+
+    /// This fact as the clause `spec` lowers to it.
+    pub(in crate::kernel) fn marked_by(self, spec: &ResourceSpec) -> Self {
+        if !spec.hides_pointer {
+            return self;
+        }
+        self.with_instance_mark(InstanceMark {
+            identity: None,
+            hides_pointer: true,
+        })
+    }
+
+    fn without_held_instance(self) -> Self {
+        let mark = self.instance_mark();
+        self.with_instance_mark(InstanceMark {
+            identity: None,
+            ..mark
+        })
+    }
+
     /// The fact's access and resource name in a diagnostic, as `owns
     /// pair(...)` or `views memory`.
     pub(crate) fn diagnostic_summary(&self) -> String {

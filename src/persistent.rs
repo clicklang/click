@@ -663,7 +663,7 @@ impl<T: Ord> PersistentSet<T> {
     }
 
     /// Greatest member strictly below `value`, without enumerating the set.
-    pub(crate) fn get_less_than(&self, value: &T) -> Option<&T> {
+    pub fn get_less_than(&self, value: &T) -> Option<&T> {
         self.map.get_less_than(value).map(|(key, ())| key)
     }
 

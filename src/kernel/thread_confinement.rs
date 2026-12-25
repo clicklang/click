@@ -36,6 +36,7 @@ pub(super) fn propagate_thread_confinement(definitions: &mut [CompositeResourceD
     let dependents = definition_dependents(definitions);
     propagate_population_reach_with(definitions, &dependents);
     propagate_nested_views(definitions);
+    propagate_hidden_pointers(definitions);
     let mut pending: VecDeque<_> = definitions
         .iter()
         .enumerate()
@@ -86,6 +87,49 @@ fn propagate_nested_views(definitions: &mut [CompositeResourceDefinition]) {
     }
 }
 
+/// Marks each definition that binds a pointer in its body, or owns a resource
+/// marked here.
+fn propagate_hidden_pointers(definitions: &mut [CompositeResourceDefinition]) {
+    let owners = definition_dependents_through(definitions, |spec| !spec.is_view());
+    let mut pending = VecDeque::new();
+    for (index, definition) in definitions.iter_mut().enumerate() {
+        definition.hides_pointer = !definition.witnesses.is_empty();
+        if definition.hides_pointer {
+            pending.push_back(index);
+        }
+    }
+    while let Some(child) = pending.pop_front() {
+        for &parent in &owners[child] {
+            if !definitions[parent].hides_pointer {
+                definitions[parent].hides_pointer = true;
+                pending.push_back(parent);
+            }
+        }
+    }
+    // A body's clauses say it too, so that two of its children which hide a
+    // pointer stay two resources when the body is opened.
+    let hiding: std::collections::BTreeSet<String> = definitions
+        .iter()
+        .filter(|definition| definition.hides_pointer)
+        .map(|definition| definition.name.clone())
+        .collect();
+    for definition in definitions {
+        let arms = definition
+            .matched
+            .iter_mut()
+            .flat_map(|body| &mut body.arms);
+        let clauses = definition
+            .contains
+            .iter_mut()
+            .chain(arms.flat_map(|arm| &mut arm.contains));
+        for clause in clauses {
+            clause.hides_pointer = clause
+                .declared_name()
+                .is_some_and(|name| hiding.contains(name));
+        }
+    }
+}
+
 /// Marks what each definition reaches through its body: a population, or a
 /// `views`. The surface's own definition list and the kernel-installed one
 /// must agree, so both run these passes.
@@ -93,6 +137,7 @@ pub fn propagate_body_reach(definitions: &mut [CompositeResourceDefinition]) {
     let dependents = definition_dependents(definitions);
     propagate_population_reach_with(definitions, &dependents);
     propagate_nested_views(definitions);
+    propagate_hidden_pointers(definitions);
     super::owned_footprint_reach::propagate_footprint_reads(definitions, &dependents);
 }
 

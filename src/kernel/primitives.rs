@@ -246,6 +246,7 @@ mod contracts;
 pub use contracts::PreparedCompositeResourceDefinitions;
 pub use contracts::{InterfaceDifference, InterfacePart};
 pub(crate) use contracts::{MarkedEnsure, PopulationEnsureMarks};
+pub use contracts::{declared_resource_hides_pointer, mark_clauses_hiding_pointers};
 mod symbolic_layout;
 pub use symbolic_layout::{
     AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName, layout_term_spelling,
@@ -458,7 +459,9 @@ pub use descriptor_values::{
 mod resource_fields;
 pub(crate) use resource_fields::ResourceFieldRoot;
 pub use resource_fields::StoredResourceField;
-pub use resource_fields::{ResourceFieldValue, ResourceFieldValues, ResourceMoment};
+pub use resource_fields::{
+    HeldInstance, InstanceMark, ResourceFieldValue, ResourceFieldValues, ResourceMoment,
+};
 mod resource_algebra;
 pub use resource_algebra::coalesce_written_resource_descriptions;
 #[cfg(any(test, feature = "test-support"))]
@@ -7141,6 +7144,11 @@ pub struct CompositeResourceDefinition {
     /// depth. The body's own `views` clauses do not count. Computed when
     /// definitions are installed.
     pub(super) nests_a_view: bool,
+    /// Whether the body binds a pointer its arguments do not say, or owns a
+    /// resource that does, at any depth. Two such resources with equal
+    /// arguments are different instances. Computed when definitions are
+    /// installed.
+    pub(super) hides_pointer: bool,
     /// Declared `authorized resource`: only these families take part in
     /// population accounting.
     pub(super) authorized: bool,
@@ -12793,6 +12801,11 @@ impl std::fmt::Debug for PredicateCountPermissions {
 
 type ResourceEntryId = u64;
 type ResourceEntryIds = PersistentSet<ResourceEntryId>;
+
+/// Which held instances a run of clauses has taken: for each fact, the last
+/// entry taken. Entries are taken from the newest down.
+#[derive(Default)]
+pub struct TakenInstances(BTreeMap<ResourceFact, ResourceEntryId>);
 type ResourceOccurrenceIds = PersistentSet<ResourceOccurrenceId>;
 
 /// Identity of an owned resource occurrence, distinct from local entry IDs.
@@ -13288,6 +13301,9 @@ pub(super) struct ResourceContextIndex {
     /// Exclusive occurrence identities: named instances and conditional loop
     /// guard custody. Shape/pointer indexes below contain only named instances.
     pub(super) instances: PersistentMap<InstanceId, ResourceEntryIds>,
+    /// The owned composite each instance identity names. No two entries share
+    /// an identity.
+    pub(super) held_instances: PersistentMap<HeldInstance, ResourceEntryId>,
     /// Only duplicated or malformed mutex authority atoms need a validity check.
     pub(super) suspect_mutex_authorities: PersistentMap<Resource, ()>,
     pub(super) invalid_mutex_authority_access: PersistentMap<Resource, usize>,
@@ -14979,6 +14995,9 @@ pub struct ResourceSpec {
     /// Source spellings for declared-resource arguments, used only when an
     /// argument cannot be evaluated. They do not affect contract identity.
     source_arguments: Option<Arc<[String]>>,
+    /// The clause names a resource whose definition hides a pointer. Read off
+    /// the definitions when they are installed, so no part of equality.
+    pub(in crate::kernel) hides_pointer: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -15113,6 +15132,7 @@ impl ResourceSpec {
         let spec = Self {
             term,
             cell_layout: None,
+            hides_pointer: false,
             mutex_authority_binding: None,
             resource_arguments: Arc::from([]),
             access,

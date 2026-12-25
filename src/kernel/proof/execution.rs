@@ -2752,6 +2752,9 @@ fn observed_containment_facts(
     children
         .iter()
         .filter_map(ResourceFact::owned_resource)
+        .filter(|child| {
+            crate::kernel::functions::containment_can_be_stated(parent, child, definitions)
+        })
         .map(|child| {
             witnesses.close(Proposition::ResourceContains {
                 parent: described(parent),
@@ -8169,13 +8172,19 @@ impl ExecutionProofCore {
         });
         let footprint_bound = self.last_footprint.as_ref().and_then(|footprint| {
             let bound = footprint.resource_bound.as_ref()?;
-            Some(Proposition::ResourceContains {
+            let child = Resource::Footprint(footprint.clone());
+            crate::kernel::functions::containment_can_be_stated(
+                bound,
+                &child,
+                function.composite_resource_definitions(),
+            )
+            .then(|| Proposition::ResourceContains {
                 // The region's footprint is what the bound covered at its entry.
                 parent: Box::new(bound.described_in(
                     function.composite_resource_definitions(),
                     &footprint.entry_description(),
                 )),
-                child: Box::new(Resource::Footprint(footprint.clone())),
+                child: Box::new(child),
             })
         });
         if let Some(fact) = &footprint_bound {

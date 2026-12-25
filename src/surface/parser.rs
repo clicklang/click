@@ -8468,15 +8468,16 @@ impl Parser {
         }
         if let Some((receiver, width)) = self.object_resource_selector() {
             let name = object_model::object_resource_spelling(receiver);
-            if let Some(identity) = self
+            if let Some((identity, family)) = self
                 .names
                 .resource_bindings
                 .get(&name)
-                .and_then(|(identity, _)| identity.instance())
+                .and_then(|(identity, family)| Some((identity.instance()?, family.clone())))
             {
                 self.position += width;
                 return Ok(ResourceSubject::Instance {
                     name,
+                    family,
                     identity,
                     at: None,
                 });
@@ -8484,14 +8485,15 @@ impl Parser {
         }
         if let Some(name) = self.peek_ident()
             && self.peek_next() != Some(&Token::LParen)
-            && let Some(identity) = self
+            && let Some((identity, family)) = self
                 .names
                 .resource_bindings
                 .get(name)
-                .and_then(|(identity, _)| identity.instance())
+                .and_then(|(identity, family)| Some((identity.instance()?, family.clone())))
         {
             let subject = ResourceSubject::Instance {
                 name: name.to_string(),
+                family,
                 identity,
                 at: None,
             };
@@ -8654,8 +8656,12 @@ impl Parser {
                 ))
             })?;
             if let Some(ResourceClause::Named { binding, .. }) = target {
+                let SyntaxTerm::Call { name: family, .. } = &call else {
+                    unreachable!();
+                };
                 return Ok(ResourceSubject::Instance {
                     name: crate::surface::diagnostics::describe_contract_expression(&call),
+                    family: family.clone(),
                     identity: binding.instance()?,
                     at: None,
                 });

@@ -2705,6 +2705,8 @@ pub enum ResourceSubject {
     Emp,
     Instance {
         name: String,
+        /// The declared resource the binder is an instance of.
+        family: String,
         identity: crate::kernel::InstanceId,
         /// `at(point, name)`: the instance as it was held at that recorded
         /// state, for an instance the current state no longer holds.
@@ -11333,6 +11335,9 @@ pub(super) struct ResourceEnvironment {
     /// The same definitions prepared once for every function of the file.
     prepared_definitions:
         std::sync::Arc<std::sync::OnceLock<crate::kernel::PreparedCompositeResourceDefinitions>>,
+    /// The resources whose arguments do not determine the memory they cover:
+    /// those that bind a pointer in their body, or hold one that does.
+    hiding: std::sync::Arc<std::collections::BTreeSet<String>>,
     /// C layouts are file-local, but resource bodies are shared by every
     /// function in that file. Retain them so struct-pointer arithmetic in a
     /// composite body keeps its physical element width.
@@ -11390,12 +11395,19 @@ impl ResourceEnvironment {
                     })
                     .collect(),
             ),
+            hiding: std::sync::Arc::new(resources_hiding_a_pointer(definitions)),
             definitions: definitions
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))
                 .collect(),
             struct_layouts: struct_layouts.clone(),
         }
+    }
+
+    /// Whether equal arguments can name two `name` resources that cover
+    /// different memory, because each hides a pointer of its own.
+    fn hides_pointer(&self, name: &str) -> bool {
+        self.hiding.contains(name)
     }
 
     fn get(&self, name: &str) -> Option<&ResourceDefinition> {
@@ -11412,6 +11424,63 @@ impl ResourceEnvironment {
     fn struct_layouts(&self) -> &BTreeMap<String, crate::languages::interface::RecordLayout> {
         &self.struct_layouts
     }
+}
+
+/// The names of the definitions that bind a pointer in their body, and of
+/// those that own or view one, at any depth. Read from the source, so that a
+/// definition's own facts are checked before any definition is compiled.
+fn resources_hiding_a_pointer(
+    definitions: &[ResourceDefinition],
+) -> std::collections::BTreeSet<String> {
+    fn names<'a>(clause: &'a ResourceClause, held: &mut Vec<&'a str>) {
+        match clause {
+            ResourceClause::Conditional { resource, .. }
+            | ResourceClause::Named { resource, .. }
+            | ResourceClause::Quantified { resource, .. } => names(resource, held),
+            ResourceClause::Declared {
+                name,
+                resource_type_arguments,
+                ..
+            } => {
+                held.push(name);
+                for argument in resource_type_arguments {
+                    names(argument, held);
+                }
+            }
+            ResourceClause::ViewMemory(_)
+            | ResourceClause::OwnMemory(_)
+            | ResourceClause::MemoryAggregate { .. }
+            | ResourceClause::Iterated(_) => {}
+        }
+    }
+    let mut holders = BTreeMap::<&str, Vec<&str>>::new();
+    let mut hiding = std::collections::BTreeSet::new();
+    let mut pending = Vec::new();
+    for definition in definitions {
+        let mut bodies: Vec<_> = definition.composite_body().into_iter().collect();
+        let mut held = Vec::new();
+        while let Some(body) = bodies.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            if !body.witnesses.is_empty() {
+                pending.push(definition.name());
+            }
+            for clause in &body.contains {
+                names(clause, &mut held);
+            }
+            held.extend(body.children.iter().map(|child| child.resource.as_str()));
+            let arms = body.matched.iter().flat_map(|matched| &matched.arms);
+            bodies.extend(arms.map(|arm| &arm.body));
+        }
+        for name in held {
+            holders.entry(name).or_default().push(definition.name());
+        }
+    }
+    while let Some(name) = pending.pop() {
+        if hiding.insert(name.to_string()) {
+            pending.extend(holders.get(name).into_iter().flatten());
+        }
+    }
+    hiding
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

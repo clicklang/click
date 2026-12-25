@@ -89,7 +89,7 @@ pub(in crate::kernel) struct Refuted(pub(in crate::kernel) String);
 
 /// Read a tag as uint64 using the C promotion rules. An existing uint64 keeps
 /// its exact producer, even when the input is the numeric part of a pointer.
-pub(super) fn tag_word(value: &ProgramValue) -> Option<KernelTerm> {
+pub(in crate::kernel) fn tag_word(value: &ProgramValue) -> Option<KernelTerm> {
     if let ProgramValue::UInt64(word) = value.numeric_value() {
         return Some(word.operand_root().clone());
     }

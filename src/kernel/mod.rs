@@ -54,6 +54,7 @@ mod resource_description;
 mod thread_confinement;
 pub use functions::ResourceBodyClauseRecord;
 pub use functions::check_produced_view_source;
+pub use functions::containment_can_be_stated;
 pub use functions::interface_join_instance_fields;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
@@ -62,10 +63,11 @@ pub use functions::unfold_resource_instance_naming_cells;
 pub use functions::with_program_function_result;
 pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
-    composite_resource_contained_value_domains, instance_body_memory_children,
-    instantiate_composite_resource_facts_at, instantiate_composite_resource_facts_in,
-    instantiate_private_member_body_facts, lower_composite_resource_condition,
-    lower_composite_resource_contained, lower_composite_resource_required_facts,
+    choose_fold_witnesses, composite_resource_contained_value_domains,
+    instance_body_memory_children, instantiate_composite_resource_facts_at,
+    instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
+    lower_composite_resource_condition, lower_composite_resource_contained,
+    lower_composite_resource_required_facts, resource_hides_pointer, select_opened_instance,
 };
 pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
 pub use resource_description::{ResourceDescription, ResourceReference};

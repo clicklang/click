@@ -1971,6 +1971,7 @@ impl ProgramFunction {
         let interface = Arc::make_mut(&mut self.contract_interface);
         interface.resource_requires = requires;
         interface.resource_ensures = ensures;
+        mark_hidden_pointers(interface);
         interface.representation_copy = interface.representation_transfer();
         let rule =
             super::super::functions::SummaryResourceTransferRule::compile(&self.contract_interface);
@@ -1980,6 +1981,7 @@ impl ProgramFunction {
 
     pub fn with_resource_constructors(mut self, constructors: Vec<ResourceSpec>) -> Self {
         Arc::make_mut(&mut self.contract_interface).resource_constructors = constructors;
+        mark_hidden_pointers(Arc::make_mut(&mut self.contract_interface));
         self
     }
 
@@ -2131,6 +2133,7 @@ impl ProgramFunction {
         let interface = Arc::make_mut(&mut self.contract_interface);
         interface.composite_definitions_need_entry_cases = prepared.need_entry_cases;
         interface.composite_resource_definitions = Arc::clone(&prepared.definitions);
+        mark_hidden_pointers(interface);
         let rule =
             super::super::functions::SummaryResourceTransferRule::compile(&self.contract_interface);
         Arc::make_mut(&mut self.contract_interface).resource_transfer_rule = Arc::new(rule);
@@ -2544,6 +2547,7 @@ impl CompositeResourceDefinition {
             contains_mutex_authority: false,
             has_a_view: false,
             nests_a_view: false,
+            hides_pointer: false,
             authorized: false,
             reaches_population: false,
             may_own_allocation: false,
@@ -6317,6 +6321,50 @@ impl PopulationEnsureMarks {
 pub struct PreparedCompositeResourceDefinitions {
     definitions: Arc<[CompositeResourceDefinition]>,
     need_entry_cases: bool,
+}
+
+/// Whether `name` is a resource of `definitions`, sorted by name, that hides a
+/// pointer, in its body or in a resource its body owns.
+pub fn declared_resource_hides_pointer(
+    name: &str,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    definitions
+        .binary_search_by(|definition| {
+            crate::instrumentation::record_deterministic_work(1);
+            definition.name().cmp(name)
+        })
+        .is_ok_and(|index| definitions[index].hides_pointer)
+}
+
+fn clause_hides_pointer(
+    clause: &ResourceSpec,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    clause.family() == ResourceFamily::Composite
+        && clause
+            .declared_name()
+            .is_some_and(|name| declared_resource_hides_pointer(name, definitions))
+}
+
+/// Mark the `clauses` that name a resource of `definitions`, sorted by name,
+/// whose body hides a pointer.
+pub fn mark_clauses_hiding_pointers(
+    clauses: &mut [ResourceSpec],
+    definitions: &[CompositeResourceDefinition],
+) {
+    for clause in clauses {
+        clause.hides_pointer = clause_hides_pointer(clause, definitions);
+    }
+}
+
+/// Mark the contract clauses that name a resource hiding a pointer, once both
+/// the clauses and the definitions are there.
+fn mark_hidden_pointers(interface: &mut FunctionContractInterface) {
+    let definitions = &interface.composite_resource_definitions;
+    mark_clauses_hiding_pointers(&mut interface.resource_requires, definitions);
+    mark_clauses_hiding_pointers(&mut interface.resource_ensures, definitions);
+    mark_clauses_hiding_pointers(&mut interface.resource_constructors, definitions);
 }
 
 impl PreparedCompositeResourceDefinitions {
