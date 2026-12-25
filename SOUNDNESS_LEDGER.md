@@ -2417,3 +2417,4 @@ generated in resource bodies. Speed not measured.
 - 05:09 (real, 12-25): #7942 merged (rows 281, 311). Lane 11 combined d2f9a34436: attacks 05:25, Rust 05:35.
 - 05:09 (real, 12-25): #7710 local bee213b1bb (+1,694/-248 src, no new losses); gate etc. queued; then push draft, lane 11 full Rust suite.
 - 05:09 (real, 12-25): 338 + Stack::pop repair (lane 22, claude/soundness-22-abstract-value-extent): +138/-77 src, no losses seen, tests running -> USER.
+- 05:11 (real, 12-25): #7918 (139) all checks clean; ready + auto-merge ON.
