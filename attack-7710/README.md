@@ -1,6 +1,8 @@
 # Programs run against #7710
 
-Not for merging. 1,072 programs, each marked `T` (a true claim) or `F` (a false claim).
+Not for merging. 1,128 programs: 1,072 marked `T` (a true claim) or `F` (a false claim), and 56
+in `p3` and `p4` marked `?`, contracts that view a resource twice or view and own it. The `?`
+programs get the same verdict on master and #7710; those accepted are true, or harmless as `R20` is.
 
 - C: `CLICK=<binary> J=4 python3 run.py p1.txt [name ...]` for `p1`..`p9`, `pa`..`ph`.
 - C++ and Rust: `CLICK=<binary> EXP=<click-cpp-exporter> CLICK_CHARON=<charon> python3 runx.py x1.txt`
