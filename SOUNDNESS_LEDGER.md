@@ -2919,3 +2919,4 @@ generated in resource bodies. Speed not measured.
 - 22:53 (real, 12-25): PAIR pushed 767dd1743 (number 10 + 345/347 + master ab2099e24): lane 26's 2+3 programs refused; set-13 43 pending; lanes 1, 19 redirected to it, lane 3 moves 335 onto it.
 - 22:58 (real, 12-25): number 10 + master 525fa34d71: projects PASS no cost, 0 of ~4,700 false, 520 random: +40/-3 correct (losses a,b in notif 6f5972cf; add to pair text). 335 on 8fafa: 9,718+3,263 programs, 214 false closed, 21 lost/24 gained; gate running.
 - 23:00 (real, 12-25): 373 reproduced on ab2099e243, 0 == 1; lane 21 refuses contains() of abstract owners (~130 lines, nothing checked in uses it) -> USER.
+- 23:11 (real, 12-25): check-in; lane 29 building a #7994 repair (constants via equalities/bounds; displaced-from-freed links), fixes most n==3 forms. Master 0395733bd6. #7996 still waits for the user.
