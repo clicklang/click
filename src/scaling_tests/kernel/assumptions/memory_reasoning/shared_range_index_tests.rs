@@ -82,3 +82,58 @@ fn wide_coordinate_reconstruction_retains_cold_index_dags() {
     }
     crate::instrumentation::assert_constant_work(&samples);
 }
+
+/// A resource step tests an access against every range it holds, and most
+/// ranges refuse it by order. The refusal of an access of two elements asks
+/// for the two orders and nothing else: whether its end fits an `int32` is a
+/// full decision, which once doubled the work of folding many buffers.
+#[test]
+fn a_range_refuses_a_wide_access_by_order_alone() {
+    let _session = VerificationSession::enter();
+    let variable = |id| {
+        KernelTerm::variable(
+            KernelType::Program(MachineIntegerType::Int32.program_type()),
+            Variable(id),
+        )
+    };
+    let base = Address::new("refused_access_end".into(), AddressOffset::constant(0));
+    let (zero, end) = (int32_literal(0), variable(1018330));
+    for position in [int32_literal(3), variable(1018331)] {
+        let mut samples = Vec::new();
+        for size in [4u32, 16, 64] {
+            let mut facts = PureFactContext::new();
+            for bound in 0..size {
+                facts = facts.assume_condition_field(
+                    index_comparison(
+                        CompareRelation::LessEqual,
+                        MachineOperandView::Shared(&position),
+                        MachineOperandView::Shared(&int32_literal(1000 + bound)),
+                    ),
+                    true,
+                );
+            }
+            let pointer = base.offset_by_shared_elements(
+                MachineOperandView::Shared(&position).retain(MachineIntegerType::Int32),
+                4,
+            );
+            let refusal = |bytes| {
+                let (accepted, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    facts.pointer_access_in_range(
+                        &pointer,
+                        bytes,
+                        &base,
+                        RangeBound::View(MachineOperandView::Shared(&zero)),
+                        RangeBound::View(MachineOperandView::Shared(&end)),
+                        4,
+                    )
+                });
+                assert!(!accepted);
+                work
+            };
+            samples.push((size, refusal(4), refusal(8)));
+        }
+        for &(size, one, two) in &samples {
+            assert!(two <= 2 * one + 32, "{size} facts: {samples:?}");
+        }
+    }
+}
