@@ -2621,3 +2621,4 @@ generated in resource bodies. Speed not measured.
 - 11:46 (real, 12-25): #7948 repair confirmed by lane 11 (17/45 variants no longer crash, nothing lost). #7907 GitHub green at 35e395b245. Lane 11 hunts new trait code.
 - 11:47 (real, 12-25): design D ready 05c946b54d local lane 2, +42/-26, nightly 15,326/15,340 (13 on master, 1 random) -> USER list, now EIGHT. Lane 2 maps master's 13 nightly failures to pending fixes; 2 examples tests unassigned.
 - 11:48 (real, 12-25): row 355 filed (lane 11, severe).
+- 11:52 (real, 12-25): 355 cause: generic impl compared only with the generic trait block (verification.rs ~6890-6950); 3 forms; lane 11 builds per-instance check (standing approval if <150 lines, nothing lost). 64 other trait/bound attacks refused.
