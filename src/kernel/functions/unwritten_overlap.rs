@@ -488,18 +488,38 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
     if written.has_initialized_bytes_under(pointer, width, assumptions) {
         return false;
     }
-    base_spellings(pointer, assumptions)
+    // So are those kept at the storage a store through it reaches: `q[i] = 1`
+    // is kept under `a + i`. Asked only of a read about to be refused.
+    let stored_through_it = || {
+        let storage = assumptions.equality_graph.storage_address(pointer);
+        [pointer, &storage].into_iter().any(|at| {
+            written.has_initialized_bytes_under(at, width, assumptions)
+                || assumptions.holds_written_cell(written, at, value_type)
+        })
+    };
+    // `q + 2 == a + 2` places `q + 3` as well.
+    spellings_on_its_line(pointer, assumptions)
         .iter()
         .skip(1)
         .any(|alias| {
             // An exact lookup: proving a containment here could evaluate a
             // read, which would ask this question again.
-            memory.written_storage_may_be_uninitialized(alias, width)
-                && !written.has_initialized_bytes_under(alias, width, assumptions)
+            let (skipped, length) = memory.part_in_unwritten_parameter_object(alias, width);
+            let part_is_written = |name: &Address| {
+                let at = name.offset_by_bytes(skipped);
+                let cell_covers = |value: ProgramValue| value.byte_width() >= length;
+                written.has_initialized_bytes_under(&at, length, assumptions)
+                    || (length < width && written.known_value(&at).is_some_and(cell_covers))
+            };
+            length != 0
+                && memory.written_storage_may_be_uninitialized(alias, width)
+                && !part_is_written(alias)
+                && !(length < width && part_is_written(pointer))
                 && !holds_a_stored_cell(written, alias, width)
                 && !assumptions
                     .has_memory_read_defined_evidence(written, read_point, alias, value_type)
         })
+        && !stored_through_it()
 }
 
 /// Whether a store left its value at exactly this spelling, which writes the

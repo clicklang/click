@@ -2953,7 +2953,24 @@ impl CheckedResourceObservation {
                         .directly_supporting_fact(fact, assumptions)
                         .is_some()
                 });
-        let borrowed = if before_state.borrow_bindings().is_empty() {
+        // A borrowing composite is an owned head with a hold on its
+        // source. The binding names that source, not a view of the head.
+        // Children are projections of the head's own occurrence, removed
+        // with it. Only a directly viewed head lends its borrow to them.
+        let held = observation_support.and_then(|(occurrence, _)| {
+            let binding = before_state.resources().borrow_dependency(occurrence)?;
+            (observed.is_own() && binding.hold.is_some()).then_some((occurrence, binding))
+        });
+        let borrowed = if let Some((_, binding)) = held {
+            let (ledger, holder) = before_state
+                .borrow_ledger()
+                .zip(before_state.borrow_participant())
+                .ok_or("resource observation has no active borrow holder")?;
+            ledger
+                .validate_view_binding(binding.clone(), holder)
+                .map_err(|_| "resource observation refused an inactive parent borrow")?;
+            None
+        } else if before_state.borrow_bindings().is_empty() {
             None
         } else {
             before_state
@@ -2963,13 +2980,28 @@ impl CheckedResourceObservation {
         let all_views = raw_children
             .iter()
             .filter_map(|fact| fact.core_with_assumptions(assumptions));
+        let held_views = held.map(|(owner, binding)| {
+            let resources = before_state.resources();
+            let mut views = resources.projected_views_of(owner);
+            // When the caller lent its own view, an identical observation
+            // of that input can already be present on its original binding.
+            // Return projection does not duplicate it on the new head.
+            if resources.view_fact_for_occurrence(binding.support) == Some(&binding.viewed) {
+                views.insert(&binding.viewed);
+            }
+            views
+        });
         let mut expected_views = Vec::new();
         for child in all_views {
             if before_state
                 .resources()
                 .contains_exact_representation(&child)
             {
-                if let Some(parent) = &borrowed {
+                if let Some(views) = &held_views {
+                    if !views.contains(&child) {
+                        return Err("resource observation cannot reuse a child of another owner");
+                    }
+                } else if let Some(parent) = &borrowed {
                     let existing = before_state
                         .unique_borrowed_resource_dependency(&child)
                         .map_err(

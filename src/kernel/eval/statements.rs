@@ -754,10 +754,20 @@ fn write_program_lvalue_paths_for_initialization(
     let lvalue_value_type = lvalue.value_type;
     let lvalue_classes = (lvalue.access_class(), lvalue.object_class());
     match lvalue.storage {
-        // A local of an abstract type holds its value in its binding: its
-        // object has no addressable bytes to store to.
+        // A local of a named type holds its value in its binding. A parameter
+        // whose address the body takes also has a block in the call's frame,
+        // which a borrow of it reads. A declared local's block is only its
+        // lifetime: one that is borrowed is an object in memory and does not
+        // come here.
         LValueStorage::Local { name } if matches!(lvalue_value_type, ProgramType::Parameter(_)) => {
             let mut state = state.clone();
+            if state
+                .locals
+                .slot(&name)
+                .is_some_and(|slot| slot.base.starts_with("local:frame:"))
+            {
+                stage_retained_stack_local(&mut state, &name, &value);
+            }
             state
                 .locals
                 .set_typed(name, value.into_native(), lvalue_value_type);
@@ -1380,10 +1390,13 @@ fn write_program_lvalue_paths_for_initialization(
                     read,
                 ));
             }
+            // For an abstract store the owned span is sizeof(T). The
+            // carrier's fixed width cannot identify that owner, so using
+            // it here would forget locals owned separately from the store.
             refresh_scalar_local_after_memory_store(
                 &mut state,
                 &written_pointer,
-                written_value.byte_width(),
+                crate::kernel::AccessExtent::of_type(written_value.program_type()),
                 &effective_assumptions,
             );
             if is_volatile {
@@ -2064,6 +2077,29 @@ fn execute_program_aggregate_copy_paths(
                 ));
                 continue;
             }
+            let bounds =
+                aggregate_copy_bounds_duty(state, source_pointer, layout, false, &copy_assumptions)
+                    .and_then(|read| {
+                        let write = aggregate_copy_bounds_duty(
+                            state,
+                            target_pointer,
+                            layout,
+                            true,
+                            &copy_assumptions,
+                        )?;
+                        Ok(read.into_iter().chain(write))
+                    });
+            match bounds {
+                Ok(duties) => obligations.extend(duties.map(ProofObligation::new)),
+                Err(refusal) => {
+                    paths.push(StatementExecutionPath::new(
+                        StatementOutcome::UndefinedBehavior(refusal),
+                        facts,
+                        obligations,
+                    ));
+                    continue;
+                }
+            }
             if matches!(destination, AggregateCopyDestination::Assignment)
                 && let Some(duty) = aggregate_copy_overlap_duty(
                     state,
@@ -2131,6 +2167,60 @@ fn current_store_owner(
             Proposition::ResourceComposition(owner) => Some(owner),
             _ => None,
         })
+}
+
+/// What a copy of `layout` still owes for the bytes it reads or, for `write`,
+/// stores at `pointer`: that all of them lie in the object there, as a field's
+/// own access owes. Storage this function reaches without a resource has no
+/// owned range to bound the copy, only its block. `Err` when a layout of
+/// unknown size is not the whole of its block.
+pub(in crate::kernel) fn aggregate_copy_bounds_duty(
+    state: &ExecutionState,
+    pointer: &Pointer,
+    layout: &AggregateLayout,
+    write: bool,
+    assumptions: &PureFactContext,
+) -> Result<Option<Proposition>, UndefinedBehavior> {
+    let memory = state.memory();
+    let logical = !write
+        && assumptions.should_allow_symbolic_contract_loads()
+        && !assumptions.should_require_owned_expression_loads();
+    if logical
+        || is_external_memory_pointer(pointer)
+        || memory.access_extent_in_bounds(pointer, layout.size().extent())
+    {
+        return Ok(None);
+    }
+    let Some(bytes) = layout.size().bytes() else {
+        let whole = pointer.offset.as_const() == Some(0)
+            && memory.block_allocation_size(&pointer.base)
+                == Some(&AllocationSize::of_layout(layout.size()));
+        return if whole {
+            Ok(None)
+        } else {
+            Err(UndefinedBehavior::InvalidMemory)
+        };
+    };
+    let duty = if write {
+        Proposition::MemoryCanStore {
+            memory: memory.clone(),
+            point: state.memory_point(),
+            pointer: pointer.address().clone(),
+            byte_width: bytes,
+        }
+    } else {
+        Proposition::memory_loadable(
+            memory,
+            state.memory_point(),
+            pointer.address().clone(),
+            crate::kernel::StoredMachineTerm::from(bytes),
+            false,
+        )
+    };
+    Ok(
+        (!assumptions.proves_exact(&duty) && !assumptions.proves_atomic_memory_or_resource(&duty))
+            .then_some(duty),
+    )
 }
 
 fn missing_aggregate_copy_write_resource(

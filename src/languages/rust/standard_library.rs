@@ -1,7 +1,8 @@
 //! The contracts Click supplies for the Rust core methods an import calls.
 //! They are knowns, as an `fn` contract is. The `Vec`, slice,
 //! slice-iterator, `ChunksExact`, `Option::unwrap` and `Result::unwrap`
-//! methods are generic `fn` blocks in `library/rust/core.interface.click`,
+//! methods are generic `fn` blocks in `library/rust/core.interface.click`
+//! and `library/rust/index.interface.click`,
 //! written out at each instance as a sidecar's generic functions are. The
 //! integer methods are one-line `fn` contracts in
 //! `library/rust/integers.interface.click`, `u32::min`, each stating its result with
@@ -31,6 +32,8 @@ pub(super) const VEC: &str = "Vec::";
 /// the core types, `type Box<T> { ... }`.
 const CORE_LIBRARY: &str = include_str!("../../../library/rust/core.interface.click");
 
+const INDEX_LIBRARY: &str = include_str!("../../../library/rust/index.interface.click");
+
 /// The library text declaring the Rust core types' type resources.
 pub fn type_resource_library() -> &'static str {
     CORE_LIBRARY
@@ -47,7 +50,10 @@ const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["Vec", "push"], CORE_LIBRARY),
     (&["Vec", "pop"], CORE_LIBRARY),
     (&["Vec", "len"], CORE_LIBRARY),
-    (&["Vec", "index"], CORE_LIBRARY),
+    (&["Vec", "index"], INDEX_LIBRARY),
+    (&["Vec", "index", "on_expiry"], INDEX_LIBRARY),
+    (&["Vec", "index_mut"], INDEX_LIBRARY),
+    (&["Vec", "index_mut", "on_expiry"], INDEX_LIBRARY),
     (&["slice", "swap"], CORE_LIBRARY),
     (&["slice", "split_at"], CORE_LIBRARY),
     (&["slice", "split_at_mut"], CORE_LIBRARY),
@@ -105,6 +111,38 @@ fn library_function(function: &super::schema::Function) -> Option<(String, &'sta
 /// importer name ([`library_function`]).
 pub(super) fn library_generic(function: &super::schema::Function) -> Option<String> {
     library_function(function).map(|(generic, _)| generic)
+}
+
+/// A library operation returning a reference can also declare the
+/// transition at the end of that loan. Only a resolved library instance
+/// can have a companion. A similarly named crate item has no effect.
+pub(super) fn on_expiry(function: &super::schema::Function) -> Option<String> {
+    if !matches!(function.return_type, super::schema::Type::Reference { .. }) {
+        return None;
+    }
+    let mut companion = library_generic(function)?;
+    super::names::push_path_segment(&mut companion, "on_expiry");
+    if !is_library_generic(&companion) {
+        return None;
+    }
+    for argument in super::names::split_type_arguments(&function.name).1 {
+        super::names::push_type_argument(&mut companion, &argument);
+    }
+    Some(companion)
+}
+
+/// A loan of a mutable receiver suspends the receiver's value. Pass the
+/// value saved before the call to the companion as its last argument.
+/// This is an observation, so it transfers no ownership by itself.
+pub(super) fn expiry_snapshot(function: &super::schema::Function) -> Option<&super::schema::Type> {
+    use super::schema::Type;
+    match &function.parameters.first()?.value_type {
+        Type::Reference {
+            mutable: true,
+            pointee,
+        } => Some(pointee),
+        _ => None,
+    }
 }
 
 /// Whether `generic`, a function's importer name, is a Click library

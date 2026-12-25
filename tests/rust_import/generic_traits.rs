@@ -239,6 +239,164 @@ fn charon_generic_implementations_are_verified_once_for_every_type() {
     }
 }
 
+// A call through `Keep<i32>` may run a generic implementation, so the
+// implementation answers to that instance's own block too, whether or not a
+// call names the implementation at `i32`.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a live capture and twelve crate checks"]
+fn charon_generic_implementations_refine_each_instance_block() {
+    let p = Project::isolated("");
+    let source = r#"
+        pub trait Keep<T> { fn keep(&self, x: T) -> T; }
+        pub struct Echo;
+        impl<T> Keep<T> for Echo { fn keep(&self, x: T) -> T { x } }
+        pub fn bound<K: Keep<i32>>(k: &K, x: i32) -> i32 { k.keep(x) }
+        pub fn object(k: &dyn Keep<i32>, x: i32) -> i32 { k.keep(x) }
+        pub fn through_bound() -> i32 { let e = Echo; bound(&e, 3) }
+        pub fn through_object() -> i32 { let e = Echo; object(&e, 3) }
+
+        pub trait Pick<A, B> { fn pick(&self, a: A, b: B) -> A; }
+        pub struct Left;
+        impl<T> Pick<T, i32> for Left { fn pick(&self, a: T, _b: i32) -> T { a } }
+        pub fn left(p: &dyn Pick<u8, i32>, a: u8) -> u8 { p.pick(a, 1) }
+        pub fn through_left() -> u8 { let l = Left; left(&l, 3) }
+        pub fn other(p: &dyn Pick<i32, u8>, a: i32) -> i32 { p.pick(a, 1) }
+
+        pub trait Holder<V> { fn put(&mut self, x: V); fn get(&self) -> V; }
+        pub struct Wrap<V> { pub value: V, pub puts: u32 }
+        impl<V: Copy> Holder<V> for Wrap<V> {
+            fn put(&mut self, x: V) { self.value = x; }
+            fn get(&self) -> V { self.value }
+        }
+        pub fn store(h: &mut dyn Holder<u32>, x: u32) -> u32 { h.put(x); h.get() }
+        pub fn through_store() -> u32 {
+            let mut w = Wrap { value: 0, puts: 7 };
+            store(&mut w, 3)
+        }
+        pub fn direct() -> u32 {
+            let mut w = Wrap { value: 0u32, puts: 7 };
+            w.put(3);
+            w.get()
+        }
+    "#;
+    fs::write(p.root.join("lib.rs"), source).unwrap();
+    let roots = [
+        "through_bound",
+        "through_object",
+        "through_left",
+        "other",
+        "through_store",
+        "direct",
+    ]
+    .map(|root| format!("demo::{root}"));
+    fs::write(
+        p.config(),
+        serde_json::to_vec(&serde_json::json!({
+            "schema": 4, "language": "rust", "target": "x86_64-unknown-linux-gnu",
+            "source": "lib.rs", "exporter": std::env::var("CLICK_CHARON").unwrap(),
+            "artifact": "crate.ullbc",
+            "crate": {
+                "name": "demo", "edition": "2021", "features": [], "roots": roots,
+                "files": ["lib.rs"],
+            },
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    p.adopt_config();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let sidecar = r#"verifying "lib.rs";
+trait demo::Keep<T> { fn keep(&self, x: T) -> T { ensures result == x; } }
+trait demo::Keep<i32> { fn keep(&self, x: i32) -> i32 { requires x <= 9; ensures result == x and result <= x; ensures result <= 9; } }
+impl<T> demo::Keep<T> for demo::Echo { fn keep(&self, x: T) -> T { ensures result == x; } }
+fn demo::bound<K: demo::Keep<i32>>(k: &K, x: i32) -> i32 { requires x <= 9; ensures result <= 9; }
+fn demo::object(k: &dyn demo::Keep<i32>, x: i32) -> i32 { requires x <= 9; ensures result <= 9; }
+fn demo::through_bound() -> i32 { ensures result <= 9; }
+fn demo::through_object() -> i32 { ensures result <= 9; }
+
+trait demo::Pick<A, B> { fn pick(&self, a: A, b: B) -> A { ensures true; } }
+trait demo::Pick<u8, i32> { fn pick(&self, a: u8, b: i32) -> u8 { ensures result == a; } }
+trait demo::Pick<i32, u8> { fn pick(&self, a: i32, b: u8) -> i32 { ensures result == 5; } }
+impl<T> demo::Pick<T, i32> for demo::Left { fn pick(&self, a: T, _b: i32) -> T { ensures result == a; } }
+fn demo::left(p: &dyn demo::Pick<u8, i32>, a: u8) -> u8 { ensures result == a; }
+fn demo::through_left() -> u8 { ensures result == 3; }
+fn demo::other(p: &dyn demo::Pick<i32, u8>, a: i32) -> i32 { ensures result == 5; }
+
+trait demo::Holder<V> {
+    function held(self) -> V;
+    fn put(&mut self, x: V) { ensures held(self) == x; }
+    fn get(&self) -> V { ensures result == held(self); }
+}
+trait demo::Holder<u32> { fn put(&mut self, x: u32) { requires x <= 9; ensures held(self) <= 9; } }
+impl<V: Copy> demo::Holder<V> for demo::Wrap<V> {
+    function held(self) -> V { self.value }
+    fn put(&mut self, x: V) { }
+    fn get(&self) -> V { }
+}
+fn demo::store(h: &mut dyn demo::Holder<u32>, x: u32) -> u32 { requires x <= 9; ensures result == x; }
+fn demo::through_store() -> u32 { ensures result == 3; }
+fn demo::direct() -> u32 { ensures result == 3; }
+"#;
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let generic_block =
+        "trait demo::Keep<T> { fn keep(&self, x: T) -> T { ensures result == x; } }\n";
+    let keep = "`<demo::Echo as demo::Keep<i32>>::keep` does not refine the trait method \
+                interface `demo::Keep<i32>::keep`";
+    for (changes, expected) in [
+        // No implementation returns 5 for 3.
+        (
+            vec![("ensures result <= 9; } }", "ensures result == 5; } }")],
+            keep,
+        ),
+        // Its clauses hold where its own `requires` does, and no further.
+        (
+            vec![(
+                "requires x <= 9; ensures result == x and result <= x; ensures result <= 9; } }",
+                "ensures result <= 9; } }",
+            )],
+            keep,
+        ),
+        // An instance block needs no generic block to bind its callers.
+        (
+            vec![
+                (generic_block, ""),
+                ("ensures result <= 9; } }", "ensures result == 5; } }"),
+            ],
+            keep,
+        ),
+        // The implementation covers the instances its fixed argument matches.
+        (
+            vec![(
+                "b: i32) -> u8 { ensures result == a;",
+                "b: i32) -> u8 { ensures result == 5;",
+            )],
+            "`<demo::Left as demo::Pick<u8, i32>>::pick` does not refine the trait method \
+             interface `demo::Pick<u8, i32>::pick`",
+        ),
+        // An object's state is read by the implementation's definitions.
+        (
+            vec![("ensures held(self) <= 9;", "ensures held(self) == 5;")],
+            "`<demo::Wrap<u32> as demo::Holder<u32>>::put` does not refine the trait method \
+             interface `demo::Holder<u32>::put`",
+        ),
+    ] {
+        let mut invalid = sidecar.to_string();
+        for (before, after) in changes {
+            assert!(invalid.contains(before), "{before}");
+            invalid = invalid.replacen(before, after, 1);
+        }
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+            .err()
+            .expect("an instance's promise the generic implementation does not keep must fail");
+        let rendered = format!("{error}");
+        let rendered = click::languages::rust::names::display_rust_names(&rendered);
+        assert!(rendered.contains(expected), "{rendered}");
+    }
+}
+
 const STRUCT_SIDECAR: &str = include_str!("../../design/charon-trial/generic-structs/cells.click");
 
 // A generic struct's fields of `T` are values of `T` in memory: generic
@@ -361,6 +519,36 @@ fn charon_references_to_type_parameter_values_are_verified_once() {
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
         assert!(rendered.contains(&expected), "{rendered}");
+    }
+}
+
+// `slot[0..sizeof(T)]` read as bytes at `T` is four `u32`s at the caller, whose
+// `slots.b` starts one `u32` after the `slots.a` it gave away.
+#[test]
+fn charon_a_generic_range_does_not_grow_at_an_instance() {
+    let p = Project::from_fixture("design/charon-trial/generic-refs");
+    fs::write(p.root.join("borrow.click"), REFERENCE_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    let put = "slot: &mut T, value: T) {\n    owns *slot;";
+    assert!(REFERENCE_SIDECAR.contains(put));
+    for range in [
+        "slot[0..sizeof(T)]",
+        "slot[0u64..sizeof(T)]",
+        "uninitialized(slot[0u64..sizeof(T)])",
+    ] {
+        let widened =
+            format!("slot: &mut T, value: T) {{\n    consumes *slot;\n    produces {range};");
+        let error = ProgramVerificationSession::new_program_prepared(
+            &REFERENCE_SIDECAR.replacen(put, &widened, 1),
+            &prepared,
+        )
+        .err()
+        .unwrap_or_else(|| panic!("accepted `{range}`"));
+        let rendered = format!("{error:?} {error}");
+        assert!(
+            rendered.contains("counts bytes, but its base does not point to bytes"),
+            "{rendered}"
+        );
     }
 }
 
