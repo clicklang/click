@@ -1294,6 +1294,49 @@ index 0000000000..9613549af9
 +```expect
 +fail: did not prove every invariant obligation
 +```
+diff --git a/mdtests/a_memset_struct_is_folded_once_its_bytes_are_stated_defined.md b/mdtests/a_memset_struct_is_folded_once_its_bytes_are_stated_defined.md
+new file mode 100644
+index 0000000000..67cb566f3b
+--- /dev/null
++++ b/mdtests/a_memset_struct_is_folded_once_its_bytes_are_stated_defined.md
+@@ -0,0 +1,37 @@
++# A struct cleared by `memset` is folded
++
++`memset` promises each byte `defined`. One step states that of all the bytes of
++the struct, and the fold reads it.
++
++```c filename=t.c
++struct s { int a; int b; };
++void *memset(void *p, int c, unsigned long n);
++void *memcpy(void *d, const void *s, unsigned long n);
++void f(struct s *s) { memset(s, 0, 8); }
++```
++
++```click
++verifying "t.c";
++
++resource ws(s: struct s*) {
++    owns *s;
++}
++
++void f(struct s* s) {
++    consumes uninitialized(*s);
++    produces ws(s);
++} by {
++    step_until(function.exit);
++    have forall (k: uint64) {
++        0u64 <= k and k < 8u64 implies defined((s as (uint8*))[k])
++    } by {
++        close();
++    }
++    fold(ws(s));
++    close();
++}
++```
++
++```expect
++pass
++```
 diff --git a/mdtests/a_mutex_does_not_make_the_bytes_it_protects_written.md b/mdtests/a_mutex_does_not_make_the_bytes_it_protects_written.md
 new file mode 100644
 index 0000000000..59fe66783c
@@ -1416,6 +1459,48 @@ index 0000000000..62b6f609a7
 +
 +```expect
 +fail: read of uninitialized storage
++```
+diff --git a/mdtests/a_partial_memset_does_not_write_the_whole_range.md b/mdtests/a_partial_memset_does_not_write_the_whole_range.md
+new file mode 100644
+index 0000000000..38347c0635
+--- /dev/null
++++ b/mdtests/a_partial_memset_does_not_write_the_whole_range.md
+@@ -0,0 +1,36 @@
++# A partial `memset` does not write the whole range
++
++The last byte of `p[1]` was never written.
++
++```c filename=t.c
++struct s { int a; int b; };
++void *memset(void *p, int c, unsigned long n);
++void *memcpy(void *d, const void *s, unsigned long n);
++void f(int *p) { memset(p, 0, 7); }
++```
++
++```click
++verifying "t.c";
++
++resource wp(p: int32*) {
++    owns p[0..2];
++}
++
++void f(int32* p) {
++    consumes uninitialized(p[0..2]);
++    produces wp(p);
++} by {
++    step_until(function.exit);
++    have forall (k: uint64) {
++        0u64 <= k and k < 7u64 implies defined((p as (uint8*))[k])
++    } by {
++        close();
++    }
++    fold(wp(p));
++    close();
++}
++```
++
++```expect
++fail: as initialized memory, but
 +```
 diff --git a/mdtests/a_push_extends_the_written_part_by_its_store.md b/mdtests/a_push_extends_the_written_part_by_its_store.md
 new file mode 100644
@@ -1570,6 +1655,344 @@ index 0000000000..78d7a572cf
 +```expect
 +fail: read of uninitialized storage
 +```
+diff --git a/mdtests/a_struct_with_an_array_field_is_folded_once_each_element_is_written.md b/mdtests/a_struct_with_an_array_field_is_folded_once_each_element_is_written.md
+new file mode 100644
+index 0000000000..89ca9cf916
+--- /dev/null
++++ b/mdtests/a_struct_with_an_array_field_is_folded_once_each_element_is_written.md
+@@ -0,0 +1,29 @@
++# A struct with an array field is folded once each element is written
++
++The stores of the elements together write the whole field.
++
++```c filename=t.c
++struct q { int n; int v[4]; };
++void f(struct q *q) { q->n = 1; q->v[0] = 0; q->v[1] = 1; q->v[2] = 2; q->v[3] = 3; }
++```
++
++```click
++verifying "t.c";
++
++resource wq(q: struct q*) {
++    owns *q;
++}
++
++void f(struct q* q) {
++    consumes uninitialized(*q);
++    produces wq(q);
++} by {
++    step_until(function.exit);
++    fold(wq(q));
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_struct_with_an_array_field_is_not_folded_with_an_unwritten_element.md b/mdtests/a_struct_with_an_array_field_is_not_folded_with_an_unwritten_element.md
+new file mode 100644
+index 0000000000..0e73a744c4
+--- /dev/null
++++ b/mdtests/a_struct_with_an_array_field_is_not_folded_with_an_unwritten_element.md
+@@ -0,0 +1,29 @@
++# A struct with an array field is not folded with an unwritten element
++
++`q->v[3]` was never written.
++
++```c filename=t.c
++struct q { int n; int v[4]; };
++void f(struct q *q) { q->n = 1; q->v[0] = 0; q->v[1] = 1; q->v[2] = 2; }
++```
++
++```click
++verifying "t.c";
++
++resource wq(q: struct q*) {
++    owns *q;
++}
++
++void f(struct q* q) {
++    consumes uninitialized(*q);
++    produces wq(q);
++} by {
++    step_until(function.exit);
++    fold(wq(q));
++    close();
++}
++```
++
++```expect
++fail: as initialized memory, but
++```
+diff --git a/mdtests/a_vector_with_a_size_t_length_does_not_grow_without_a_store.md b/mdtests/a_vector_with_a_size_t_length_does_not_grow_without_a_store.md
+new file mode 100644
+index 0000000000..85e03d37a2
+--- /dev/null
++++ b/mdtests/a_vector_with_a_size_t_length_does_not_grow_without_a_store.md
+@@ -0,0 +1,35 @@
++# A vector with a `size_t` length does not grow without a store
++
++The new last element was never written.
++
++```c filename=t.c
++struct vec { int *data; unsigned long len; unsigned long cap; };
++void f(struct vec *o, int x) { o->len = o->len + 1; }
++```
++
++```click
++verifying "t.c";
++
++resource v(o: struct vec*) {
++    owns *o;
++    owns o->data[0..o->len];
++    owns uninitialized(o->data[o->len..o->cap]);
++    fact o->len <= o->cap;
++    fact o->cap <= 1000;
++    fact separate(memory(*o), memory(o->data[0..o->cap]));
++}
++
++void f(struct vec* o, int32 x) {
++    owns v(o);
++    requires o->len < o->cap;
++} by {
++    unfold(v(o));
++    step_until(function.exit);
++    fold(v(o));
++    close();
++}
++```
++
++```expect
++fail: as initialized memory, but
++```
+diff --git a/mdtests/a_vector_with_a_size_t_length_does_not_read_its_spare_part.md b/mdtests/a_vector_with_a_size_t_length_does_not_read_its_spare_part.md
+new file mode 100644
+index 0000000000..cc15baec3a
+--- /dev/null
++++ b/mdtests/a_vector_with_a_size_t_length_does_not_read_its_spare_part.md
+@@ -0,0 +1,36 @@
++# A vector with a `size_t` length does not read its spare part
++
++Elements from `len` to `cap` may be unwritten.
++
++```c filename=t.c
++struct vec { int *data; unsigned long len; unsigned long cap; };
++int f(struct vec *o, unsigned long i) { int r = o->data[i]; return r; }
++```
++
++```click
++verifying "t.c";
++
++resource v(o: struct vec*) {
++    owns *o;
++    owns o->data[0..o->len];
++    owns uninitialized(o->data[o->len..o->cap]);
++    fact o->len <= o->cap;
++    fact o->cap <= 1000;
++    fact separate(memory(*o), memory(o->data[0..o->cap]));
++}
++
++int32 f(struct vec* o, uint64 i) {
++    owns v(o);
++    requires i < o->cap;
++    ensures result == result;
++} by {
++    unfold(v(o));
++    step_until(function.exit);
++    fold(v(o));
++    close();
++}
++```
++
++```expect
++fail: read of uninitialized storage
++```
+diff --git a/mdtests/a_vector_with_a_wide_length_is_read_and_grown.md b/mdtests/a_vector_with_a_wide_length_is_read_and_grown.md
+new file mode 100644
+index 0000000000..9346fda2b1
+--- /dev/null
++++ b/mdtests/a_vector_with_a_wide_length_is_read_and_grown.md
+@@ -0,0 +1,179 @@
++# A vector whose length is not an `int` is read and grown
++
++The written part and the spare part of the storage meet at `len`. Its type does
++not change what the clauses say.
++
++```c filename=t.c
++struct vec_ul { int *data; unsigned long len; unsigned long cap; };
++int read_ul(struct vec_ul *o, unsigned long i) { int r = o->data[i]; return r; }
++void push_ul(struct vec_ul *o, int x) { o->data[o->len] = x; o->len = o->len + 1; }
++void pop_ul(struct vec_ul *o) { o->len = o->len - 1; }
++void clear_ul(struct vec_ul *o) { o->len = 0; }
++struct vec_u { int *data; unsigned len; unsigned cap; };
++int read_u(struct vec_u *o, unsigned i) { int r = o->data[i]; return r; }
++void push_u(struct vec_u *o, int x) { o->data[o->len] = x; o->len = o->len + 1; }
++void pop_u(struct vec_u *o) { o->len = o->len - 1; }
++void clear_u(struct vec_u *o) { o->len = 0; }
++struct vec_l { int *data; long len; long cap; };
++int read_l(struct vec_l *o, long i) { int r = o->data[i]; return r; }
++void push_l(struct vec_l *o, int x) { o->data[o->len] = x; o->len = o->len + 1; }
++void pop_l(struct vec_l *o) { o->len = o->len - 1; }
++void clear_l(struct vec_l *o) { o->len = 0; }
++```
++
++```click
++verifying "t.c";
++
++resource v_ul(o: struct vec_ul*) {
++    owns *o;
++    owns o->data[0..o->len];
++    owns uninitialized(o->data[o->len..o->cap]);
++    fact o->len <= o->cap;
++    fact o->cap <= 1000;
++    fact separate(memory(*o), memory(o->data[0..o->cap]));
++}
++
++int32 read_ul(struct vec_ul* o, uint64 i) {
++    owns v_ul(o);
++    requires i < o->len;
++    ensures result == result;
++} by {
++    unfold(v_ul(o));
++    step_until(function.exit);
++    fold(v_ul(o));
++    close();
++}
++
++void push_ul(struct vec_ul* o, int32 x) {
++    owns v_ul(o);
++    requires o->len < o->cap;
++} by {
++    unfold(v_ul(o));
++    step_until(function.exit);
++    fold(v_ul(o));
++    close();
++}
++
++void pop_ul(struct vec_ul* o) {
++    owns v_ul(o);
++    requires 0 < o->len;
++} by {
++    unfold(v_ul(o));
++    step_until(function.exit);
++    fold(v_ul(o));
++    close();
++}
++
++void clear_ul(struct vec_ul* o) {
++    owns v_ul(o);
++} by {
++    unfold(v_ul(o));
++    step_until(function.exit);
++    fold(v_ul(o));
++    close();
++}
++
++resource v_u(o: struct vec_u*) {
++    owns *o;
++    owns o->data[0..o->len];
++    owns uninitialized(o->data[o->len..o->cap]);
++    fact o->len <= o->cap;
++    fact o->cap <= 1000;
++    fact separate(memory(*o), memory(o->data[0..o->cap]));
++}
++
++int32 read_u(struct vec_u* o, uint32 i) {
++    owns v_u(o);
++    requires i < o->len;
++    ensures result == result;
++} by {
++    unfold(v_u(o));
++    step_until(function.exit);
++    fold(v_u(o));
++    close();
++}
++
++void push_u(struct vec_u* o, int32 x) {
++    owns v_u(o);
++    requires o->len < o->cap;
++} by {
++    unfold(v_u(o));
++    step_until(function.exit);
++    fold(v_u(o));
++    close();
++}
++
++void pop_u(struct vec_u* o) {
++    owns v_u(o);
++    requires 0 < o->len;
++} by {
++    unfold(v_u(o));
++    step_until(function.exit);
++    fold(v_u(o));
++    close();
++}
++
++void clear_u(struct vec_u* o) {
++    owns v_u(o);
++} by {
++    unfold(v_u(o));
++    step_until(function.exit);
++    fold(v_u(o));
++    close();
++}
++
++resource v_l(o: struct vec_l*) {
++    owns *o;
++    owns o->data[0..o->len];
++    owns uninitialized(o->data[o->len..o->cap]);
++    fact 0 <= o->len;
++    fact o->len <= o->cap;
++    fact o->cap <= 1000;
++    fact separate(memory(*o), memory(o->data[0..o->cap]));
++}
++
++int32 read_l(struct vec_l* o, int64 i) {
++    owns v_l(o);
++    requires 0 <= i;
++    requires i < o->len;
++    ensures result == result;
++} by {
++    unfold(v_l(o));
++    step_until(function.exit);
++    fold(v_l(o));
++    close();
++}
++
++void push_l(struct vec_l* o, int32 x) {
++    owns v_l(o);
++    requires o->len < o->cap;
++} by {
++    unfold(v_l(o));
++    step_until(function.exit);
++    fold(v_l(o));
++    close();
++}
++
++void pop_l(struct vec_l* o) {
++    owns v_l(o);
++    requires 0 < o->len;
++} by {
++    unfold(v_l(o));
++    step_until(function.exit);
++    fold(v_l(o));
++    close();
++}
++
++void clear_l(struct vec_l* o) {
++    owns v_l(o);
++} by {
++    unfold(v_l(o));
++    step_until(function.exit);
++    fold(v_l(o));
++    close();
++}
++```
++
++```expect
++pass
++```
 diff --git a/mdtests/a_view_named_by_functions_does_not_reach_unwritten_bytes.md b/mdtests/a_view_named_by_functions_does_not_reach_unwritten_bytes.md
 new file mode 100644
 index 0000000000..38eb7c638c
@@ -1673,6 +2096,62 @@ index 0000000000..9f5adc523c
 +
 +```expect
 +pass
++```
+diff --git a/mdtests/a_view_of_a_guarded_clause_asks_for_written_elements.md b/mdtests/a_view_of_a_guarded_clause_asks_for_written_elements.md
+new file mode 100644
+index 0000000000..115a56aad2
+--- /dev/null
++++ b/mdtests/a_view_of_a_guarded_clause_asks_for_written_elements.md
+@@ -0,0 +1,50 @@
++# A `views` of a guarded clause asks for written elements
++
++The caller holds the elements as `uninitialized(...)`, so it cannot lend them
++to a callee that reads them.
++
++```c filename=t.c
++int g(int *d, int *o, int c);
++int f(int *d, int *o, int c) { return g(d, o, c); }
++```
++
++```click
++verifying "t.c";
++
++resource u(d: int32*, o: int32*, c: int32) {
++    owns o[0..c];
++    forall (k: int32) where 0 <= k and k < c {
++        if o[k] == 0 {
++            owns uninitialized(d[k..k + 1]);
++        }
++    }
++}
++
++resource w(d: int32*, o: int32*, c: int32) {
++    owns o[0..c];
++    forall (k: int32) where 0 <= k and k < c {
++        if o[k] == 0 {
++            owns d[k..k + 1];
++        }
++    }
++}
++
++extern int32 g(int32* d, int32* o, int32 c) {
++    views w(d, o, c);
++    ensures result == result;
++}
++
++int32 f(int32* d, int32* o, int32 c) {
++    owns u(d, o, c);
++    ensures result == result;
++} by {
++    unfold(u(d, o, c));
++    step_until(function.exit);
++    fold(u(d, o, c));
++    close();
++}
++```
++
++```expect
++fail: cannot supply `views w(d, o, c)` at this call
 +```
 diff --git a/mdtests/a_worker_that_replaces_a_written_block_leaves_the_new_one_unwritten.md b/mdtests/a_worker_that_replaces_a_written_block_leaves_the_new_one_unwritten.md
 new file mode 100644
@@ -1932,6 +2411,55 @@ index 0000000000..2323eafc5d
 +```expect
 +fail: read of uninitialized storage
 +```
+diff --git a/mdtests/a_written_guarded_clause_serves_as_an_uninitialized_one.md b/mdtests/a_written_guarded_clause_serves_as_an_uninitialized_one.md
+new file mode 100644
+index 0000000000..47230ecb40
+--- /dev/null
++++ b/mdtests/a_written_guarded_clause_serves_as_an_uninitialized_one.md
+@@ -0,0 +1,43 @@
++# A written guarded clause serves as an `uninitialized(...)` one
++
++Written elements may always be held with no claim about them.
++
++```c filename=t.c
++void f(int *d, int *o, int c) { }
++```
++
++```click
++verifying "t.c";
++
++resource u(d: int32*, o: int32*, c: int32) {
++    owns o[0..c];
++    forall (k: int32) where 0 <= k and k < c {
++        if o[k] == 0 {
++            owns uninitialized(d[k..k + 1]);
++        }
++    }
++}
++
++resource w(d: int32*, o: int32*, c: int32) {
++    owns o[0..c];
++    forall (k: int32) where 0 <= k and k < c {
++        if o[k] == 0 {
++            owns d[k..k + 1];
++        }
++    }
++}
++
++void f(int32* d, int32* o, int32 c) {
++    consumes w(d, o, c);
++    produces u(d, o, c);
++} by {
++    unfold(w(d, o, c));
++    step_until(function.exit);
++    fold(u(d, o, c));
++    close();
++}
++```
++
++```expect
++pass
++```
 diff --git a/mdtests/a_written_local_lent_beside_a_folded_resource_stays_written.md b/mdtests/a_written_local_lent_beside_a_folded_resource_stays_written.md
 new file mode 100644
 index 0000000000..a4ffd4e224
@@ -1995,6 +2523,56 @@ index 0000000000..97526ebe15
 +```
 +```expect
 +fail: could not establish `defined(*p)`
++```
+diff --git a/mdtests/an_uninitialized_guarded_clause_is_not_the_written_one.md b/mdtests/an_uninitialized_guarded_clause_is_not_the_written_one.md
+new file mode 100644
+index 0000000000..ab6b7cbb36
+--- /dev/null
++++ b/mdtests/an_uninitialized_guarded_clause_is_not_the_written_one.md
+@@ -0,0 +1,44 @@
++# An `uninitialized(...)` guarded clause is not held as the written one
++
++`u` and `w` have one body, except that `u` says its elements may be unwritten.
++Holding the clause of `u` does not give the clause of `w`.
++
++```c filename=t.c
++void f(int *d, int *o, int c) { }
++```
++
++```click
++verifying "t.c";
++
++resource u(d: int32*, o: int32*, c: int32) {
++    owns o[0..c];
++    forall (k: int32) where 0 <= k and k < c {
++        if o[k] == 0 {
++            owns uninitialized(d[k..k + 1]);
++        }
++    }
++}
++
++resource w(d: int32*, o: int32*, c: int32) {
++    owns o[0..c];
++    forall (k: int32) where 0 <= k and k < c {
++        if o[k] == 0 {
++            owns d[k..k + 1];
++        }
++    }
++}
++
++void f(int32* d, int32* o, int32 c) {
++    consumes u(d, o, c);
++    produces w(d, o, c);
++} by {
++    unfold(u(d, o, c));
++    step_until(function.exit);
++    fold(w(d, o, c));
++    close();
++}
++```
++
++```expect
++fail: missing resource fact
 +```
 diff --git a/mdtests/an_unwritten_byte_named_from_one_pointer_is_written_from_another.md b/mdtests/an_unwritten_byte_named_from_one_pointer_is_written_from_another.md
 index 858f0dc433..758883b6c0 100644
@@ -4505,7 +5083,7 @@ index 80d881d5e0..3d105b056b 100644
      read_may_meet_unwritten_object, read_may_meet_unwritten_padding,
      read_meets_unwritten_storage_through_an_alias,
 diff --git a/src/kernel/functions/call_initialization.rs b/src/kernel/functions/call_initialization.rs
-index 64ff2b0b51..5e86e4063b 100644
+index 64ff2b0b51..c5df5cb299 100644
 --- a/src/kernel/functions/call_initialization.rs
 +++ b/src/kernel/functions/call_initialization.rs
 @@ -10,6 +10,7 @@
@@ -4555,7 +5133,7 @@ index 64ff2b0b51..5e86e4063b 100644
              && let Some(requirement) =
                  crate::kernel::api::contract_certification::input_initialization::initialized_input_range_fact(
                      state, interface, segment, range,
-@@ -526,6 +530,497 @@ pub(super) fn call_input_initialization<'a>(
+@@ -526,6 +530,498 @@ pub(super) fn call_input_initialization<'a>(
      Ok(unresolved)
  }
  
@@ -4606,6 +5184,7 @@ index 64ff2b0b51..5e86e4063b 100644
 +                symbolic_range_is_defined(state, names, segment, range, assumptions)
 +            })
 +            && !held_range_is_written(state, range, assumptions)
++            && !range_is_stated_defined(state, range, assumptions)
 +            && !range_is_written_as_owned(
 +                state,
 +                range,
@@ -5053,7 +5632,7 @@ index 64ff2b0b51..5e86e4063b 100644
  /// The parameter a segment's address is computed from.
  fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
      match expression {
-@@ -540,6 +1035,124 @@ fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
+@@ -540,6 +1036,179 @@ fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
      }
  }
  
@@ -5115,7 +5694,9 @@ index 64ff2b0b51..5e86e4063b 100644
 +}
 +
 +/// Whether a fact states every element of `range` defined at this state: one
-+/// exact lookup for each scalar type the elements may have.
++/// exact lookup for each scalar type the elements may have. A range of known
++/// size may be stated byte by byte instead, at the `uint64` index a proof
++/// writes after `memset`: one more lookup.
 +pub fn range_is_stated_defined(
 +    state: &ExecutionState,
 +    range: &MemoryRange,
@@ -5127,6 +5708,18 @@ index 64ff2b0b51..5e86e4063b 100644
 +        .any(|cell| {
 +            assumptions.settles_exactly(&initialized_scalar_range_fact(state, range, *cell))
 +        })
++        || range.constant_byte_count().is_some_and(|bytes| {
++            let literal = |value: u32| {
++                KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value))
++            };
++            let bytes =
++                MemoryRange::new_wide(range.start_pointer(), &literal(0), &literal(bytes), 1);
++            assumptions.settles_exactly(&initialized_scalar_range_fact(
++                state,
++                &bytes,
++                ProgramType::UInt8,
++            ))
++        })
 +}
 +
 +/// Whether `part`, which is written, covers `range` up to one more element at
@@ -5137,48 +5730,89 @@ index 64ff2b0b51..5e86e4063b 100644
 +    range: &MemoryRange,
 +    assumptions: &PureFactContext,
 +) -> bool {
-+    use crate::kernel::assumptions::{index_binary, index_comparison};
++    use crate::kernel::assumptions::{
++        index_binary, index_comparison, wide_index_binary, wide_index_comparison,
++    };
 +    use crate::kernel::primitives::memory_range_covers;
 +    if memory_range_covers(part, range, assumptions) {
 +        return true;
 +    }
-+    if part.has_wide_bounds() || range.has_wide_bounds() {
++    if part.kind() != range.kind() {
 +        return false;
 +    }
-+    let holds = |order: StoredConditionTerm| {
++    let wide = part.has_wide_bounds();
++    let compare = |relation, left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
++        let order = if wide {
++            wide_index_comparison(relation, left, right)
++        } else {
++            index_comparison(relation, left, right)
++        };
 +        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
 +    };
-+    let one = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, 1);
-+    let next = index_binary(MachineBinaryOp::Add, part.end_operand(), one.operand_view());
++    let ([part_start, part_end], [start, end]) = (part.stored_bounds(), range.stored_bounds());
++    let next = if wide {
++        let one = SharedMachineIntegerTerm::literal(MachineIntegerType::UInt64, 1);
++        wide_index_binary(
++            MachineBinaryOp::Add,
++            part_end.operand_view(),
++            one.operand_view(),
++        )
++    } else {
++        let one = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, 1);
++        index_binary(
++            MachineBinaryOp::Add,
++            part_end.operand_view(),
++            one.operand_view(),
++        )
++    };
 +    let width = range.element_width();
++    let is_written = |element: &Address| written(state.memory(), element, width, assumptions);
++    // A signed 64-bit length is converted for the bound, but the program
++    // indexes with it as it is: the same element where it is not negative.
++    let signed_end = || {
++        let (_, index_type, _, index) = part_end.operand_view().cast()?;
++        let largest = SharedMachineIntegerTerm::literal(
++            MachineIntegerType::UInt64,
++            u128::from(i64::MAX.unsigned_abs()),
++        );
++        (wide
++            && index_type == MachineIntegerType::Int64
++            && compare(
++                CompareRelation::LessEqual,
++                part_end.operand_view(),
++                largest.operand_view(),
++            ))
++        .then_some(index)
++    };
 +    width == part.element_width()
-+        && holds(index_comparison(
++        && compare(
 +            CompareRelation::LessEqual,
-+            part.start_operand(),
-+            range.start_operand(),
-+        ))
-+        && holds(index_comparison(
++            part_start.operand_view(),
++            start.operand_view(),
++        )
++        && compare(
 +            CompareRelation::Equal,
 +            next.operand_view(),
-+            range.end_operand(),
-+        ))
-+        && written(
-+            state.memory(),
-+            &crate::kernel::range_element_address(
-+                part.base(),
-+                part.end_operand(),
-+                width,
-+                RangeIndexKind::Int32,
-+            ),
-+            width,
-+            assumptions,
++            end.operand_view(),
 +        )
++        && (is_written(&crate::kernel::range_element_address(
++            part.base(),
++            part_end.operand_view(),
++            width,
++            part.kind(),
++        )) || signed_end().is_some_and(|index| {
++            is_written(
++                &part
++                    .base()
++                    .offset_by_typed_elements(index, width, false, true),
++            )
++        }))
 +}
 +
  /// Whether every byte of `range` that holds a value is initialized in
  /// `memory`; see the module comment.
  pub fn memory_range_is_initialized(
-@@ -616,6 +1229,7 @@ pub fn returned_range_is_initialized(
+@@ -616,6 +1285,7 @@ pub fn returned_range_is_initialized(
      range: &MemoryRange,
      value_runs: Option<&[(u32, u32)]>,
      padding: Option<&ObjectPadding>,
@@ -5186,7 +5820,7 @@ index 64ff2b0b51..5e86e4063b 100644
      assumptions: &PureFactContext,
  ) -> bool {
      let point = state.memory_point();
-@@ -632,18 +1246,145 @@ pub fn returned_range_is_initialized(
+@@ -632,18 +1302,145 @@ pub fn returned_range_is_initialized(
          range,
          value_runs,
          assumptions,
@@ -5335,7 +5969,7 @@ index 64ff2b0b51..5e86e4063b 100644
      /// The source of a copy, unwritten bytes included.
      Copied,
  }
-@@ -660,6 +1401,33 @@ fn representation_copy_source_is_initialized(
+@@ -660,6 +1457,33 @@ fn representation_copy_source_is_initialized(
      check_range_initialization(memory, point, range, None, assumptions, Asked::Copied)
  }
  
@@ -5369,7 +6003,7 @@ index 64ff2b0b51..5e86e4063b 100644
  /// Whether storage recorded as unwritten may lie under `range`, by its own
  /// spelling or by what the facts say about it. A local block is not asked.
  fn may_hold_unwritten_storage(
-@@ -678,23 +1446,17 @@ fn may_hold_unwritten_storage(
+@@ -678,23 +1502,17 @@ fn may_hold_unwritten_storage(
      };
      // `realloc` grows a zeroed block by unwritten bytes, so a range that starts
      // in the zeroed prefix may still end past it.
@@ -5396,7 +6030,7 @@ index 64ff2b0b51..5e86e4063b 100644
                          assumptions,
                      )
                  }
-@@ -723,11 +1485,17 @@ fn may_hold_unwritten_storage(
+@@ -723,11 +1541,17 @@ fn may_hold_unwritten_storage(
              && value_runs.is_none_or(|runs| runs.iter().any(meets))
      };
      let returned_by = match asked {
@@ -5416,7 +6050,7 @@ index 64ff2b0b51..5e86e4063b 100644
              super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                  memory,
                  resources,
-@@ -737,7 +1505,8 @@ fn may_hold_unwritten_storage(
+@@ -737,7 +1561,8 @@ fn may_hold_unwritten_storage(
          }
          Asked::Lent(_) | Asked::Copied => meets_unwritten(),
      };
@@ -5426,7 +6060,7 @@ index 64ff2b0b51..5e86e4063b 100644
          || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
          || super::unwritten_overlap::range_may_meet_unwritten_object(
              memory,
-@@ -771,6 +1540,9 @@ fn check_range_initialization(
+@@ -771,6 +1596,9 @@ fn check_range_initialization(
      if !tracked || (bytes.is_none() && super::unwritten_overlap::is_empty(range, assumptions)) {
          return true;
      }
@@ -5436,7 +6070,7 @@ index 64ff2b0b51..5e86e4063b 100644
      let width = range.element_width();
      match (bytes, value_runs) {
          (Some(0), _) => true,
-@@ -842,6 +1614,44 @@ fn bounded_range_is_initialized(
+@@ -842,6 +1670,44 @@ fn bounded_range_is_initialized(
      check_range_initialization(memory, point, &longest, None, assumptions, asked)
  }
  
@@ -5481,7 +6115,56 @@ index 64ff2b0b51..5e86e4063b 100644
  /// The bytes written, or each `width`-byte element of them written or
  /// `defined` by a fact such as a callee's `ensures defined(p[k])`.
  fn bytes_are_initialized(
-@@ -922,7 +1732,6 @@ pub(super) fn aggregate_copy_meets_unwritten_storage(
+@@ -881,7 +1747,9 @@ fn written(
+ }
+ 
+ /// Each element written, or `defined` by a fact such as a callee's
+-/// `ensures defined(p[k])`.
++/// `ensures defined(p[k])`. An element may also be written in smaller pieces,
++/// as a struct is by a write of each byte: they are taken in order, each the
++/// widest there is at its place.
+ fn elements_are_initialized(
+     memory: &SymbolicMemory,
+     point: &crate::kernel::program_point::PathLink,
+@@ -894,14 +1762,32 @@ fn elements_are_initialized(
+     {
+         return false;
+     }
+-    (0..bytes / width).all(|index| {
+-        let element = start.offset_by_bytes(index * width);
+-        let names = || super::unwritten_overlap::base_spellings(&element, assumptions);
+-        written(memory, &element, width, assumptions)
++    let is_written = |element: &Address, width: u32| {
++        let names = || super::unwritten_overlap::base_spellings(element, assumptions);
++        written(memory, element, width, assumptions)
+             || super::unwritten_overlap::bytes_are_written(memory, &names(), width, assumptions)
+             || element_types_of_width(width).iter().any(|value_type| {
+-                assumptions.has_memory_read_defined_evidence(memory, point, &element, *value_type)
++                assumptions.has_memory_read_defined_evidence(memory, point, element, *value_type)
+             })
++    };
++    let in_pieces = |element: &Address| {
++        let mut at = 0;
++        while at < width {
++            let piece = element.offset_by_bytes(at);
++            let Some(length) = [8, 4, 2, 1]
++                .into_iter()
++                .find(|length| *length <= width - at && is_written(&piece, *length))
++            else {
++                return false;
++            };
++            at += length;
++        }
++        true
++    };
++    let few_bytes = bytes <= DEFINED_EVIDENCE_ELEMENT_LIMIT * 8;
++    (0..bytes / width).all(|index| {
++        let element = start.offset_by_bytes(index * width);
++        is_written(&element, width) || (width > 1 && few_bytes && in_pieces(&element))
+     })
+ }
+ 
+@@ -922,7 +1808,6 @@ pub(super) fn aggregate_copy_meets_unwritten_storage(
      let is_contract_text = assumptions.should_allow_symbolic_contract_loads()
          && !assumptions.should_require_owned_expression_loads();
      let authority = |at: &Address, bytes: u32| match resources {
@@ -5489,7 +6172,7 @@ index 64ff2b0b51..5e86e4063b 100644
          _ if is_contract_text => ReadAuthority::contract_text(),
          Some(resources) => resources.designated_memory_read(at, None, bytes, assumptions),
          None => false.into(),
-@@ -972,3 +1781,12 @@ fn element_types_of_width(width: u32) -> &'static [ProgramType] {
+@@ -972,3 +1857,12 @@ fn element_types_of_width(width: u32) -> &'static [ProgramType] {
          _ => &[],
      }
  }
@@ -6544,7 +7227,7 @@ index 9a1d399c5f..2d8f311273 100644
          AddressBase,
          crate::persistent::PersistentSet<Proposition>,
 diff --git a/src/kernel/primitives/contracts.rs b/src/kernel/primitives/contracts.rs
-index 616dc82800..071a912391 100644
+index 616dc82800..8549df389c 100644
 --- a/src/kernel/primitives/contracts.rs
 +++ b/src/kernel/primitives/contracts.rs
 @@ -2551,6 +2551,8 @@ impl CompositeResourceDefinition {
@@ -6578,7 +7261,7 @@ index 616dc82800..071a912391 100644
              holes: Default::default(),
          }
      }
-@@ -3516,6 +3526,102 @@ impl MemoryRange {
+@@ -3516,6 +3526,103 @@ impl MemoryRange {
          self.formation_coverage = source.formation_coverage.clone();
          self.typed_carrier = source.typed_carrier;
          self.carrier = source.carrier.clone();
@@ -6637,15 +7320,16 @@ index 616dc82800..071a912391 100644
 +
 +    /// Whether the facts decide that this range holds no element.
 +    pub(in crate::kernel) fn is_empty_under(&self, assumptions: &PureFactContext) -> bool {
-+        !self.has_wide_bounds()
-+            && assumptions.decide_boolean_operand(
-+                crate::kernel::assumptions::index_comparison(
-+                    CompareRelation::LessEqual,
-+                    self.end_operand(),
-+                    self.start_operand(),
-+                )
-+                .producer_view(),
-+            ) == Some(true)
++        use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
++        let ends_by_its_start = match self.wide_bound_operands() {
++            Some((start, end)) => wide_index_comparison(CompareRelation::LessEqual, end, start),
++            None => index_comparison(
++                CompareRelation::LessEqual,
++                self.end_operand(),
++                self.start_operand(),
++            ),
++        };
++        assumptions.decide_boolean_operand(ends_by_its_start.producer_view()) == Some(true)
 +    }
 +
 +    /// The first byte, counted from the base, and the length of this range
@@ -6681,7 +7365,7 @@ index 616dc82800..071a912391 100644
          self
      }
  
-@@ -3905,6 +4011,11 @@ impl MemoryRange {
+@@ -3905,6 +4012,11 @@ impl MemoryRange {
              }
          };
          Self {
@@ -7156,7 +7840,7 @@ index 66cca47d21..151976b6ed 100644
      /// memory-independent stands at none, and nothing there reads memory or
      /// asks where it stands: reaching here without one is a defect.
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index e5a7ad97dd..2e4f73618c 100644
+index e5a7ad97dd..3086fedc1c 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
 @@ -852,6 +852,11 @@ impl ResourceContextIndex {
@@ -7193,7 +7877,7 @@ index e5a7ad97dd..2e4f73618c 100644
  }
  
  impl From<bool> for ReadAuthority<'_> {
-@@ -1849,11 +1862,64 @@ impl From<bool> for ReadAuthority<'_> {
+@@ -1849,11 +1862,68 @@ impl From<bool> for ReadAuthority<'_> {
              held,
              supplier: None,
              is_contract_text: false,
@@ -7234,7 +7918,11 @@ index e5a7ad97dd..2e4f73618c 100644
 +                        WrittenPart::Unknown => false,
 +                        WrittenPart::All => true,
 +                        WrittenPart::Window(..) => range.written_part().is_some_and(|part| {
-+                            assumptions.kept_range_holds_access(&part, pointer, width)
++                            if part.has_wide_bounds() {
++                                assumptions.pointer_access_in_wide_range(pointer, width, &part)
++                            } else {
++                                assumptions.kept_range_holds_access(&part, pointer, width)
++                            }
 +                        }),
 +                    })
 +            })
@@ -7258,7 +7946,7 @@ index e5a7ad97dd..2e4f73618c 100644
      pub(in crate::kernel) fn contract_text() -> Self {
          Self {
              is_contract_text: true,
-@@ -6083,6 +6149,122 @@ impl ResourceContext {
+@@ -6083,6 +6153,122 @@ impl ResourceContext {
      /// field widths under one base, nominate the owner of the first byte.
      /// Borrowed views remain eligible only in singleton buckets. The caller
      /// still has to check that the member covers the complete access.
@@ -7381,7 +8069,7 @@ index e5a7ad97dd..2e4f73618c 100644
      fn memory_entry_with_base(
          &self,
          base: &Address,
-@@ -8578,8 +8760,13 @@ impl ResourceContext {
+@@ -8578,8 +8764,13 @@ impl ResourceContext {
          byte_width: u32,
          assumptions: &PureFactContext,
      ) -> ReadAuthority<'_> {
@@ -7397,7 +8085,7 @@ index e5a7ad97dd..2e4f73618c 100644
          }
          let Some(entries) = self.read_access(pointer, byte_width, assumptions) else {
              return false.into();
-@@ -8601,6 +8788,7 @@ impl ResourceContext {
+@@ -8601,6 +8792,7 @@ impl ResourceContext {
              held: memory_resource_fact_permits_read(resource, &address, byte_width, assumptions),
              supplier: Some((self, entry)),
              is_contract_text: false,
@@ -7405,7 +8093,42 @@ index e5a7ad97dd..2e4f73618c 100644
          }
      }
  
-@@ -15762,6 +15950,40 @@ impl ResourceFact {
+@@ -11997,7 +12189,7 @@ fn exact_resources_proven_equal(
+     }
+     match (left, right) {
+         (Resource::Iterated(left), Resource::Iterated(right)) => {
+-            iterated_memories_proven_equal(left, right, assumptions)
++            iterated_memory_serves_as(left, right, assumptions)
+         }
+         (Resource::Publication(left), Resource::Publication(right)) => {
+             let pointer = |pointer: &Address| -> AlgebraicValue {
+@@ -13058,11 +13250,12 @@ impl ResourceFamilyAlgebra for IteratedResourceAlgebra {
+     }
+ }
+ 
+-/// Whether two iterated facts denote the same holding: every structural
++/// Whether the held iterated fact `left` serves as `right`: every structural
+ /// parameter equal, and every pointer and term equal or proved equal. Holes
+ /// are compared in order; the checked operations keep them in the order
+-/// they were opened.
+-pub(in crate::kernel) fn iterated_memories_proven_equal(
++/// they were opened. Written elements serve where `uninitialized(...)` ones
++/// are asked for, and never the other way round.
++pub(in crate::kernel) fn iterated_memory_serves_as(
+     left: &IteratedMemory,
+     right: &IteratedMemory,
+     assumptions: &PureFactContext,
+@@ -13084,7 +13277,8 @@ pub(in crate::kernel) fn iterated_memories_proven_equal(
+     let address_equal = |a: &Address, b: &Address| {
+         crate::kernel::prelude::pointers_proven_equal_for_memory_resolution(a, b, assumptions)
+     };
+-    left.element_width == right.element_width
++    (right.uninitialized || !left.uninitialized)
++        && left.element_width == right.element_width
+         && left.stride == right.stride
+         && left.start_offset == right.start_offset
+         && left.end_offset == right.end_offset
+@@ -15762,6 +15956,40 @@ impl ResourceFact {
          }
      }
  
@@ -7446,7 +8169,7 @@ index e5a7ad97dd..2e4f73618c 100644
      pub fn memory_own_range(&self) -> Option<&MemoryRange> {
          match self {
              Self::Own(
-@@ -15941,6 +16163,17 @@ fn combine_memory_resource_facts(
+@@ -15941,6 +16169,17 @@ fn combine_memory_resource_facts(
          }
          _ => {}
      }
@@ -7464,7 +8187,7 @@ index e5a7ad97dd..2e4f73618c 100644
      match (left, right) {
          _ if memory_resource_fact_entails(left, right, assumptions) => Some(left.clone()),
          _ if memory_resource_fact_entails(right, left, assumptions) => Some(right.clone()),
-@@ -15956,6 +16189,14 @@ fn combine_memory_resource_facts(
+@@ -15956,6 +16195,14 @@ fn combine_memory_resource_facts(
      }
  }
  
@@ -7479,27 +8202,61 @@ index e5a7ad97dd..2e4f73618c 100644
  /// Joins two abutting ranges named through one provenance.
  fn merge_memory_ranges(
      left: &MemoryRange,
-@@ -16040,11 +16281,17 @@ fn merge_abutting_memory_ranges(
+@@ -16030,21 +16277,48 @@ fn merge_abutting_memory_ranges(
+                     .producer_view(),
+                 ) == Some(true)
+         };
+-        let output = |start, end| {
++        let output = |start: &SharedMachineIntegerTerm, end: &SharedMachineIntegerTerm| {
+             MemoryRange::from_bound_operands(
+                 base.clone(),
+-                stored_range_endpoint(MachineIntegerType::UInt64, &start),
+-                stored_range_endpoint(MachineIntegerType::UInt64, &end),
++                stored_range_endpoint(MachineIntegerType::UInt64, start),
++                stored_range_endpoint(MachineIntegerType::UInt64, end),
+                 left.element_width(),
+                 RangeIndexKind::UInt64,
              )
              .with_carrier_of(left)
          };
-+        // Wide pieces may have been restated at another base here, where a
-+        // window would not keep its meaning: only two whole claims join.
-+        let joined = |range: MemoryRange| {
-+            let whole = |piece: &MemoryRange| matches!(piece.written, WrittenPart::All);
-+            range.claimed_written(whole(left) && whole(right))
++        // A piece restated at another base or index width keeps only a claim
++        // to all of its bytes: a window of it would not keep its meaning.
++        let restated = |piece: &MemoryRange, start: &_, end: &_| {
++            if piece.base() == base && piece.has_wide_bounds() {
++                return piece.clone();
++            }
++            let mut range =
++                output(start, end).claimed_written(matches!(piece.written, WrittenPart::All));
++            range.promises_no_value = piece.promises_no_value;
++            range
++        };
++        let (left, right) = (
++            restated(left, &first, &middle),
++            restated(right, &next, &last),
++        );
++        let meets = |low: &MemoryRange, high: &MemoryRange| {
++            let ([_, end], [start, _]) = (low.stored_bounds(), high.stored_bounds());
++            end == start
++                || assumptions.decide_boolean_operand(
++                    wide_index_comparison(
++                        CompareRelation::Equal,
++                        end.operand_view(),
++                        start.operand_view(),
++                    )
++                    .producer_view(),
++                ) == Some(true)
 +        };
          if equal(&middle, &next) {
 -            return Some(output(first, last));
-+            return Some(joined(output(first, last)));
++            return Some(output(&first, &last).with_written_parts_of(&left, &right, meets));
          }
          if equal(&last, &first) {
 -            return Some(output(next, middle));
-+            return Some(joined(output(next, middle)));
++            return Some(output(&next, &middle).with_written_parts_of(&right, &left, meets));
          }
          return None;
      }
-@@ -16081,11 +16328,16 @@ fn merge_abutting_memory_ranges(
+@@ -16081,11 +16355,16 @@ fn merge_abutting_memory_ranges(
          .with_carrier_of(left);
          int32_range_fits_one_span(&range, assumptions).then_some(range)
      };
@@ -7520,7 +8277,7 @@ index e5a7ad97dd..2e4f73618c 100644
      }
      None
  }
-@@ -16127,7 +16379,8 @@ fn join_chain_prefix(
+@@ -16127,7 +16406,8 @@ fn join_chain_prefix(
              prefix.element_width(),
              RangeIndexKind::Int32,
          )
@@ -7643,6 +8400,37 @@ index 0a6a2a4817..359847f94c 100644
              uninitialized_objects: memory
                  .heap
                  .uninitialized_objects
+diff --git a/src/kernel/tests/iterated_ownership_tests.rs b/src/kernel/tests/iterated_ownership_tests.rs
+index 5d682d433b..3a01fa9577 100644
+--- a/src/kernel/tests/iterated_ownership_tests.rs
++++ b/src/kernel/tests/iterated_ownership_tests.rs
+@@ -472,18 +472,24 @@ fn indexed_slots_use_the_selected_clause_across_states() {
+     let mut equivalent = iterated.clone();
+     equivalent.element_base = current_base.clone();
+     equivalent.element_width = 8;
+-    assert!(!crate::kernel::primitives::iterated_memories_proven_equal(
++    assert!(!crate::kernel::primitives::iterated_memory_serves_as(
+         &iterated,
+         &equivalent,
+         &PureFactContext::new(),
+     ));
+     equivalent = iterated.clone();
+     equivalent.guard.base = equivalent.guard.base.offset_by_bytes(4);
+-    assert!(!crate::kernel::primitives::iterated_memories_proven_equal(
++    assert!(!crate::kernel::primitives::iterated_memory_serves_as(
+         &iterated,
+         &equivalent,
+         &PureFactContext::new(),
+     ));
++    let unwritten = iterated.clone().with_uninitialized(true);
++    let serves = |held, asked| {
++        crate::kernel::primitives::iterated_memory_serves_as(held, asked, &PureFactContext::new())
++    };
++    assert!(serves(&iterated, &unwritten));
++    assert!(!serves(&unwritten, &iterated));
+     let held_element = iterated.element_range(MachineOperandView::Shared(&int32_literal(0)));
+     let taken = unfold_at(iterated.element_base.clone()).unwrap();
+     let extra = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
 diff --git a/src/kernel/thread_confinement.rs b/src/kernel/thread_confinement.rs
 index 6a16fb60e2..0a55a9582e 100644
 --- a/src/kernel/thread_confinement.rs

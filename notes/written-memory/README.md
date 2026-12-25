@@ -67,3 +67,11 @@ No Rust program tests it.
 - `programs/raise-lower/u6.click`: unfolding a resource whose body says
   `fact defined(*p)` publishes the fact about the memory before the unfold names the
   cell, so it does not read back to the same term. Master does the same.
+
+## Fixed: a guarded clause taken for the written one
+
+Up to 5eded74e99 a held `forall k { if g { owns uninitialized(d[k..k+1]); } }` served as
+the same clause without the word, and a closed program proved a false result. Found by
+lane 27, fixed in c46056026d. The other places that compare, key or rebuild a clause
+were read for the same omission; none has it. The trial merge includes the fix. The full
+suite was not rerun on that merge, only its initialization and resource tests.

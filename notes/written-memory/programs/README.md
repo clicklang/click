@@ -40,3 +40,13 @@ unrelated limit were left out with their bad twins; none was refused for unwritt
 C++ is covered by the mdtests `cpp_a_test_does_not_make_a_guarded_resource_written.md` and
 `cpp_a_guarded_box_of_written_bytes_is_read_through_a_reference.md`. Rust is not covered:
 its front end is not installed here.
+
+`l27` holds lane 27's programs and others written from them; `verdicts-l27.tsv` has
+their verdicts at c46056026d. `bad_A*` turn a guarded `uninitialized(...)` clause into
+the written one. They verified up to 5eded74e99, because one comparison of two such
+clauses left the word out. The rest cover lengths that are not `int`, `memset`,
+`memcpy`, and array fields.
+
+Correct ones still refused: `ok_B2_8`, `ok_B2_arr` and `ok_B2_sizeof` (after `memset`,
+the proof must first state that every byte is `defined`, as `ok_forall` does), and
+`ok_B2_cpy` and `ok_forall_cpy` (`memcpy` into memory that is not a local).

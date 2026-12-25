@@ -99,3 +99,12 @@ The raise-lower audit reports 2 facts in arena that do not read back to the same
 - After any copy of possibly unwritten bytes, symbolic ranges no longer count as written for the rest of that function.
 - A loop body that hands back unwritten memory that was written when the loop began.
 - A resource folded before its bytes are written, unless its body says `uninitialized(...)`. The error names the clause and suggests the word.
+
+## After lane 27's attack (c46056026d)
+
+- Fixed: a guarded `uninitialized(...)` clause was accepted as the written one.
+- Fixed: vectors whose length is `unsigned`, `size_t` or `long`, and a struct with an
+  array field stored element by element, were refused.
+- `memset` before a fold needs one extra proof step. `memcpy` into memory that is not a
+  local is refused at the fold. Master accepts both folds, but already refuses to
+  produce or read the same memory.

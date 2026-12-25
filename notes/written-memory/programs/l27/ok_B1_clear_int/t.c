@@ -1,0 +1,2 @@
+struct vec { int *data; int len; int cap; };
+void f(struct vec *o) { o->len = 0; }
