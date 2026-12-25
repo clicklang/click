@@ -2285,3 +2285,4 @@ generated in resource bodies. Speed not measured.
 - 01:29 (real, 12-25): #7920 IN QUEUE 01:29:22. 325 final confirmed = 633a4dd789 (not the exact-ranges branch); lane 9 audits + merge + v116 + body.
 - 01:30 (real, 12-25): #7919 (294) rbtree ok on master merge; auto-merge ON.
 - 01:30 (real, 12-25): random work count = depends on thread interleaving (shared ids?), not hash seed/ASLR; lane 15 checks whether VERDICTS can vary. 48aa0247e9 goes on its own branch (7913 merged), no PR yet.
+- 01:33 (real, 12-25): row 100 READY 4e1b8a0577 (+28/-32, contains 321; approved 21:14; text pr100.md; edits wording of abstract_resource_rejects_body.md; deletes click::cpp::span_state) -> after 321 merges tell lane 22.
