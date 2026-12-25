@@ -1,0 +1,3 @@
+void h(unsigned char *p);
+void f(unsigned char *p, int n, int c) { int i; i = 0; while (i < n) { p[i] = 7; i = i + 1; } if (c) { h(p);  } }
+unsigned char top(void) { unsigned char a[3]; f(a, 3, 1); return a[0]; }

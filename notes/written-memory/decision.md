@@ -26,9 +26,9 @@ int32 f() { ensures result == 1; }      // its proof folds box(&x) although nobo
 
 | | Lines |
 |---|---|
-| Verifier source, without tests | +2,842 / -223 |
-| Its scaling, unit and audit tests | +280 / -9 |
-| New mdtests | 60 files, 2,868 lines |
+| Verifier source, without tests | +3,120 / -231 |
+| Its scaling, unit and audit tests | +320 / -11 |
+| New mdtests | 75 files, 3,186 lines |
 | Language reference | +20 / -2 |
 | Example proofs | +59 / -25, in 3 files |
 | Existing mdtests | +45 / -47, in 36 files |
@@ -48,22 +48,44 @@ A loop that fills an array needs one more invariant, that the elements so far ar
 
 ## Correct programs it refuses
 
-Master accepts these four. The first three have a way round, and I ran each one.
+Master accepts these. Where a way round is given, I ran it.
 
 | Program | Way round |
 |---|---|
 | Folds a plain `owns` before writing the bytes | Fold after the write, or say `uninitialized(...)` in the body |
+| Writes `p[j]`, then folds over `p[1]`, where only a fact says `j == 1` | Three proof lines after the write, below |
 | `memset`, then fold | State first that each byte is `defined`, one `have` line. It works for a constant size only |
 | `memcpy` into memory that is not a local, then fold | Say `uninitialized(...)` in the body. Whoever unfolds it then cannot read the bytes without other evidence |
 | `memcpy` as above, where the body must promise written bytes | **None** |
+| A loop that copies partly unwritten bytes into one local array while it reads another at a variable index | None found |
+
+For the index:
+
+```
+have defined(p[j]) by { close(); }
+have &p[1] == &p[j] by { rewrite(j, 1); close(); }
+have defined(p[1]) by { close(); }
+```
 
 For `memset` and `memcpy`, master accepts the fold only because it does not check it. It
 already refuses to read or `produce` the same bytes. Teaching Click that these two calls
 write their destination would remove both rows; that is separate work.
 
-A program that uses the new word can also be refused: if the two arms of an `if` hold the
-same guarded clause, one with the word and one without, neither form is held afterwards.
-Master has no such programs.
+Programs that use the new word, or fill memory a caller handed over unwritten, are refused
+in these cases. Master has no such programs, or refuses them too:
+
+- A filling loop whose index is not `int32`. Storing one element and growing the written
+  part does work for `int64`, `uint32` and `uint64`. My estimate for the loops is 40 lines
+  for `uint64` and up to 100 for all three. Not built.
+- After a filling loop, lending an element at a constant index such as `p[1]` and then
+  returning the whole range. `p[0]` and a variable index work, and so does a range that a
+  call wrote.
+- Two elements left unwritten by calls and written again one after the other.
+- A body with an unwritten middle: `owns d[0..a]; owns uninitialized(d[a..b]); owns
+  d[b..n];`. The third part is not known to be written after `unfold`, so it cannot be
+  read, and the body cannot be folded again. I have not looked for a way round.
+- Two arms of an `if` that hold the same guarded clause, one with the word and one
+  without: neither form is held afterwards.
 
 Three limits listed in earlier notes are not losses. In every small version I tried, master
 refuses the program too: a loop that swaps its pointers, a loop body that hands back
@@ -77,8 +99,8 @@ unwritten bytes, and a range filled by a call and read after a `memcpy` of unwri
 | arena | 9.60 s | 9.72 s (+1%); two earlier runs gave +7% and +10% |
 | Other examples, without rbtree | 57.0 s | 59.9 s (+5%) |
 
-Measured at 5eded74e99 or e81ff1aa35, not at the current head, where owned-vector's work
-units are the same.
+Measured at 5eded74e99 or e81ff1aa35, not at the current head. There, owned-vector's calls
+take 882,853 work units, against 882,686 when the times were taken.
 
 **owned-vector:** the cost is the second range. Master pays the same if its one range is
 written as two: 882,150 work units for the calls, against 882,686 here and 545,217 with one
@@ -118,15 +140,32 @@ correct mdtests would have to expect a refusal until the rest lands.
 
 ## How far to trust it
 
-- "No false proof found" has been wrong twice: a guard settled after entry (fixed in
-  3871d01981), and a guarded clause taken for the written one (fixed in c46056026d).
-- At c46056026d: the full fast suite passes except 11 `rust_import` tests that cannot run
-  here; two other failures passed when rerun. All examples except rbtree verify.
-- Another session attacked 3871d01981 and 5eded74e99 from C++ and found no false proof. It
-  also ran the Rust import tests at 5eded74e99: 81 of 82 pass. It expects the last to pass
-  after a merge with master, which has a repair for it. That is not confirmed.
-- Not run at any recent head: the nightly suite. A rerun of the attack that found the last
-  hole was requested at c46056026d.
+- "No false proof found" has been wrong **four times** on this branch:
+
+  | Hole | Found by | Fixed in |
+  |---|---|---|
+  | A guard settled after entry | me | 3871d01981 |
+  | A guarded clause taken for the written one | another session | c46056026d |
+  | A claim outlived a call that unwrote part of its range, after a loop or a fold | another session | cfd562c68a |
+  | A loop pass unwrote a byte, and the next pass held it as written | me, after merging master | 3a3e48a452 |
+
+- The branch now contains master 7cd2653e01, and the figures here are for 3a3e48a452
+  unless they say otherwise.
+- The full fast suite passes except 20 `rust_import` tests, all for want of the Rust front
+  end, which is not installed here. All 59 examples other than rbtree verify; rbtree was
+  last run at c46056026d.
+- 569 small test programs were run on it. None that claims something false verifies. The
+  three `hz` programs above were last run at ed39ded93f, one commit earlier. The correct
+  ones that are refused are covered by the lists above, or their proof scripts are faulty.
+- Merging master also closed a hole that master had at f2cd06594b: a byte handed back
+  unwritten could shorten the record of a longer unwritten range.
+- Other sessions attacked earlier heads: C++ at 5eded74e99 and C at c46056026d. 3a3e48a452
+  has not been attacked by anyone else yet.
+- Rust import tests last ran at c46056026d: 81 of 82 passed, and the last also fails on the
+  master that head was based on.
+- Not run at any recent head: the nightly suite.
+- One rule, "a body that owns `d[0..n]` may be lent to a call that takes it as
+  `uninitialized(...)`", is safe only once the change to plain ranges in lane 3 lands too.
 
 ## A separate defect, not repaired here
 

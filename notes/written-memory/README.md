@@ -1,15 +1,15 @@
 # Working notes: resources that say which bytes are written
 
 Not for merging. The implementation is on `claude/soundness-13-folded-initialization`,
-head c46056026d, based on master f2cd06594b. It waits for the user to accept the rule.
+head 3a3e48a452, which contains master 7cd2653e01. It waits for the user to accept the rule.
 
 - `decision.md`: the one page to decide from.
 - `summary.md`: longer notes behind it, measurements, and correct programs still refused.
 - `programs/`: the test programs, with the verdicts of three builds.
-- `merge-trial.patch`: a trial merge of c46056026d with master 7cd2653e01, lane 5 at
-  443d0b9f7a and #7710 at 9a71784188. Those three merge cleanly; the patch adds this
-  branch. Apply with `git checkout 7cd2653e01 && git merge 443d0b9f7a && git merge
-  9a71784188 && git apply --index merge-trial.patch`.
+  `verdicts-3a3e48a452.tsv` has the newest: 0 is verified, 1 is refused.
+
+The branch is merged with master 7cd2653e01. It is not merged with lane 5 or #7710; a trial
+merge of c46056026d with both was made and passed.
 
 ## Merging with master
 
