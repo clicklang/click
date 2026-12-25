@@ -15083,7 +15083,8 @@ fn synthesize_surface_pointer_in_frame(
             .name_for_slot(&pointer.with_offset(AddressOffset::constant(0)))
         && name.local_id().is_none_or(|id| !id.is_temporary())
         && (state.locals().aggregate_layout(name).is_some()
-            || state.locals().scalar_object_type(name).is_some())
+            || state.locals().scalar_object_type(name).is_some()
+            || state.global_object_type(name).is_some())
     {
         let base = ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
             surface_local_name(name),
