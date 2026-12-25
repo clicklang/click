@@ -5791,10 +5791,13 @@ pub(crate) fn call_kept_scalar_read_source(
     kind: LoadKind,
     bytes: u32,
 ) -> Option<WrittenMachineRead> {
-    let before = call_kept_read_source_point(point, cell, bytes)?;
+    // The kept range is asked about counted bytes, which are not a whole
+    // object of unknown size.
+    let extent = kind.access_extent(bytes);
+    let before = call_kept_read_source_point(point, cell, extent.bytes()?)?;
     // Named at its version there, as an ordinary read at that point is.
     let version = before
-        .unchanged_since(cell, bytes)
+        .unchanged_since_extent(cell, extent)
         .unwrap_or_else(|| before.for_exact_read());
     Some(select_exact_scalar_cell(&version, cell, kind, bytes).written_read(kind))
 }
@@ -5850,26 +5853,28 @@ fn holds_pointer_cell(memory: &SymbolicMemory, address: &Address) -> bool {
 /// The value stored at exactly `address`, as the read at `point` sees it,
 /// when the recorded history shows it: the touch index names the step after
 /// which nothing could have changed these bytes, and that step stored this
-/// whole cell. Anything else, a havoc that kept a cell because a fact showed
-/// it separate included, gives nothing here; the read-over-write authority
+/// whole cell, or made the loop head that gave a local this value. Anything
+/// else, a havoc that kept a cell because a fact showed it separate included,
+/// gives nothing here; the read-over-write authority
 /// never stands in for a frame fact.
 pub(in crate::kernel) fn memory_shown_cell_value(
     point: &ProgramPoint,
     address: &Address,
-    bytes: u32,
+    extent: impl Into<crate::kernel::AccessExtent>,
 ) -> Option<ExecutionValue> {
-    with_memory_shown_cell(point, address, bytes, |_| None, |value| value)
+    with_memory_shown_cell(point, address, extent, |_| None, |value| value)
 }
 
 /// Inspect a logged store's exact payload before requesting its output.
 pub(in crate::kernel) fn with_memory_shown_cell<T>(
     point: &ProgramPoint,
     address: &Address,
-    bytes: u32,
+    extent: impl Into<crate::kernel::AccessExtent>,
     inspect_store: impl FnOnce(&StoredMemoryValue) -> Option<T>,
     inspect_value: impl FnOnce(ExecutionValue) -> T,
 ) -> Option<T> {
-    let Some(version) = point.unchanged_since(address, bytes) else {
+    let extent = extent.into();
+    let Some(version) = point.unchanged_since_extent(address, extent) else {
         // A read with no path point, of a memory nothing derived (the
         // program's initial storage), reads that memory's own cell.
         let memory = point.seen_memory();
@@ -5886,15 +5891,23 @@ pub(in crate::kernel) fn with_memory_shown_cell<T>(
     };
     match version.seen_memory().derivation().as_deref() {
         Some(MemoryDerivation::Store { pointer, value, .. })
-            if pointer == address && value.byte_width() >= bytes =>
+            if pointer == address
+                && match extent {
+                    crate::kernel::AccessExtent::Bytes(bytes) => value.byte_width() >= bytes,
+                    object => value.cell_extent() == object,
+                } =>
         {
             inspect_store(value).or_else(|| Some(inspect_value(value.value().clone())))
         }
         // A narrower store to the cell changed some of these bytes whatever
-        // a cached cell still says; a havoc kept a cell only where a fact
-        // showed it separate.
+        // a cached cell still says; a call havoc kept a cell only where a
+        // fact showed it separate.
         Some(MemoryDerivation::Store { pointer, .. }) if pointer == address => None,
-        Some(MemoryDerivation::CallHavoc { .. } | MemoryDerivation::LoopHavoc { .. }) => None,
+        Some(MemoryDerivation::CallHavoc { .. }) => None,
+        // A loop head keeps a local's cell by its block alone, no fact
+        // consulted, and the cell holds the value the head gave the local.
+        // Any other cell it kept answers through the frame rules.
+        Some(MemoryDerivation::LoopHavoc { .. }) if !address.base.is_local_block() => None,
         // Nothing changed these bytes after `version`, so what its own state
         // holds there, as a cell or a union's pointer view, is their value.
         _ => {
@@ -6308,6 +6321,17 @@ pub fn load_term_access_width_at(point: &ProgramPoint, pointer: &Address, kind: 
     read_access_width(point, pointer, kind)
         .unwrap_or_else(|| kind.unrecorded_access_byte_width())
         .max(kind.byte_width())
+}
+
+/// The bytes the `kind` read of `pointer` named at `point` accesses:
+/// [`load_term_access_width_at`], or the whole object of a type of unknown
+/// size.
+pub fn load_term_access_extent_at(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> crate::kernel::AccessExtent {
+    kind.access_extent(load_term_access_width_at(point, pointer, kind))
 }
 
 /// How many bytes the access this variable names reads.
@@ -7482,7 +7506,7 @@ pub fn load_variable_for_cell_with_origin(
     // cell then share the variable, so bookkeeping drift and unrelated
     // stores do not mint new identities for one load.
     let point = at
-        .unchanged_since(pointer, bytes)
+        .unchanged_since_extent(pointer, kind.access_extent(bytes))
         .or_else(|| at.point_for_read(pointer, kind))
         .unwrap_or_else(|| at.clone().for_exact_read());
     #[cfg(any(test, feature = "test-support"))]

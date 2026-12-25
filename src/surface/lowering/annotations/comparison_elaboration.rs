@@ -5928,7 +5928,7 @@ impl Elaborator<'_> {
             },
             ResourceSubject::SavedMemory { base, start, end } => R::SavedMemory {
                 element_width: self
-                    .contract_pointer_element_width(base, typing)
+                    .saved_memory_element_width(base, typing)
                     .ok()?
                     .or_else(|| {
                         self.definitions
@@ -6613,39 +6613,29 @@ impl Elaborator<'_> {
         }
         // A state reference's operand is typed where it is read, in that
         // point's scope, or in this one where the point has none here.
-        if let SyntaxTerm::Old(_) = &term {
-            let SyntaxTerm::Old(operand) = term else {
-                unreachable!("matched above");
-            };
-            let entry = typing.at_entry(&self.point_inputs()).ok();
-            let operand = match &entry {
-                Some(entry) => self.algebraic_surface_term(*operand, &typing.over(&**entry)),
-                None => self.algebraic_surface_term(*operand, typing),
-            };
-            return SurfaceTerm::Old {
-                operand: Box::new(operand),
-            };
+        if let SyntaxTerm::Old(operand)
+        | SyntaxTerm::At {
+            selector:
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Function,
+                    kind: ProgramPointKind::Entry,
+                }),
+            expression: operand,
+        } = term
+        {
+            return self.state_surface_term(None, *operand, typing, Self::algebraic_surface_term);
         }
-        if let SyntaxTerm::At { .. } = &term {
-            let SyntaxTerm::At {
-                selector,
-                expression,
-            } = term
-            else {
-                unreachable!("matched above");
-            };
-            let scope = typing
-                .at_point(&selector, &self.point_inputs())
-                .ok()
-                .flatten();
-            let operand = match &scope {
-                Some(scope) => self.algebraic_surface_term(*expression, &typing.over(&**scope)),
-                None => self.algebraic_surface_term(*expression, &typing.at_call(&selector)),
-            };
-            return SurfaceTerm::At {
-                selector,
-                operand: Box::new(operand),
-            };
+        if let SyntaxTerm::At {
+            selector,
+            expression,
+        } = term
+        {
+            return self.state_surface_term(
+                Some(selector),
+                *expression,
+                typing,
+                Self::algebraic_surface_term,
+            );
         }
         // `to_nat` of one operand converts an Integer.
         if let SyntaxTerm::Call { name, arguments } = &term

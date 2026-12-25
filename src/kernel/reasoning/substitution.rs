@@ -2224,6 +2224,7 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
     .expect("pointer substitution preserves resource validity")
     .with_resource_arguments(resource.resource_arguments().to_vec());
     substituted.intact_transfer = resource.intact_transfer;
+    substituted.view_source = resource.view_source;
     substituted.view_iteration = resource.view_iteration.as_deref().map(|(index, lo, hi)| {
         Box::new((
             index.clone(),
@@ -6977,7 +6978,10 @@ fn substitute_through_load_variable(
         return None;
     }
     let bytes = crate::kernel::registered_load_bytes_for_variable(&variable);
-    let point = registered.reread_at_site(&substituted_pointer, bytes.or(Some(kind.byte_width())));
+    let point = registered.reread_at_site(
+        &substituted_pointer,
+        Some(kind.access_extent(bytes.unwrap_or_else(|| kind.byte_width()))),
+    );
     // Instantiation preserves the original read's byte dependency: the read
     // at the rewritten address accesses what the registered read did.
     if let Some(bytes) = bytes {
@@ -7029,7 +7033,7 @@ fn substitute_structural_read(
             if bytes == kind.byte_width() {
                 memory.point_for_read(&rewritten_pointer, kind)
             } else {
-                memory.unchanged_since(&rewritten_pointer, bytes)
+                memory.unchanged_since_extent(&rewritten_pointer, kind.access_extent(bytes))
             }
         } else {
             None
@@ -7043,7 +7047,7 @@ fn substitute_structural_read(
     }
     // Select the rewritten cell's version at the original read site.
     let bytes = observed_width();
-    let point = memory.reread_at_site(&rewritten_pointer, Some(bytes));
+    let point = memory.reread_at_site(&rewritten_pointer, Some(kind.access_extent(bytes)));
     Some(exact(&point, &rewritten_pointer, kind, bytes))
 }
 
@@ -7958,6 +7962,8 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .collect(),
             // Heap blocks only: no pointer variable names one.
             retired_heap_blocks: memory.forgotten.retired_heap_blocks.clone(),
+            // Nor a static object.
+            taken_static_blocks: memory.forgotten.taken_static_blocks.clone(),
             // Carried unrewritten, for the reason given in
             // `substitute_bitvector_variable_in_memory_contents`.
             forgotten_from: memory.forgotten.forgotten_from,
@@ -11355,6 +11361,15 @@ mod checked_singleton_substitution_tests {
                 &source,
             )
         };
+        // Matching a quantified fact to a goal renames the fact's binder.
+        let aligned = || {
+            crate::kernel::api::substitute_quantified_body_capture_free(
+                &source,
+                variable,
+                Variable(70_135),
+                &crate::kernel::Sort::INT32,
+            )
+        };
         // Forty-one instances spend every limit below while one is formed.
         let index = crate::kernel::test_terms::int32_variable(70_133);
         let less_equal = |left: KernelTerm, right: KernelTerm| {
@@ -11405,6 +11420,7 @@ mod checked_singleton_substitution_tests {
             &guided,
             &close,
             &enumerated,
+            &aligned,
         ] {
             assert!(walk().is_some());
             for limit in [0, 4, 64] {

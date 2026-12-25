@@ -1,7 +1,7 @@
 # Typed reads from representation equality
 
-Status: accepted (2026-12-24). [Step 1](#order-of-work) is implemented for
-local destinations. The rest is not. The [prototype](#prototype-evidence) added two function declarations to a scratch
+Status: accepted (2026-12-24). [Steps 1 and 2](#order-of-work) are
+implemented, step 1 for local destinations. The rest is not. The [prototype](#prototype-evidence) added two function declarations to a scratch
 build and stated the laws as assumed interface theorems.
 
 ## Design check
@@ -138,7 +138,11 @@ sides, so they cannot do that.
 
 Both were found by the prototype, and both are gaps in their own right.
 
-- **Pointer spelling.** After `memcpy(d, s, 4)` with `int *d`, a proof cannot
+- **Pointer spelling.** *Fixed.* A snapshot no longer depends on the bounds of
+  the pointer that names its bytes, so both casts below give
+  [equal snapshots](../mdtests/representation_ignores_the_cast_that_names_the_bytes.md).
+  The casts themselves still differ: one is a view of the whole object, and the
+  other keeps the pointer's bounds. Before the fix: after `memcpy(d, s, 4)` with `int *d`, a proof cannot
   restate the held equality as `representation(d as (uint8*), 0u64, 4u64)`. It
   must write `(d as Pointer) as (uint8*)`. Diagnostics print both as
   `representation(d, 0u64, 4u64)`, so the goal looks identical to a fact in
@@ -204,7 +208,7 @@ its shape then costs an `apply`, not the proof.
 Each step is one PR with regressions for its accepted and refused cases.
 
 1. The initialization fix. *Done for local destinations.*
-2. The pointer spelling, with the held fact restated as a goal.
+2. The pointer spelling, with the held fact restated as a goal. *Done.*
 3. `decode` and its law for `int32` and object pointers, then the other
    integer types, and initialization from a typed `defined` source. Include
    the two refused cases, a dereference through a

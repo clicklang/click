@@ -519,6 +519,82 @@ fn selected_resource_field_preservation_does_not_walk_instance_history() {
 }
 
 #[test]
+fn one_abstract_cell_keeps_the_input_value_across_one_separate_call() {
+    use crate::kernel::{KernelType, StoredAlgebraicTerm, TypeParameterName};
+
+    let work = [1, 16, 128].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = TypeParameterName::intern("Payload");
+        let cell = Address::symbolic(Variable(8_532_000));
+        let other = Address::symbolic(Variable(8_532_001));
+        let object = MemoryRange::access(cell.clone(), ProgramType::Parameter(ty));
+        let write = crate::kernel::test_terms::int32_literal_range(other.clone(), 0, 1);
+        let facts = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(object.clone())),
+            right: Box::new(Resource::Memory(write.clone())),
+        });
+        let value =
+            |n| KernelTerm::variable(KernelType::Algebraic(ty.algebraic_type()), Variable(n));
+        let term = |root| Term::Algebraic(StoredAlgebraicTerm::from_root(root).unwrap());
+        let mut state = ExecutionState::new().begin_function_entry_memory();
+        let store = |state: ExecutionState, root: KernelTerm| {
+            let memory = state
+                .memory()
+                .clone()
+                .store_retained(cell.clone(), root.into());
+            state.with_memory(memory)
+        };
+        for i in 0..size {
+            state = store(state, value(8_533_000 + i));
+        }
+        let stored = value(8_534_000);
+        state = store(state, stored.clone());
+        let call = |writes: &[MemoryRange]| {
+            let mut result = state.clone();
+            result.stage_memory(state.memory().clone().with_call_memory_havoc(
+                Variable(8_534_001),
+                writes,
+                &PureFactContext::new(),
+                None,
+            ));
+            result.complete_staged_memory_as_call_effect(None, &[]);
+            result.program_point().for_exact_read()
+        };
+        let read = |point, address: &Address| {
+            term(KernelTerm::algebraic_read(
+                ty.algebraic_type(),
+                point,
+                address.shared().clone(),
+            ))
+        };
+        let after = call(std::slice::from_ref(&write));
+        let before = read(state.program_point().for_exact_read(), &cell);
+        let left = read(after.clone(), &cell);
+        let right = term(stored);
+        let goal = Proposition::Equal(left.clone(), right.clone());
+        let reversed = Proposition::Equal(right.clone(), left.clone());
+        let old = Proposition::Equal(left.clone(), term(value(8_533_000)));
+        let original = Proposition::Equal(left, before);
+        let wrong_cell = Proposition::Equal(read(after, &other), right.clone());
+        let overlap = Proposition::Equal(read(call(&[write, object]), &cell), right);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(separate_call_read(&goal, &facts));
+            assert!(separate_call_read(&reversed, &facts));
+            assert!(separate_call_read(&original, &facts));
+            assert!(!separate_call_read(&goal, &PureFactContext::new()));
+            assert!(!separate_call_read(&old, &facts));
+            assert!(!separate_call_read(&wrong_cell, &facts));
+            assert!(!separate_call_read(&overlap, &facts));
+        });
+        work
+    });
+    assert!(
+        work[0] > 0 && work.iter().all(|cost| *cost <= work[0] + 8),
+        "{work:?}"
+    );
+}
+
+#[test]
 fn abstract_memory_preservation_does_not_walk_read_history() {
     let costs = [4, 16, 64, 256].map(|history| {
         let _session = crate::kernel::VerificationSession::enter();
