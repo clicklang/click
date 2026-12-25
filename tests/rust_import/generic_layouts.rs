@@ -181,6 +181,55 @@ fn borrow::put<T>(v: &mut Vec<T>, w: Vec<T>) {
     assert!(error.contains("may have written it"), "{error}");
 }
 
+/// A call given a vector may change what the vector holds, never the slice the
+/// caller holds beside it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a Charon import"]
+fn charon_a_slice_keeps_its_values_across_calls_given_a_vector() {
+    let p = project(
+        "pub fn id(x: u32) -> u32 { x }
+pub fn put(v: &mut Vec<u32>, x: u32) { v.push(x); }
+pub fn dropped(v: Vec<u32>, d: &[u32], i: usize) -> u32 { drop(v); d[i] }
+pub fn stored(d: &mut [u32], v: &mut Vec<u32>, i: usize) -> u32 { d[i] = 3; put(v, 1); d[i] }
+pub fn looped(d: &[u32], v: Vec<u32>, n: usize) -> u32 {
+    let mut i = 0;
+    let mut t = 0;
+    while i < n { t = id(d[i]); i = i + 1; }
+    t
+}",
+        &["id", "put", "dropped", "stored", "looped"].map(|name| format!("borrow::{name}")),
+    );
+    let sidecar = "import click::rust::vec;
+verifying \"borrow.rs\";
+fn borrow::id(x: u32) -> u32 { ensures result == x; }
+fn borrow::put(v: &mut Vec<u32>, x: u32) {
+    requires v.len() < 1000u64;
+    ensures v.len() == old(v.len()) + 1;
+}
+fn borrow::dropped(v: Vec<u32>, d: &[u32], i: usize) -> u32 {
+    requires i < d.len();
+    ensures result == d[i];
+}
+fn borrow::stored(d: &mut [u32], v: &mut Vec<u32>, i: usize) -> u32 {
+    requires v.len() < 1000u64;
+    requires i < d.len();
+    ensures result == 3u32;
+}
+fn borrow::looped(d: &[u32], v: Vec<u32>, n: usize) -> u32 {
+    requires n <= d.len();
+} by {
+    step_until(loop(0).entry);
+    loop { decreases n - i; invariant i <= n; }
+    step_until(function.exit);
+    close();
+}
+";
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+        .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
 /// A capture made before Click recorded field offsets says so, and is not
 /// read as one whose structs have unknown layouts.
 #[test]

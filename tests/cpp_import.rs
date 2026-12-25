@@ -21146,6 +21146,45 @@ fn byte_vector_state_owns_the_vector_object() {
     .unwrap_or_else(|report| panic!("{report}"));
 }
 
+// A member call is given the vector's state, and leaves the array the caller
+// holds beside it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: two imports of a system-header fixture"]
+fn an_array_keeps_its_values_across_a_byte_vector_member_call() {
+    for (program, sidecar) in [
+        (
+            "int read(const std::vector<unsigned char>& v, const int* p, int n) noexcept { int i = 0; while (i < n) { unsigned long k = v.size(); int e = p[i]; i = i + 1; } return 0; }",
+            "int read(const std::vector<unsigned char>& v, const int* p, int n) { owns state: vector_state(&v); views p[0..n]; ensures result == 0; } by { step_until(loop(0).entry); loop { decreases n - i; invariant 0 <= i; } step_until(function.exit); close(); }",
+        ),
+        (
+            "int read(const std::vector<unsigned char>& v, int* p, int n, int i) noexcept { p[i] = 3; unsigned long k = v.size(); return p[i]; }",
+            "int read(const std::vector<unsigned char>& v, int* p, int n, int i) { owns state: vector_state(&v); owns p[0..n]; requires 0 <= i and i < n; ensures result == 3; }",
+        ),
+    ] {
+        let project = Project::with_fixture(
+            "driver.cpp",
+            "read",
+            &format!("#include \"vector_fixture.h\"\n{program}\n"),
+        );
+        fs::write(
+            project.directory.join("vector_fixture.h"),
+            BYTE_VECTOR_FIXTURE_HEADER,
+        )
+        .unwrap();
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let source = format!(
+            "import click::cpp::vector_state::{{vector_state}};\nverifying \"driver.cpp\";\n{sidecar}\n"
+        );
+        let path = project.directory.join("read.click");
+        fs::write(&path, &source).unwrap();
+        let parsed = read_click_project(&path, &source).unwrap();
+        verify_program_prepared_project(&parsed, &import)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    }
+}
+
 // The interface head of a system-header member function is its C++
 // declaration: the qualified member name, `const`, and an implicit `this`.
 // Writing `this` out is refused, as it is in a verified function's head.

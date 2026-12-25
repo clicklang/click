@@ -5898,7 +5898,70 @@ impl SymbolicMemory {
                 },
             );
         }
-        Ok((self, pointer_frames))
+        let ended = self.with_unmatched_sealed_allocations_ended(pointer, assumptions, kept_owners);
+        Ok((ended, pointer_frames))
+    }
+
+    /// Ends the sealed allocations that a block given up as `freed` may be.
+    ///
+    /// A call can move a block out of an abstract owner without saying which
+    /// block it is. The caller then holds it under a name nothing equates
+    /// with the one it was sealed under, and giving it up ends that
+    /// allocation. A sealed block survives when `freed` is known to be another
+    /// block, or when the caller holds its token again. Each one ended leaves
+    /// the record, so it is met once.
+    pub(in crate::kernel) fn with_unmatched_sealed_allocations_ended(
+        mut self,
+        freed: &Address,
+        assumptions: &PureFactContext,
+        kept_owners: &ResourceContext,
+    ) -> Self {
+        if self.heap.sealed_allocations.is_empty() {
+            return self;
+        }
+        // A block this function allocated is no other allocated block, under
+        // whichever name it is freed.
+        let known = std::iter::once(freed)
+            .chain(assumptions.exact_pointer_aliases(freed))
+            .find(|name| matches!(name.base, AddressBase::Heap(_)))
+            .unwrap_or(freed)
+            .clone();
+        let mut ended = Vec::new();
+        let candidates = AliasCandidates::of_block(&known.base);
+        candidates.any_entry(&self.heap.sealed_allocations, |base, bytes| {
+            crate::instrumentation::record_deterministic_work(1);
+            let kept = crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(base, &known, assumptions)
+                || kept_owners.satisfies_fact(
+                    &ResourceFact::own_heap_allocation(base.clone(), bytes),
+                    assumptions,
+                );
+            if !kept {
+                ended.push((base.clone(), bytes.clone()));
+            }
+            false
+        });
+        if ended.is_empty() {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        for (base, _) in &ended {
+            heap.sealed_allocations.remove(base);
+        }
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        for (base, bytes) in ended {
+            // The block just freed, or one freed earlier under another name.
+            if matches!(base.base, AddressBase::Heap(_))
+                && self.live_heap_block_size(&base).is_none()
+            {
+                continue;
+            }
+            self = self.retire_contract_heap_allocation_claim(&base, &bytes, assumptions);
+        }
+        self
     }
 
     pub(in crate::kernel) fn live_heap_block_size(

@@ -11890,11 +11890,13 @@ fn apply_verified_heap_allocation_delta(
             .push(allocation_range.with_pointer_carrier(&pointer.clone().with_root_bounds()));
         if continuity_is_undecided {
             // An undecided return admits a free, but does not assert one.
-            memory = memory.retire_contract_heap_allocation_claim(
-                &base,
-                &bytes,
-                &allocation_assumptions,
-            );
+            memory = memory
+                .retire_contract_heap_allocation_claim(&base, &bytes, &allocation_assumptions)
+                .with_unmatched_sealed_allocations_ended(
+                    &base,
+                    &allocation_assumptions,
+                    &preserved,
+                );
             continue;
         }
         if memory.live_heap_block_size(&base).is_none() {

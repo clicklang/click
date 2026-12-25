@@ -485,3 +485,54 @@ fn folded_owners_of_a_family_ignore_members_of_other_families() {
     }
     assert_eq!(work_by_size, [(1, 0); 3]);
 }
+
+/// Freeing a block this function allocated does not visit the others held by
+/// abstract owners. Freeing an unidentified one ends each of them once.
+#[test]
+fn a_free_visits_only_the_sealed_blocks_it_may_be() {
+    let context = PureFactContext::new();
+    let block = |index| {
+        Address::new(
+            AddressBase::Heap(980_000 + index),
+            AddressOffset::constant(0),
+        )
+    };
+    let size = || int32_allocation_size(int32_literal(4));
+    let mut known = Vec::new();
+    let mut unknown = Vec::new();
+    for count in [4u64, 16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        for index in 0..=count {
+            memory = memory
+                .with_heap_allocation_claim(block(index), size())
+                .unwrap();
+        }
+        let sealed = memory
+            .with_sealed_allocations((1..=count).map(|index| (block(index), size())).collect());
+        let end = |memory: SymbolicMemory, freed: &Address| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                memory.with_unmatched_sealed_allocations_ended(
+                    freed,
+                    &context,
+                    &ResourceContext::new(),
+                )
+            })
+        };
+        let (kept, work) = end(sealed.clone(), &block(0));
+        assert!(kept.live_heap_block_size(&block(1)).is_some());
+        known.push(work);
+        let stranger = Address::symbolic(Variable(931_500));
+        let (ended, work) = end(sealed, &stranger);
+        assert!(!ended.has_sealed_allocations());
+        assert!((1..=count).all(|index| ended.live_heap_block_size(&block(index)).is_none()));
+        assert!(ended.live_heap_block_size(&block(0)).is_some());
+        unknown.push(work);
+        let (_, again) = end(ended, &stranger);
+        assert_eq!(again, 0);
+    }
+    assert!(known.iter().all(|work| *work == known[0]), "{known:?}");
+    for pair in unknown.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{unknown:?}");
+    }
+}
