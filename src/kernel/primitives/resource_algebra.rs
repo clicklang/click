@@ -2145,8 +2145,8 @@ impl ResourceContext {
     /// The valid partition supplies the authority; views alone do not separate.
     /// Inspect one exact occurrence per written representation. Cached body
     /// projections are not independent members of the partition. A string
-    /// literal is held as owned but is shared storage: it can be another
-    /// literal, or a caller's literal that this function only views.
+    /// literal is shared storage: it can be another literal, or a caller's
+    /// literal that this function only views.
     pub(crate) fn proves_exact_partition_separation(
         &self,
         left: &Resource,

@@ -3990,6 +3990,9 @@ fn collect_memory_bound_variables(memory: &SymbolicMemory, variables: &mut BTree
     {
         collect_pointer_bound_variables(pointer, variables);
     }
+    for start in crate::kernel::primitives::padded_starts(&memory.heap.padded_objects) {
+        collect_pointer_bound_variables(start, variables);
+    }
     for (pointer, byte) in memory.heap.initialized.partial_map().iter() {
         collect_pointer_bound_variables(pointer, variables);
         if let Some(value) = &byte.value {
@@ -4043,6 +4046,9 @@ fn collect_memory_bound_variables_entering(
                 collect_pointer_bound_variables(pointer, variables);
             }
         }
+    }
+    for start in memory.padded_starts_entering(base) {
+        collect_pointer_bound_variables(start, variables);
     }
     let before = base.heap.initialized.partial_map();
     let after = memory.heap.initialized.partial_map();
@@ -7590,6 +7596,10 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .iter()
                 .map(|(base, bytes)| (substitution.pointer(base), *bytes))
                 .collect(),
+            padded_objects: crate::kernel::primitives::map_padded_objects(
+                &memory.heap.padded_objects,
+                |start| substitution.pointer(start),
+            ),
             uninitialized_allocations: memory
                 .heap
                 .uninitialized_allocations
@@ -8012,6 +8022,10 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     )
                 })
                 .collect(),
+            padded_objects: crate::kernel::primitives::map_padded_objects(
+                &memory.heap.padded_objects,
+                |start| substitute_pointer_variable_in_pointer(start, from, to),
+            ),
             uninitialized_allocations: memory
                 .heap
                 .uninitialized_allocations
