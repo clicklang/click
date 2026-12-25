@@ -2390,3 +2390,4 @@ generated in resource bodies. Speed not measured.
 - 04:37 (real, 12-25): row 339 NEW (333 found, 298 fixed, 1 documented). #7938 candidate f03411ab97 (+38/-11 over 230d0de701, total ~+284/-60); waits gate + lane 6. 139: lane 29 gate/clippy/attacks clean, lane 19 projects clean; waits audit ~05:00, lane 11 Rust.
 - 04:39 (real, 12-25): 327 NARROW version (lane 21): +33 lines, 0 of 8,658 files refused, one correct shape refused (call takes arr[1], read arr[2] without clause; views/owns fixes); leaves 2 shapes open. ASKED USER.
 - 04:41 (real, 12-25): 139 Rust suite clean (lane 11); remaining: lane 29 audit, lane 11 attack rerun on 77caa0f43d. 295 attacks clean on c2a763d6bd; 4 true refused, lane 23 to say which are the approved case.
+- 04:43 (real, 12-25): opened #7950 slice/Adler repair 546c4a6125 (+22/-9); auto-merge OFF: raise-lower lists 1 new fact in its own new test (older gap); ASK USER.
