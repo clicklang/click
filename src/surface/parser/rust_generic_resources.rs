@@ -61,14 +61,51 @@ pub(super) fn rust_concrete(argument: &str) -> bool {
     INSTANCE_SCALARS.contains(&argument) || argument.contains("::")
 }
 
-/// Whether a C++ type argument is a builtin scalar, `int` or `unsigned
-/// long`, not an abstract type.
+/// Whether a C++ type argument is a scalar, `int`, `unsigned long` or Click's
+/// `int32`, not an abstract type.
 pub(super) fn cpp_concrete(argument: &str) -> bool {
-    argument.split_whitespace().all(|word| {
-        matches!(
-            word,
-            "bool" | "char" | "short" | "int" | "long" | "signed" | "unsigned"
-        )
+    matches!(
+        argument,
+        "bool" | "Bool" | "char" | "float" | "double" | "int128" | "uint128"
+    ) || cpp_integer(argument).is_some()
+}
+
+/// The name Clang prints for an integer type argument, however it is spelled:
+/// an instance's own clauses and records, `Node<int>`, use that name, and one
+/// type names one instance of a resource.
+fn cpp_integer(argument: &str) -> Option<&'static str> {
+    Some(match argument {
+        "int8" | "int8_t" => "signed char",
+        "int16" | "int16_t" => "short",
+        "int32" | "int32_t" => "int",
+        "int64" | "int64_t" | "ssize_t" => "long",
+        "uint8" | "uint8_t" => "unsigned char",
+        "uint16" | "uint16_t" => "unsigned short",
+        "uint32" | "uint32_t" => "unsigned int",
+        "uint64" | "uint64_t" | "size_t" | "uintptr_t" => "unsigned long",
+        words => {
+            let count = words.split_whitespace().count();
+            let (integer, parsed) =
+                crate::languages::c::integer_specifiers::parse(words.split_whitespace(), None)
+                    .ok()
+                    .flatten()?;
+            if parsed != count {
+                return None;
+            }
+            match integer {
+                InterfaceType::Int8 => "signed char",
+                InterfaceType::Int16 => "short",
+                InterfaceType::Int32 => "int",
+                InterfaceType::Int64(LongRank::Long) => "long",
+                InterfaceType::Int64(LongRank::LongLong) => "long long",
+                InterfaceType::UInt8 => "unsigned char",
+                InterfaceType::UInt16 => "unsigned short",
+                InterfaceType::UInt32 => "unsigned int",
+                InterfaceType::UInt64(LongRank::Long) => "unsigned long",
+                InterfaceType::UInt64(LongRank::LongLong) => "unsigned long long",
+                _ => return None,
+            }
+        }
     })
 }
 
@@ -315,7 +352,8 @@ pub(super) fn abstract_parameters(
 /// A use of a generic resource at `index`, `cell<i32>(`, with the resource,
 /// its type arguments and the index after its `>`. An argument may be a path,
 /// `boxed::Cell`, when `paths`: a language whose concrete arguments include
-/// its types' paths.
+/// its types' paths. C++ has none, and each integer argument takes its Clang
+/// name (`cpp_integer`).
 fn use_at(
     source: &[Spanned],
     index: usize,
@@ -368,6 +406,13 @@ fn use_at(
         return None;
     }
     arguments.push(argument);
+    if !paths {
+        for argument in &mut arguments {
+            if let Some(integer) = cpp_integer(argument) {
+                *argument = integer.to_string();
+            }
+        }
+    }
     Some((name.clone(), arguments, close + 1))
 }
 
@@ -448,6 +493,33 @@ fn instance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_cpp_integer_type_names_one_instance() {
+        let source = "resource cells<T>(p: T*) {} \
+                      owns cells<int>(p); owns cells<int32>(p); owns cells<int32_t>(p); \
+                      owns cells<unsigned>(p); owns cells<uint32>(p); owns cells<double>(p);";
+        let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
+        let (tokens, _, _) = expand_generic_resources(
+            tokens,
+            positions,
+            BTreeSet::new(),
+            cpp_concrete,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        // Each instance's own definition names it once more.
+        for (name, occurrences) in [
+            ("cells<T>", 1),
+            ("cells<int>", 4),
+            ("cells<unsigned int>", 3),
+            ("cells<double>", 2),
+        ] {
+            let token = Token::Ident(name.into());
+            let found = tokens.iter().filter(|other| **other == token).count();
+            assert_eq!(found, occurrences, "{name}");
+        }
+    }
 
     #[test]
     fn generic_resource_names_use_the_written_type_arguments() {
