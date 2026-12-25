@@ -2524,7 +2524,13 @@ owns, through stored pointers and nested resources too
 (`mdtests/a_call_forgets_writes_behind_a_stored_pointer.md`). No range names the
 memory of a recursive resource such as a list. Consuming one takes away every
 earlier write that may lie in it, except where the caller still knows the value
-(`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Whichever
+(`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). A call may also
+return unwritten memory at an address that nothing known at the call places,
+such as a result its `ensures` describes. That takes away every write to memory
+an earlier call consumed and the caller doesn't own again, because it may be the
+same memory (`mdtests/a_later_call_may_return_taken_bytes_unwritten.md`,
+`mdtests/unwritten_memory_from_a_call_leaves_written_memory_in_hand_written.md`).
+Memory in a recursive resource that an earlier call consumed isn't covered. Whichever
 way the bytes are lost, they are lost under every pointer equal to theirs
 (`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). A function
 that lends out memory it holds as `owns` and gets it back unwritten must store

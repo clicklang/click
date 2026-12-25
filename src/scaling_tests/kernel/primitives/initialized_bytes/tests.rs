@@ -116,3 +116,48 @@ fn forgetting_one_parameters_bytes_does_not_visit_another_parameters() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn a_call_notes_and_drops_only_the_bytes_it_took() {
+    let parameter = |index: u64| Address::symbolic(crate::kernel::Variable(933_000 + index));
+    // Other objects with written bytes, and other bytes of the one taken.
+    let work = |others: u64, elements: u32| {
+        let mut record = InitializedBytes::default();
+        for index in 1..=others {
+            record.record(&parameter(index), 4);
+        }
+        for element in 0..elements {
+            record.record(&parameter(0).offset_by_bytes(element * 8), 4);
+        }
+        crate::instrumentation::measure_deterministic_work(|| {
+            assert!(record.note_taken(&parameter(0), 4));
+            assert!(!record.note_taken(&parameter(0), 4));
+        })
+        .1
+    };
+    let one = work(0, 1);
+    for size in [16, 128, 1024] {
+        assert!(work(u64::from(size), 1) <= one + 2, "{size}");
+        assert!(work(0, size) <= one + 2, "{size}");
+    }
+    // Dropping visits each note once, and no object without one.
+    let dropped = |notes: u64, others: u64| {
+        let mut record = InitializedBytes::default();
+        for index in 0..notes + others {
+            record.record(&parameter(index), 4);
+        }
+        for index in 0..notes {
+            record.note_taken(&parameter(index), 4);
+        }
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            record.forget_taken(|_, _| false)
+        });
+        assert_eq!(record.len(), others as usize);
+        work
+    };
+    let one = dropped(1, 0);
+    for size in [16, 128, 1024] {
+        assert!(dropped(1, size) <= one + 2, "{size}");
+        assert!(dropped(size, 0) <= one * size as usize, "{size}");
+    }
+}

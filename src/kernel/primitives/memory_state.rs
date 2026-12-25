@@ -5444,6 +5444,25 @@ impl SymbolicMemory {
         self
     }
 
+    /// Whether an earlier call took written bytes of the object `pointer` lies in.
+    pub(in crate::kernel) fn notes_taken_object(&self, pointer: &Address) -> bool {
+        self.heap.initialized.notes_taken_object(pointer)
+    }
+
+    /// Drops the evidence that bytes earlier calls took were written, except
+    /// those `in_hand`: a call returned unwritten bytes that may be them.
+    pub(in crate::kernel) fn without_taken_written_records(
+        mut self,
+        in_hand: impl Fn(&Address, u32) -> bool,
+    ) -> Self {
+        let mut record = self.heap.initialized.clone();
+        record.forget_taken(in_hand);
+        if record != self.heap.initialized {
+            std::sync::Arc::make_mut(&mut self.heap).initialized = record;
+        }
+        self
+    }
+
     /// Makes a program read of the writable static object `pointer` lies in
     /// find an owner or a view from now on: a call took bytes of it, and may
     /// have left them unwritten.
@@ -7334,6 +7353,7 @@ impl SymbolicMemory {
             None,
             false,
             None,
+            &[],
             None,
         )
     }
@@ -7354,6 +7374,7 @@ impl SymbolicMemory {
             None,
             false,
             None,
+            &[],
             Some(resource_bound),
         )
     }
@@ -7388,6 +7409,7 @@ impl SymbolicMemory {
             assumptions,
             kept,
             initialization,
+            &[],
             None,
         )
     }
@@ -7401,6 +7423,7 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
         initialization: Option<&CallInitialization>,
+        taken: &[(Address, u32)],
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         self.with_memory_havoc(
@@ -7410,6 +7433,7 @@ impl SymbolicMemory {
             kept,
             true,
             initialization,
+            taken,
             resource_bound,
         )
     }
@@ -7423,6 +7447,7 @@ impl SymbolicMemory {
         kept: Option<&CallKeptOwnership>,
         preserve_local_slots: bool,
         initialization: Option<&CallInitialization>,
+        taken: &[(Address, u32)],
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         let base = Some(intern_derivation_base(&mut self));
@@ -7488,6 +7513,13 @@ impl SymbolicMemory {
                 }
             },
         );
+        let mut record = self.heap.initialized.clone();
+        let noted = taken.iter().fold(false, |noted, (start, bytes)| {
+            record.note_taken(start, *bytes) || noted
+        });
+        if noted {
+            std::sync::Arc::make_mut(&mut self.heap).initialized = record;
+        }
         let (opened, initialization) = match initialization {
             Some(CallInitialization::Padding { objects, rest }) => {
                 (objects.as_slice(), rest.as_deref())

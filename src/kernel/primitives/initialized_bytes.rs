@@ -37,7 +37,15 @@ pub(crate) struct InitializedBytes {
     /// Exact addresses of partially initialized bytes. Zero and full masks
     /// never occupy this index.
     partial: HashedOrdMap<Address, PartialByte>,
+    /// Objects a call took written bytes of, each with the least interval of
+    /// constant offsets that holds them, or none where one is unknown. The
+    /// entries stay: the bytes usually come back written. A later call that
+    /// returns unwritten bytes nothing places drops them
+    /// ([`Self::forget_taken`]).
+    taken: HashedOrdMap<Address, TakenInterval>,
 }
+
+type TakenInterval = Option<(i64, i64)>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(crate) struct PartialByte {
@@ -50,6 +58,9 @@ impl std::hash::Hash for InitializedBytes {
         self.entries.hash(state);
         if !self.partial.is_empty() {
             self.partial.hash(state);
+        }
+        if !self.taken.is_empty() {
+            self.taken.hash(state);
         }
     }
 }
@@ -86,6 +97,15 @@ fn object_entries<'a, V>(
     map: &'a HashedOrdMap<Address, V>,
     object: &Address,
 ) -> Vec<(&'a Address, &'a V)> {
+    first_object_entries(map, object, usize::MAX)
+}
+
+/// [`object_entries`], up to `most` of them for each depth.
+fn first_object_entries<'a, V>(
+    map: &'a HashedOrdMap<Address, V>,
+    object: &Address,
+    most: usize,
+) -> Vec<(&'a Address, &'a V)> {
     fn sum_depth(address: &Address) -> usize {
         let mut depth = 0;
         let mut offset = &address.offset;
@@ -100,7 +120,8 @@ fn object_entries<'a, V>(
     if object.base != AddressBase::ExternalArgument {
         entries.extend(
             map.range(Address::first_key_of(&object.base)..)
-                .take_while(|(at, _)| at.base == object.base),
+                .take_while(|(at, _)| at.base == object.base)
+                .take(most),
         );
         crate::instrumentation::record_deterministic_work(work + entries.len());
         return entries;
@@ -118,9 +139,13 @@ fn object_entries<'a, V>(
         if !deep_enough {
             break;
         }
-        entries.extend(map.range(bound(&first)..).take_while(|(at, _)| {
-            at.base == object.base && sum_depth(at) == depth && at.object_base() == *object
-        }));
+        entries.extend(
+            map.range(bound(&first)..)
+                .take_while(|(at, _)| {
+                    at.base == object.base && sum_depth(at) == depth && at.object_base() == *object
+                })
+                .take(most),
+        );
         first = AddressOffset::first_sum_from(first);
         any = AddressOffset::first_sum_from(any);
     }
@@ -150,6 +175,82 @@ impl InitializedBytes {
     pub(crate) fn eq_relative_to(&self, other: &Self, base: &Self) -> bool {
         self.entries.eq_relative_to(&other.entries, &base.entries)
             && self.partial.eq_relative_to(&other.partial, &base.partial)
+            && self.taken.eq_relative_to(&other.taken, &base.taken)
+    }
+
+    /// Notes that a call took the `size` bytes at `pointer`, where its object
+    /// has bytes recorded as written. Returns whether the record changed.
+    pub(crate) fn note_taken(&mut self, pointer: &Address, size: u32) -> bool {
+        let object = pointer.object_base();
+        if first_object_entries(&self.entries, &object, 1).is_empty()
+            && first_object_entries(&self.partial, &object, 1).is_empty()
+        {
+            return false;
+        }
+        let interval = pointer
+            .offset_from_base(&object)
+            .and_then(|offset| offset.as_const())
+            .map(|start| (start, start.saturating_add(i64::from(size))));
+        self.widen_taken(object, interval)
+    }
+
+    fn widen_taken(&mut self, object: Address, interval: TakenInterval) -> bool {
+        let known = self.taken.get(&object).copied();
+        let widened = known.map_or(interval, |known| {
+            let ((low, high), (start, end)) = (known?, interval?);
+            Some((low.min(start), high.max(end)))
+        });
+        let changed = known != Some(widened);
+        if changed {
+            self.taken.insert(object, widened);
+        }
+        changed
+    }
+
+    /// Whether a call took written bytes of the object `pointer` lies in.
+    pub(crate) fn notes_taken_object(&self, pointer: &Address) -> bool {
+        !self.taken.is_empty() && self.taken.contains_key(&pointer.object_base())
+    }
+
+    /// Forgets the written bytes earlier calls took, except where `in_hand`
+    /// shows that the caller holds them again. Each note is visited once and
+    /// goes, so this costs no more than making the notes did.
+    pub(crate) fn forget_taken(&mut self, in_hand: impl Fn(&Address, u32) -> bool) {
+        for (object, interval) in std::mem::take(&mut self.taken).iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            let bytes = interval.and_then(|(low, high)| {
+                let start = object.with_offset(AddressOffset::add(
+                    object.offset.clone(),
+                    AddressOffset::constant(low),
+                ));
+                Some((start, u32::try_from(high - low).ok()?))
+            });
+            match bytes {
+                Some((start, size)) if in_hand(&start, size) => {}
+                Some((start, size)) => {
+                    self.forget_in_object(&start, size);
+                }
+                None => self.forget_object(object),
+            }
+        }
+    }
+
+    /// Forgets every entry of the object at `object`.
+    fn forget_object(&mut self, object: &Address) {
+        for at in object_entries(&self.entries, object)
+            .into_iter()
+            .map(|(at, _)| at.clone())
+            .collect::<Vec<_>>()
+        {
+            self.entries.remove(&at);
+        }
+        for at in object_entries(&self.partial, object)
+            .into_iter()
+            .map(|(at, _)| at.clone())
+            .collect::<Vec<_>>()
+        {
+            self.partial.remove(&at);
+        }
     }
 
     /// The run of constant offsets in `block` that starts at or before
@@ -553,6 +654,7 @@ impl InitializedBytes {
         let candidates = AliasCandidates::only_block(block);
         candidates.retain_map(&mut self.entries, |_, _| false);
         candidates.retain_map(&mut self.partial, |_, _| false);
+        candidates.retain_map(&mut self.taken, |_, _| false);
     }
 
     /// Removes the candidate entries `keep` rejects, as
@@ -584,11 +686,23 @@ impl InitializedBytes {
                 partial.insert(address.clone(), PartialByte { mask, value: None });
             }
         }
+        // Bytes either side took may be the ones a later call returns.
+        let mut notes = Self {
+            taken: self.taken.clone(),
+            ..Self::default()
+        };
+        for change in self.taken.diff(&other.taken) {
+            if let Some(interval) = other.taken.get(change.key()) {
+                notes.widen_taken(change.key().clone(), *interval);
+            }
+        }
+        let taken = notes.taken;
         // Equal byte runs intersect to themselves.
         if self.entries.ptr_eq(&other.entries) || self.entries == other.entries {
             return Self {
                 entries: self.entries.clone(),
                 partial,
+                taken,
             };
         }
         let mut result = HashedOrdMap::new();
@@ -628,6 +742,7 @@ impl InitializedBytes {
         Self {
             entries: result,
             partial,
+            taken,
         }
     }
 
@@ -683,6 +798,17 @@ impl InitializedBytes {
                     byte.value.as_ref().map(&mut rewrite_value),
                 );
             }
+        }
+        for (object, interval) in self.taken.iter() {
+            let pointer = rewrite(object);
+            let object = pointer.object_base();
+            let shift = pointer
+                .offset_from_base(&object)
+                .and_then(|offset| offset.as_const());
+            let interval = interval.zip(shift).and_then(|((low, high), shift)| {
+                Some((low.checked_add(shift)?, high.checked_add(shift)?))
+            });
+            result.widen_taken(object, interval);
         }
         result
     }

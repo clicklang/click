@@ -4104,12 +4104,14 @@ fn execute_verified_function_applications_with_suspension(
                 && interface.construction_parameter().is_none())
             .then(|| transfer.resource_effect_bound.clone().map(Arc::new))
             .flatten();
+            let taken = spans_taken_by_name(&transfer.consumed_footprint, &effective_assumptions);
             let memory = entry_state.memory().clone().with_bounded_call_memory_havoc(
                 memory_identity,
                 &transfer.memory_effects,
                 &effective_assumptions,
                 Some(&kept),
                 initialization.as_ref(),
+                &taken,
                 resource_bound,
             );
             // Writes there say nothing once the call returns bytes unwritten.
@@ -5345,6 +5347,7 @@ fn execute_verified_function_applications_with_suspension(
             &output_resource_state,
             interface,
             &transfer.consumed_footprint,
+            &transfer.caller_resources_after_requirements,
             &mut post_state,
             &effective_assumptions,
             budget,
@@ -9595,6 +9598,7 @@ fn forget_produced_memory(
             assumptions,
             Some(&kept),
             None,
+            &[],
             None,
         )
     };
@@ -14931,6 +14935,27 @@ fn prepare_contract_resource_transfer_unexplained(
     }))
 }
 
+/// The bytes a call took by name, under every name stated for them, as a start
+/// and a length: a later call may hand them back unwritten under a pointer of
+/// its own.
+fn spans_taken_by_name(
+    taken: &[MemoryRange],
+    assumptions: &PureFactContext,
+) -> Vec<(Address, u32)> {
+    taken
+        .iter()
+        .filter(|range| !range.is_unnamed_footprint())
+        .flat_map(|range| {
+            let span = range
+                .constant_byte_count()
+                .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
+            unwritten_overlap::spellings_on_its_line(&range.start_pointer(), assumptions)
+                .into_iter()
+                .map(move |name| (name, span))
+        })
+        .collect()
+}
+
 /// A program may read a global it holds nothing of. Once a call has taken bytes
 /// of one, under any name or address stated equal to it, the caller needs an
 /// owner or a view: nothing says that the call left them written.
@@ -14978,6 +15003,7 @@ fn initialize_produced_memory(
     output_resource_state: &ExecutionState,
     interface: &FunctionContractInterface,
     consumed_footprint: &[MemoryRange],
+    caller_frame: &ResourceContext,
     post_state: &mut ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -15071,6 +15097,13 @@ fn initialize_produced_memory(
                     for spelling in unwritten_overlap::spellings_on_its_line(&taken, assumptions) {
                         memory = memory.without_written_record(&spelling, span);
                     }
+                }
+                // Or to memory an earlier call took, unless the caller holds
+                // that again.
+                if !spellings.iter().any(|name| memory.notes_taken_object(name)) {
+                    memory = memory.without_taken_written_records(|start, bytes| {
+                        assumptions.access_held_by_owned_member(caller_frame, start, bytes)
+                    });
                 }
             }
             for spelling in &spellings {
