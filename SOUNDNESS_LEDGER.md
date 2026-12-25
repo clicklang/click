@@ -2351,3 +2351,4 @@ generated in resource bodies. Speed not measured.
 - 03:15 (real, 12-25): lane 19: last night 8 failing tests all PASS on master eb7b93d7. Clippy (nightly) red from #7930: memory_reasoning.rs:5900 one char; lane 28 prepares branch, ASK USER. Merge test 7903+72+100 local 174d9344: projects 03:35, gate 04:10.
 - 03:18 (real, 12-25): 281+311 aeb20f2746 lane 11 fully CLEAN (Rust suite 11 known failures only). Left: lane 7 full checks. ASKED USER: lint fix + drop version changes. Lane 11 has a crash fix to describe.
 - 03:25 (real, 12-25): row 139 #7918 final rule pushed f4a36288b0 (v122 placeholder, 339 src), CI running; needs projects from lanes 1, 19 and Rust from 11.
+- 03:24: lint fix pushed claude/soundness-28-stale-facts 104c46deb2 (+1/-1; full clippy clean); no PR until USER yes.
