@@ -457,26 +457,48 @@ fn modeled_pthread_handle_store(
     }
 }
 
+fn handle_slot_range(slot: &Address) -> MemoryRange {
+    MemoryRange::from_bound_operands(
+        slot.clone(),
+        0u32.into(),
+        1u32.into(),
+        8,
+        crate::kernel::RangeIndexKind::Int32,
+    )
+}
+
+/// Re-reads the local that `slot`, where a create writes its handle, may be
+/// another name for. This thread makes that write, so owning the local's cell
+/// does not keep its value. The caller updates a local that `slot` names.
+pub(super) fn refresh_local_holding_handle(
+    state: &mut ExecutionState,
+    slot: &Address,
+    assumptions: &PureFactContext,
+) {
+    if !slot.base.is_local_block() {
+        super::functions::refresh_locals_after_forgetting(
+            state,
+            &[handle_slot_range(slot)],
+            &crate::kernel::ResourceContext::default(),
+            assumptions,
+        );
+    }
+}
+
 fn modeled_pthread_indeterminate_handle(
     mut state: ExecutionState,
     slot: &Address,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<ExecutionState> {
-    let range = MemoryRange::from_bound_operands(
-        slot.clone(),
-        0u32.into(),
-        1u32.into(),
-        8,
-        crate::kernel::RangeIndexKind::Int32,
-    );
     let marker = budget.allocate_kernel_variable()?;
     state.set_memory(state.memory().clone().with_call_memory_havoc(
         marker,
-        &[range],
+        &[handle_slot_range(slot)],
         assumptions,
         None,
     ));
+    refresh_local_holding_handle(&mut state, slot, assumptions);
     if let Some(name) = state.locals.slots.get(slot).cloned() {
         let binding = state.locals.binding(&name).cloned();
         if let Some(

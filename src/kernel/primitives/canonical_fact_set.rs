@@ -214,11 +214,31 @@ fn merge(left: Option<Arc<Node>>, right: Option<Arc<Node>>) -> Option<Arc<Node>>
     }
 }
 
-/// The last subtree seen at each fact hash by one proof store. A match
-/// on the key alone proves nothing: check node identity before skipping a
-/// subtree and the fact itself before skipping just its variables.
+/// The first nonempty composition already indexes every fact it holds.
+/// Retain that tree directly and index only subsequent changes. A small
+/// intervening composition must not evict the original reservations.
 #[derive(Clone, Default)]
-pub(in crate::kernel) struct ReservedSubtrees(crate::persistent::PersistentMap<u64, Arc<Node>>);
+pub(in crate::kernel) struct ReservedSubtrees {
+    base: Option<Arc<Node>>,
+    changes: crate::persistent::PersistentMap<u64, Arc<Node>>,
+}
+
+impl ReservedSubtrees {
+    fn previous(&self, node: &Node) -> Option<&Arc<Node>> {
+        if let Some(old) = self.changes.get(&node.priority) {
+            // The caller checks identity or fact equality even on a hash hit.
+            return Some(old);
+        }
+        let mut current = self.base.as_ref()?;
+        loop {
+            match node.fact.cmp(&current.fact) {
+                Ordering::Equal => return Some(current),
+                Ordering::Less => current = current.left.as_ref()?,
+                Ordering::Greater => current = current.right.as_ref()?,
+            }
+        }
+    }
+}
 
 impl CanonicalFactSet {
     /// Visit only new facts along changed paths. A small intervening
@@ -236,7 +256,7 @@ impl CanonicalFactSet {
             visit: &mut impl FnMut(&ResourceFact),
         ) {
             let Some(node) = node else { return };
-            let previous = reserved.0.get(&node.priority);
+            let previous = reserved.previous(node);
             if previous.is_some_and(|old| Arc::ptr_eq(old, node)) {
                 return;
             }
@@ -246,9 +266,14 @@ impl CanonicalFactSet {
             }
             walk(&node.left, reserved, visit);
             walk(&node.right, reserved, visit);
-            reserved.0.insert(node.priority, node.clone());
+            if reserved.base.is_some() {
+                reserved.changes.insert(node.priority, node.clone());
+            }
         }
         walk(&self.root, reserved, &mut visit);
+        if reserved.base.is_none() {
+            reserved.base = self.root.clone();
+        }
     }
 
     /// Canonical root identity retained by explicit boundary certificates.

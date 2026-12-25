@@ -177,10 +177,24 @@ fn native_relation_parts(
     proposition: &SyntaxProposition,
 ) -> Option<(SyntaxTerm, SyntaxTerm, Relation, bool)> {
     let (lower, upper, relation, forward) = relation_parts(proposition)?;
-    if let (Some(lower), Some(upper)) = (observed(&lower), observed(&upper)) {
-        return Some((lower, upper, relation, forward));
-    }
+    let (lower, upper) = observed_sides(&lower, &upper).unwrap_or((lower, upper));
     Some((lower, upper, relation, forward))
+}
+
+/// The machine expressions a comparison of exact observations compares. An
+/// Integer literal beside an observation, `5552 <= to_integer(n)`, is the
+/// literal of the machine type observed.
+fn observed_sides(left: &SyntaxTerm, right: &SyntaxTerm) -> Option<(SyntaxTerm, SyntaxTerm)> {
+    let literal = |side: &SyntaxTerm| match side {
+        SyntaxTerm::IntegerLiteral(_) => Some(side.clone()),
+        _ => None,
+    };
+    match (observed(left), observed(right)) {
+        (Some(left), Some(right)) => Some((left, right)),
+        (Some(left), None) => Some((left, literal(right)?)),
+        (None, Some(right)) => Some((literal(left)?, right)),
+        (None, None) => None,
+    }
 }
 
 /// The machine expression `expression` observes, when it is `to_integer(e)`.
@@ -203,7 +217,7 @@ pub(super) fn compares_observations(proposition: &SyntaxProposition) -> bool {
         other => other,
     };
     matches!(proposition, SyntaxProposition::Comparison { left, right, .. }
-        if observed(left).is_some() && observed(right).is_some())
+        if observed_sides(left, right).is_some())
 }
 
 /// Read linear arithmetic in its named state. Constants are independent
@@ -272,9 +286,9 @@ fn order(lower: SyntaxTerm, upper: SyntaxTerm, strict: bool) -> SyntaxPropositio
     )
 }
 
-/// The exact Integer observation of a `uint64` expression. A literal is
-/// written as the Integer it is: the Integer certificate reads a premise as
-/// it is spelled, and `to_integer(2u64)` spelled out is an atom to it.
+/// The exact Integer observation of a machine expression. The certificate
+/// reads `to_integer(2u64)` as an atom, so spell a literal as its Integer.
+/// A negative literal is a negation of the unsigned magnitude in Surface.
 pub(super) fn to_integer(expression: &SyntaxTerm) -> SyntaxTerm {
     // A value read at a state is observed there: `at(s, to_integer(i))`.
     // A literal is the same at every state.
@@ -284,7 +298,7 @@ pub(super) fn to_integer(expression: &SyntaxTerm) -> SyntaxTerm {
     } = expression
     {
         return match to_integer(expression) {
-            literal @ SyntaxTerm::IntegerLiteral(_) => literal,
+            literal if is_literal_observation(&literal) => literal,
             observed => SyntaxTerm::At {
                 selector: selector.clone(),
                 expression: Box::new(observed),
@@ -292,12 +306,17 @@ pub(super) fn to_integer(expression: &SyntaxTerm) -> SyntaxTerm {
         };
     }
     if let Some(constant) = wide_literal(expression) {
-        return SyntaxTerm::IntegerLiteral(constant.to_string());
+        return SyntaxTerm::signed_literal(constant);
     }
     SyntaxTerm::Call {
         name: "to_integer".to_string(),
         arguments: vec![expression.clone()].into(),
     }
+}
+
+pub(super) fn is_literal_observation(term: &SyntaxTerm) -> bool {
+    matches!(term, SyntaxTerm::IntegerLiteral(_))
+        || matches!(term, SyntaxTerm::Negate(inner) if matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)))
 }
 
 /// The sums and differences inside `expression`, innermost first.

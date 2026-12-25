@@ -114,7 +114,7 @@ void erase_augmented(struct node* node, struct node* parent,
         memory({parent->left, parent->right})
     ));
     apply(separation::separate_star(memory(augment->propagate), memory(augment->copy), memory({parent->left, parent->right})));
-    apply(separation::contains_joined_ranges(&augment->propagate, 0, 1, 2));
+    apply(separation::contains_joined_ranges(&augment->propagate, (0 : int32), 1, 2));
     apply(separation::separate_restrict(
         memory(augment->propagate) * memory(augment->copy), memory({parent->left, parent->right}),
         memory({augment->propagate, augment->copy}), memory({parent->left, parent->right})
@@ -124,13 +124,13 @@ void erase_augmented(struct node* node, struct node* parent,
         memory(augment->rotate),
         memory({parent->left, parent->right})
     ));
-    apply(separation::contains_joined_ranges(&augment->propagate, 0, 2, 3));
+    apply(separation::contains_joined_ranges(&augment->propagate, (0 : int32), 2, 3));
     apply(separation::separate_restrict(
         memory({augment->propagate, augment->copy}) * memory(augment->rotate), memory({parent->left, parent->right}),
         memory({augment->propagate, augment->copy, augment->rotate}), memory({parent->left, parent->right})
     ));
-    apply(separation::contains_subrange(&parent->left, 0, 2, 0, 1));
-    apply(separation::contains_subrange(&parent->left, 0, 2, 1, 2));
+    apply(separation::contains_subrange(&parent->left, (0 : int32), 2, 0, 1));
+    apply(separation::contains_subrange(&parent->left, (0 : int32), 2, 1, 2));
     apply(separation::contains_refl(memory({augment->propagate, augment->copy, augment->rotate})));
     apply(separation::separate_restrict(
         memory({augment->propagate, augment->copy, augment->rotate}),

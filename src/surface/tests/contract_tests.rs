@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn intact_transfer_clauses_are_reserved_for_declared_owners_in_assumed_interfaces() {
+    let c = "void f(int *p) {}";
+    for word in ["moves_in", "moves_out"] {
+        let contract = format!(
+            r#"verifying "carry.c";
+               resource cell(p: int32*) {{ owns *p; }}
+               void f(int32* p) {{ {word} cell(p); }}"#
+        );
+        let error = verify_c_sources(&contract, &[("carry.c", c)]).unwrap_err();
+        assert_eq!(error.kind(), ClickErrorKind::Syntax);
+        assert!(error.message().contains("assumed function interface"));
+
+        let contract = format!(
+            r#"verifying "carry.c";
+               extern void f(int32* p) {{ {word} *p; }}"#
+        );
+        let error = verify_c_sources(&contract, &[("carry.c", "void f(int *p);")]).unwrap_err();
+        assert_eq!(error.kind(), ClickErrorKind::Syntax);
+        assert!(error.message().contains("owned declared resource"));
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: check each transfer promise and the missing owner"]
+fn an_intact_transfer_preserves_the_cell_without_lending_access() {
+    let c = r#"void put(int *p);
+        void take(int *p);
+        int round_trip(int *p) {
+            put(p);
+            take(p);
+            return *p;
+        }"#;
+    let proof = r#"verifying "carry.c";
+        resource cell(p: int32*) { owns *p; }
+        abstract resource held(p: int32*);
+        extern void put(int32* p) {
+            moves_in cell(p);
+            produces held(p);
+        }
+        extern void take(int32* p) {
+            consumes held(p);
+            moves_out cell(p);
+        }
+        int32 round_trip(int32* p) {
+            owns *p;
+            ensures result == old(*p);
+        } by {
+            fold(cell(p));
+            step_until(statement(1).entry);
+            step();
+            unfold(cell(p));
+            have *p == old(*p);
+            step_until(function.exit);
+        }"#;
+    verify_c_sources(proof, &[("carry.c", c)]).unwrap();
+    for (word, ordinary) in [("moves_in", "consumes"), ("moves_out", "produces")] {
+        let invalid = proof.replace(word, ordinary);
+        let error = verify_c_sources(&invalid, &[("carry.c", c)]).unwrap_err();
+        assert_eq!(error.kind(), ClickErrorKind::Proof);
+        assert!(
+            error.report().contains("*p == old(*p)"),
+            "{}",
+            error.report()
+        );
+    }
+    let early_read = c
+        .replace("take(p);", "int value = *p; take(p);")
+        .replace("return *p;", "return value;");
+    let proof = proof.replace("statement(1)", "statement(2)");
+    let error = verify_c_sources(&proof, &[("carry.c", &early_read)]).unwrap_err();
+    assert_eq!(error.kind(), ClickErrorKind::Proof);
+    assert!(error.report().contains("views p[0]"), "{}", error.report());
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn inline_array_element_addresses_are_logical_without_granting_access() {
@@ -3441,9 +3517,16 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
     let expanded = expand_checked_grouped_claim(proof, &verified, "write").unwrap();
     without_implicit_solve(|| verify_c_sources(&expanded, &inputs)).unwrap();
 
-    let missing_ownership = proof.replace("owns counter;", "");
+    let taken = [(
+        "closing.c",
+        "int counter; void take(void); int write(void) { take(); counter = 9; return 0; }",
+    )];
+    let taken_ownership = proof.replace("owns counter;", "").replace(
+        "int32 write",
+        "extern void take() { produces counter; } int32 write",
+    );
     let (result, events) =
-        crate::instrumentation::collect(|| verify_c_sources(&missing_ownership, &inputs));
+        crate::instrumentation::collect(|| verify_c_sources(&taken_ownership, &taken));
     assert!(
         result
             .unwrap_err()
@@ -4833,7 +4916,7 @@ fn a_string_literal_byte_read_raises_as_a_load() {
     });
     let reads = lines
         .iter()
-        .filter(|line| line.contains("load<uint8>(((\"hello.c\"::main.string_literal(0)"))
+        .filter(|line| line.contains("load<uint8>((\"hello.c\"::main.string_literal(0)"))
         .collect::<Vec<_>>();
     assert!(!reads.is_empty(), "the byte read is raised: {lines:#?}");
     for line in &reads {

@@ -244,8 +244,6 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     have (victim->rb_left->__rb_parent_color & 1u64) == 0u64 by close();
     have (victim->rb_right->__rb_parent_color & 1u64) == 0u64 by close();
     step_until(statement(2).entry);
-    // The left link is written in the middle of the aggregate copy.
-    have at(statement(1).region(1).exit, new->rb_left) == old(victim->rb_left) by close();
     have new->rb_left == old(victim->rb_left) by close();
     have new->rb_right == old(victim->rb_right) by close();
     have new->__rb_parent_color == 1u64 by close();
@@ -258,44 +256,7 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     have separate(memory(root->rb_node), memory(new->__rb_parent_color)) by close();
     have separate(memory(victim->rb_left->__rb_parent_color), memory(new->__rb_parent_color)) by close();
     have separate(memory(victim->rb_right->__rb_parent_color), memory(new->__rb_parent_color)) by close();
-    // Frame the child tags across the three stores in the copy.
-    have separate(statement(1).region(0).footprint, memory(victim->rb_left->__rb_parent_color)) by deduce(
-        separate(memory(victim->rb_left->__rb_parent_color), memory(new->__rb_parent_color))
-    );
-    have at(statement(1).region(0).exit, victim->rb_left->__rb_parent_color) == at(statement(1).region(0).entry, victim->rb_left->__rb_parent_color) by {
-        close();
-    }
-    have separate(statement(1).region(1).footprint, memory(victim->rb_left->__rb_parent_color)) by deduce(
-        separate(memory(victim->rb_left->__rb_parent_color), memory(new->rb_left))
-    );
-    have at(statement(1).region(1).exit, victim->rb_left->__rb_parent_color) == at(statement(1).region(1).entry, victim->rb_left->__rb_parent_color) by {
-        close();
-    }
-    have separate(statement(1).region(2).footprint, memory(victim->rb_left->__rb_parent_color)) by deduce(
-        separate(memory(victim->rb_left->__rb_parent_color), memory(new->rb_right))
-    );
-    have at(statement(1).region(2).exit, victim->rb_left->__rb_parent_color) == at(statement(1).region(2).entry, victim->rb_left->__rb_parent_color) by {
-        close();
-    }
     have (victim->rb_left->__rb_parent_color & 1u64) == 0u64 by close();
-    have separate(statement(1).region(0).footprint, memory(victim->rb_right->__rb_parent_color)) by deduce(
-        separate(memory(victim->rb_right->__rb_parent_color), memory(new->__rb_parent_color))
-    );
-    have at(statement(1).region(0).exit, victim->rb_right->__rb_parent_color) == at(statement(1).region(0).entry, victim->rb_right->__rb_parent_color) by {
-        close();
-    }
-    have separate(statement(1).region(1).footprint, memory(victim->rb_right->__rb_parent_color)) by deduce(
-        separate(memory(victim->rb_right->__rb_parent_color), memory(new->rb_left))
-    );
-    have at(statement(1).region(1).exit, victim->rb_right->__rb_parent_color) == at(statement(1).region(1).entry, victim->rb_right->__rb_parent_color) by {
-        close();
-    }
-    have separate(statement(1).region(2).footprint, memory(victim->rb_right->__rb_parent_color)) by deduce(
-        separate(memory(victim->rb_right->__rb_parent_color), memory(new->rb_right))
-    );
-    have at(statement(1).region(2).exit, victim->rb_right->__rb_parent_color) == at(statement(1).region(2).entry, victim->rb_right->__rb_parent_color) by {
-        close();
-    }
     have (victim->rb_right->__rb_parent_color & 1u64) == 0u64 by close();
     have separate(memory(victim->rb_left->__rb_parent_color), memory(victim->rb_right->__rb_parent_color)) by close();
     have separate(memory(victim->rb_left->__rb_parent_color), memory(victim->rb_right)) by close();

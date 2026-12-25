@@ -30,38 +30,18 @@ use super::super::schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The nullable box tested by a MIR branch for `Some`.
-pub(in crate::languages::rust) fn tested_option_box_local(condition: &E) -> Option<&MirLocalId> {
-    let E::Binary {
-        operator,
-        left_type: Type::OptionBox { .. },
-        right_type: Type::OptionBox { .. },
-        left,
-        right,
-    } = condition
-    else {
-        return None;
-    };
-    if operator == "ne"
-        && matches!(right.as_ref(), E::NoneBox)
-        && let E::Local { name } = left.as_ref()
-    {
-        Some(name)
-    } else {
-        None
-    }
-}
-
 /// Select scalar expression results with one producer and reads along one
 /// straight-line fragment, or one producer per arm of a two-way branch
 /// followed by reads in its continuation. The final reader ends the result. A slot read
 /// through its address, written by another operation, or live across a
 /// control-flow edge where other paths can enter still needs storage.
-/// A box pointer can also be retained for a single assignment or field drop.
+/// A box or an enum can also be retained for an assignment or a field drop.
+/// A scalar no one reads, as `let _ = a / b` writes, has no final reader: its
+/// producers evaluate it for its checks.
 pub(in crate::languages::rust) fn scalar_expression_operands(
     mir: &MirBody,
     loop_tests: &BTreeSet<usize>,
-) -> BTreeMap<MirLocalId, super::super::borrow_frontiers::MirPoint> {
+) -> BTreeMap<MirLocalId, Option<super::super::borrow_frontiers::MirPoint>> {
     use super::super::borrow_frontiers::MirPoint;
     if mir.unnamed_locals.is_empty() {
         return BTreeMap::new();
@@ -148,7 +128,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                     statement,
                     S::Assert { .. } | S::Assign { .. } | S::Initialize { .. }
                 )
-            } else if let T::BoxFree { local, .. } = &code.terminator {
+            } else if let T::DropValue { local, .. } = &code.terminator {
                 reads.insert(local.clone(), 1);
                 true
             } else {
@@ -162,7 +142,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                             ..
                         }
                 ) || matches!(&code.terminator, T::If { condition, .. }
-                    if !loop_tests.contains(&block) && (straight_line_scalar(condition) || tested_option_box_local(condition).is_some()))
+                    if !loop_tests.contains(&block) && straight_line_scalar(condition))
             };
             for (name, count) in reads {
                 if !is_candidate(&name) {
@@ -174,13 +154,12 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                 }
                 let uses = reads_by_local
                     .entry(name.clone())
-                    .or_insert((point, point, count, 0usize));
+                    .or_insert((point, point, count));
                 if fragments[uses.0.block] != fragment {
                     crosses_fragment.insert(name);
                 }
                 uses.1 = point;
                 uses.2 = count;
-                uses.3 += count;
             }
         }
     }
@@ -192,47 +171,39 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
             if excluded.contains(name) {
                 return None;
             }
-            let &(first, last, last_read_count, total_reads) = reads_by_local.get(name)?;
+            let Some(&(first, last, last_read_count)) = reads_by_local.get(name)
+            else {
+                return (local.value_type.is_scalar() && definitions.contains_key(name))
+                    .then(|| (name.clone(), None));
+            };
             if last_read_count != 1 {
                 return None;
             }
             let producers = definitions.get(name)?.as_slice();
-            let boxed = matches!(local.value_type, Type::Box { .. } | Type::OptionBox { .. });
+            let owner = matches!(local.value_type, Type::Box { .. }) || local.value_type.is_algebraic_value();
             if crosses_fragment.contains(name) {
-                let [producer] = producers else { return None };
-                return (matches!(local.value_type, Type::OptionBox { .. })
-                    && total_reads == 2
-                    && *producer < first
-                    && fragments[producer.block] == fragments[first.block]
-                    && first.statement == mir.blocks[first.block].statements.len()
-                    && !loop_tests.contains(&first.block)
-                    && matches!(&mir.blocks[first.block].terminator,
-                        T::If { condition, then_target, else_target }
-                            if tested_option_box_local(condition) == Some(name)
-                                && then_target != else_target
-                                && first.block < *then_target
-                                && *then_target == last.block
-                                && incoming[last.block] == 1)
-                    && matches!(&mir.blocks[producer.block].statements[producer.statement],
-                        S::Assign { value: E::Field { .. } | E::Local { .. }, .. })
-                    && matches!(mir.blocks[last.block].statements.get(last.statement),
-                        Some(S::Assign { target: E::Local { .. }, value: E::Local { name: source } })
-                            if source == name))
-                .then(|| (name.clone(), last));
+                return None;
             }
             if !local.value_type.is_scalar() {
                 let [producer] = producers else { return None };
-                if !boxed || first != last {
+                if !owner {
                     return None;
                 }
                 let S::Assign { value, .. } = &mir.blocks[producer.block].statements[producer.statement]
                 else { return None };
                 let reader = &mir.blocks[last.block];
                 let supported = match reader.statements.get(last.statement) {
-                    Some(S::Assign { value: E::Local { name: source }, .. }) if source == name => {
-                        matches!(value, E::Local { .. } | E::Field { .. } | E::CallResult { .. })
+                    Some(S::Assign { value: E::Local { name: source }, .. }) if first == last && source == name => {
+                        matches!(value, E::Local { .. } | E::Field { .. } | E::CallResult { .. } | E::EnumConstruct { .. })
                     }
-                    None => matches!(value, E::Field { .. } | E::Deref { .. }) && matches!(&reader.terminator, T::BoxFree { local, .. } if local == name),
+                    // Direct calls and explicit drops may consume an unnamed
+                    // owner, e.g. Some(Box::new(x)).unwrap() or drop(slot).
+                    None if first == last && matches!(&reader.terminator,
+                        T::Call { function: MirCallee::Direct(_), arguments, .. }
+                        if arguments.iter().any(|arg| matches!(arg, E::Local { name: arg } if arg == name))) => {
+                        matches!(value, E::Local { .. } | E::Field { .. } | E::CallResult { .. } | E::EnumConstruct { .. })
+                    }
+                    None => matches!(value, E::Local { .. } | E::Field { .. } | E::Deref { .. } | E::CallResult { .. } | E::EnumConstruct { .. }) && matches!(&reader.terminator, T::DropValue { local, .. } if local == name),
                     _ => false,
                 };
                 if !supported {
@@ -242,10 +213,10 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
             let reaches_reader = match producers {
                 [producer] => {
                     // An intervening drop can run arbitrary glue. A captured
-                    // box pointer still denotes the value read before the drop.
-                    let continues_after_drop = boxed && incoming[first.block] == 1
+                    // value still denotes what was read before the drop.
+                    let continues_after_drop = owner && incoming[first.block] == 1
                         && matches!(&mir.blocks[producer.block].terminator,
-                            T::BoxFree { target, .. } if *target == first.block);
+                            T::DropValue { target, .. } if *target == first.block);
                     (fragments[producer.block] == fragments[first.block] || continues_after_drop)
                         && *producer < first
                 }
@@ -262,7 +233,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                 }
                 _ => false,
             };
-            reaches_reader.then(|| (name.clone(), last))
+            reaches_reader.then(|| (name.clone(), Some(last)))
         })
         .collect()
 }
@@ -1676,7 +1647,7 @@ fn substitute_invariant_values(
             named.insert(destination.clone());
         }
     }
-    let unchanged = unchanged_parameters(blocks, parameters);
+    let (unchanged, settled) = unchanged_locals(blocks, locals, parameters);
     let types: BTreeMap<&MirLocalId, &super::super::schema::Type> = locals
         .iter()
         .map(|local| (&local.name, &local.value_type))
@@ -1711,6 +1682,7 @@ fn substitute_invariant_values(
             name,
             &candidates,
             &unchanged,
+            &settled,
             &types,
             &mut resolved,
             &mut BTreeSet::new(),
@@ -1767,14 +1739,14 @@ fn put_back(expression: &mut E, values: &BTreeMap<MirLocalId, E>) {
     if let E::Deref { reference, .. } = expression
         && let E::Borrow { place, .. } = reference.as_mut()
     {
-        *expression = std::mem::replace(place.as_mut(), E::NoneBox);
+        *expression = std::mem::replace(place.as_mut(), E::Integer { value: 0 });
     }
     // A shared reborrow of a shared slice borrow is that borrow.
     if let E::Borrow { place, value_type } = expression
         && value_type.is_shared_slice()
         && matches!(place.as_ref(), E::Borrow { value_type: inner, .. } if inner == value_type)
     {
-        *expression = std::mem::replace(place.as_mut(), E::NoneBox);
+        *expression = std::mem::replace(place.as_mut(), E::Integer { value: 0 });
     }
 }
 
@@ -1782,16 +1754,18 @@ fn put_back(expression: &mut E, values: &BTreeMap<MirLocalId, E>) {
 /// value with the unchanging candidates it reads put back, when that is a
 /// literal, a copy of an `unchanged` parameter, or, for a reference, a borrow
 /// of a place rooted at a local, whose address rustc keeps for the borrow's
-/// life. A slice is a pointer and a length its readers take apart, so a
+/// life, or of an `unchanged` or `settled` slice. A slice is a pointer and a length its readers take apart, so a
 /// slice's borrow stays.
 fn resolve(
     name: &MirLocalId,
     candidates: &BTreeMap<MirLocalId, E>,
     unchanged: &BTreeSet<MirLocalId>,
+    settled: &BTreeSet<MirLocalId>,
     types: &BTreeMap<&MirLocalId, &super::super::schema::Type>,
     resolved: &mut BTreeMap<MirLocalId, Option<E>>,
     visiting: &mut BTreeSet<MirLocalId>,
 ) -> Option<E> {
+    crate::instrumentation::record_deterministic_work(1);
     if let Some(value) = resolved.get(name) {
         return value.clone();
     }
@@ -1804,7 +1778,9 @@ fn resolve(
     held_locals(value, &mut reads);
     let mut inner = BTreeMap::new();
     for read in reads {
-        if let Some(read_value) = resolve(read, candidates, unchanged, types, resolved, visiting) {
+        if let Some(read_value) = resolve(
+            read, candidates, unchanged, settled, types, resolved, visiting,
+        ) {
             inner.insert(read.clone(), read_value);
         }
     }
@@ -1812,14 +1788,16 @@ fn resolve(
     put_back(&mut value, &inner);
     visiting.remove(name);
     let temporary_type = types.get(name).copied();
-    // A reborrow of an unchanged record reference carries the same object
-    // through the call. The original parameter can name that reference.
+    // An unchanged reference to a record or algebraic value names the same
+    // place across calls, including the receiver of dst.push(src.pop()...).
+    // Only the address is invariant. Read the contents at the call itself.
     if let E::Borrow { place, value_type } = &value
         && let E::Deref {
             reference,
-            value_type: record @ Type::Record { .. },
+            value_type: object,
         } = place.as_ref()
-        && matches!(value_type, Type::Reference { pointee, .. } if pointee.as_ref() == record)
+        && (matches!(object, Type::Record { .. }) || object.is_algebraic_value())
+        && matches!(value_type, Type::Reference { pointee, .. } if pointee.as_ref() == object)
         && let E::Local { name: source } = reference.as_ref()
         && temporary_type == Some(value_type)
         && types.get(source).copied() == Some(value_type)
@@ -1835,12 +1813,14 @@ fn resolve(
                         if matches!(base.as_ref(), E::Deref { reference, value_type: Type::Record { .. } }
                             if matches!(reference.as_ref(), E::Local { name } if unchanged.contains(name))))
             }
-            // A shared slice borrow of a shared slice local: its pointer
-            // and length never change while the borrow lives.
+            // A shared slice borrow of a shared slice local that holds one
+            // pointer and length. A local the body assigns again may change
+            // while the borrow lives: `f(&*s, { s = other; 0 })`.
             Some(ty) if ty.is_shared_slice() => {
                 ty == value_type
                     && matches!(place.as_ref(), E::Local { name }
-                    if types.get(name).copied() == Some(ty))
+                    if types.get(name).copied() == Some(ty)
+                        && (unchanged.contains(name) || settled.contains(name)))
             }
             _ => false,
         },
@@ -1871,8 +1851,7 @@ fn unchanging_scalar(value: &E, unchanged: &BTreeSet<MirLocalId>) -> bool {
         | E::UnsignedInteger { .. }
         | E::SignedInteger { .. }
         | E::UsizeInteger { .. }
-        | E::Boolean { .. }
-        | E::NoneBox => true,
+        | E::Boolean { .. } => true,
         E::Local { name } => unchanged.contains(name),
         E::SliceLength { slice } => match slice.as_ref() {
             E::Borrow { place, .. } => unchanging_scalar(place, unchanged),
@@ -1886,11 +1865,20 @@ fn unchanging_scalar(value: &E, unchanged: &BTreeSet<MirLocalId>) -> bool {
 /// The parameters the body never changes: none is assigned (other than
 /// through a reference it holds), named by a statement or terminator field
 /// (a move, a drop, an initialization), a call's destination, or borrowed,
-/// apart from a shared borrow of a reference or slice.
-fn unchanged_parameters(
+/// apart from a shared borrow of a reference or slice. With them, the settled
+/// locals: the shared slices the body changes so at one point only. That
+/// point initializes the local, so it runs before any borrow of it, and not
+/// again while the borrow lives.
+fn unchanged_locals(
     blocks: &[MirBlock],
+    locals: &[Place],
     parameters: &BTreeMap<MirLocalId, super::super::schema::Type>,
-) -> BTreeSet<MirLocalId> {
+) -> (BTreeSet<MirLocalId>, BTreeSet<MirLocalId>) {
+    let slices: BTreeSet<&MirLocalId> = locals
+        .iter()
+        .filter(|local| local.value_type.is_shared_slice())
+        .map(|local| &local.name)
+        .collect();
     // The local a target writes, unless it writes through a reference.
     fn written(target: &E) -> Option<&MirLocalId> {
         match target {
@@ -1908,11 +1896,11 @@ fn unchanged_parameters(
         matches!(
             parameters.get(name),
             Some(super::super::schema::Type::Reference { .. })
-        )
+        ) || slices.contains(name)
     };
     fn borrowed(
         expression: &E,
-        out: &mut BTreeSet<MirLocalId>,
+        out: &mut Vec<MirLocalId>,
         pointer_like: &dyn Fn(&MirLocalId) -> bool,
     ) {
         if let E::Borrow { place, value_type } = expression
@@ -1923,7 +1911,7 @@ fn unchanged_parameters(
                 super::super::schema::Type::Reference { mutable: false, .. }
             );
             if !(shared && pointer_like(root)) {
-                out.insert(root.clone());
+                out.push(root.clone());
             }
         }
         for child in children(expression) {
@@ -1933,13 +1921,13 @@ fn unchanged_parameters(
     // What a statement or terminator names by a field (a move, an
     // initialization, a drop), the locals a target writes, and the locals
     // the body borrows other than by a shared borrow of a pointer.
-    let mut changed = BTreeSet::new();
+    let mut changed = Vec::new();
     for block in blocks {
         for statement in &block.statements {
             if let S::Assign { target, .. } = statement
                 && let Some(root) = written(target)
             {
-                changed.insert(root.clone());
+                changed.push(root.clone());
             }
             changed.extend(statement_named_locals(statement).into_iter().cloned());
             for expression in statement_expressions(statement) {
@@ -1959,21 +1947,31 @@ fn unchanged_parameters(
             ..
         } = &block.terminator
         {
-            changed.insert(destination.clone());
+            changed.push(destination.clone());
         }
     }
-    parameters
+    let mut changes = BTreeMap::<MirLocalId, usize>::new();
+    for name in changed {
+        *changes.entry(name).or_default() += 1;
+    }
+    let unchanged = parameters
         .keys()
-        .filter(|name| !changed.contains(*name))
+        .filter(|name| !changes.contains_key(*name))
         .cloned()
-        .collect()
+        .collect();
+    let settled = slices
+        .into_iter()
+        .filter(|name| changes.get(*name) == Some(&1))
+        .cloned()
+        .collect();
+    (unchanged, settled)
 }
 
 /// Removes the temporaries of `temporaries` the body never uses: those no
 /// statement or terminator names apart from their storage markers and their
-/// writes of pure values, and a `()` temporary that is only a call's
-/// destination, which the call never writes. Their storage markers and
-/// writes go with them.
+/// writes of pure values that cannot panic, and a `()` temporary that is only
+/// a call's destination, which the call never writes. Their storage markers
+/// and writes go with them.
 pub(super) fn remove_unused(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
@@ -1993,11 +1991,12 @@ pub(super) fn remove_unused(
             match statement {
                 S::BeginStorage { .. } | S::EndStorage { .. } => {}
                 // Writing a pure value to a local no one reads uses only
-                // what the value reads.
+                // what the value reads. One with a checked operator, as
+                // `let _ = a / b` writes, can panic and stays.
                 S::Assign {
                     target: E::Local { name },
                     value,
-                } if pure(value) => {
+                } if pure(value) && !checked(value) => {
                     unwritten_units.remove(name);
                     let mut reads = BTreeMap::new();
                     let mut named = BTreeSet::new();
@@ -3397,8 +3396,7 @@ pub(super) fn call_steps(
         );
         // A result its successor tests for a variant, then reads once in the
         // arm that variant takes, as a `for` loop's `match` on `next()` does:
-        // the test keeps the result and the payload read ends it. An option
-        // of a box is tested against null and moved out whole in its arm.
+        // the test keeps the result and the payload read ends it.
         if !through_pointer
             && temporaries.contains(&tested)
             && assigned.get(&tested) == Some(&1)
@@ -3424,10 +3422,6 @@ pub(super) fn call_steps(
                     condition: E::VariantIs { value, .. },
                     ..
                 } => **value = result(true),
-                T::If {
-                    condition: E::Binary { left, .. },
-                    ..
-                } => **left = result(true),
                 T::Switch { scrutinee, .. } => *scrutinee = result(true),
                 _ => unreachable!("selected a variant test"),
             }
@@ -3436,8 +3430,6 @@ pub(super) fn call_steps(
                     value: E::EnumField { base, .. },
                     ..
                 } => **base = result(false),
-                // The box moved out of a tested option of one.
-                S::Assign { value, .. } => *value = result(false),
                 _ => unreachable!("selected a payload read"),
             }
             blocks[index].terminator.retain_call_result(call);
@@ -3545,6 +3537,34 @@ pub(super) fn call_steps(
             removed.insert(destination);
             continue;
         }
+        // An owner returned directly into an expression can be read
+        // before its implicit drop, as in *f(). Capture the result once
+        // in the single-entry continuation. Drop is its last use.
+        if (matches!(ty, Type::Box { .. }) || ty.is_algebraic_value())
+            && !through_pointer
+            && temporaries.contains(&destination)
+            && assigned.get(&destination) == Some(&1)
+            && target != index
+            && predecessors.get(target) == Some(&1)
+            && matches!(&blocks[target].terminator, T::DropValue { local, .. } if *local == destination)
+            && mentions.get(&destination).copied()
+                == Some(reads.get(&destination).map_or(0, |(count, _)| *count) + 1)
+        {
+            blocks[target].statements.insert(
+                0,
+                S::Assign {
+                    target: E::Local { name: destination },
+                    value: E::CallResult {
+                        call: next_step,
+                        function,
+                        keeps: false,
+                    },
+                },
+            );
+            blocks[index].terminator.retain_call_result(next_step);
+            next_step += 1;
+            continue;
+        }
         if !temporaries.contains(&destination) || named.contains(&destination) {
             continue;
         }
@@ -3569,8 +3589,7 @@ pub(super) fn call_steps(
         };
         // A slice result is one wide value (`design/rust-slice-values.md`,
         // step 3c), retained to the immediate continuation as a box is.
-        let boxed =
-            matches!(ty, Type::Box { .. } | Type::OptionBox { .. }) || ty.is_wide_reference();
+        let boxed = matches!(ty, Type::Box { .. }) || ty.is_wide_reference();
         if !(ty.is_scalar() || matches!(ty, Type::Enum { .. }) || boxed)
             || (through_pointer && (!ty.is_scalar() || reader != target))
             || target == index
@@ -3580,7 +3599,7 @@ pub(super) fn call_steps(
         }
         // In `[f(), g()]` the first result is read after the second call.
         // Each edge in this continuation must be forward and single-entry.
-        // Box, optional-box and slice results are retained only to the
+        // Box and slice results are retained only to the
         // immediate continuation.
         if reader != target
             && (boxed
@@ -3946,8 +3965,7 @@ fn dispatch_block(
 /// The arm a test of `destination`'s variant takes when it holds, and the
 /// position there of the arm's one read of it, its payload: `(arm, i)` when
 /// `dispatch` only tests `destination` and the arm, entered only from that
-/// test, reads its field first; or, for an option of a box tested against
-/// null, moves the whole option out first.
+/// test, reads its field first.
 fn tested_then_read(
     blocks: &[MirBlock],
     destination: &MirLocalId,
@@ -3986,24 +4004,7 @@ fn tested_then_read(
         (matches!(base.as_ref(), E::Local { name } if name == destination) && read == variant)
             .then_some((arm, position))
     };
-    // An option of a box tested for `Some` and moved out in that arm,
-    // `b = t`: the arm's first statement reads the whole result.
-    let box_read = |arm: usize| {
-        let (position, statement) = first_statement(arm)?;
-        matches!(statement,
-            S::Assign { target: E::Local { .. }, value: E::Local { name } } if name == destination)
-        .then_some((arm, position))
-    };
     match &block.terminator {
-        T::If {
-            condition,
-            then_target,
-            else_target,
-        } if tested_option_box_local(condition) == Some(destination)
-            && then_target != else_target =>
-        {
-            box_read(*then_target)
-        }
         T::If {
             condition: E::VariantIs { value, variant },
             then_target,
@@ -4062,7 +4063,6 @@ fn pure(value: &E) -> bool {
         | E::UsizeInteger { .. }
         | E::Boolean { .. }
         | E::StringLiteral { .. }
-        | E::NoneBox
         | E::Local { .. }
         | E::FunctionAddress { .. }
         | E::CallResult { .. } => true,
@@ -4151,7 +4151,7 @@ macro_rules! expression_walks {
                 | T::Return
                 | T::Unreachable
                 | T::Panic { .. }
-                | T::BoxFree { .. } => &$($m)? [],
+                | T::DropValue { .. } => &$($m)? [],
             };
             values.into_iter()
         }
@@ -4189,7 +4189,6 @@ macro_rules! expression_walks {
                 | E::UsizeInteger { .. }
                 | E::Boolean { .. }
                 | E::StringLiteral { .. }
-                | E::NoneBox
                 | E::Local { .. }
                 | E::FunctionAddress { .. }
                 | E::SharedArrayHasNext { .. }
@@ -4278,7 +4277,7 @@ fn statement_named_locals(statement: &S) -> Vec<&MirLocalId> {
 
 fn terminator_named_locals(terminator: &T) -> Vec<&MirLocalId> {
     match terminator {
-        T::Drop { local, .. } | T::BoxFree { local, .. } => vec![local],
+        T::Drop { local, .. } | T::DropValue { local, .. } => vec![local],
         // A call's destination is counted apart, by `call_destination`.
         T::Call {
             function,
@@ -5170,12 +5169,10 @@ mod tests {
 
     #[test]
     fn a_tested_and_moved_option_of_a_box_call_result_is_a_call_step() {
-        // `let b = f()?;` copies the result before testing it:
-        // `t1 = f() -> bb1; bb1: t2 = t1; goto bb2; bb2: if t2 != None`,
-        // and the `Some` arm moves the box out, `b = t2`. The test keeps the
-        // call's result and the move ends it; `t1` and `t2` are gone.
-        let option = Type::OptionBox {
-            pointee: Box::new(Type::Record { name: "R".into() }),
+        // `let b = f()?;` copies the result before matching it. The
+        // test keeps the call result and the field projection ends it.
+        let option = Type::Enum {
+            name: "OptionOfBox".into(),
         };
         let typed = |name: &str| Place {
             value_type: option.clone(),
@@ -5203,18 +5200,26 @@ mod tests {
                 block(
                     vec![S::EndStorage { local: "t1".into() }],
                     T::If {
-                        condition: E::Binary {
-                            operator: "ne".into(),
-                            left_type: option.clone(),
-                            right_type: option.clone(),
-                            left: Box::new(local("t2")),
-                            right: Box::new(E::NoneBox),
+                        condition: E::VariantIs {
+                            variant: "Some".into(),
+                            value: Box::new(local("t2")),
                         },
                         then_target: 3,
                         else_target: 4,
                     },
                 ),
-                block(vec![assign("b", local("t2"))], T::Return),
+                block(
+                    vec![assign(
+                        "b",
+                        E::EnumField {
+                            name: "OptionOfBox".into(),
+                            base: Box::new(local("t2")),
+                            variant: "Some".into(),
+                            index: 0,
+                        },
+                    )],
+                    T::Return,
+                ),
                 block(none_arm, T::Return),
             ]
         };
@@ -5238,19 +5243,13 @@ mod tests {
         assert!(blocks[1].statements.is_empty() && blocks[2].statements.is_empty());
         assert!(matches!(
             &blocks[2].terminator,
-            T::If { condition: E::Binary { left, .. }, .. }
-                if matches!(left.as_ref(), E::CallResult { call: 0, keeps: true, .. })
+            T::If { condition: E::VariantIs { value, .. }, .. }
+                if matches!(value.as_ref(), E::CallResult { call: 0, keeps: true, .. })
         ));
         assert!(matches!(
             blocks[3].statements.as_slice(),
-            [S::Assign {
-                value: E::CallResult {
-                    call: 0,
-                    keeps: false,
-                    ..
-                },
-                ..
-            }]
+            [S::Assign { value: E::EnumField { base, .. }, .. }]
+                if matches!(base.as_ref(), E::CallResult { call: 0, keeps: false, .. })
         ));
         // A copy read again in the other arm still needs its local, which
         // the call's result initializes.
@@ -5265,8 +5264,8 @@ mod tests {
         ));
         assert!(matches!(
             &blocks[2].terminator,
-            T::If { condition: E::Binary { left, .. }, .. }
-                if matches!(left.as_ref(), E::Local { name } if name == "t2")
+            T::If { condition: E::VariantIs { value, .. }, .. }
+                if matches!(value.as_ref(), E::Local { name } if name == "t2")
         ));
     }
 
@@ -5275,7 +5274,7 @@ mod tests {
         // `t = self.slot; free(t)` and `t = *o; free(t)`: the drop of a box
         // moved out of a field, or out of a reference to an option of one,
         // reads the place itself, so `t` needs no storage.
-        let option = Type::OptionBox {
+        let option = Type::Box {
             pointee: Box::new(Type::Record { name: "R".into() }),
         };
         let box_places = [
@@ -5308,11 +5307,13 @@ mod tests {
                     MirBlock {
                         terminator_site: None,
                         statements: vec![assign("t1", box_place)],
-                        terminator: T::BoxFree {
+                        terminator: T::DropValue {
                             local: "t1".into(),
-                            record: "R".into(),
-                            contents: Default::default(),
-                            optional: true,
+                            action: super::super::super::schema::ValueDrop::Box {
+                                value_type: option.clone(),
+                                record: "R".into(),
+                                contents: Default::default(),
+                            },
                             target: 1,
                         },
                     },
@@ -6051,13 +6052,19 @@ mod tests {
     }
 
     #[test]
-    fn a_record_reborrow_uses_only_an_unchanged_matching_parameter() {
-        let record = Type::Record {
+    fn a_reborrow_uses_only_an_unchanged_matching_parameter() {
+        check_reborrow(Type::Record {
             name: "Slot".into(),
-        };
+        });
+        check_reborrow(Type::Vec {
+            element: Box::new(Type::U32),
+        });
+    }
+
+    fn check_reborrow(object: Type) {
         let reference = |mutable| Type::Reference {
             mutable,
-            pointee: Box::new(record.clone()),
+            pointee: Box::new(object.clone()),
         };
         let parameters = BTreeMap::from([("slot".into(), reference(true))]);
         for (mutable, rebind, folded) in [
@@ -6069,7 +6076,7 @@ mod tests {
             let reborrow = E::Borrow {
                 place: Box::new(E::Deref {
                     reference: Box::new(local("slot")),
-                    value_type: record.clone(),
+                    value_type: object.clone(),
                 }),
                 value_type: value_type.clone(),
             };
@@ -6392,5 +6399,9 @@ mod tests {
             [S::Assign { value: E::SliceLength { slice }, .. }]
                 if matches!(slice.as_ref(), E::ArrayToSlice { .. })
         ));
+    }
+
+    mod scaling_tests {
+        include!("../../../scaling_tests/languages/rust/charon/temporaries/tests.rs");
     }
 }

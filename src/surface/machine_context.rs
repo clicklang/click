@@ -8,6 +8,7 @@
 use super::*;
 use crate::kernel::{MachineIntegerConstant, MachineIntegerType};
 use SyntaxTerm as T;
+use integer_inference::{Part, calculation};
 
 #[derive(Debug)]
 pub(super) enum Error {
@@ -42,8 +43,13 @@ pub(super) fn annotate_in_scope(
     expression: T,
     is_pointer: &dyn Fn(&T) -> bool,
 ) -> Result<T, Error> {
-    let format = MachineIntegerType::from_program_type(ty.to_kernel_type())
-        .expect("machine context requires a machine integer type");
+    let format = match ty {
+        InterfaceType::Parameter(_) => None,
+        _ => Some(
+            MachineIntegerType::from_program_type(ty.to_kernel_type())
+                .expect("machine context requires a machine integer type"),
+        ),
+    };
     Calculation {
         ty,
         format,
@@ -53,12 +59,116 @@ pub(super) fn annotate_in_scope(
     .annotate(expression)
 }
 
+/// A bound supplies a domain, never a concrete format. Keep that domain
+/// through declaration expansion. Substitution selects the ordinary
+/// concrete producer, or leaves a rigid parameter for the proof.
+pub(super) fn annotate_parameter(name: &str, expression: T) -> Result<T, ClickError> {
+    annotate(
+        InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(name)),
+        expression,
+    )
+    .map_err(|error| {
+        let (message, kind) = error.diagnostic(name);
+        ClickError::new(message).with_kind(kind)
+    })
+}
+
+/// A literal at an arbitrary signed word must fit every format. Its
+/// representation is the ordinary range operation, including when a
+/// generic body is later specialized at a wider word.
+pub(super) fn signed_parameter(name: &str, value: &mut T) -> Result<(), ClickError> {
+    instrumentation::record_deterministic_work(1);
+    if integer_inference::is_bare_numeral(value) {
+        let text = match value {
+            T::IntegerLiteral(n) => n.clone(),
+            T::Negate(inner) => {
+                let T::IntegerLiteral(n) = &**inner else {
+                    unreachable!()
+                };
+                format!("-{n}")
+            }
+            _ => unreachable!(),
+        };
+        if MachineIntegerConstant::parse_decimal(MachineIntegerType::Int8, &text).is_none() {
+            return Err(ClickError::new(format!("`{text}` is not a value of {name} at every signed width (expected -128 through 127)")).with_kind(ClickErrorKind::Type));
+        }
+        let literal = std::mem::replace(value, T::ResourceWildcard);
+        *value = T::Call {
+            name: "IntRange::clamp".into(),
+            arguments: CallArguments::typed(
+                Box::new([ClickType::Parameter(name.into())]),
+                vec![T::IntegerContext(Box::new(literal))],
+            ),
+        };
+        return Ok(());
+    }
+    // Only result positions receive a type from an outer annotation.
+    // Signed machine arithmetic still has no common overflow policy.
+    match value {
+        T::Old(body)
+        | T::At {
+            expression: body, ..
+        }
+        | T::Let { body, .. } => signed_parameter(name, body)?,
+        T::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            signed_parameter(name, then_branch)?;
+            signed_parameter(name, else_branch)?;
+        }
+        T::AlgebraicMatch { arms, .. } => {
+            for arm in arms {
+                signed_parameter(name, &mut arm.body)?;
+            }
+        }
+        T::Add(..)
+        | T::Subtract(..)
+        | T::Multiply(..)
+        | T::Negate(_)
+        | T::Divide(..)
+        | T::Remainder(..)
+        | T::ShiftLeft(..)
+        | T::ShiftRight(..)
+        | T::BitwiseAnd(..)
+        | T::BitwiseOr(..)
+        | T::BitwiseXor(..)
+        | T::BitwiseNot(..) => {
+            return Err(ClickError::new(format!(
+                "signed arithmetic at `{name}: intn` needs a named operation or an `Integer` result"
+            ))
+            .with_kind(ClickErrorKind::Unsupported));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn lexical_type(ty: InterfaceType) -> ClickType {
+    match ty {
+        InterfaceType::Parameter(p) => ClickType::Parameter(p.name().to_owned()),
+        other => ClickType::Program(other),
+    }
+}
+
+pub(super) fn rigid_type(ty: InterfaceType) -> ClickType {
+    match ty {
+        InterfaceType::Parameter(p) => ClickType::Algebraic(AlgebraicTypeApplication {
+            rigid: true,
+            name: p.name().to_owned(),
+            arguments: Vec::new(),
+        }),
+        other => ClickType::Program(other),
+    }
+}
+
 #[derive(Clone)]
 struct Calculation<'a> {
     locals: PersistentBinderMap<bool>,
     is_pointer: &'a dyn Fn(&T) -> bool,
     ty: InterfaceType,
-    format: MachineIntegerType,
+    format: Option<MachineIntegerType>,
 }
 
 impl Calculation<'_> {
@@ -70,7 +180,15 @@ impl Calculation<'_> {
     }
 
     fn literal(&self, text: &str) -> Result<T, Error> {
-        let constant = MachineIntegerConstant::parse_decimal(self.format, text)
+        let Some(format) = self.format else {
+            // Every member contains 0..=255. Keep a lexical literal until
+            // the substitution can give it a representation.
+            if MachineIntegerConstant::parse_decimal(MachineIntegerType::UInt8, text).is_none() {
+                return Err(Error::Literal(text.to_owned()));
+            }
+            return Ok(T::IntegerLiteral(text.to_owned()));
+        };
+        let constant = MachineIntegerConstant::parse_decimal(format, text)
             .ok_or_else(|| Error::Literal(text.to_owned()))?;
         Ok(T::ProgramExpression(
             crate::kernel::program_expression::checked_integer_literal(constant),
@@ -81,12 +199,33 @@ impl Calculation<'_> {
         // A pointer difference is int64. Its offsets keep their own
         // promotions, including the widths of literals in e + (i + 1).
         let mut pointer_steps = Vec::new();
-        if self.format == MachineIntegerType::Int64
+        if self.format == Some(MachineIntegerType::Int64)
             && matches!(expression, T::Add(..) | T::Subtract(..))
         {
             self.pointer_steps(&expression, &mut pointer_steps);
         }
         self.prepare_sum(expression, &mut pointer_steps)
+    }
+
+    // The unsigned quotient and remainder of two nonnegative W-bit
+    // values fit in W bits for a nonzero divisor. Use the existing unsigned
+    // operation at 32 bits and retain its opaque value at zero. Conversion
+    // back has no range requirement. Each operand keeps its inner context.
+    fn narrow_quotient(&self, a: Box<T>, b: Box<T>, remainder: bool) -> T {
+        let convert = |ty, operand| T::CUnary {
+            op: CUnaryOp::Cast(CastShape::new(
+                ty,
+                crate::kernel::IntegerCastMode::CConversion,
+            )),
+            operand,
+        };
+        let widen = |x| Box::new(convert(ProgramType::UInt32, x));
+        let result = if remainder {
+            T::Remainder(widen(a), widen(b))
+        } else {
+            T::Divide(widen(a), widen(b))
+        };
+        convert(self.ty.to_kernel_type(), Box::new(result))
     }
 
     fn pointer_operand(&self, term: &T) -> bool {
@@ -123,6 +262,43 @@ impl Calculation<'_> {
         }
     }
 
+    // A sequence of bindings has a single result. Keep its initializers
+    // outside the calculation and annotate only the final body. Wrapping
+    // each intermediate let prevents later passes from walking the chain.
+    fn prepare_let_chain(&self, mut expression: T) -> Result<T, Error> {
+        let mut nested = self.clone();
+        let mut bindings = Vec::new();
+        while let T::Let {
+            name,
+            click_type,
+            value,
+            body,
+        } = expression
+        {
+            instrumentation::record_deterministic_work(1);
+            if self.format == Some(MachineIntegerType::Int64) {
+                let pointer = match &click_type {
+                    Some(ClickType::Program(ty)) => ty.is_thin_pointer(),
+                    Some(_) => false,
+                    None => nested.pointer_operand(&value),
+                };
+                nested.locals.insert(&name, pointer);
+            }
+            bindings.push((name, click_type, value));
+            expression = *body;
+        }
+        let mut result = nested.annotate(expression)?;
+        for (name, click_type, value) in bindings.into_iter().rev() {
+            result = T::Let {
+                name,
+                click_type,
+                value,
+                body: Box::new(result),
+            };
+        }
+        Ok(result)
+    }
+
     fn prepare_sum(&self, expression: T, steps: &mut Vec<bool>) -> Result<T, Error> {
         instrumentation::record_deterministic_work(1);
         if matches!(expression, T::Add(..) | T::Subtract(..)) && steps.pop() == Some(true) {
@@ -137,7 +313,7 @@ impl Calculation<'_> {
         {
             return self.literal(&format!("-{text}"));
         }
-        if self.format.bits() == 128
+        if self.format == Some(MachineIntegerType::Int128)
             && matches!(
                 expression,
                 T::Add(..) | T::Subtract(..) | T::Multiply(..) | T::Negate(_)
@@ -147,7 +323,22 @@ impl Calculation<'_> {
         }
         let child = |term: Box<T>| self.prepare(*term).map(Box::new);
         let result = |term: Box<T>| self.annotate(*term).map(Box::new);
-        let narrow = self.format.bits() < 32;
+        let narrow = is_narrow(self.ty);
+        // Reuse the same boundary. A different annotation needs the
+        // outer check too, before a narrow quotient widens its operands.
+        let operand = |term: Box<T>| {
+            if matches!(term.as_ref(), T::MachineContext(ty, _) if *ty == self.ty) {
+                Ok(term)
+            } else {
+                result(term)
+            }
+        };
+        let narrow_unsigned = matches!(self.ty, InterfaceType::UInt8 | InterfaceType::UInt16);
+        let native_unsigned = matches!(self.ty, InterfaceType::UInt32 | InterfaceType::UInt64(_));
+        let word = matches!(
+            self.ty,
+            InterfaceType::Parameter(_) | InterfaceType::UInt128
+        );
         Ok(match expression {
             T::Add(a, b) => T::Add(
                 Box::new(self.prepare_sum(*a, steps)?),
@@ -159,10 +350,36 @@ impl Calculation<'_> {
             ),
             T::Multiply(a, b) => T::Multiply(child(a)?, child(b)?),
             T::Negate(a) => T::Subtract(Box::new(self.literal("0")?), child(a)?),
-            T::BitwiseAnd(a, b) if narrow => T::BitwiseAnd(child(a)?, child(b)?),
-            T::BitwiseOr(a, b) if narrow => T::BitwiseOr(child(a)?, child(b)?),
-            T::BitwiseXor(a, b) if narrow => T::BitwiseXor(child(a)?, child(b)?),
-            T::BitwiseNot(a) if narrow => T::BitwiseNot(child(a)?),
+            // A word boundary fixes each operand of these operations.
+            // Retain it at substitution, including on otherwise bare literals.
+            T::BitwiseAnd(a, b) if word => T::BitwiseAnd(operand(a)?, operand(b)?),
+            T::BitwiseOr(a, b) if word => T::BitwiseOr(operand(a)?, operand(b)?),
+            T::BitwiseXor(a, b) if word => T::BitwiseXor(operand(a)?, operand(b)?),
+            T::BitwiseNot(a) if word => T::BitwiseNot(operand(a)?),
+            T::Divide(a, b) if word => T::Divide(operand(a)?, operand(b)?),
+            T::Remainder(a, b) if word => T::Remainder(operand(a)?, operand(b)?),
+            T::ShiftLeft(a, b) if word => T::ShiftLeft(operand(a)?, operand(b)?),
+            T::ShiftRight(a, b) if word => T::ShiftRight(operand(a)?, operand(b)?),
+            // Give unsuffixed operands their written unsigned context even
+            // in `(1 << 63 : uint64)`. Native shifts have an independently
+            // typed count, e.g. a uint32 value shifted by a uint64 count.
+            T::BitwiseAnd(a, b) if narrow || native_unsigned => T::BitwiseAnd(child(a)?, child(b)?),
+            T::BitwiseOr(a, b) if narrow || native_unsigned => T::BitwiseOr(child(a)?, child(b)?),
+            T::BitwiseXor(a, b) if narrow || native_unsigned => T::BitwiseXor(child(a)?, child(b)?),
+            T::BitwiseNot(a) if narrow || native_unsigned => T::BitwiseNot(child(a)?),
+            T::Divide(a, b) if native_unsigned => T::Divide(child(a)?, child(b)?),
+            T::Remainder(a, b) if native_unsigned => T::Remainder(child(a)?, child(b)?),
+            T::ShiftLeft(a, b) if native_unsigned => T::ShiftLeft(child(a)?, b),
+            T::ShiftRight(a, b) if native_unsigned => T::ShiftRight(child(a)?, b),
+            // Reuse the count-checked shift at the original operand width.
+            T::ShiftLeft(a, b) if narrow_unsigned => T::RustShiftLeft(operand(a)?, b),
+            T::ShiftRight(a, b) if narrow_unsigned => T::RustShiftRight(operand(a)?, b),
+            T::Divide(a, b) if narrow_unsigned => {
+                self.narrow_quotient(operand(a)?, operand(b)?, false)
+            }
+            T::Remainder(a, b) if narrow_unsigned => {
+                self.narrow_quotient(operand(a)?, operand(b)?, true)
+            }
             T::Old(inner) => T::Old(result(inner)?),
             T::At {
                 selector,
@@ -186,7 +403,7 @@ impl Calculation<'_> {
                     .into_iter()
                     .map(|arm| {
                         let mut nested = self.clone();
-                        if self.format == MachineIntegerType::Int64 {
+                        if self.format == Some(MachineIntegerType::Int64) {
                             // A field with an unresolved type still hides an outer pointer.
                             for name in &arm.bindings {
                                 nested.locals.insert(name, false);
@@ -199,28 +416,7 @@ impl Calculation<'_> {
                     })
                     .collect::<Result<_, Error>>()?,
             },
-            T::Let {
-                name,
-                click_type,
-                value,
-                body,
-            } => {
-                let mut nested = self.clone();
-                if self.format == MachineIntegerType::Int64 {
-                    let pointer = match &click_type {
-                        Some(ClickType::Program(ty)) => ty.is_thin_pointer(),
-                        Some(_) => false,
-                        None => self.pointer_operand(&value),
-                    };
-                    nested.locals.insert(&name, pointer);
-                }
-                T::Let {
-                    name,
-                    click_type,
-                    value,
-                    body: Box::new(nested.annotate(*body)?),
-                }
-            }
+            T::Let { .. } => self.prepare_let_chain(expression)?,
             leaf => leaf,
         })
     }
@@ -233,39 +429,8 @@ pub(super) fn is_narrow(ty: InterfaceType) -> bool {
     )
 }
 
-/// Independent operands in source order, followed by each operation that
-/// combines them. A scoped result has its own annotation inside the scope.
-enum Part<'a> {
-    Operand(&'a T),
-    Binary(&'a T),
-}
-
-fn calculation(ty: InterfaceType, expression: &T) -> impl Iterator<Item = Part<'_>> {
-    let narrow = is_narrow(ty);
-    let mut pending = vec![Part::Operand(expression)];
-    std::iter::from_fn(move || {
-        loop {
-            let part = pending.pop()?;
-            let Part::Operand(term) = part else {
-                return Some(part);
-            };
-            instrumentation::record_deterministic_work(1);
-            let (a, b) = match term {
-                T::Add(a, b) | T::Subtract(a, b) | T::Multiply(a, b) => (a, b),
-                T::BitwiseAnd(a, b) | T::BitwiseOr(a, b) | T::BitwiseXor(a, b) if narrow => (a, b),
-                T::BitwiseNot(a) if narrow => {
-                    pending.push(Part::Operand(a));
-                    continue;
-                }
-                leaf => return Some(Part::Operand(leaf)),
-            };
-            pending.extend([Part::Binary(term), Part::Operand(b), Part::Operand(a)]);
-        }
-    })
-}
-
 pub(super) fn operands(ty: InterfaceType, expression: &T) -> impl Iterator<Item = &T> {
-    calculation(ty, expression).filter_map(|part| match part {
+    calculation(expression, Some(ty)).filter_map(|part| match part {
         Part::Operand(leaf) => Some(leaf),
         Part::Binary(..) => None,
     })
@@ -276,6 +441,27 @@ pub(super) fn check(
     expression: &T,
     mut infer: impl FnMut(&T) -> Result<Option<ClickType>, String>,
 ) -> Result<(), String> {
+    if let InterfaceType::Parameter(p) = expected {
+        for leaf in operands(expected, expression) {
+            if matches!(leaf, T::IntegerLiteral(_)) {
+                // The literal was checked at preparation.
+                continue;
+            }
+            if let Some(actual) = infer(leaf)?
+                && actual != lexical_type(expected)
+                && actual != rigid_type(expected)
+                && actual != ClickType::Program(expected)
+            {
+                let name = p.name();
+                return Err(format!(
+                    "`{name}` arithmetic needs `{name}` operands, but `{}` has type `{}`",
+                    diagnostics::describe_contract_expression(leaf),
+                    validation::describe_click_type(&actual)
+                ));
+            }
+        }
+        return Ok(());
+    }
     // A mismatch inside an offset belongs to ordinary pointer arithmetic.
     // Keep its location until the enclosing operator is known, without
     // looking up an operand a second time or formatting unused diagnostics.
@@ -296,7 +482,7 @@ pub(super) fn check(
         Operand { ty, mismatch }
     };
     let mut types = Vec::new();
-    for part in calculation(expected, expression) {
+    for part in calculation(expression, Some(expected)) {
         match part {
             Part::Operand(leaf) => types.push(operand(leaf, infer(leaf)?)),
             Part::Binary(term) => {

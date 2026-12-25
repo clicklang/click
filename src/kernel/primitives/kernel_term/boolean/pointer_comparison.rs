@@ -9,7 +9,7 @@ impl SharedAddress {
     ) -> Option<bool> {
         let left = self.atom();
         let right = other.atom();
-        if left.proven_distinct(right) {
+        if left.addresses_proven_distinct(right) {
             return Some(false);
         }
         if left != right {

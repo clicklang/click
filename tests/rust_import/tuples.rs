@@ -8,6 +8,21 @@ fn prepared_tuples() -> click::languages::rust::PreparedRustImport {
     p.prepared().unwrap()
 }
 
+#[test]
+fn charon_tuple_projections_supply_arithmetic_types() {
+    let source = r#"verifying "tuples.rs";
+
+function choose<T>(a: T, b: T) -> T { a }
+
+fn swap(p: (u32, u32)) -> (u32, u32) {
+    ensures type_of(choose(p.1 + 1, p.0)) == type(uint32);
+    ensures type_of(choose(p.0, p.1 + 1)) == type(uint32);
+    ensures type_of((p.1, p.0)) == type((uint32, uint32));
+    ensures result == (p.1 + 0, p.0 + 0);
+}"#;
+    verify_rust_function(source, &prepared_tuples(), "swap").unwrap();
+}
+
 /// A Rust tuple is a value of Click's tuple datatype (`design/tuples.md`,
 /// step T2): a body builds, copies, destructures and projects one, holds a
 /// shared reference to an integer in one, a `fn` takes and returns one, and a contract names it with `(a, b)` and `t.0`.

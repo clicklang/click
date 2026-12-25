@@ -1392,6 +1392,17 @@ impl ExecutionBudget {
         self.dropped_runtime_error.as_ref()
     }
 
+    /// Records a specification path the kernel could not evaluate, with the
+    /// error that ended it.
+    pub(in crate::kernel) fn drop_unevaluated_spec_path(&mut self, error: RuntimeError) {
+        self.count_unevaluated_spec_path();
+        self.dropped_runtime_error.get_or_insert(error);
+    }
+
+    pub(in crate::kernel) fn count_unevaluated_spec_path(&mut self) {
+        self.unevaluated_spec_paths = self.unevaluated_spec_paths.saturating_add(1);
+    }
+
     /// The first undefined behavior an evaluation under this budget dropped
     /// because every path of a sub-evaluation ended in it, for the message a
     /// caller writes when the evaluation produced no value path at all.
@@ -1446,6 +1457,7 @@ impl ExecutionBudget {
         unavailable_body_fact: Option<Proposition>,
         item: Variable,
     ) {
+        self.count_unevaluated_spec_path();
         self.dropped_fold_body
             .get_or_insert(super::DroppedFoldBody {
                 body_paths,
@@ -1468,6 +1480,7 @@ impl ExecutionBudget {
         &mut self,
         class: &crate::kernel::effective_type::CAccessClass,
     ) {
+        self.count_unevaluated_spec_path();
         self.dropped_object_pointer_class
             .get_or_insert_with(|| class.clone());
     }
@@ -1489,6 +1502,7 @@ impl ExecutionBudget {
             next_match_binder_variable: 0,
             refuses_execution_identities: false,
             dropped_runtime_error: None,
+            unevaluated_spec_paths: 0,
             dropped_undefined_behavior: None,
             dropped_range_span: None,
             dropped_refuted_range_span: None,

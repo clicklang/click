@@ -162,6 +162,64 @@ fn directory_selection_skips_declaration_modules() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// The walk skips hidden directories, `target`, and symbolic links, but a
+/// file with a claim there is selected when a selected sidecar imports it,
+/// even through a declaration module: the import assumes the claim.
+#[test]
+fn directory_selection_includes_skipped_files_a_sidecar_imports() {
+    let root = std::env::temp_dir().join(format!(
+        "click-skipped-imports-{}-{}",
+        std::process::id(),
+        std::thread::current().name().unwrap_or("test")
+    ));
+    let _ = fs::remove_dir_all(&root);
+    for directory in [".lib", "target", ".real"] {
+        fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    let root = fs::canonicalize(root).unwrap();
+    let theorem = "theorem reflexive(x: int32) { ensures x == x by { close(); } }\n";
+    for file in [
+        ".lib/used.click",
+        ".lib/unused.click",
+        "target/used.click",
+        ".real/used.click",
+    ] {
+        fs::write(root.join(file), theorem).unwrap();
+    }
+    fs::write(
+        root.join(".lib/module.click"),
+        "import \"used.click\";\nimport \"module.click\";\n",
+    )
+    .unwrap();
+    let mut imports = vec![".lib/module.click", "target/used.click"];
+    let mut expected = vec![
+        root.join(".lib/used.click"),
+        root.join("entry.click"),
+        root.join("target/used.click"),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(root.join(".real"), root.join("linked")).unwrap();
+        imports.push("linked/used.click");
+        expected.insert(1, root.join(".real/used.click"));
+        fs::write(root.join(".real/file.click"), theorem).unwrap();
+        symlink(root.join(".real/file.click"), root.join("file.click")).unwrap();
+        imports.push("file.click");
+        expected.insert(1, root.join(".real/file.click"));
+    }
+    let imports = imports
+        .iter()
+        .map(|import| format!("import \"{import}\";\n"))
+        .collect::<String>();
+    fs::write(root.join("entry.click"), format!("{imports}{theorem}")).unwrap();
+    let selection = select_sidecars(&root).unwrap();
+    let mut selected = selection.sidecars().collect::<Vec<_>>();
+    selected.sort();
+    assert_eq!(selected, expected);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 /// `click audit` and `click expand` load a lone sidecar's C sources under
 /// the target `click verify` selects, including one an imported module
 /// declares: under the kernel target, `__KERNEL__` brings in a header the
@@ -269,13 +327,8 @@ fn project_config_selects_pthread_without_sidecar_profile_directives() {
         1,
     );
     fs::write(&path, &conflicting).unwrap();
-    let project = read_click_project(&path, &conflicting).unwrap();
-    assert!(
-        crate::surface::selected_project_c_target(&project)
-            .unwrap_err()
-            .message()
-            .contains("project config")
-    );
+    let refusal = read_click_project(&path, &conflicting).unwrap_err();
+    assert!(refusal.contains("project config"), "{refusal}");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -548,6 +601,46 @@ fn sidecars_load_transitive_local_headers_after_declared_sources() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// A compiler opens `link/..` as the parent of the link's target, not as the
+/// directory that holds the link.
+#[cfg(unix)]
+#[test]
+fn an_include_may_not_step_back_over_a_symbolic_link() {
+    let root = std::env::temp_dir().join(format!("click-linked-include-{}", std::process::id()));
+    fs::create_dir_all(root.join("sub/deep")).unwrap();
+    std::os::unix::fs::symlink(root.join("sub/deep"), root.join("link")).unwrap();
+    for (directory, value) in [("", 7), ("sub/", 5), ("sub/deep/", 3)] {
+        let header = format!("static inline int32 n(void) {{ return {value}; }}\n");
+        fs::write(root.join(format!("{directory}x.h")), header).unwrap();
+    }
+    fs::write(root.join("sub/deep/back.h"), "#include \"../x.h\"\n").unwrap();
+    let load = |source: &str, text: &str| {
+        fs::write(root.join(source), text).unwrap();
+        let sidecar = format!("verifying \"{source}\";");
+        read_verifying_sources(&root.join("proof.click"), &sidecar)
+    };
+    for (source, text) in [
+        ("main.c", "#include \"link/../x.h\"\n"),
+        // The header holding the include was itself reached over the link.
+        ("main.c", "#include \"link/back.h\"\n"),
+        ("link/main.c", "#include \"../x.h\"\n"),
+    ] {
+        let error = load(source, text).expect_err(text);
+        assert!(
+            error.contains("steps back over the symbolic link `link`"),
+            "{error}"
+        );
+    }
+    for (text, value) in [
+        ("#include \"sub/deep/../x.h\"\n", "5"),
+        ("#include \"link/x.h\"\n", "3"),
+    ] {
+        let sources = load("main.c", text).unwrap();
+        assert!(sources[1].1.contains(value), "{sources:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn click_modules_load_transitively_with_stable_relative_identities() {
     let root = std::env::temp_dir().join(format!(
@@ -624,4 +717,69 @@ fn click_module_loader_rejects_cycles_before_parsing_proofs() {
     let error = read_click_project(&a, "import \"b.click\";").unwrap_err();
     assert!(error.contains("a.click -> b.click -> a.click"), "{error}");
     fs::remove_dir_all(root).unwrap();
+}
+
+/// Plain `char` is unsigned in kernel mode, so what a sidecar proves there
+/// does not hold of the same text in user space.
+#[test]
+fn an_import_verified_for_another_c_target_is_refused() {
+    let root = std::env::temp_dir().join(format!("click-import-target-{}", std::process::id()));
+    fs::create_dir_all(root.join("sub")).unwrap();
+    let config = |mode: &str| format!(r#"{{"target":"x86_64-unknown-linux-gnu"{mode}}}"#);
+    let kernel = config(r#","mode":"kernel""#);
+    fs::write(root.join("click.project.json"), config("")).unwrap();
+    let theorem = "verifying \"a.c\";\n\
+        theorem t(p: struct s*) { ensures p->a >= 0 by { close(); } }\n";
+    let contract = "verifying \"a.c\";\nint32 k() { ensures result == 255; }\n";
+    let entry = "import \"sub/a.click\";\nverifying \"sub/a.c\";\nint32 go() { ensures true; }\n";
+    fs::write(
+        root.join("sub/a.c"),
+        "struct s { char a; };\nint k(void) { char c = -1; return c; }\nint go(void) { return k(); }\n",
+    )
+    .unwrap();
+    fs::write(root.join("b.click"), entry).unwrap();
+    for library in [theorem, contract] {
+        fs::write(root.join("sub/a.click"), library).unwrap();
+        for (inner, refused) in [(kernel.clone(), true), (config(""), false)] {
+            fs::write(root.join("sub/click.project.json"), inner).unwrap();
+            match read_click_project(&root.join("b.click"), entry) {
+                Ok(_) => assert!(!refused, "{library}"),
+                Err(error) => assert!(
+                    refused && error.contains("`sub/a.click` is verified for the C target"),
+                    "{library}: {error}"
+                ),
+            }
+        }
+    }
+    // A sidecar's own directives select its target too.
+    fs::write(root.join("sub/click.project.json"), "{}").unwrap();
+    fs::write(root.join("click.project.json"), "{}").unwrap();
+    let directives = format!("target \"x86_64-unknown-linux-gnu\";\nmode \"kernel\";\n{entry}");
+    let error = read_click_project(&root.join("b.click"), &directives).unwrap_err();
+    assert!(error.contains("cannot import it"), "{error}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// An imported sidecar has the target its own imports select, not one that
+/// another import of the entry selects.
+#[test]
+fn an_import_has_only_the_c_target_its_own_imports_select() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    fs::write(root.join("click.project.json"), "{}").unwrap();
+    let kernel = "target \"x86_64-unknown-linux-gnu\";\nmode \"kernel\";\n";
+    fs::write(root.join("kernel.click"), kernel).unwrap();
+    let entry = "import \"a.click\";\nimport \"kernel.click\";\n";
+    fs::write(root.join("b.click"), entry).unwrap();
+    for (import, refused) in [("", true), ("import \"kernel.click\";\n", false)] {
+        let library = format!("{import}theorem t() {{ ensures 0 == 0; }}\n");
+        fs::write(root.join("a.click"), library).unwrap();
+        match read_click_project(&root.join("b.click"), entry) {
+            Ok(_) => assert!(!refused, "{import}"),
+            Err(error) => assert!(
+                refused && error.contains("`a.click` is verified for the C target"),
+                "{import}: {error}"
+            ),
+        }
+    }
 }

@@ -30,8 +30,8 @@ pub(in crate::surface) use surface::source_click_call;
 pub(in crate::surface) use surface::source_stored_value;
 mod trace_facts;
 
-// pack(0) already means an int32. A constructor can infer the type of
-// a null pointer from its field but a package must spell the cast.
+// A constructor can take a null pointer's type from its field. A
+// package must spell the cast since pack(0) holds an Integer.
 fn packed_null_pointer(option: &crate::kernel::AlgebraicType) -> Option<String> {
     let [key @ AlgebraicValueType::Program(ty)] = option.arguments() else {
         return None;
@@ -353,6 +353,31 @@ impl MemoryStateLabels {
                 } else {
                     labels.immutable_pointer_name(pointer.address(), &name);
                 }
+            }
+            // By-value program enums have algebraic variables as their
+            // entry values. Their resource arguments keep the same names.
+            if matches!(
+                value.program_type(),
+                crate::kernel::ProgramType::Parameter(_)
+            ) {
+                let variable = match value.value() {
+                    crate::kernel::ExecutionValue::Native(ProgramValue::Parameter(term)) => {
+                        match term.node {
+                            AlgebraicTermNode::Variable(variable) => Some(variable),
+                            _ => None,
+                        }
+                    }
+                    crate::kernel::ExecutionValue::Shared(root) => match root.node() {
+                        crate::kernel::KernelTermNode::Variable(variable) => Some(*variable),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(variable) = variable {
+                    labels.source_name(variable, parameter.name().to_string());
+                    labels.source_types.insert(variable, value.program_type());
+                }
+                continue;
             }
             let numeric = value.retained().numeric_value();
             let float = numeric.value().float();

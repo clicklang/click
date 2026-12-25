@@ -549,6 +549,7 @@ fn stable_view_refinement_uses_checked_variance_for_subranges() {
             &state,
             &state,
             &state,
+            &state,
             &PureFactContext::new(),
             &mut ExecutionBudget::default(),
         )
@@ -566,6 +567,7 @@ fn stable_view_refinement_uses_checked_variance_for_subranges() {
         checked_access_mode_refinement_adapter(
             viewed.contract_interface(),
             writer.contract_interface(),
+            &state,
             &state,
             &state,
             &state,
@@ -629,6 +631,7 @@ fn stable_view_refinement_does_not_confuse_disjoint_same_mode_inputs() {
         checked_access_mode_refinement_adapter(
             target.contract_interface(),
             implementation.contract_interface(),
+            &state,
             &state,
             &state,
             &state,

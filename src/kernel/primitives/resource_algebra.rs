@@ -243,6 +243,25 @@ pub(in crate::kernel) fn memory_block_may_alias(block: &AddressBase) -> bool {
     )
 }
 
+/// Whether an iterated fact with cells in `block` must be visited by events in
+/// other blocks: true unless [`AddressBase::proven_distinct`] separates
+/// `block` from every other object by its kind alone. It covers more kinds
+/// than [`memory_block_may_alias`], because here a miss keeps a stale fact.
+fn iterated_block_may_alias(block: &AddressBase) -> bool {
+    !matches!(
+        block,
+        AddressBase::Concrete(_)
+            | AddressBase::Heap(_)
+            | AddressBase::Temporary(_)
+            | AddressBase::AutomaticLocal { .. }
+            | AddressBase::ReferenceCarrier { .. }
+            | AddressBase::StaticObject { .. }
+            | AddressBase::AggregateReturn { .. }
+            | AddressBase::ContractResult
+            | AddressBase::ContractException
+    )
+}
+
 pub(crate) fn memory_interval_ancestors(
     node: &ResourceMemoryIntervalNode,
 ) -> Vec<ResourceMemoryIntervalNode> {
@@ -716,6 +735,10 @@ impl ResourceContextIndex {
                 result.iterated_by_block =
                     insert_resource_index_entry(&result.iterated_by_block, second.clone(), entry);
             }
+            if iterated.blocks().into_iter().any(iterated_block_may_alias) {
+                result.iterated_with_aliasing_block =
+                    result.iterated_with_aliasing_block.with_value(entry);
+            }
             if matches!(fact, ResourceFact::Own(_, quantity) if quantity.as_const() == Some(1)) {
                 result.owned_iterated_by_clause = insert_resource_index_entry(
                     &result.owned_iterated_by_clause,
@@ -1116,6 +1139,10 @@ impl ResourceContextIndex {
                 result.iterated_by_block =
                     remove_resource_index_entry(&result.iterated_by_block, second, entry);
             }
+            if iterated.blocks().into_iter().any(iterated_block_may_alias) {
+                result.iterated_with_aliasing_block =
+                    result.iterated_with_aliasing_block.without_value(&entry);
+            }
             if matches!(fact, ResourceFact::Own(_, quantity) if quantity.as_const() == Some(1)) {
                 result.owned_iterated_by_clause = remove_resource_index_entry(
                     &result.owned_iterated_by_clause,
@@ -1363,9 +1390,22 @@ fn memory_derivation_affects_footprint(
 }
 
 /// The widest scalar access the kernel performs. Signed and unsigned
-/// 128-bit cells are sixteen bytes. A caller that cannot name its own access
-/// width must stand in this one to bound every byte possibly touched.
+/// 128-bit cells are sixteen bytes.
 pub(in crate::kernel) const MAX_SCALAR_ACCESS_BYTES: i64 = 16;
+
+/// The widest access the record of written bytes follows byte by byte. It
+/// answers nothing about a wider one.
+pub(in crate::kernel) const MAX_INDEXED_ACCESS_BYTES: i64 = 64;
+
+/// The widest access of the program being verified: a scalar's, or that of
+/// a datatype cell its compiler laid out wider ([`ValueLayouts`]). A caller
+/// that cannot name its own access width must stand in this one to bound
+/// every byte possibly touched.
+///
+/// [`ValueLayouts`]: crate::kernel::ValueLayouts
+pub(in crate::kernel) fn widest_access_bytes() -> i64 {
+    MAX_SCALAR_ACCESS_BYTES.max(i64::from(crate::kernel::types::widest_value_cell()))
+}
 
 /// Whether the byte intervals `[left_start, left_start + left_bytes)` and
 /// `[right_start, right_start + right_bytes)` are disjoint.
@@ -1376,7 +1416,7 @@ pub(in crate::kernel) const MAX_SCALAR_ACCESS_BYTES: i64 = 16;
 /// constant on the other answers a narrower question than it appears to, and
 /// reports overlapping bytes as disjoint whenever the real access is wider
 /// than the constant. A caller with no width of its own passes
-/// [`MAX_SCALAR_ACCESS_BYTES`], which can only shrink the disjoint set.
+/// [`widest_access_bytes`], which can only shrink the disjoint set.
 pub(in crate::kernel) fn byte_intervals_disjoint(
     left_start: i64,
     left_bytes: i64,
@@ -1787,6 +1827,69 @@ impl MemorySplitOrigins {
     }
 }
 
+/// Whether the resources held permit a read, and the entry that does.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) struct ReadAuthority<'a> {
+    pub(in crate::kernel) held: bool,
+    supplier: Option<(&'a ResourceContext, ResourceEntryId)>,
+    /// Contract text is read without asking for permission. It names a value
+    /// and never makes an unwritten byte readable in the program.
+    pub(in crate::kernel) is_contract_text: bool,
+}
+
+impl From<bool> for ReadAuthority<'_> {
+    fn from(held: bool) -> Self {
+        Self {
+            held,
+            supplier: None,
+            is_contract_text: false,
+        }
+    }
+}
+
+impl ReadAuthority<'_> {
+    pub(in crate::kernel) fn contract_text() -> Self {
+        Self {
+            is_contract_text: true,
+            ..true.into()
+        }
+    }
+
+    /// Whether the permitting entry holds none of the `size` bytes at `object`.
+    pub(in crate::kernel) fn is_apart_from(
+        self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.held
+            && self.supplier.is_some_and(|(resources, entry)| {
+                resources.supplier_is_apart(entry, object, size, assumptions)
+            })
+    }
+}
+
+/// The owners that together supply a range.
+pub(in crate::kernel) struct RangeOwners<'a> {
+    resources: &'a ResourceContext,
+    owners: Vec<(ResourceEntryId, &'a MemoryRange)>,
+}
+
+impl RangeOwners<'_> {
+    /// Whether none of them holds any of the `size` bytes at `object`.
+    pub(in crate::kernel) fn are_apart_from(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.owners.iter().all(|(owner, _)| {
+            self.resources
+                .supplier_is_apart(*owner, object, size, assumptions)
+        })
+    }
+}
+
 impl ResourceContext {
     /// Install transferred guard custody using its exact authority key.
     /// The owning rule has consumed its supplier; this checks exclusivity
@@ -1973,6 +2076,20 @@ impl ResourceContext {
         &self.storage.index.owned_non_memory_facts
     }
 
+    /// The owned ranges whose base shares `pointer`'s root: one index lookup.
+    pub(in crate::kernel) fn owned_memory_ranges_from_root(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<Item = &MemoryRange> {
+        self.storage
+            .index
+            .owned_memory_by_root
+            .get(&memory_base_root(pointer))
+            .into_iter()
+            .flat_map(|entries| entries.iter())
+            .filter_map(|entry| self.fact(*entry).memory_own_range())
+    }
+
     pub(in crate::kernel) fn flat_owned_memory_ranges(&self) -> &HashedOrdMap<MemoryRange, ()> {
         &self.storage.index.owned_memory_ranges
     }
@@ -2048,7 +2165,9 @@ impl ResourceContext {
     /// Separation of two explicitly selected, independently held resources.
     /// The valid partition supplies the authority; views alone do not separate.
     /// Inspect one exact occurrence per written representation. Cached body
-    /// projections are not independent members of the partition.
+    /// projections are not independent members of the partition. A string
+    /// literal is shared storage: it can be another literal, or a caller's
+    /// literal that this function only views.
     pub(crate) fn proves_exact_partition_separation(
         &self,
         left: &Resource,
@@ -2071,18 +2190,14 @@ impl ResourceContext {
             };
             entry
                 .and_then(|entries| entries.iter().next())
-                .is_some_and(|entry| {
-                    !self.storage.supported_by.contains_key(entry)
-                        && !self
-                            .storage
-                            .support_occurrence_by_projection
-                            .contains_key(entry)
-                })
+                .is_some_and(|entry| self.is_direct_entry(entry))
         };
         let left_owned = direct(ResourceFact::own(left.clone()));
         let right_owned = direct(ResourceFact::own(right.clone()));
-        (left_owned && (right_owned || direct(ResourceFact::View(right.clone()))))
-            || (right_owned && direct(ResourceFact::View(left.clone())))
+        let (left_literal, right_literal) = (left.is_string_literal(), right.is_string_literal());
+        (left_owned && right_owned && !(left_literal && right_literal))
+            || (left_owned && !left_literal && direct(ResourceFact::View(right.clone())))
+            || (right_owned && !right_literal && direct(ResourceFact::View(left.clone())))
     }
 
     /// Whether this state contains the exact named representation.
@@ -2204,6 +2319,23 @@ impl ResourceContext {
                 .filter(|fact| self.storage.index.exact.contains_key(fact))
                 .collect(),
         )
+    }
+
+    /// The occurrences this context and `after` do not share, with whether
+    /// `after` holds each. An occurrence whose entry moved is reported too.
+    /// Persistent differences visit only the changed entries.
+    pub(in crate::kernel) fn occurrence_changes(
+        &self,
+        after: &Self,
+    ) -> Vec<(ResourceOccurrenceId, bool)> {
+        self.storage
+            .entry_by_occurrence
+            .diff(&after.storage.entry_by_occurrence)
+            .map(|(occurrence, _, new)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (*occurrence, new.is_some())
+            })
+            .collect()
     }
 
     /// Carry the resource delta of a constructed logical exchange onto its
@@ -3106,6 +3238,7 @@ impl ResourceContext {
             self.storage.nonmemory_projections_by_fact.clone()
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.with_inserted(entry, fact.clone()),
             next_entry_id,
             occurrence_by_entry: self
@@ -3391,6 +3524,7 @@ impl ResourceContext {
             self.storage.nonmemory_projections_by_fact.clone()
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.without_key(&entry),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.without_key(&entry),
@@ -3472,6 +3606,7 @@ impl ResourceContext {
         history: Option<Arc<ResourceContextChange>>,
     ) {
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.clone(),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
@@ -3502,6 +3637,10 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
+        // A cached expansion changes this storage's identity and journal
+        // position even when no owner moved. Publish that delta here, so
+        // a later boundary query never has to catch up on old expansions.
+        self.advance_published_resource_entries();
     }
 
     /// Rebuild only the canonical cache keys for one support fact. Removing
@@ -3587,6 +3726,7 @@ impl ResourceContext {
             }));
         }
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: replacement_facts,
             next_entry_id,
             occurrence_by_entry: replacement_occurrences,
@@ -3864,20 +4004,42 @@ impl ResourceContext {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
-    /// The iterated guarded-ownership facts whose element or guard cells lie
-    /// in `block`, from the block index. Charges one work unit per fact.
-    pub(in crate::kernel) fn iterated_facts_in_block<'a>(
-        &'a self,
+    /// The iterated guarded-ownership facts whose element or guard cells may
+    /// lie in `block`: those filed under it, those filed under a block that
+    /// stands for an address the caller chose, and every one of them when
+    /// `block` itself does. A caller may have made two differently spelled
+    /// blocks one object, so a different spelling alone excludes nothing.
+    /// Charges one work unit per fact visited.
+    pub(in crate::kernel) fn iterated_facts_possibly_in_block(
+        &self,
         block: &AddressBase,
-    ) -> impl Iterator<Item = &'a ResourceFact> + use<'a> {
-        self.storage
-            .index
-            .iterated_by_block
-            .get(block)
+    ) -> Vec<ResourceFact> {
+        let index = &self.storage.index;
+        let entries: BTreeSet<ResourceEntryId> = if iterated_block_may_alias(block) {
+            index
+                .iterated_by_block
+                .iter()
+                .flat_map(|(_, bucket)| bucket.iter().copied())
+                .collect()
+        } else {
+            index
+                .iterated_by_block
+                .get(block)
+                .into_iter()
+                .chain(std::iter::once(&index.iterated_with_aliasing_block))
+                .flat_map(|bucket| bucket.iter().copied())
+                .collect()
+        };
+        entries
             .into_iter()
-            .flat_map(ResourceEntryIds::iter)
-            .map(|entry| self.fact(*entry))
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .map(|entry| self.fact(entry))
+            .filter(|fact| {
+                crate::instrumentation::record_deterministic_work(1);
+                matches!(fact.resource(), Resource::Iterated(iterated)
+                    if iterated.blocks().into_iter().any(|own| !own.proven_distinct(block)))
+            })
+            .cloned()
+            .collect()
     }
 
     /// Whether the context owns the clause, including a copy with open slots.
@@ -4099,6 +4261,29 @@ impl ResourceContext {
         owned.next().is_none().then_some(fact)
     }
 
+    /// The flags at constant offsets inside `block` that some right here
+    /// names. The index orders flags by object, so only they are visited.
+    pub(in crate::kernel) fn publication_flags_in_block(
+        &self,
+        block: &AddressBase,
+    ) -> Vec<Address> {
+        let at = |offset| Address::new(block.clone(), AddressOffset::constant(offset));
+        let mut from = at(i64::MIN);
+        let mut flags = Vec::new();
+        while let Some(((ResourceFamily::Publication, flag), _)) = self
+            .storage
+            .index
+            .mutex_authorities
+            .get_greater_than(&(ResourceFamily::Publication, from))
+            && flag.base == *block
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            flags.push(flag.clone());
+            from = flag.clone();
+        }
+        flags
+    }
+
     /// The subscriber rights read by an acquire load whose value no C branch
     /// has decided yet, found through their own index.
     pub(crate) fn has_observed_publication_rights(&self) -> bool {
@@ -4199,6 +4384,45 @@ impl ResourceContext {
             return None;
         }
         Some((self.occurrence(entry), self.fact(entry)))
+    }
+
+    /// The occurrence that holds `resource` as a whole: its one owner, or a
+    /// view of it no owner here publishes. This state cannot write the cells
+    /// of either while it holds it.
+    pub(in crate::kernel) fn holding_occurrence(
+        &self,
+        resource: &Resource,
+    ) -> Option<ResourceOccurrenceId> {
+        let owned = ResourceFact::own(resource.clone());
+        if let Some((occurrence, _)) = self.unique_owned_occurrence_for_fact(&owned) {
+            return Some(occurrence);
+        }
+        let entry = *self
+            .storage
+            .index
+            .exact
+            .get(&ResourceFact::View(resource.clone()))?
+            .iter()
+            .next()?;
+        self.is_direct_entry(&entry).then(|| self.occurrence(entry))
+    }
+
+    /// Whether no other entry supports this one.
+    fn is_direct_entry(&self, entry: &ResourceEntryId) -> bool {
+        !self.storage.supported_by.contains_key(entry)
+            && !self
+                .storage
+                .support_occurrence_by_projection
+                .contains_key(entry)
+    }
+
+    /// The resource an occurrence owns or views.
+    pub(in crate::kernel) fn resource_of_occurrence(
+        &self,
+        occurrence: ResourceOccurrenceId,
+    ) -> Option<&Resource> {
+        let entry = self.storage.entry_by_occurrence.get(&occurrence)?;
+        Some(self.storage.facts.get(entry)?.resource())
     }
 
     /// Drops the memory views published from one owned occurrence, leaving
@@ -4400,9 +4624,44 @@ impl ResourceContext {
                     &available,
                 ))
                 && memory_range_covers_by_routes(&available, required, assumptions)
+                && supplied_range_fits_one_span(&available, required, assumptions)
         } else {
             resource_fact_entails(available, required, assumptions)
         }
+    }
+
+    /// An owned fact behind a held fact that supplies `view`: the supplier
+    /// itself, or the owner it observes. `None` when every supplier came from
+    /// outside this context, as a borrow or a view the contract was given.
+    /// Only the facts the indexes nominate for `view` are checked.
+    pub fn owner_supplying_view(
+        &self,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<&ResourceFact> {
+        let owner = |entry: ResourceEntryId| {
+            crate::instrumentation::record_deterministic_work(1);
+            let supplier = self.fact(entry);
+            if supplier.is_own() {
+                return Some(supplier);
+            }
+            let occurrence = *self.storage.support_occurrence_by_projection.get(&entry)?;
+            self.owned_fact_for_occurrence(occurrence)
+        };
+        if let Some(range) = view.memory_range() {
+            let candidates = self.memory_fact_candidates(range, false, assumptions);
+            return candidates.entries.iter().find_map(|entry| {
+                let aligned = candidates.requirement(entry, view)?;
+                resource_fact_entails(self.fact(entry), &aligned, assumptions)
+                    .then(|| owner(entry))?
+            });
+        }
+        self.direct_match_candidates_for(view, assumptions)
+            .into_iter()
+            .filter(|supplier| resource_fact_entails(supplier, view, assumptions))
+            .flat_map(|supplier| self.storage.index.exact.get(supplier))
+            .flat_map(ResourceEntryIds::iter)
+            .find_map(|entry| owner(*entry))
     }
 
     pub(crate) fn owned_fact_for_occurrence(
@@ -4550,8 +4809,8 @@ impl ResourceContext {
         Some((next, supports, next_origins))
     }
 
-    /// A whole object of a symbolic layout reserved from its pieces: the
-    /// object held with holes and, for each hole, that whole field. By the
+    /// An object of a symbolic layout reserved from its pieces: the object
+    /// held with more holes and, for each further hole, that whole field. By the
     /// layout's rule the field fills its hole and no other field's bytes, so
     /// together they are the object, as `symbolic_object_with_field` joins
     /// them. The pieces are found by their `SymbolicField` keys, one index
@@ -4563,7 +4822,7 @@ impl ResourceContext {
     ) -> Option<(Self, Vec<ResourceOccurrenceId>)> {
         let range = required.memory_own_range()?;
         let layout = range.symbolic_object()?;
-        if range.has_holes() || required.owned_quantity()? != 1 {
+        if required.owned_quantity()? != 1 {
             return None;
         }
         let base = range.base().clone();
@@ -4598,7 +4857,12 @@ impl ResourceContext {
         }
         let object = object?;
         let mut joined = self.fact(object).memory_own_range()?.clone();
-        let holes = joined.holes().to_vec();
+        let holes = joined
+            .holes()
+            .iter()
+            .copied()
+            .filter(|hole| !range.holes().contains(hole))
+            .collect::<Vec<_>>();
         let mut pieces = vec![object];
         for hole in &holes {
             let field = *fields.get(hole)?;
@@ -4609,7 +4873,10 @@ impl ResourceContext {
             )?;
             pieces.push(field);
         }
-        if holes.is_empty() || !symbolic_object_covers_object(&joined, range) {
+        if holes.is_empty()
+            || joined.holes() != range.holes()
+            || !symbolic_object_covers_object(&joined, range)
+        {
             return None;
         }
         let supports = pieces.iter().map(|entry| self.occurrence(*entry)).collect();
@@ -4648,7 +4915,8 @@ impl ResourceContext {
                 .checked_sub(range.signed_constant_start()?)?
                 .checked_mul(i64::from(range.element_width()))?,
         };
-        if end <= 0 {
+        // The pieces cover the bytes, but no piece bounds the whole request.
+        if end <= 0 || !range.has_wide_bounds() && !int32_range_fits_one_span(range, assumptions) {
             return None;
         }
         let start = range.start_pointer();
@@ -5085,14 +5353,19 @@ impl ResourceContext {
     /// dropped: losing ownership is sound, keeping a stale claim is not. A
     /// loop-head havoc is a generalization over the visits the invariants
     /// describe, not a write, so it keeps the fact; the loop rule frames out
-    /// a fact its body does not hold (`loops.rs`). The walk visits the
+    /// a fact its body does not hold (`loops.rs`). A call return supplies the
+    /// `caller` partition the call was made from: a fact whose guard cells it
+    /// owns apart from every range the call wrote is kept, and so is one the
+    /// call wrote only at a hole. The walk visits the
     /// derivation steps between the two states and, per step, only the
-    /// facts filed under the written block.
+    /// facts whose cells may lie in the written block.
     pub(crate) fn invalidate_iterated_facts(
         self,
         before: &SymbolicMemory,
         after: &SymbolicMemory,
         stores_checked: bool,
+        caller: Option<(&ResourceContext, &PureFactContext)>,
+        exit: Option<&program_point::PathLink>,
     ) -> Self {
         if !self.has_iterated_facts() || before.diagnostic_identity() == after.diagnostic_identity()
         {
@@ -5110,6 +5383,9 @@ impl ResourceContext {
         // side reads.
         let mut before_side = crate::kernel::intern_memory_ref(before);
         let mut after_side = crate::kernel::intern_memory_ref(after);
+        // Use the call's own edge when it connects these exact endpoints.
+        // A canonical snapshot can have a different, older predecessor.
+        let direct = exit.and_then(|point| point.direct_call_havoc(&before_side, &after_side));
         let unchanged_cell = |pointer: &Address| {
             matches!(
                 (before.cells.get(pointer), after.cells.get(pointer)),
@@ -5117,23 +5393,6 @@ impl ResourceContext {
             )
         };
         let mut dropped = Vec::<ResourceFact>::new();
-        let facts_in_block = |context: &Self, block: &AddressBase| {
-            if memory_block_may_alias(block) {
-                context
-                    .storage
-                    .index
-                    .iterated_by_block
-                    .iter()
-                    .flat_map(|(_, entries)| entries.iter())
-                    .map(|entry| context.fact(*entry).clone())
-                    .collect::<Vec<_>>()
-            } else {
-                context
-                    .iterated_facts_in_block(block)
-                    .cloned()
-                    .collect::<Vec<_>>()
-            }
-        };
         while before_side != after_side {
             crate::instrumentation::record_deterministic_work(1);
             let step_after = after_side.arena_id().1 > before_side.arena_id().1;
@@ -5142,7 +5401,7 @@ impl ResourceContext {
             } else {
                 &before_side
             };
-            let Some(derivation) = current.derivation() else {
+            let Some(derivation) = direct.clone().or_else(|| current.derivation()) else {
                 break;
             };
             // A seeded run is the stores it stands for, each judged as one.
@@ -5165,7 +5424,7 @@ impl ResourceContext {
                         if unchanged_cell(pointer) {
                             continue;
                         }
-                        for fact in facts_in_block(&self, &pointer.base) {
+                        for fact in self.iterated_facts_possibly_in_block(&pointer.base) {
                             let Resource::Iterated(iterated) = fact.resource() else {
                                 continue;
                             };
@@ -5196,14 +5455,28 @@ impl ResourceContext {
                 MemoryDerivation::RepresentationWrite { pointer, .. } => {
                     // There is no corresponding whole-cell store fact to
                     // establish a guarded iteration survived this write.
-                    dropped.extend(facts_in_block(&self, &pointer.base));
+                    dropped.extend(self.iterated_facts_possibly_in_block(&pointer.base));
                 }
                 MemoryDerivation::CallHavoc { mutable_ranges, .. } => {
                     for range in mutable_ranges {
-                        for fact in facts_in_block(&self, &range.base().base) {
+                        for fact in self.iterated_facts_possibly_in_block(&range.base().base) {
                             if let Resource::Iterated(iterated) = fact.resource()
-                                && (iterated.guard().base.base == range.base().base
-                                    || memory_block_may_alias(&range.base().base))
+                                && !iterated
+                                    .guard()
+                                    .base
+                                    .base
+                                    .proven_distinct(&range.base().base)
+                                && !caller.is_some_and(|(owned, assumptions)| {
+                                    owned.proves_owned_resources_separate(
+                                        &Resource::Memory(range.clone()),
+                                        &Resource::Memory(iterated.guard_range()),
+                                        assumptions,
+                                    ) || crate::kernel::iterated::writes_guard_cell_at_hole(
+                                        iterated,
+                                        range,
+                                        assumptions,
+                                    )
+                                })
                             {
                                 dropped.push(fact);
                             }
@@ -5215,9 +5488,9 @@ impl ResourceContext {
                 }
                 | MemoryDerivation::ContractAllocationRetired {
                     allocation_base, ..
-                } => dropped.extend(facts_in_block(&self, &allocation_base.base)),
+                } => dropped.extend(self.iterated_facts_possibly_in_block(&allocation_base.base)),
                 MemoryDerivation::LocalLifetimeEnded { block, .. } => {
-                    dropped.extend(facts_in_block(&self, block));
+                    dropped.extend(self.iterated_facts_possibly_in_block(block));
                 }
                 MemoryDerivation::BranchJoin { .. }
                 | MemoryDerivation::LoopHavoc { .. }
@@ -5229,6 +5502,9 @@ impl ResourceContext {
                 | MemoryDerivation::ObjectInitializationRecorded { .. }
                 | MemoryDerivation::CellObserved { .. }
                 | MemoryDerivation::CellsForgotten { .. } => {}
+            }
+            if direct.is_some() {
+                break;
             }
             let base = derivation.base().clone();
             if step_after {
@@ -5434,6 +5710,14 @@ impl ResourceContext {
         entries
     }
 
+    /// Whether both members are string literals, the one kind of owned member
+    /// the composition law does not separate. Asked of the members a query
+    /// selected: an operand can name a literal through an equal pointer.
+    fn members_are_string_literals(&self, left: ResourceEntryId, right: ResourceEntryId) -> bool {
+        self.fact(left).resource().is_string_literal()
+            && self.fact(right).resource().is_string_literal()
+    }
+
     pub(crate) fn proves_owned_resources_separate(
         &self,
         left: &Resource,
@@ -5478,6 +5762,7 @@ impl ResourceContext {
                 resource_fact_entails(self.fact(*left_entry), &left_view, assumptions)
                     && right_positions.iter().any(|right_entry| {
                         left_entry != right_entry
+                            && !self.members_are_string_literals(*left_entry, *right_entry)
                             && resource_fact_entails(
                                 self.fact(*right_entry),
                                 &right_view,
@@ -5958,7 +6243,9 @@ impl ResourceContext {
                     admit: &mut dyn FnMut(&MemoryRange, &MemoryRange) -> bool| {
             for (left_entry, left_range) in lefts {
                 for (right_entry, right_range) in rights {
-                    if left_entry == right_entry {
+                    if left_entry == right_entry
+                        || self.members_are_string_literals(*left_entry, *right_entry)
+                    {
                         continue;
                     }
                     crate::instrumentation::record_deterministic_work(1);
@@ -6288,7 +6575,10 @@ impl ResourceContext {
         };
         containing(left)
             .zip(containing(right))
-            .is_some_and(|(left_position, right_position)| left_position != right_position)
+            .is_some_and(|(left_position, right_position)| {
+                left_position != right_position
+                    && !self.members_are_string_literals(left_position, right_position)
+            })
     }
 
     /// Returns candidate members for covering `target` that are distinct
@@ -6331,10 +6621,15 @@ impl ResourceContext {
         if excluded.is_empty() {
             return Vec::new();
         }
+        let other_is_literal = excluded
+            .iter()
+            .any(|entry| self.fact(*entry).resource().is_string_literal());
         self.owned_memory_candidates_for_range(target, assumptions)
             .into_iter()
             .filter(|entry| !excluded.contains(entry))
-            .filter_map(|entry| self.fact(entry).memory_own_range().cloned())
+            .filter_map(|entry| self.fact(entry).memory_own_range())
+            .filter(|range| !(other_is_literal && range.is_string_literal()))
+            .cloned()
             .collect()
     }
 
@@ -6356,6 +6651,9 @@ impl ResourceContext {
         if excluded.is_empty() {
             return Vec::new();
         }
+        let other_is_literal = excluded
+            .iter()
+            .any(|index| facts[*index].resource().is_string_literal());
         facts
             .iter()
             .enumerate()
@@ -6364,7 +6662,8 @@ impl ResourceContext {
                     return None;
                 }
                 let range = fact.memory_own_range()?;
-                (range.base().base == *block).then(|| range.clone())
+                (range.base().base == *block && !(other_is_literal && range.is_string_literal()))
+                    .then(|| range.clone())
             })
             .collect()
     }
@@ -6461,6 +6760,7 @@ impl ResourceContext {
         });
         pointer_candidates.into_iter().any(|entry| {
             entry != range_position
+                && !self.members_are_string_literals(entry, range_position)
                 && self
                     .fact(entry)
                     .memory_own_range()
@@ -7513,10 +7813,6 @@ impl ResourceContext {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
-    pub(in crate::kernel) fn has_owned_composites(&self) -> bool {
-        self.storage.index.owned_composite_count != 0
-    }
-
     pub(in crate::kernel) fn has_folded_composites(&self) -> bool {
         // This index contains only composites and tokens, with composites first.
         self.storage
@@ -7525,6 +7821,60 @@ impl ResourceContext {
             .keys()
             .next()
             .is_some_and(|(family, _, _)| *family == ResourceFamily::Composite)
+    }
+
+    /// The owned folded resources, instances included, of each family `selects`
+    /// accepts. The shape indexes are keyed by family, so a family it refuses
+    /// costs one question, not a visit to its members.
+    pub(in crate::kernel) fn owned_folded_of_families<'a>(
+        &'a self,
+        selects: impl Fn(&str) -> bool + Copy + 'a,
+    ) -> impl Iterator<Item = &'a ResourceFact> + 'a {
+        let composites = self
+            .storage
+            .index
+            .exact_shapes
+            .iter()
+            .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
+            .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
+            .filter(move |((_, name, _), _)| selects(name))
+            .flat_map(|(_, entries)| entries.iter().copied());
+        let instances = self
+            .storage
+            .index
+            .instance_shapes
+            .iter()
+            .filter(move |((name, _), _)| selects(name))
+            .flat_map(|(_, entries)| entries.iter().copied());
+        composites
+            .chain(instances)
+            .map(|entry| self.fact(entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(|fact| fact.is_own())
+    }
+
+    /// The rights to receive a published payload, each with the payload's
+    /// family.
+    pub(in crate::kernel) fn owned_subscribers(
+        &self,
+    ) -> impl Iterator<Item = (&ResourceFact, &str)> {
+        self.storage
+            .index
+            .mutex_authorities
+            .iter()
+            .skip_while(|((family, _), _)| *family < ResourceFamily::Publication)
+            .take_while(|((family, _), _)| *family == ResourceFamily::Publication)
+            .flat_map(|(_, entries)| entries.iter().copied())
+            .map(|entry| self.fact(entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter_map(|fact| match fact {
+                ResourceFact::Own(Resource::Publication(right), _)
+                    if right.side() == super::PublicationSide::Subscriber =>
+                {
+                    Some((fact, right.payload().family()))
+                }
+                _ => None,
+            })
     }
 
     /// Select folded composites without materializing unrelated memory facts.
@@ -7811,6 +8161,22 @@ impl ResourceContext {
         }
     }
 
+    /// [`Self::satisfies_fact`] for a fact that is handed on, so that its next
+    /// holder reads `start <= end` from its range
+    /// (`admitted_memory_range_span_facts`). Coverage does not order a viewed
+    /// range: its endpoints alone place a reversed one inside a held range.
+    pub fn supplies_fact_in_order(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.satisfies_fact(fact, assumptions)
+            && fact.memory_range().is_none_or(|range| {
+                self.storage.index.exact.contains_key(fact)
+                    || memory_range_runs_forward(range, assumptions)
+            })
+    }
+
     pub fn satisfies_fact(&self, fact: &ResourceFact, assumptions: &PureFactContext) -> bool {
         if !fact.has_valid_exclusive_access() {
             return false;
@@ -7862,10 +8228,15 @@ impl ResourceContext {
             // on a persistent branch. The caller retains every occurrence;
             // indexed selection stops at a gap instead of normalizing candidates.
             if fact.owned_quantity() == Some(1) {
-                return self
+                let consumed = self
                     .clone()
                     .consume_unit_owned_memory(fact, assumptions, None, true)
                     .is_some();
+                // An object with fields taken out is also covered by one
+                // held object that has them, which the candidates decide.
+                if consumed || !range.has_holes() {
+                    return consumed;
+                }
             }
             let candidates = self.memory_fact_candidates(range, fact.is_own(), assumptions);
             if candidates.entries.iter().any(|entry| {
@@ -8008,28 +8379,205 @@ impl ResourceContext {
         byte_width: u32,
         assumptions: &PureFactContext,
     ) -> bool {
+        self.designated_memory_read(pointer, provenance, byte_width, assumptions)
+            .held
+    }
+
+    /// Whether the read is permitted, and by which held entry.
+    pub(in crate::kernel) fn designated_memory_read(
+        &self,
+        pointer: &Address,
+        provenance: Option<(&Address, Option<&Address>)>,
+        byte_width: u32,
+        assumptions: &PureFactContext,
+    ) -> ReadAuthority<'_> {
         if self.symbolic_object_holds_field(pointer, provenance, byte_width, assumptions) {
-            return true;
+            return true.into();
         }
-        if let Some(entries) = self.read_access(pointer, byte_width, assumptions) {
-            let entry = entries.entry();
-            crate::instrumentation::record_deterministic_work(1);
-            let resource = self.fact(entry);
-            let Some(address) = entries.address() else {
-                return false;
-            };
-            if provenance.is_some_and(|provenance| {
-                resource.memory_range().is_none_or(|range| {
-                    !assumptions
-                        .access_provenance_matches_bytes(provenance, pointer, byte_width, range)
-                })
-            }) {
-                return false;
+        let Some(entries) = self.read_access(pointer, byte_width, assumptions) else {
+            return false.into();
+        };
+        let entry = entries.entry();
+        crate::instrumentation::record_deterministic_work(1);
+        let resource = self.fact(entry);
+        let Some(address) = entries.address() else {
+            return false.into();
+        };
+        if provenance.is_some_and(|provenance| {
+            resource.memory_range().is_none_or(|range| {
+                !assumptions.access_provenance_matches_bytes(provenance, pointer, byte_width, range)
+            })
+        }) {
+            return false.into();
+        }
+        ReadAuthority {
+            held: memory_resource_fact_permits_read(resource, &address, byte_width, assumptions),
+            supplier: Some((self, entry)),
+            is_contract_text: false,
+        }
+    }
+
+    /// Records what the enclosing frame keeps while a loop body runs.
+    pub(in crate::kernel) fn with_withheld(mut self, withheld: Self) -> Self {
+        std::sync::Arc::make_mut(&mut self.storage).withheld = Some(std::sync::Arc::new(withheld));
+        self
+    }
+
+    /// The independent entry an entry's bytes come from. What an owner lets
+    /// one observe is that owner's own bytes.
+    fn source_entry(&self, entry: ResourceEntryId) -> Option<ResourceEntryId> {
+        let storage = &self.storage;
+        match storage.support_occurrence_by_projection.get(&entry) {
+            Some(occurrence) => storage.entry_by_occurrence.get(occurrence).copied(),
+            None => (!storage.supported_by.contains_key(&entry)).then_some(entry),
+        }
+    }
+
+    /// The owner whose range is written from the object's own pointer, as the
+    /// clause that left the object unwritten is: one index lookup, which asks
+    /// the facts nothing about places.
+    fn owner_written_at_object(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> Option<(ResourceEntryId, &MemoryRange)> {
+        let held_at = |base: &Address| {
+            let entries = self.storage.index.memory_by_base.get(base)?;
+            // Few clauses share a base. A longer list is left to the search.
+            entries.iter().take(4).find_map(|entry| {
+                let fact = self.fact(*entry);
+                let range = fact.memory_own_range()?;
+                (range.constant_byte_access(object, size) == Some(true)
+                    && fact.has_proven_positive_quantity(assumptions))
+                .then_some((*entry, range))
+            })
+        };
+        held_at(object).or_else(|| {
+            let base = object.object_base();
+            (base != *object).then(|| held_at(&base)).flatten()
+        })
+    }
+
+    /// The independent owners that together hold the `size` bytes at
+    /// `object`. A call can hand an object back in consecutive pieces, so
+    /// there may be several; the cost is one lookup for each.
+    fn owners_of_object(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
+        let independent = |(owner, range): (ResourceEntryId, _)| {
+            (self.source_entry(owner) == Some(owner)).then_some((owner, range))
+        };
+        let whole = self
+            .owner_written_at_object(object, size, assumptions)
+            .or_else(|| self.owned_memory_member_covering_access(object, size, assumptions));
+        if let Some(whole) = whole {
+            return Some(vec![independent(whole)?]);
+        }
+        let mut owners = Vec::new();
+        let mut start = 0;
+        while start < size {
+            let at = object.offset_by_bytes(start);
+            let piece = self.owned_memory_member_covering_access(&at, 1, assumptions)?;
+            let range = piece.1;
+            let bytes = range
+                .constant_end()?
+                .checked_sub(range.constant_start()?)?
+                .checked_mul(range.element_width())?;
+            let from = range.start_pointer().offset_from_base(object)?.as_const()?;
+            let end = from.checked_add(i64::from(bytes))?;
+            if end <= i64::from(start) {
+                return None;
             }
-            if memory_resource_fact_permits_read(resource, &address, byte_width, assumptions) {
-                return true;
+            owners.push(independent(piece)?);
+            start = u32::try_from(end).unwrap_or(u32::MAX);
+        }
+        Some(owners)
+    }
+
+    /// The owners that together supply `range`, where the facts decide them.
+    pub(in crate::kernel) fn owners_of_range<'a>(
+        &'a self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<RangeOwners<'a>> {
+        let owners = match range.constant_byte_count() {
+            Some(bytes) => self
+                .owners_of_object(&range.start_pointer(), bytes, assumptions)?
+                .into_iter()
+                .collect(),
+            None => {
+                let own = ResourceFact::own_memory(range.clone());
+                let entry = *self.storage.index.exact.get(&own)?.iter().next()?;
+                vec![(entry, self.fact(entry).memory_own_range()?)]
             }
+        };
+        Some(RangeOwners {
+            resources: self,
+            owners,
+        })
+    }
+
+    /// Whether what permits a read holds none of the `size` bytes at
+    /// `object`: the two are stated separate, or other entries own those
+    /// bytes and the read's is owned too or is a live borrow, which lends no
+    /// byte an owner keeps. No index within either entry takes part.
+    fn supplier_is_apart(
+        &self,
+        supplier: ResourceEntryId,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let Some(source) = self.source_entry(supplier) else {
             return false;
+        };
+        let read = self.fact(source);
+        let range = read.memory_range().or_else(|| read.memory_view_range());
+        let stated = |unwritten: &MemoryRange| {
+            range.is_some_and(|range| {
+                [[unwritten, range], [range, unwritten]]
+                    .into_iter()
+                    .any(|[left, right]| {
+                        let separate = Proposition::ResourceSeparate {
+                            left: Box::new(Resource::Memory(left.clone())),
+                            right: Box::new(Resource::Memory(right.clone())),
+                        };
+                        assumptions.states_prepared_memory_separation(&separate)
+                            || assumptions.proves_exact(&separate)
+                    })
+            })
+        };
+        // A live borrow lends its views, and any part of one that a loop
+        // holds. A view opened from a resource this frame owns names no
+        // lender: it was held apart from the frame's other clauses. In a loop
+        // body, such a view may be of what the enclosing frame kept.
+        let lent = self.borrow_dependency(self.occurrence(source)).is_some();
+        let borrowed = !read.is_own() && (lent || self.storage.withheld.is_none());
+        if let Some(owners) = self.owners_of_object(object, size, assumptions) {
+            return owners.into_iter().all(|(owner, owned)| {
+                source != owner && (read.is_own() || borrowed || stated(owned))
+            });
+        }
+        // A loop body holds none of what the enclosing frame kept, except as
+        // views of it and copies of its scalar owners.
+        let mut withheld = self.storage.withheld.as_deref();
+        while let Some(frame) = withheld {
+            if let Some(owners) = frame.owners_of_object(object, size, assumptions) {
+                let kept = range.and_then(|range| {
+                    let own = ResourceFact::own_memory(range.clone());
+                    let entries = frame.storage.index.exact.get(&own)?;
+                    entries.iter().next().copied()
+                });
+                return owners.into_iter().all(|(owner, owned)| match kept {
+                    Some(kept) => frame.source_entry(kept) == Some(kept) && kept != owner,
+                    None => read.is_own() || borrowed || stated(owned),
+                });
+            }
+            withheld = frame.storage.withheld.as_deref();
         }
         false
     }
@@ -8364,9 +8912,10 @@ impl ResourceContext {
             self.read_access(pointer, 1, assumptions)
         };
         // An object of abstract size has no byte span for the interval
-        // index; its one owned member at the object's own base holds it.
+        // index; the one member at the object's own base, an owner or, for a
+        // read, a view, holds it.
         let Some(entry) = entries.map(|entries| entries.entry()).or_else(|| {
-            self.unique_owned_memory_member_with_base(pointer)
+            self.memory_entry_with_base(pointer, None)
                 .map(|(entry, _)| entry)
         }) else {
             return false;
@@ -8527,6 +9076,52 @@ impl ResourceContext {
         self.without_fact_incrementally_impl(fact, assumptions, None)
     }
 
+    /// `fact` under the name of the one owner here that supplies its memory, or
+    /// `fact` itself where no single owner does.
+    pub(in crate::kernel) fn memory_fact_as_owned(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> ResourceFact {
+        let named = || {
+            let candidates =
+                self.memory_fact_candidates(fact.memory_own_range()?, true, assumptions);
+            let entry = candidates.entries.single_supplier()?;
+            let owner = self.fact(entry).memory_own_range()?;
+            let mut named = candidates.requirement(entry, fact)?;
+            if let ResourceFact::Own(Resource::Memory(range), _) = &mut named {
+                range.provenance = owner.provenance.clone();
+                range.typed_carrier = owner.typed_carrier;
+                range.carrier = owner.carrier.clone();
+            }
+            Some(named)
+        };
+        named().unwrap_or_else(|| fact.clone())
+    }
+
+    /// Consume every clause in `facts`, the owners first. An owner supplies a
+    /// view without leaving the context, so a view checked before its owner
+    /// is taken would let one cell stand for both clauses. The error is the
+    /// clause that is missing and what was left when it was asked for.
+    pub fn without_facts_owners_first(
+        mut self,
+        facts: &[ResourceFact],
+        assumptions: &PureFactContext,
+    ) -> Result<Self, (usize, Self)> {
+        for owned in [true, false] {
+            for (index, fact) in facts.iter().enumerate() {
+                if fact.is_own() != owned {
+                    continue;
+                }
+                match self.clone().without_fact_incrementally(fact, assumptions) {
+                    Some(remaining) => self = remaining,
+                    None => return Err((index, self)),
+                }
+            }
+        }
+        Ok(self)
+    }
+
     /// Commit split origins together with a successful persistent successor.
     pub(crate) fn without_fact_incrementally_with_origins(
         self,
@@ -8624,7 +9219,13 @@ impl ResourceContext {
             // and borrow identities. Joining fragments requires explicit proof.
             let supported = self
                 .directly_supporting_memory_fact(fact, range, assumptions)
-                .is_some();
+                .is_some_and(|support| {
+                    support.memory_range() == Some(range)
+                        || memory_range_runs_forward(range, assumptions)
+                            && support.memory_range().is_none_or(|support| {
+                                supplied_range_fits_one_span(support, range, assumptions)
+                            })
+                });
             return supported.then_some(self);
         }
         if fact.owned_quantity() == Some(1) {
@@ -8706,6 +9307,14 @@ impl ResourceContext {
         {
             return Some(self);
         }
+        // The object of a symbolic layout can be held as its fields.
+        if range.symbolic_object().is_some()
+            && let Some((remaining, _)) = self
+                .clone()
+                .reserve_symbolic_object_from_pieces(required, assumptions)
+        {
+            return Some(remaining);
+        }
         // A constant request can cross a symbolic partition boundary.
         if range.has_symbolic_bounds()
             || supplier.is_some_and(|entry| {
@@ -8716,13 +9325,23 @@ impl ResourceContext {
         {
             return self.consume_symbolic_partition(required, assumptions, origins);
         }
-        self.reserve_owned_memory_fragments_impl(
+        let source = self.clone();
+        let source_origins = origins.as_deref().cloned();
+        if let Some((remaining, _)) = self.reserve_owned_memory_fragments_impl(
             required,
             assumptions,
-            origins,
+            origins.as_deref_mut(),
             establish_requested_carrier,
-        )
-        .map(|(remaining, _)| remaining)
+        ) {
+            return Some(remaining);
+        }
+        // Constant pieces can still meet at a symbolic point further along,
+        // `x[0..1]` and `x[size(0) + 1..4]`. A lone supplier starts that chain.
+        supplier?;
+        if let (Some(origins), Some(source)) = (origins.as_deref_mut(), source_origins) {
+            *origins = source;
+        }
+        source.consume_symbolic_partition(required, assumptions, origins)
     }
 
     /// Compose the selected endpoint chain, without inspecting other starts.
@@ -8778,6 +9397,7 @@ impl ResourceContext {
         let mut next = first;
         let mut visited = BTreeSet::new();
         let mut joined: Option<ResourceFact> = None;
+        let mut request_fits = None;
         loop {
             if !visited.insert(next) {
                 return None;
@@ -8817,10 +9437,26 @@ impl ResourceContext {
             }
             let combined = match joined {
                 None => piece,
-                Some(ref prior) => normalize_resource_fact_pair(prior, &piece, assumptions)?,
+                Some(ref prior) => {
+                    // The part joined so far stays inside this walk. Only the
+                    // request reaches a holder, so only it has to be proved to
+                    // fit one range's span.
+                    let request_fits = *request_fits.get_or_insert_with(|| {
+                        !range.has_wide_bounds() && int32_range_fits_one_span(range, assumptions)
+                    });
+                    let direct = prior
+                        .memory_own_range()
+                        .filter(|_| request_fits)
+                        .and_then(|prior| join_chain_prefix(prior, piece_range, assumptions));
+                    match direct {
+                        Some(joined) => ResourceFact::own_memory(joined),
+                        None => normalize_resource_fact_pair(prior, &piece, assumptions)?,
+                    }
+                }
             };
             let combined_range = combined.memory_own_range()?;
             // Do not continue a chain outside the footprint the query names.
+            // A directly joined prefix has no other bounds check.
             if !memory_range_covers(range, combined_range, assumptions) {
                 return None;
             }
@@ -10813,6 +11449,7 @@ fn memory_resource_fact_entails(
                 return false;
             };
             memory_range_covers(&available, required, assumptions)
+                && supplied_range_fits_one_span(&available, required, assumptions)
         }
         (_, _) if required.memory_own_range().is_some() => {
             let Some(available) = available.memory_own_range() else {
@@ -10820,6 +11457,7 @@ fn memory_resource_fact_entails(
             };
             let required = required.memory_own_range().expect("checked above");
             memory_range_covers(available, required, assumptions)
+                && supplied_range_fits_one_span(available, required, assumptions)
         }
         _ => false,
     }
@@ -10866,12 +11504,18 @@ fn consume_memory_resource_fact(
         // itself or another participant. Keeping the call side honest is the
         // planner's job, not this function's.
         return resource_fact_read_core_range(available)
-            .is_some_and(|available| memory_range_covers(&available, required, assumptions))
+            .is_some_and(|available| {
+                memory_range_covers(&available, required, assumptions)
+                    && (available == *required || memory_range_runs_forward(required, assumptions))
+                    && supplied_range_fits_one_span(&available, required, assumptions)
+            })
             .then_some(ResourceFactConsumption::Preserve);
     }
     if let Some(required) = required.memory_own_range() {
         let available = available.memory_own_range()?;
-        if !memory_range_covers(available, required, assumptions) {
+        if !memory_range_covers(available, required, assumptions)
+            || !supplied_range_fits_one_span(available, required, assumptions)
+        {
             return None;
         }
         return Some(ResourceFactConsumption::Replace(
@@ -10951,6 +11595,7 @@ fn exact_resources_proven_equal(
         ) => {
             left_name == right_name
                 && left_arguments.len() == right_arguments.len()
+                && left_arguments.same_moment(right_arguments)
                 && left_arguments
                     .roots()
                     .zip(right_arguments.roots())
@@ -11007,14 +11652,22 @@ fn exact_resource_fact_entails(
 
 /// Whether `range` is proved to name no cell: its two endpoints are the same
 /// term or proved equal.
+///
+/// Such a range is supplied without a holder, so nothing else shows where it
+/// lies. A holder of 64-bit bounds also reads from them that the range ends
+/// within an object (`admitted_memory_range_span_facts`), so that has to be
+/// proved too. Otherwise the range needs a supplier like any other.
 pub(in crate::kernel) fn memory_range_is_proven_empty(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
     if let Some((start, end)) = range.wide_bound_operands() {
-        return crate::kernel::machine_operand_syntax_cmp(start, end).is_eq()
+        return (crate::kernel::machine_operand_syntax_cmp(start, end).is_eq()
             || assumptions.decide_boolean_operand(
                 StoredConditionTerm::word64_equal_views([start, end]).producer_view(),
+            ) == Some(true))
+            && assumptions.decide_boolean_operand(
+                super::contracts::wide_memory_range_end_is_in_an_object(range).producer_view(),
             ) == Some(true);
     }
     assumptions.int32_values_known_equal_views(range.start_operand(), range.end_operand())
@@ -11211,7 +11864,10 @@ fn numeric_population_owned_units(fact: &ResourceFact) -> Option<u32> {
 /// A stored quantity is zero. A constant quantity is decided from its stored
 /// constant; any other quantity is compared with `0` through its retained
 /// root, so no old-format word is exported for it.
-fn stored_quantity_is_zero(quantity: &StoredMachineTerm, assumptions: &PureFactContext) -> bool {
+pub(in crate::kernel) fn stored_quantity_is_zero(
+    quantity: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
     let zero = KernelTerm::int32_literal(0);
     quantity.as_const() == Some(0)
         || assumptions.proves_exact(&Proposition::condition_is(
@@ -11490,6 +12146,22 @@ pub(in crate::kernel) fn resources_structurally_separate(
                     )
         }
         _ => false,
+    }
+}
+
+impl MemoryRange {
+    /// Whether this is a range of a string literal's storage. Two of them may
+    /// share bytes ([`string_literal_blocks_may_alias`]), so holding both as
+    /// owned members does not separate them.
+    pub(in crate::kernel) fn is_string_literal(&self) -> bool {
+        matches!(self.base().base, AddressBase::StringLiteral { .. })
+    }
+}
+
+impl Resource {
+    /// [`MemoryRange::is_string_literal`] for a memory resource.
+    pub(in crate::kernel) fn is_string_literal(&self) -> bool {
+        matches!(self, Self::Memory(range) if range.is_string_literal())
     }
 }
 
@@ -12183,6 +12855,27 @@ fn byte_normalized_memory_range(range: &MemoryRange) -> MemoryRange {
     range.byte_normalized().with_carrier_of(range)
 }
 
+/// Whether [`byte_normalized_memory_range`] names every byte of an `Int32`
+/// range: neither its element count nor that count's bytes wrap.
+fn byte_count_is_exact(range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+    let width = range.element_width();
+    if let (Some(start), Some(end)) = (range.signed_constant_start(), range.signed_constant_end()) {
+        return (end - start)
+            .checked_mul(i64::from(width))
+            .is_some_and(|bytes| i32::try_from(bytes).is_ok());
+    }
+    let ends = [range.end_operand(), range.start_operand()];
+    let count = KernelTerm::machine_subtract_folded32(MachineIntegerType::Int32, ends);
+    let width = KernelTerm::int32_literal(width);
+    let exact =
+        |operation, operands| assumptions.rebuilt_offset_operation_is_exact(operation, operands);
+    exact(crate::kernel::machine_integer::Operation::Subtract, ends)
+        && exact(
+            crate::kernel::machine_integer::Operation::Multiply,
+            [&count, &width].map(MachineOperandView::Shared),
+        )
+}
+
 /// Re-spells a range in another element width, naming the same bytes.
 ///
 /// `p[2..3]` at width 4 and `p[8..12]` at width 1 are two spellings of one
@@ -12871,11 +13564,15 @@ fn memory_range_covers_by_routes(
                 memory_range_covers_by_routes(&available, required, assumptions)
             });
         }
-        return memory_range_covers_by_routes(
-            &byte_normalized_memory_range(available),
-            &byte_normalized_memory_range(required),
-            assumptions,
-        );
+        // The byte count is a 32-bit product. A wrapped one still names only
+        // bytes an available range holds, but asks for too few of a required
+        // one's.
+        return byte_count_is_exact(required, assumptions)
+            && memory_range_covers_by_routes(
+                &byte_normalized_memory_range(available),
+                &byte_normalized_memory_range(required),
+                assumptions,
+            );
     }
     if available == required {
         return true;
@@ -13491,17 +14188,18 @@ fn memory_ranges_structurally_disjoint(left: &MemoryRange, right: &MemoryRange) 
 /// Decides whether a consumed range runs forward.
 ///
 /// Splitting `available` around `[start, end)` can leave a residue on each
-/// side, `[available.start, start)` and `[end, available.end)`. Two such
-/// residues overlap exactly when the consumed range runs backwards, so a
-/// reversed range such as `p[lo..hi]` with `hi < lo` would hand the holder two
-/// owned facts over the same cells. Distinct owned facts are assumed separate,
-/// so a store through one would not invalidate a load through the other.
-/// Containment does not rule this out: a reversed range is trivially contained
-/// in anything.
+/// side, `[available.start, start)` and `[end, available.end)`. Containment
+/// does not order the consumed range: a reversed range names no cell, so its
+/// endpoints alone place it inside anything. Out of `p[0..n]`, a reversed
+/// `p[0..k]` with `k < 0` would leave `p[k..n]`, which holds cells below the
+/// range it came from, and a reversed range in the middle would leave two
+/// residues over the same cells. Every holder of the consumed range also reads
+/// `start <= end` from it (`admitted_memory_range_span_facts`), so the order
+/// has to be proved where the range is formed.
 ///
-/// This is asked only when both residues survive, since one residue cannot
-/// overlap itself; a whole-range consumption of symbolic length stays
-/// consumable without deciding its orientation.
+/// This is asked whenever a residue survives. A whole-range consumption has
+/// the held range's own endpoints, which were ordered when it was formed, so a
+/// range of symbolic length stays consumable without deciding its orientation.
 ///
 /// A structural difference covers the ordinary shapes (`p[i..i + 1]`,
 /// `p[0..3]`) the way
@@ -13529,6 +14227,23 @@ fn consumed_range_is_well_formed(
         crate::kernel::assumptions::index_comparison(CompareRelation::LessEqual, start, end)
             .producer_view(),
     ) == Some(true)
+}
+
+/// [`consumed_range_is_well_formed`] for a range read in its own coordinates,
+/// 64-bit bounds included. A viewed clause leaves no residue, but it hands on
+/// the same `start <= end` as an owned one.
+fn memory_range_runs_forward(range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+    match range.wide_bound_operands() {
+        Some((start, end)) => {
+            start.same_predicate_operand(end)
+                || assumptions.decide_boolean_operand(
+                    wide_index_comparison(CompareRelation::LessEqual, start, end).producer_view(),
+                ) == Some(true)
+        }
+        None => {
+            consumed_range_is_well_formed(range.start_operand(), range.end_operand(), assumptions)
+        }
+    }
 }
 
 /// `delta + endpoint`, when that add is the sum rather than its residue.
@@ -13563,6 +14278,29 @@ fn exact_shifted_endpoint(
     )
     .expect("int32 addition");
     assumptions.decide_overflow_query(&query) == Some(false)
+}
+
+/// `[start, end)` moved by `delta`, when both ends are the sums and not their
+/// residues, so that they may be compared as positions. An exact start settles
+/// the end too: a range runs forward and is shorter than `2^32`, so an end
+/// that carried lies below the start.
+pub(in crate::kernel) fn exact_shifted_range(
+    delta: MachineOperandView<'_>,
+    [start, end]: [MachineOperandView<'_>; 2],
+    assumptions: &PureFactContext,
+) -> Option<[SharedMachineIntegerTerm; 2]> {
+    let shift =
+        |endpoint| crate::kernel::assumptions::index_binary(MachineBinaryOp::Add, delta, endpoint);
+    let shifted = [shift(start), shift(end)];
+    let runs_forward = || {
+        let [start, end] = shifted.each_ref().map(|end| end.operand_view());
+        let order =
+            crate::kernel::assumptions::index_comparison(CompareRelation::LessEqual, start, end);
+        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+    };
+    (exact_shifted_endpoint(delta, start, assumptions)
+        && (exact_shifted_endpoint(delta, end, assumptions) || runs_forward()))
+    .then_some(shifted)
 }
 
 /// The wide lookup key of an `Int32` range: its [`wide_normalization_form`],
@@ -13938,8 +14676,7 @@ pub(in crate::kernel) fn split_memory_range(
     {
         return None;
     }
-    if keeps_prefix
-        && keeps_suffix
+    if (keeps_prefix || keeps_suffix)
         && !consumed_range_is_well_formed(
             required_start.operand_view(),
             required_end.operand_view(),
@@ -14034,14 +14771,21 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
 }
 
 /// Exact geometry in a shared coordinate system. None means the bases or
-/// bounds need other reasoning, not that the ranges are disjoint.
+/// bounds need other reasoning, not that the ranges are disjoint. Offsets
+/// 2^64 bytes apart name one address, so ranges with disjoint offsets are
+/// disjoint only when one 2^64-byte span holds both.
 pub(in crate::kernel) fn constant_memory_overlap(
     left: &MemoryRange,
     right: &MemoryRange,
 ) -> Option<bool> {
     let (left_origin, a, b) = constant_memory_coordinates(left)?;
     let (right_origin, c, d) = constant_memory_coordinates(right)?;
-    (left_origin == right_origin).then_some(a < b && c < d && a < d && c < b)
+    if left_origin != right_origin {
+        return None;
+    }
+    let overlaps = a < b && c < d && a < d && c < b;
+    let one_span = a >= b || c >= d || b.max(d) - a.min(c) <= 1 << 64;
+    (overlaps || one_span).then_some(overlaps)
 }
 
 fn memory_ranges_proven_overlapping_with_separation(
@@ -14701,13 +15445,7 @@ fn merge_memory_ranges(
     if left.has_holes() || right.has_holes() {
         return None;
     }
-    if !assumptions.provenance_equal(&left.provenance, &right.provenance)
-        || !match (left.carrier_owner(), right.carrier_owner()) {
-            (None, None) => true,
-            (Some(a), Some(b)) => assumptions.bounds_owners_equal(a, b),
-            _ => false,
-        }
-    {
+    if !ranges_share_a_carrier(left, right, assumptions) {
         return None;
     }
     merge_abutting_memory_ranges(left, right, assumptions)
@@ -14720,7 +15458,17 @@ fn merge_abutting_memory_ranges(
 ) -> Option<MemoryRange> {
     if left.has_wide_bounds() || right.has_wide_bounds() {
         if left.element_width() != right.element_width() {
-            return None;
+            // As `split_memory_range` does, so that a split across two widths
+            // can be undone: the products are decided not to wrap, so no byte
+            // is added or dropped.
+            if let Some(right) =
+                wide_memory_range_in_element_width(right, left.element_width(), assumptions)
+            {
+                return merge_abutting_memory_ranges(left, &right, assumptions);
+            }
+            let left =
+                wide_memory_range_in_element_width(left, right.element_width(), assumptions)?;
+            return merge_abutting_memory_ranges(&left, right, assumptions);
         }
         // A piece at another spelling of the base, a window a call returned,
         // is restated at the left piece's base before the endpoints meet.
@@ -14797,22 +15545,129 @@ fn merge_abutting_memory_ranges(
     let [left_start, left_end] = left.stored_bounds();
     let [right_start, right_end] = right.stored_bounds();
     let joined = |start: &StoredMachineTerm, end: &StoredMachineTerm| {
-        MemoryRange::from_bound_operands(
+        let range = MemoryRange::from_bound_operands(
             left.base().clone(),
             start.clone(),
             end.clone(),
             left.element_width(),
             RangeIndexKind::Int32,
         )
-        .with_carrier_of(left)
+        .with_carrier_of(left);
+        int32_range_fits_one_span(&range, assumptions).then_some(range)
     };
     if bitvector_operands_proven_equal(left.end_operand(), right.start_operand(), assumptions) {
-        return Some(joined(left_start, right_end));
+        return joined(left_start, right_end);
     }
     if bitvector_operands_proven_equal(right.end_operand(), left.start_operand(), assumptions) {
-        return Some(joined(right_start, left_end));
+        return joined(right_start, left_end);
     }
     None
+}
+
+/// Joins the next piece of a chain onto the part already joined, without
+/// requiring the result to fit one range's 32-bit span.
+///
+/// Pieces that run forward and meet end to end cover the interval from the
+/// first start to the last end. The caller still has to check that the result
+/// lies inside a range that fits: a cell restated at another base can wrap
+/// past the largest `int32`, and nothing here refuses it. The result can also
+/// be too long for a holder to read the span bound from it, so it must not
+/// enter a context.
+fn join_chain_prefix(
+    prefix: &MemoryRange,
+    piece: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let plain = |range: &MemoryRange| !range.has_wide_bounds() && !range.has_holes();
+    if !plain(prefix)
+        || !plain(piece)
+        || prefix.element_width() != piece.element_width()
+        || prefix.base() != piece.base()
+        || !ranges_share_a_carrier(prefix, piece, assumptions)
+        || !bitvector_operands_proven_equal(
+            prefix.end_operand(),
+            piece.start_operand(),
+            assumptions,
+        )
+    {
+        return None;
+    }
+    let ([start, _], [_, end]) = (prefix.stored_bounds(), piece.stored_bounds());
+    Some(
+        MemoryRange::from_bound_operands(
+            prefix.base().clone(),
+            start.clone(),
+            end.clone(),
+            prefix.element_width(),
+            RangeIndexKind::Int32,
+        )
+        .with_carrier_of(prefix),
+    )
+}
+
+/// Whether two ranges are named through one provenance.
+fn ranges_share_a_carrier(
+    left: &MemoryRange,
+    right: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    assumptions.provenance_equal(&left.provenance, &right.provenance)
+        && match (left.carrier_owner(), right.carrier_owner()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => assumptions.bounds_owners_equal(a, b),
+            _ => false,
+        }
+}
+
+/// Whether `required` keeps the 32-bit span bound when taken from `available`.
+///
+/// Part of a range that has the bound has it too. A range with 64-bit bounds
+/// does not, and an allocated block can be longer than any `Int32` range.
+fn supplied_range_fits_one_span(
+    available: &MemoryRange,
+    required: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    !available.has_wide_bounds()
+        || required.has_wide_bounds()
+        || int32_range_fits_one_span(required, assumptions)
+}
+
+/// Whether an `Int32` range is proved to fit one range's 32-bit byte span.
+///
+/// Every holder of a range reads that bound from it
+/// (`admitted_memory_range_span_facts`), so it is proved where a range is
+/// formed: from several pieces, since each having it says nothing about their
+/// sum, and from a 64-bit supplier ([`supplied_range_fits_one_span`]). Byte
+/// ranges need nothing: `int32` endpoints that run forward are always less
+/// than `2^32` bytes apart.
+pub(in crate::kernel) fn int32_range_fits_one_span(
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let width = range.element_width();
+    if width == 1 {
+        return true;
+    }
+    let (start, end) = (range.start_operand(), range.end_operand());
+    let limit = super::contracts::memory_range_element_count_limit(width);
+    if let Some(count) =
+        crate::kernel::assumptions::affine_bitvector_difference_constant_views(end, start)
+    {
+        return count.rem_euclid(1i64 << 32) <= i64::from(limit);
+    }
+    let count = KernelTerm::machine_subtract_folded32(MachineIntegerType::Int32, [end, start]);
+    super::contracts::memory_range_element_count_guard_views(
+        MachineOperandView::Shared(&count),
+        width,
+    )
+    .into_iter()
+    .all(|guard| match guard {
+        Proposition::ConditionIs(condition, true) => {
+            quantity_condition_holds(assumptions, condition)
+        }
+        _ => false,
+    })
 }
 
 /// `range` restated over `base`, naming exactly the same elements.
@@ -15649,6 +16504,96 @@ mod shared_wide_bound_tests {
         assert!(merge_abutting_memory_ranges(&residues[0], &residues[1], &facts).is_none());
     }
 
+    /// `n` four-byte elements and the bytes after them are one range again
+    /// only when the bytes start exactly at `n * 4` and that product is
+    /// decided not to wrap.
+    #[test]
+    fn wide_merge_across_widths_needs_the_exact_unwrapped_split_point() {
+        use crate::kernel::test_terms::root_condition::{uint64_equal, uint64_less_equal};
+        use crate::kernel::test_terms::{binary_root, uint64_range, uint64_var};
+        let _session = VerificationSession::enter();
+        let base = Address::new("merge_across_widths".into(), AddressOffset::constant(0));
+        let literal = uint64_literal_root;
+        let count = uint64_var(Variable(1018601));
+        let other = uint64_var(Variable(1018602));
+        let times = |factor| binary_root!(UInt64, Multiply, count.clone(), literal(factor));
+        let plus = |term: KernelTerm, bytes| binary_root!(UInt64, Add, term, literal(bytes));
+        let range = |start, end, width| uint64_range(base.clone(), start, end, width);
+        let unbounded = PureFactContext::new();
+        let bounded = unbounded
+            .clone()
+            .assume_condition_field(uint64_less_equal(count.clone(), literal(100)), true);
+        let merge = |left: &MemoryRange, right: &MemoryRange, facts: &PureFactContext| {
+            let merged = merge_abutting_memory_ranges(left, right, facts);
+            let swapped = merge_abutting_memory_ranges(right, left, facts);
+            // Either order gives the same bytes, in either width.
+            assert_eq!(merged.is_some(), swapped.is_some());
+            if let (Some(merged), Some(swapped)) = (&merged, &swapped) {
+                assert_eq!(split_memory_range(merged, swapped, facts), Some(vec![]));
+                assert_eq!(split_memory_range(swapped, merged, facts), Some(vec![]));
+            }
+            merged
+        };
+
+        let elements = range(literal(0), count.clone(), 4);
+        // 1001 bytes are no whole number of elements, so the result is bytes.
+        for end in [1000, 1001] {
+            let tail = range(times(4), literal(end), 1);
+            let whole = merge(&elements, &tail, &bounded).expect("the pieces meet");
+            assert_eq!(
+                split_memory_range(&whole, &range(literal(0), literal(end), 1), &bounded),
+                Some(Vec::new()),
+            );
+            // `n * 4` may wrap, so these bytes may start anywhere.
+            assert_eq!(merge(&elements, &tail, &unbounded), None);
+        }
+
+        // A gap or an overlap smaller than an element, another multiple of the
+        // count, and an unrelated point.
+        for start in [
+            plus(times(4), 1),
+            plus(times(4), 3),
+            plus(times(4), 4),
+            plus(times(4), u64::MAX),
+            times(1),
+            times(2),
+            times(3),
+            times(8),
+            count.clone(),
+            other.clone(),
+        ] {
+            let tail = range(start, literal(1000), 1);
+            for facts in [&bounded, &unbounded] {
+                assert_eq!(merge(&elements, &tail, facts), None);
+            }
+        }
+
+        // A point known to equal the product is as good as the product, but
+        // still needs the bound.
+        let tail = range(other.clone(), literal(1000), 1);
+        let same = uint64_equal(other, times(4));
+        let known = bounded.assume_condition_field(same.clone(), true);
+        assert!(merge(&elements, &tail, &known).is_some());
+        let known = unbounded.clone().assume_condition_field(same, true);
+        assert_eq!(merge(&elements, &tail, &known), None);
+
+        // Widths of which neither divides the other, and a constant product
+        // that wraps to the start of the bytes.
+        let six = range(literal(6), literal(10), 6);
+        assert_eq!(
+            merge(&range(literal(0), literal(9), 4), &six, &unbounded),
+            None
+        );
+        assert_eq!(
+            merge(
+                &range(literal(0), literal(1 << 62), 4),
+                &range(literal(0), literal(8), 1),
+                &unbounded
+            ),
+            None
+        );
+    }
+
     #[test]
     fn symbolic_sizeof_access_covered_by_written_word_call_allocation() {
         let _session = VerificationSession::enter();
@@ -15705,6 +16650,7 @@ mod shared_wide_bound_tests {
     mod scaling_tests {
         use super::*;
         include!("../../scaling_tests/kernel/primitives/resource_algebra/shared_wide_bounds.rs");
+        include!("../../scaling_tests/kernel/primitives/resource_algebra/joined_range_bounds.rs");
         include!(
             "../../scaling_tests/kernel/primitives/resource_algebra/coverage_separation_tests.rs"
         );

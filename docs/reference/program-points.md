@@ -55,6 +55,28 @@ descriptor at that point. It accepts memory, named instances, resource parameter
 and resource constructors using the same grammar. Parentheses only group:
 `at(point, resource)` and `(at(point, resource))` mean the same thing.
 
+A `separate(...)` or `contains(...)` fact about a named resource whose extent
+is read from memory, such as `owns d[0..*n]` or a recursive list, speaks of the
+state it was proved in. The plain spelling keeps proving it while the resource
+stays folded and held, if its body owns every cell the extent is read from:
+writes to other memory, to locals, and by a loop that does not declare the
+resource cannot change what it covers
+(`mdtests/a_separation_of_a_held_resource_survives_writes_to_other_cells.md`).
+The plain spelling stops proving it when:
+
+- a write is made while the resource is unfolded, or a loop or one arm of a
+  branch that may change the resource ends
+  (`mdtests/a_separation_of_a_refolded_resource_does_not_outlive_its_length.md`,
+  `mdtests/a_separation_does_not_outlive_a_branch_that_changes_the_resource.md`,
+  `mdtests/a_separation_does_not_outlive_a_loop_that_changes_the_resource.md`);
+- a call takes the resource and returns it;
+- any memory changes and the body does not own a cell its extent is read from,
+  or has a `match`, a named child, a witness, or a condition that reads memory
+  (`mdtests/a_separation_does_not_outlive_a_write_to_a_length_the_resource_does_not_own.md`).
+
+Then name the earlier state with `at(point, resource)`, or prove the fact again
+(`mdtests/a_separation_of_a_resource_is_kept_at_the_state_it_names.md`).
+
 `at(...)` reads locals as well as memory at the selected point. Inside
 `at(...)`, reassigned parameters and declared scalar, pointer, and array
 locals resolve to their values at that point. Outside `at(...)`,
@@ -125,8 +147,10 @@ it, so `at(call(put, 0).argument(0).binding.release.exit, state.value)` reads
 `mdtests/cpp_a_release_exit_does_not_name_the_instance_the_binding_consumed.md`).
 
 A statement's `.entry` is before its first atomic region, its own or a
-child's. Its `.exit` is after its `if` or loop region when it is one, after its
-last atomic region otherwise, and after its last statement when it is a block.
+child's. Its `.exit` is after its `if`, `switch` or loop region when it is one,
+after its last atomic region otherwise, and after its last statement when it is
+a block. The branch an operand makes, as in `a && f(b)`, is never its `.exit`
+(`mdtests/a_statement_exit_follows_its_operand_branches.md`).
 A chained region names the point `step()` recorded at the atomic region it
 resolves to. One that names a statement, region or call the function does not
 have is refused with what it does have
@@ -212,6 +236,26 @@ reaches its head several times, so `loop(i).head` is refused for it
 ```click
 have at(loop(0).head, n) >= 0 by close();
 ```
+
+The entry of a loop whose passes are stepped has a state only until the path
+comes back to the header.
+From then on `loop(i).entry`, and the entry of the statement that is the loop,
+are refused, also after the loop and in the clauses of a `loop` rule that proves
+the passes that are left
+(`mdtests/a_loop_rule_after_a_stepped_pass_cannot_read_its_entry.md`,
+`mdtests/a_loop_stepped_back_to_its_header_has_no_entry.md`,
+`mdtests/a_loop_statement_stepped_back_to_its_header_has_no_entry.md`). Name the
+state before the loop by the exit of the statement before it
+(`mdtests/a_loop_entry_names_the_state_before_its_first_pass.md`). A loop nested in
+another is entered anew in each outer pass, and its entry then names that
+pass's (`mdtests/a_nested_loop_entered_again_has_an_entry.md`).
+
+After a loop proved by its rule, a point inside its body names the pass that
+left the loop, and only when the loop has one way out. A test that can be
+false is a way out, and so is each `break` or `goto` that leaves. With two or
+more, reading such a point is refused
+(`mdtests/a_point_before_a_loop_s_only_way_out_names_the_last_pass.md`,
+`mdtests/a_point_before_a_break_names_no_state_when_the_test_can_end_the_loop.md`).
 
 `at(loop_label.entry, expression)` is supported inside invariants for that
 same labeled loop code region. It evaluates `expression` at the loop's entry

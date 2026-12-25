@@ -5485,15 +5485,33 @@ fn owned_pieces_over_displaced_bases_rejoin_where_they_abut() {
         .normalized(&assumptions);
     assert_eq!(constant_pieces.facts(), [own(&x, constant(0), constant(4))]);
 
-    let symbolic_pieces = ResourceContext::new()
-        .unchecked_with_facts([
-            own(&x, constant(0), i.clone()),
-            own(&x.offset_by_int32_root(i.clone()), constant(0), constant(1)),
-        ])
-        .normalized(&assumptions);
+    let symbolic_pieces = ResourceContext::new().unchecked_with_facts([
+        own(&x, constant(0), i.clone()),
+        own(&x.offset_by_int32_root(i.clone()), constant(0), constant(1)),
+    ]);
+    // `x[0..i]` can hold as many `int32` cells as one range may, so one more
+    // joins it only when `i` is known to leave room.
     assert_eq!(
-        symbolic_pieces.facts(),
-        [own(&x, constant(0), int32_sum(i.clone(), constant(1)))]
+        symbolic_pieces
+            .clone()
+            .normalized(&assumptions)
+            .facts()
+            .len(),
+        2
+    );
+    let end = int32_sum(i.clone(), constant(1));
+    let bounded = assumptions
+        .assume_condition_field(
+            root_condition::signed_less_equal(constant(0), end.clone()),
+            true,
+        )
+        .assume_condition_field(
+            root_condition::signed_less_equal(end.clone(), constant(1_073_741_823)),
+            true,
+        );
+    assert_eq!(
+        symbolic_pieces.normalized(&bounded).facts(),
+        [own(&x, constant(0), end)]
     );
 }
 

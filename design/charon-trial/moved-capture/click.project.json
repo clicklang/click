@@ -1,0 +1,21 @@
+{
+  "units": {
+    "moved_capture": {
+      "language": "rust",
+      "sources": {
+        "capture.rs": {}
+      },
+      "crate": {
+        "name": "moved_capture",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "moved_capture::reassigned_capture"
+        ],
+        "files": [
+          "capture.rs"
+        ]
+      }
+    }
+  }
+}

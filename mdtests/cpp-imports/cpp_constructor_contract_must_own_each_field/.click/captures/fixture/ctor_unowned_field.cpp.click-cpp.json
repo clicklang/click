@@ -145,6 +145,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerP4Cell",
       "name": "caller",
       "parameter_type_spellings": [
         "Cell *"
@@ -340,6 +341,7 @@
         "record_declaration_id": "c:@S@Setter",
         "record_name": "Setter"
       },
+      "link_symbol": "_ZN6SetterC1EP4Cell",
       "name": "Setter_constructor",
       "parameter_type_spellings": [
         "Cell *"

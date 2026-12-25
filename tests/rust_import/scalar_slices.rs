@@ -67,3 +67,43 @@ fn charon_scalar_slices_reject_bad_indices_and_swap_claim() {
         assert!(rendered.contains(expected), "{expected}: {rendered}");
     }
 }
+
+/// A range with `i32` bounds holds at most `(2^32 - 1) / 4` four-byte
+/// elements, and its holder assumes that. A slice's length is a `usize`, so a
+/// caller that passes part of a longer slice as such a range owes the limit.
+#[test]
+fn charon_a_long_slice_supplies_an_i32_range_only_within_its_limit() {
+    let p = Project::new(
+        "pub fn small(_s: &[u32], n: i32) -> i32 { n }\n\
+         pub fn small_fits(s: &[u32]) -> i32 { small(s, 1073741823) }\n\
+         pub fn small_over(s: &[u32]) -> i32 { small(s, 1073741824) }\n\
+         pub fn owned(_s: &mut [u32], n: i32) -> i32 { if n <= 1073741823 { 1 } else { 2 } }\n\
+         pub fn owned_fits(s: &mut [u32]) -> i32 { owned(s, 1073741823) }\n\
+         pub fn owned_over(s: &mut [u32]) -> i32 { owned(s, 1073741824) }\n\
+         pub fn wide(_s: &[u64], n: i32) -> i32 { if n <= 536870911 { 1 } else { 2 } }\n\
+         pub fn wide_fits(s: &[u64]) -> i32 { wide(s, 536870911) }\n\
+         pub fn wide_over(s: &[u64]) -> i32 { wide(s, 536870912) }\n",
+    );
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    for (function, element, clause, claim) in [
+        ("small", "&[u32]", "views", "result <= 1073741823"),
+        ("owned", "&mut [u32]", "owns", "result == 1"),
+        ("wide", "&[u64]", "views", "result == 1"),
+    ] {
+        let sidecar = |caller: &str| {
+            format!(
+                "verifying \"borrow.rs\";\n\
+                 fn {function}(_s: {element}, n: i32) -> i32 {{ requires n >= 0; {clause} _s[0..n]; ensures {claim}; }}\n\
+                 fn {function}_{caller}(s: {element}) -> i32 {{ requires s.len() == 2000000000; {clause} *s; ensures {claim}; }}\n"
+            )
+        };
+        ProgramVerificationSession::new_program_prepared(&sidecar("fits"), &prepared)
+            .unwrap_or_else(|error| panic!("{function}: {error:?}"));
+        let error = ProgramVerificationSession::new_program_prepared(&sidecar("over"), &prepared)
+            .err()
+            .unwrap_or_else(|| panic!("`{function}` must not get a longer range"))
+            .report();
+        assert!(error.contains(&format!("{clause} s[0..")), "{error}");
+    }
+}

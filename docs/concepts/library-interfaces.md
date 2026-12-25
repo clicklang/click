@@ -148,9 +148,9 @@ noted, and a new interface must not copy one.
 
 | Language | Special case | Where | What replaces it |
 | --- | --- | --- | --- |
-| Rust | `Option::take` of an option of a box is rewritten into the move its implementation makes; an option of a scalar calls the `Option::take<T>` contract | `src/languages/rust/charon/option_take.rs` | The `Option::take<T>` contract at every payload |
 | Rust | `?` checks the library's own `Try` and `FromResidual` impls, then rewrites them into the `match` they define | `src/languages/rust/charon/option_try.rs`, `src/languages/rust/charon/result_try.rs` | Contracts of `branch` and `from_residual` |
 | Rust | `Range`, `slice::Iter`, `ChunksExact` and `Enumerate` are importer statements (`RangeNext`, `ChunkNext`, ...) over the iterators' fields | `src/languages/rust/charon/`, `src/languages/rust/lowering/` | Contracts of each iterator's `next` |
+| Rust | With the standard allocator, `Option<Box<T>>` is eight bytes and `Vec<T>` 24 for every `T`, as `core::option` documents for a sized `T` and `alloc::vec` for its pointer, capacity and length; every other library value's size comes from the capture | `src/languages/rust/charon/value_layouts.rs` (`record_value_layout`) | Kernel proofs that keep such a value across a store and cover a field of a struct with an unknown size, or a layout the capture records for the generic type |
 | C++ | `std::span` and `std::array` contracts read their objects' layout | `library/cpp/span.interface.click`, `library/cpp/array.interface.click` | Contracts over each object's logical state ([C++ standard library](../reference/language/cpp.md#c-standard-library)) |
 | C | The allocator family is built into the C front end and the kernel | `src/languages/c/` | Justified: allocation is part of C's memory model, not a library call |
 | C | The thread runtime is a selected specification in Rust code: the kernel models thread create/join, shared mutexes and one-shot publication, and the C front end binds the `pthread_*` and C11 atomic names to those operations | `src/kernel/thread_runtime.rs` (model), `src/languages/c/thread_runtime.rs` (name table and binding identity) | Contracts over general thread, lock and publication features, with `pthread_*` as an ordinary interface. The mutex object size (40 bytes, 8-aligned) and the memory-order constants are still kernel constants |
@@ -161,7 +161,7 @@ supplies the format length, field plan, and lengths of `%s` arguments.
 
 A gap is a missing feature in an interface that follows the principles:
 
-- `Vec<T>` is an abstract value with no memory behind it, so its interface
-  cannot describe a borrow into the vector, `&mut v[i]`, `iter_mut` or
-  `as_mut_slice`. Giving it a buffer owned through its resource closes the
-  gap when a program needs those borrows.
+- The [`Vec<T>` owner](../reference/rust.md#vec-values) covers the buffer
+  and initialized elements opaquely. A borrow into the buffer, such as
+  `&mut v[i]`, `iter_mut` or `as_mut_slice`, would also need a contract
+  exposing the borrowed cells and their relationship to the sequence.

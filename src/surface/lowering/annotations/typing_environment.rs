@@ -25,7 +25,9 @@ pub(super) struct PointInputs<'a> {
     pub(super) entry_values: &'a ProgramValueBindings,
     /// `None` for a scope built from a function's declarations alone, whose
     /// `old(..)` reads the same declarations.
-    pub(super) entry_point: Option<crate::kernel::ProgramPoint>,
+    pub(super) entry_state: Option<&'a ExecutionState>,
+    /// The state the clause's own names are read at.
+    pub(super) current_state: Option<&'a ExecutionState>,
     pub(super) retained_states: Option<&'a RecordedStates>,
     pub(super) capture_referenced_names: Option<&'a BTreeSet<String>>,
 }
@@ -229,7 +231,8 @@ impl TypeScope for SpecElaborationContext {
     fn at_entry(&self, inputs: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String> {
         Ok(Box::new(self.old_state(
             inputs.entry_values,
-            inputs.entry_point.as_ref(),
+            inputs.entry_state,
+            inputs.current_state,
         )?))
     }
     fn at_point(
@@ -242,6 +245,7 @@ impl TypeScope for SpecElaborationContext {
             self,
             inputs.retained_states,
             inputs.entry_values,
+            inputs.current_state,
             inputs.capture_referenced_names,
         )?
         .map(|scope| Box::new(scope) as Box<dyn TypeScope>))
@@ -736,6 +740,11 @@ impl<'a> TypingEnvironment<'a> {
 
     pub(super) fn contract_result_pointee_type(&self) -> Option<ProgramType> {
         self.outer.contract_result_pointee_type()
+    }
+
+    /// `program::name` bypasses the lexical binders of this term.
+    pub(super) fn qualified_program_type(&self, name: &str) -> Option<ClickType> {
+        self.outer.program_binding_click_type(&name)
     }
 
     /// The type of a name read as a program binding. Lowering keeps an

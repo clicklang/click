@@ -78,8 +78,8 @@ resource saved_tag(p: struct rb_node*) {
 }
 
 resource saved_children(p: struct rb_node*) {
-    field lhs: int32*;
-    field rhs: int32*;
+    field lhs: struct rb_node*;
+    field rhs: struct rb_node*;
     owns p->rb_left;
     owns p->rb_right;
     fact p->rb_left == lhs;

@@ -274,3 +274,109 @@ fn aggregate_call_assignments_lower_to_linear_explicit_operations() {
         );
     }
 }
+
+/// Each loop is scanned for the addresses it takes up to its own end, and a
+/// label only up to the last `goto` back to it.
+#[test]
+fn scans_for_addresses_taken_in_loops_read_each_token_once() {
+    let source = |statement: &str, count: usize| {
+        let body = (0..count)
+            .map(|index| statement.replace('@', &index.to_string()))
+            .collect::<String>();
+        format!("int f(int x) {{ int i = 0; {body} return i; }}")
+    };
+    for statement in [
+        "while (i < 1) i++;",
+        "for (i = 0; i < 1; i++) if (x) i = 1; else i = 2;",
+        "do i++; while (i < 1);",
+        "while (i < 1) { i++; }",
+        "if (x) goto l@; i = 1; l@: i = 2;",
+    ] {
+        let work = [32usize, 64, 128].map(|count| {
+            let source = source(statement, count);
+            let (parsed, work) = crate::instrumentation::measure_deterministic_work(|| {
+                syntax::parse_function(&source)
+            });
+            parsed.unwrap();
+            work
+        });
+        assert!(
+            work[2] - work[1] <= 2 * (work[1] - work[0]) + 64,
+            "{statement}: {work:?}"
+        );
+    }
+}
+
+/// A nested loop finds its end and its addresses in the body's index. An
+/// address is looked at once for each loop around it, and nothing else is.
+#[test]
+fn nested_loops_do_not_rescan_their_bodies() {
+    let work = |depth: usize, statements: usize| {
+        let source = format!(
+            "int f(int x) {{ int i = 0; {} {} {} return i; }}",
+            "while (i < 1) {".repeat(depth),
+            "i = i + 1;".repeat(statements),
+            "}".repeat(depth),
+        );
+        let (parsed, work) =
+            crate::instrumentation::measure_deterministic_work(|| syntax::parse_function(&source));
+        parsed.unwrap();
+        work
+    };
+    // The cost of 256 more innermost statements must not depend on depth.
+    let added = [4usize, 8, 16].map(|depth| work(depth, 320) - work(depth, 64));
+    assert_eq!(added, [added[0]; 3]);
+}
+
+/// Each initializer is compared with what the whole list updates, not with
+/// every other initializer.
+#[test]
+fn initializer_lists_check_the_order_of_their_effects_in_linear_work() {
+    for element in ["x@++", "id(x@)", "x@"] {
+        let work = [32usize, 64, 128].map(|count| {
+            let repeated = |text: &str| {
+                (0..count)
+                    .map(|index| text.replace('@', &index.to_string()))
+                    .collect::<String>()
+            };
+            let source = format!(
+                "int id(int a) {{ return a; }} int f(void) {{ {} int y = 0; int a[{}] = {{ {} y++ }}; return a[0]; }}",
+                repeated("int x@ = 1; "),
+                count + 1,
+                repeated(&format!("{element}, ")),
+            );
+            let (parsed, work) = crate::instrumentation::measure_deterministic_work(|| {
+                syntax::parse_functions(&source)
+            });
+            parsed.unwrap();
+            work
+        });
+        assert!(work[0] >= 32, "{element}: {work:?}");
+        assert!(
+            work[2] - work[1] <= 2 * (work[1] - work[0]) + 64,
+            "{element}: {work:?}"
+        );
+    }
+}
+
+/// A statement's update is compared with its own target only.
+#[test]
+fn updates_beside_an_assignment_add_the_same_work_per_statement() {
+    for statement in ["x = i++ + 1; ", "a[g++] = 4; ", "x = i++ ? 1 : 2; "] {
+        let work = [32usize, 64, 128].map(|count| {
+            let source = format!(
+                "int g; int f(void) {{ int x = 0; int i = 0; int a[4]; {} return x; }}",
+                statement.repeat(count),
+            );
+            let (parsed, work) = crate::instrumentation::measure_deterministic_work(|| {
+                syntax::parse_functions(&source)
+            });
+            parsed.unwrap();
+            work
+        });
+        assert!(
+            work[2] - work[1] <= 2 * (work[1] - work[0]) + 64,
+            "{statement}: {work:?}"
+        );
+    }
+}

@@ -185,9 +185,36 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         allow_solve: bool,
     ) -> Result<Proof<'a>, ClickError> {
         let mut prepared = self.proof.prepare_theorem_application(application)?;
+        let current =
+            self.prove_theorem_obligations(application, &prepared.obligations, allow_solve)?;
+        let generic_instance = prepared.generic_instance.take();
+        let applied = current.finish_prepared_theorem_application(prepared, application)?;
+        Ok(current.driver().spell_applied_conclusions(
+            application,
+            generic_instance.as_deref(),
+            applied,
+        ))
+    }
+
+    /// Proves the obligations of an application this proof has yet to make,
+    /// so that the application then finds each as a fact.
+    pub(in crate::surface::proof) fn prove_theorem_premises(
+        &self,
+        application: &TheoremApplication,
+    ) -> Result<Proof<'a>, ClickError> {
+        let prepared = self.proof.prepare_theorem_application(application)?;
+        self.prove_theorem_obligations(application, &prepared.obligations, true)
+    }
+
+    fn prove_theorem_obligations(
+        &self,
+        application: &TheoremApplication,
+        obligations: &[UnresolvedRequirement],
+        allow_solve: bool,
+    ) -> Result<Proof<'a>, ClickError> {
         let mut current = self.proof.clone();
         let step = ProofStep::ApplyTheorem(application.clone());
-        for requirement in &prepared.obligations {
+        for requirement in obligations {
             if current.theorem_obligation_available(requirement) {
                 continue;
             }
@@ -218,13 +245,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 },
             )?;
         }
-        let generic_instance = prepared.generic_instance.take();
-        let applied = current.finish_prepared_theorem_application(prepared, application)?;
-        Ok(current.driver().spell_applied_conclusions(
-            application,
-            generic_instance.as_deref(),
-            applied,
-        ))
+        Ok(current)
     }
 
     pub(in crate::surface::proof) fn apply_selected_theorem_application(

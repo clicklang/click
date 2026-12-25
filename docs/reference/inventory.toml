@@ -647,6 +647,10 @@ id = "language.word.check_termination_callbacks"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
+id = "language.word.check_uintn"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.decreases"
 path = "reference/language/grammar.md#word-index"
 
@@ -806,6 +810,14 @@ path = "reference/language/grammar.md#word-index"
 
 
 [[item]]
+id = "language.word.moves_in"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.moves_out"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.normalize"
 path = "reference/language/grammar.md#word-index"
 
@@ -896,6 +908,14 @@ path = "reference/language/grammar.md#word-index"
 [[item]]
 id = "language.type-value"
 path = "reference/language/index.md#type-values"
+
+[[item]]
+id = "primitive.type.Representation"
+path = "reference/language/index.md#object-representations"
+
+[[item]]
+id = "primitive.function.representation"
+path = "reference/language/index.md#object-representations"
 
 [[item]]
 id = "primitive.type.type"
@@ -1002,6 +1022,30 @@ id = "language.word.uninitialized"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
+id = "language.word.law"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.bound"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.extends"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.instance"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.intn"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.uintn"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.unfold"
 path = "reference/language/grammar.md#word-index"
 
@@ -1061,6 +1105,22 @@ path = "reference/language/index.md#file-shape"
 [[item]]
 id = "language.import"
 path = "concepts/sidecars.md#local-specification-imports"
+
+[[item]]
+id = "language.bound-declaration"
+path = "reference/language/grammar.md#declared-bounds"
+
+[[item]]
+id = "language.bound-operation"
+path = "reference/language/grammar.md#declared-bounds"
+
+[[item]]
+id = "language.bound-law"
+path = "reference/language/grammar.md#bound-laws"
+
+[[item]]
+id = "language.bound-instance"
+path = "reference/language/grammar.md#declared-bounds"
 
 [[item]]
 id = "language.algebraic-declaration"
@@ -1378,6 +1438,10 @@ id = "tactic.check_termination_callbacks"
 path = "reference/tactics/index.md#termination-checks"
 
 [[item]]
+id = "tactic.check_uintn"
+path = "reference/tactics/index.md#unsigned-comparisons"
+
+[[item]]
 id = "tactic.close"
 path = "reference/tactics/index.md#proposition-reasoning"
 
@@ -1601,6 +1665,10 @@ path = "reference/tactics/index.md#termination-checks"
 [[item]]
 id = "tactic-form.check-termination-callbacks"
 path = "reference/tactics/index.md#termination-checks"
+
+[[item]]
+id = "tactic-form.check-uintn"
+path = "reference/tactics/index.md#unsigned-comparisons"
 
 [[item]]
 id = "tactic-form.close"
@@ -2108,6 +2176,526 @@ id = "cli.behavior.audit.check.performance"
 path = "reference/cli/audit.md#checks"
 
 [[item]]
+id = "library.function.int_range::clip"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::clip_inside"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::clip_range"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_uint8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_uint8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_uint8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_uint8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_uint8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_uint8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_uint16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_uint16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_uint16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_uint16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_uint16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_uint16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_uint32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_uint32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_uint32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_uint32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_uint32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_uint32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_uint64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_uint64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_uint64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_uint64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_uint64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_uint64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_uint128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_uint128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_uint128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_uint128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_uint128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_uint128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.bound.IntRange"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.IntRange::lo"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.IntRange::hi"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.IntRange::value"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.IntRange::clamp"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.law.IntRange::limits"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.law.IntRange::read"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.law.IntRange::rebuild"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::half_range"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::width_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::endpoints_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::width_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::endpoints_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::width_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::endpoints_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::width_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::endpoints_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::width_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::endpoints_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::width_uint8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::endpoints_uint8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::width_uint16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::endpoints_uint16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::width_uint32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::endpoints_uint32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::width_uint64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::endpoints_uint64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::width_uint128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::endpoints_uint128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.bound.intn"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.intn::bits"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.law.intn::width"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.law.intn::endpoints"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.bound.uintn"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.uintn::bits"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.law.uintn::width"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.law.uintn::endpoints"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::half_range_minimum"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.range::signed_byte"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::observed"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::mod_euclid"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::div_euclid"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::mod_range"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::div_reconstruct"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::residue_cancel"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::shift_range"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::shift_cancel"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::exact_clamp"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::injective"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::checked_add"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::saturating_add"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::exact_add"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::saturating_read"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::outside"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::rotate"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::wrapping_add"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.range::wrapping_sub"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::rotate_read"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.theorem.range::add_sub_cancel"
+path = "reference/library/index.md#clickrange"
+
+[[item]]
+id = "library.function.integer::bits"
+path = "reference/library/index.md#integerbits"
+
+[[item]]
+id = "library.function.integer::modulus"
+path = "reference/library/index.md#integermodulus"
+
+[[item]]
+id = "library.function.integer::max"
+path = "reference/library/index.md#integermax"
+
+[[item]]
+id = "library.function.integer::from_integer"
+path = "reference/library/index.md#integerfrom_integer"
+
+[[item]]
+id = "library.function.integer::wrapping_from"
+path = "reference/library/index.md#integerwrapping_from"
+
+[[item]]
+id = "library.function.integer::wrapping_add"
+path = "reference/library/index.md#integerwrapping_add"
+
+[[item]]
+id = "library.function.integer::wrapping_sub"
+path = "reference/library/index.md#integerwrapping_sub"
+
+[[item]]
+id = "library.function.integer::wrapping_mul"
+path = "reference/library/index.md#integerwrapping_mul"
+
+[[item]]
 id = "library.function.integer::uint32_wrapping_add"
 path = "reference/library/index.md#integeruint32_wrapping_add"
 
@@ -2442,6 +3030,18 @@ path = "reference/library/index.md#bytesequal"
 [[item]]
 id = "library.predicate.bytes::same_content"
 path = "reference/library/index.md#bytessame_content"
+
+[[item]]
+id = "library.theorem.bytes::representation_empty"
+path = "reference/library/index.md#bytesrepresentation_empty"
+
+[[item]]
+id = "library.theorem.bytes::representation_slice"
+path = "reference/library/index.md#bytesrepresentation_slice"
+
+[[item]]
+id = "library.theorem.bytes::representation_join"
+path = "reference/library/index.md#bytesrepresentation_join"
 
 [[item]]
 id = "library.theorem.bytes::same_content_length"
@@ -2793,6 +3393,10 @@ path = "reference/library/index.md#vect-methods"
 
 [[item]]
 id = "library.rust.Vec::new"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::pop"
 path = "reference/library/index.md#vect-methods"
 
 [[item]]
@@ -5582,6 +6186,130 @@ id = "library.theorem.integer::nonnegative_quotient_shift"
 path = "reference/library/index.md#integernonnegative_quotient_shift"
 
 [[item]]
+id = "library.theorem.integer::add_sub_cancel"
+path = "reference/library/index.md#integeradd_sub_cancel"
+
+[[item]]
+id = "library.theorem.integer::add_distinct"
+path = "reference/library/index.md#integeradd_distinct"
+
+[[item]]
+id = "library.theorem.integer::increment_gt"
+path = "reference/library/index.md#integerincrement_gt"
+
+[[item]]
+id = "library.theorem.integer::add_to_integer"
+path = "reference/library/index.md#integeradd_to_integer"
+
+[[item]]
+id = "library.theorem.integer::add_with_carry"
+path = "reference/library/index.md#integeradd_with_carry"
+
+[[item]]
+id = "library.theorem.integer::carry_of_add_lt"
+path = "reference/library/index.md#integercarry_of_add_lt"
+
+[[item]]
+id = "library.theorem.integer::subtract_to_integer"
+path = "reference/library/index.md#integersubtract_to_integer"
+
+[[item]]
+id = "library.theorem.integer::subtract_with_borrow"
+path = "reference/library/index.md#integersubtract_with_borrow"
+
+[[item]]
+id = "library.theorem.integer::multiply_to_integer"
+path = "reference/library/index.md#integermultiply_to_integer"
+
+[[item]]
+id = "library.theorem.integer::difference_decreases_after_increment"
+path = "reference/library/index.md#integerdifference_decreases_after_increment"
+
+[[item]]
+id = "library.theorem.integer::and_commute"
+path = "reference/library/index.md#integerand_commute"
+
+[[item]]
+id = "library.theorem.integer::and_associate"
+path = "reference/library/index.md#integerand_associate"
+
+[[item]]
+id = "library.theorem.integer::or_commute"
+path = "reference/library/index.md#integeror_commute"
+
+[[item]]
+id = "library.theorem.integer::and_or"
+path = "reference/library/index.md#integerand_or"
+
+[[item]]
+id = "library.theorem.integer::or_disjoint"
+path = "reference/library/index.md#integeror_disjoint"
+
+[[item]]
+id = "library.theorem.integer::mask_keep"
+path = "reference/library/index.md#integermask_keep"
+
+[[item]]
+id = "library.theorem.integer::xor_cancel"
+path = "reference/library/index.md#integerxor_cancel"
+
+[[item]]
+id = "library.theorem.integer::complement_to_integer"
+path = "reference/library/index.md#integercomplement_to_integer"
+
+[[item]]
+id = "library.theorem.integer::shift_zero"
+path = "reference/library/index.md#integershift_zero"
+
+[[item]]
+id = "library.theorem.integer::shift_left_mul"
+path = "reference/library/index.md#integershift_left_mul"
+
+[[item]]
+id = "library.theorem.integer::shift_right_div"
+path = "reference/library/index.md#integershift_right_div"
+
+[[item]]
+id = "library.theorem.integer::shift_right_le"
+path = "reference/library/index.md#integershift_right_le"
+
+[[item]]
+id = "library.theorem.integer::quotient_remainder"
+path = "reference/library/index.md#integerquotient_remainder"
+
+[[item]]
+id = "library.theorem.integer::and_zero"
+path = "reference/library/index.md#integerand_zero"
+
+[[item]]
+id = "library.theorem.integer::or_zero"
+path = "reference/library/index.md#integeror_zero"
+
+[[item]]
+id = "library.theorem.integer::mask_subset"
+path = "reference/library/index.md#integermask_subset"
+
+[[item]]
+id = "library.theorem.integer::mask_add_clear"
+path = "reference/library/index.md#integermask_add_clear"
+
+[[item]]
+id = "library.theorem.integer::or_masked"
+path = "reference/library/index.md#integeror_masked"
+
+[[item]]
+id = "library.theorem.integer::divide_to_integer"
+path = "reference/library/index.md#integerdivide_to_integer"
+
+[[item]]
+id = "library.theorem.integer::remainder_to_integer"
+path = "reference/library/index.md#integerremainder_to_integer"
+
+[[item]]
+id = "library.theorem.integer::shift_left_exact"
+path = "reference/library/index.md#integershift_left_exact"
+
+[[item]]
 id = "library.theorem.integer::uint64_and_commute"
 path = "reference/library/index.md#integeruint64_and_commute"
 
@@ -6048,6 +6776,26 @@ path = "reference/library/index.md#integeruint32_shift_left_exact"
 [[item]]
 id = "library.theorem.integer::uint64_shift_left_exact"
 path = "reference/library/index.md#integeruint64_shift_left_exact"
+
+[[item]]
+id = "library.theorem.integer::uint64_large_is_negative"
+path = "reference/library/index.md#integeruint64_large_is_negative"
+
+[[item]]
+id = "library.theorem.integer::uint64_nonnegative_signed_bound"
+path = "reference/library/index.md#integeruint64_nonnegative_signed_bound"
+
+[[item]]
+id = "library.theorem.integer::uint64_signed_step"
+path = "reference/library/index.md#integeruint64_signed_step"
+
+[[item]]
+id = "library.theorem.integer::uint64_subtract_sum"
+path = "reference/library/index.md#integeruint64_subtract_sum"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_distance_after_step"
+path = "reference/library/index.md#integeruint8_pointer_distance_after_step"
 
 [[item]]
 id = "library.type.CArgType"

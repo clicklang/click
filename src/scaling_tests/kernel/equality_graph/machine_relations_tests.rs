@@ -486,3 +486,29 @@ fn a_widening_of_a_constant_class_folds_with_constant_work() {
         "unrelated classes changed the fold's work: {first_size:?}"
     );
 }
+
+/// Facts whose class holds an operation on its own unsigned reading, `x ==
+/// int64(uint64(x) - q)`, each cost the same bounded work: a closure that
+/// passes `FIRINGS_IN_QUEUE_ORDER` relations delays the ones that would
+/// convert the new conversions again. Without the delay the first never ends.
+#[test]
+fn cyclic_conversions_scale_with_the_facts_that_hold_them() {
+    use crate::kernel::MachineBinaryOp as Op;
+    let samples = [2_u64, 4, 8, 16].map(|size| {
+        let _session = VerificationSession::enter();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let mut graph = EqualityGraph::default();
+            for index in 0..size {
+                let id = 197_400 + 2 * index;
+                let (x, q) = (var(Ty::Int64, id), var(Ty::UInt64, id + 1));
+                let reading = legacy(E::UInt64FromInt64, &x);
+                graph.add_uint64_equality(&x, &binary(Ty::UInt64, Op::Subtract, &reading, &q));
+            }
+        });
+        work
+    });
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] * 5 / 2),
+        "{samples:?}"
+    );
+}

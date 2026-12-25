@@ -404,6 +404,12 @@ pub(super) fn cast_reading(
         if ty.bits() == 32 && crate::kernel::is_sign_cast32(source, destination) {
             return Some(CastReading::Operand(ty));
         }
+        // `(x as uint64) as int64` keeps the cast to `uint64` and reads its
+        // bits as an `int64`. Where that holds every value of `x`, the
+        // extended bits are `x` at either sign.
+        if destination != ty && [ty, destination].iter().all(|ty| ty.bits() == 64) {
+            return ty.contains(source).then_some(CastReading::Operand(source));
+        }
         if destination != ty {
             return (ty.bits() <= 32 && ty.contains(destination))
                 .then_some(CastReading::Destination);
@@ -1266,6 +1272,26 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    /// A call is an opaque value at its declared format. Reading or
+    /// comparing that value does not require a wide arithmetic operation.
+    pub(in crate::kernel) fn declared_call_at(self, ty: MachineIntegerType) -> bool {
+        let Self::Shared(root) = self;
+        matches!(root.node(), KernelTermNode::Call { .. })
+            && root.ty() == &KernelType::Program(ty.program_type())
+            && root.declared_result().get() == Some(root.ty())
+    }
+
+    pub(in crate::kernel) fn unsigned_wide_operation(self, ty: MachineIntegerType) -> bool {
+        let Self::Shared(root) = self;
+        ty == MachineIntegerType::UInt128
+            && root.ty() == &KernelType::Program(ty.program_type())
+            && (self.declared_call_at(ty)
+                || self.unary().is_some_and(|(format, _, _)| format == ty)
+                || self
+                    .binary()
+                    .is_some_and(|(format, op, _)| format == ty && op.is_uint128_operator()))
+    }
+
     pub(crate) fn accepts_cast_operand(mut self, mut ty: MachineIntegerType) -> bool {
         loop {
             if let Some((format, bits)) = self.written_literal_bits() {
@@ -1306,7 +1332,7 @@ impl<'a> MachineOperandView<'a> {
                 }
                 return true;
             }
-            return ty.bits() != 128;
+            return ty.bits() != 128 || self.unsigned_wide_operation(ty);
         }
     }
 
@@ -1705,8 +1731,10 @@ impl<'a> MachineOperandView<'a> {
         if let Self::Shared(term) = self
             && matches!(term.node(), KernelTermNode::Call { .. })
         {
-            // The bounded native 128-bit profile does not admit call roots.
-            if ty.bits() == 128 {
+            // Both wide formats have an exact Integer observation. Check
+            // the producer's declaration before imposing an observation
+            // type. Only the unsigned format admits wide arithmetic.
+            if ty.bits() == 128 && !self.declared_call_at(ty) {
                 return None;
             }
             return Some(IntegerTerm::Machine(
@@ -1762,6 +1790,7 @@ impl<'a> MachineOperandView<'a> {
         match self {
             Self::Shared(term)
                 if ty.bits() == 128
+                    && !self.unsigned_wide_operation(ty)
                     && !matches!(term.node(), KernelTermNode::Variable(_))
                     && !matches!(self.read(), Some((_, _, kind))
                         if LoadKind::of_type(ty.program_type()) == Some(kind))

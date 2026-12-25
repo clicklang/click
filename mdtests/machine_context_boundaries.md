@@ -42,7 +42,7 @@ theorem boundaries(a: uint8, b: uint8, x: uint32) {
     ensures type_of(pass((a + b : uint8))) == type(uint8);
     ensures type_of(Option::Some((a + b : uint8))) == type(Option<uint8>);
     ensures ((x << 1) + 1 : uint32) == x;
-    ensures type_of((x >> 1u64) + 1) == type(uint32);
+    ensures type_of(((x >> 1u64) + 1 : uint32)) == type(uint32);
     ensures (byte(a) + b : uint8) == 0 by {
         reveal(byte(a));
         close();

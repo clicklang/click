@@ -904,13 +904,18 @@ impl LoopFinalExitCandidate {
 /// Written breaks, false tests and checked natural exits carry the state and
 /// facts they reached. They owe no back-edge invariant closure or decrease.
 /// One loop head of a proof-driven loop and the states its checked body
-/// reached when it returned there: the iterations no exit's path holds. The
-/// loop rule reads their writes from the memory history and records them on
-/// the loop's exits.
+/// reached when it returned there or left through the head's guard-false exit:
+/// the iterations no exit's path holds. The loop rule reads their writes from
+/// the memory history and records them on the loop's exits.
 #[derive(Clone, Debug)]
 pub struct LoopBackEdges {
     pub(super) head: std::sync::Arc<super::loops::LoopHead>,
     pub(super) states: Vec<ExecutionState>,
+    /// Some checked pass may leave at a false guard whose state the head's
+    /// invariant summary covers. The rule must then export the head's
+    /// guard-false exit, even when the guard is true at loop entry and other
+    /// passes leave through exits of their own.
+    pub(super) exits_at_head: bool,
     /// The fresh-variable counter after the head was built: identities
     /// below it may belong to the head.
     pub(super) next_kernel_variable: u64,
@@ -1187,14 +1192,27 @@ mod loop_exit_sharing_tests {
 }
 
 impl LoopPreservationContext {
-    /// The states this context's checked body reached when it returned to
-    /// the head, for the loop rule.
-    pub fn back_edges(&self, states: Vec<ExecutionState>) -> LoopBackEdges {
+    /// The states this context's checked body reached when it returned to the
+    /// head or left through its exit, for the loop rule. `exits_at_head` says whether some pass
+    /// may leave at a false guard and has no exit candidate of its own.
+    pub fn back_edges(&self, states: Vec<ExecutionState>, exits_at_head: bool) -> LoopBackEdges {
         LoopBackEdges {
             head: self.head.clone(),
             states,
+            exits_at_head,
             next_kernel_variable: self.next_kernel_variable,
         }
+    }
+
+    /// Why a pass that returns to the head may not: it wrote memory the
+    /// head's abstraction still holds at its loop-entry value.
+    pub fn unabstracted_write(
+        &self,
+        state: &ExecutionState,
+        definitions: &[CompositeResourceDefinition],
+        assumptions: &PureFactContext,
+    ) -> Option<String> {
+        super::loops::unabstracted_loop_write(&self.head, state, definitions, assumptions)
     }
 
     pub fn restored_exit(
@@ -1829,21 +1847,31 @@ pub fn program_execution_environment_with_recursion_anchor_reporting(
 ) -> Result<ExecutionEnvironment, TerminationError> {
     // The body's calls name what they produce by the function's own
     // binders; see `ExecutionEnvironment::with_function_instance_binders`.
-    let environment = environment.with_function_instance_binders(function);
-    if !function.contract_interface().has_call_ranked_recursion() {
+    let root = environment.proved_function.is_none();
+    let mut environment = environment.with_function_instance_binders(function);
+    let interface = function.contract_interface();
+    let raw_outputs = &interface.resource_transfer_rule.raw_outputs;
+    let bind_raw_outputs = root && !raw_outputs.is_empty();
+    if !bind_raw_outputs && !interface.has_call_ranked_recursion() {
         return Ok(environment);
     }
     let entry_state =
         program_function_entry_state(caller_state, function, arguments).ok_or_else(|| {
             TerminationError {
                 message: format!(
-                    "could not bind `{}`'s arguments to read its `decreases` measure at entry",
+                    "could not bind `{}`'s arguments to read its contract at entry",
                     function.name()
                 ),
                 function: Some(function.name().to_owned()),
                 kind: TerminationErrorKind::Internal,
             }
         })?;
+    if bind_raw_outputs {
+        crate::kernel::functions::bind_raw_outputs(&mut environment, interface, &entry_state);
+    }
+    if !interface.has_call_ranked_recursion() {
+        return Ok(environment);
+    }
     let anchor = crate::kernel::termination::program_function_recursion_anchor(
         function,
         &entry_state,
@@ -2966,6 +2994,7 @@ pub fn program_write_scalar_array_region(
 pub fn program_assert(condition: ProgramExpression) -> ProgramStatement {
     ProgramStatement::Assert {
         condition,
+        exact: false,
         label: None,
     }
 }
@@ -2976,6 +3005,20 @@ pub fn program_labeled_assert(
 ) -> ProgramStatement {
     ProgramStatement::Assert {
         condition,
+        exact: false,
+        label: Some(label.into()),
+    }
+}
+
+/// Assert that two expressions have the same value, by representation.
+pub fn program_labeled_assert_exact_equal(
+    left: ProgramExpression,
+    right: ProgramExpression,
+    label: impl Into<String>,
+) -> ProgramStatement {
+    ProgramStatement::Assert {
+        condition: crate::kernel::program_expression::equal(left, right),
+        exact: true,
         label: Some(label.into()),
     }
 }
@@ -3800,6 +3843,7 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
              than {} earlier conjuncts; split it into separate clauses or `have` steps",
             crate::kernel::GUARDED_CONJUNCTION_LIMIT
         ),
+        ExecutionLimit::IntegerConversionOutOfRange(_) => limit.describe(),
         ExecutionLimit::BoolComparedWithInteger => BOOL_HAS_NO_INTEGER_VALUE.to_string(),
         ExecutionLimit::BoolArithmetic => BOOL_HAS_NO_INTEGER_VALUE.to_string(),
         ExecutionLimit::BoolOrdered => {
@@ -5062,6 +5106,7 @@ pub fn program_function_return_resources_definitionally_established(
                 assumptions,
                 None,
             )
+            .is_ok()
         },
     )
 }
@@ -5891,6 +5936,7 @@ pub fn prove_symbolic_execution_statement_verification_paths_with_environment_an
     let crate::kernel::StatementProofInput {
         statement,
         loop_evidence,
+        root,
     } = statement.into();
     let loop_evidence =
         loop_evidence.map(|evidence| evidence.executed_under(execution_semantics.loops));
@@ -5929,6 +5975,7 @@ pub fn prove_symbolic_execution_statement_verification_paths_with_environment_an
         paths,
         &environment,
         loop_evidence,
+        root,
     )
 }
 
@@ -5968,12 +6015,13 @@ pub enum LoopOtherwiseExit {
 }
 
 /// Checks an explicit proof at the false-guard frontier. The caller gets
-/// that frontier's checked facts and the caller's record index for a unique
-/// checked false-guard path, if available. The proof may keep a separate
-/// checked successor for its own continuation.
+/// the loop entry, exit state, pass count used by the invariants, checked
+/// facts and the record index of a unique false-guard path, if available.
+/// The proof may keep a separate checked successor for its continuation.
 pub type LoopOtherwiseProof<'a> = dyn FnMut(
         &ExecutionState,
         &ExecutionState,
+        &IntegerTerm,
         &ExecutionFacts,
         Option<usize>,
     ) -> Option<LoopOtherwiseExit>
@@ -6010,6 +6058,7 @@ pub fn prove_symbolic_loop_exit_with_proven_phases_using_budget(
     let crate::kernel::StatementProofInput {
         statement,
         loop_evidence,
+        root,
     } = statement.into();
     let loop_evidence =
         loop_evidence.map(|evidence| evidence.executed_under(LoopSemantics::ApplyVerifiedRules));
@@ -6065,6 +6114,7 @@ pub fn prove_symbolic_loop_exit_with_proven_phases_using_budget(
         paths,
         &environment,
         loop_evidence,
+        root,
     )
 }
 
@@ -6075,6 +6125,7 @@ fn symbolic_execution_statement_execution_with_loop_rule(
     paths: Vec<StatementExecutionPath>,
     environment: &ExecutionEnvironment,
     loop_evidence: Option<crate::kernel::termination::loop_evidence::LoopEvidence>,
+    root: Option<WholeContractRoot>,
 ) -> (SymbolicExecution, Option<VerifiedLoopRule>) {
     // A rule's paths are the loop statement's successors: the joined exit,
     // a proven-divergent loop, each checked forward jump, and each
@@ -6126,6 +6177,16 @@ fn symbolic_execution_statement_execution_with_loop_rule(
         recursion_anchor: environment.recursion_anchor_handle(),
         variable_index: Default::default(),
     });
+    // The path that applies this rule may be refuted later and then publishes
+    // nothing, so the root learns here that its proof summarized the loop.
+    if let (Some(root), Some(evidence)) = (
+        root,
+        loop_rule
+            .as_ref()
+            .and_then(|rule| rule.loop_evidence.as_ref()),
+    ) {
+        root.record_summarized_loop(evidence.clone());
+    }
     let paths = paths
         .into_iter()
         .map(|path| {
@@ -8505,6 +8566,8 @@ pub enum OverrideInterface<'a> {
 pub enum OverrideRefusal {
     InterfaceUnavailable,
     UnprovedRequirement(usize),
+    /// The implementation is marked `diverges` and its interface is not.
+    Diverges,
     Incompatible,
 }
 
@@ -8525,6 +8588,9 @@ pub fn program_override_refinement_failure(
     let Some(contract) = contract else {
         return Ok(Some(OverrideRefusal::InterfaceUnavailable));
     };
+    if function.contract_interface().diverges() && !contract.interface().diverges() {
+        return Ok(Some(OverrideRefusal::Diverges));
+    }
     let mut unproved = None;
     let refines = super::functions::function_refines_named_contract_reporting(
         contract,
@@ -9041,8 +9107,17 @@ pub fn prove_executed_concrete_contract_refinement(
         .ok_or(ExecutedRefinementRefusal::MissingTarget)?;
     // The callee has to be a function this project has a rule for. An
     // unverified name would make the checked call vacuous.
-    project_function_interface(environment, callee_name)
+    let callee = project_function_interface(environment, callee_name)
         .ok_or(ExecutedRefinementRefusal::MissingCallee)?;
+    if callee.contract_interface().diverges() && !target.interface().diverges() {
+        return Err(ExecutedRefinementRefusal::Interface {
+            difference: crate::kernel::InterfaceDifference {
+                part: crate::kernel::InterfacePart::Divergence,
+                clause: None,
+            },
+            source_requirement: None,
+        });
+    }
     let target_values = executed_conclusion_values(&conclusion, target)
         .ok_or(ExecutedRefinementRefusal::ConclusionShape)?;
     let mut function = rule.function.clone();
@@ -9193,81 +9268,6 @@ fn uint16_field_bound(format: MachineIntegerType, operand: &KernelTerm) -> Propo
         },
         true,
     )
-}
-
-/// Observe unsigned machine division in Integer arithmetic. Both domains
-/// explicitly exclude a zero divisor; no no-wrap premise is needed.
-pub fn prove_uint32_divide_to_integer(
-    left: MachineOperandView<'_>,
-    right: MachineOperandView<'_>,
-) -> Theorem {
-    prove_unsigned_integer_division_bridge(MachineIntegerType::UInt32, left, right, false)
-}
-
-/// Observe unsigned machine remainder in nonnegative Integer arithmetic.
-pub fn prove_uint32_remainder_to_integer(
-    left: MachineOperandView<'_>,
-    right: MachineOperandView<'_>,
-) -> Theorem {
-    prove_unsigned_integer_division_bridge(MachineIntegerType::UInt32, left, right, true)
-}
-
-/// `left / right` (or `%`) at an unsigned word format, observed exactly.
-/// The 32-bit operation is built as C arithmetic builds it; the 64-bit one
-/// is its written node.
-fn prove_unsigned_integer_division_bridge(
-    format: MachineIntegerType,
-    left: MachineOperandView<'_>,
-    right: MachineOperandView<'_>,
-    remainder: bool,
-) -> Theorem {
-    let dividend = law_observation(format, left);
-    let divisor = law_observation(format, right);
-    let zero = KernelTerm::machine_word(format, 0);
-    let zero = MachineOperandView::Shared(&zero);
-    let native_nonzero = Proposition::condition_is(
-        match format {
-            MachineIntegerType::UInt64 => StoredConditionTerm::word64_equal_views([right, zero]),
-            _ => StoredConditionTerm::word32_compare_views(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [right, zero],
-            ),
-        },
-        false,
-    );
-    let integer_nonzero = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::NotEqual
-            .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
-        true,
-    );
-    let op = if remainder {
-        MachineBinaryOp::Remainder
-    } else {
-        MachineBinaryOp::Divide
-    };
-    let machine = match format {
-        MachineIntegerType::UInt64 => law_node(
-            format,
-            op,
-            &law_operand(format, left),
-            &law_operand(format, right),
-        ),
-        _ => KernelTerm::machine_binary_folded(format, op, [left, right]),
-    };
-    let exact = if remainder {
-        IntegerTerm::TruncatingRemainder(dividend.into(), divisor.into())
-    } else {
-        IntegerTerm::TruncatingQuotient(dividend.into(), divisor.into())
-    };
-    let conclusion = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::Equal.written(
-            law_observation(format, MachineOperandView::Shared(&machine)).into(),
-            exact.into(),
-        ),
-        true,
-    );
-    implication([native_nonzero, integer_nonzero], conclusion)
 }
 
 /// Exact mathematical observation of two unsigned 16-bit fields packed
@@ -9460,9 +9460,7 @@ fn prove_unsigned_unpack_uint16_word(
     )
 }
 
-/// The `uint64` kernel laws: 16-bit packing and unpacking, and exact
-/// division and remainder observations. Division and remainder exclude zero
-/// in both evaluation domains, but impose no bound on the dividend.
+/// The `uint64` kernel laws for 16-bit packing and unpacking.
 pub fn prove_uint64_integer_bridge(
     name: &str,
     left: MachineOperandView<'_>,
@@ -9480,15 +9478,6 @@ pub fn prove_uint64_integer_bridge(
             right,
             name == "click::integer::uint64_unpack_uint16_high",
         )),
-        "click::integer::uint64_divide_to_integer"
-        | "click::integer::uint64_remainder_to_integer" => {
-            Some(prove_unsigned_integer_division_bridge(
-                uint64,
-                left,
-                right,
-                name == "click::integer::uint64_remainder_to_integer",
-            ))
-        }
         _ => None,
     }
 }

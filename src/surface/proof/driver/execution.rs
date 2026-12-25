@@ -374,7 +374,9 @@ pub(in crate::surface::proof) fn apply_source_step_proofs<'a>(
                     &ProofHave {
                         name: None,
                         proposition: proposition.clone(),
-                        proof: SourceProof::Script(body.clone()),
+                        proof: body
+                            .expand_for_goal(proposition)
+                            .map_err(|error| error.at_declaration(proof.claim_label().owner()))?,
                     },
                 )
             },
@@ -1083,7 +1085,12 @@ fn check_function_sequence<'a>(
         {
             return decline_short_of_exit();
         }
-        return decline();
+        // The driver consumed the entire script, including any constructor
+        // arms. A live frontier here is an unfinished proof.
+        return Err(ClickError::new(format!(
+            "`{}`: the proof ended with a path still open before the function exit. Finish the live path with `step();` or `step_until(function.exit);`.",
+            claim_label.printed()
+        )).with_proof_refusal(crate::surface::ProofRefusal::IncompleteProof));
     }
     Ok(Ok(proof.publish_arm_returns()?))
 }

@@ -2,9 +2,9 @@
 
 Status: approved (2026-12-01); section 2 revised the same day to zero-byte
 allocations; a declared type's value revised 2026-12-04 to include what it owns
-through itself. Steps 1-3 (`alignof(T)`, zero-byte ranges and allocations, and
-`Box<T>` at a type parameter) are implemented; step 4's groundwork is (4a
-below); the rest of step 4 and step 5 are not.
+through itself. Steps 1–4 and part of step 5 are implemented. See the
+[plan](#plan) for the Rust milestones and [generics](generics.md) for the
+proposal to share type resources and bounds across languages.
 
 ## Scope
 
@@ -20,7 +20,7 @@ design. It cannot verify a library once for its users, and an instance's
 proof would differ from its siblings' only where the generic code depends on
 facts the abstract proof cannot see.
 
-## Problem
+## Original problem
 
 `fn boxed<T>(x: T) -> Box<T> { Box::new(x) }` imports, and its contract
 calls the library's `Box::new<T>` at the abstract `T`. Two clauses of that
@@ -41,11 +41,11 @@ inner box too, and dropping the outer box drops it. A generic proof that
 cannot say "whatever `T` owns" verifies only containers of values that own
 nothing.
 
-## Today
+## Starting point
 
 - `sizeof(T)` is a term, `sizeof<T>`, that is each instance's own number
   (`TypeParameterName::size_term`). A raw pointer to a `T` designates
-  `p[0u64..sizeof(T)]`.
+  the `sizeof(T)` bytes from `p`, written `*p`.
 - A generic struct's instance at an abstract `T` has a symbolic layout:
   fields at `offsetof` terms and a size `sizeof(Wrap<T>)` term; two fields of
   one object are apart whatever their offsets.
@@ -303,6 +303,21 @@ A generic proof uses only facts true at every instantiation:
 - `T(v)` is opaque: generic code cannot unfold it, so it cannot rely on what
   a particular `T` owns, and cannot change it: a value of `T` whose `T(v)`
   it holds unopened stays equal to itself (see "Values that own memory");
+- a quantified `v: T` is any value, held or not, and another instance of the
+  function may write what it owns. A generic contract therefore reads such a
+  value at a program point, `old(v)`, only after a premise says which value of
+  the entry state it came from: `o == Option<T>::Some(v) implies result ==
+  old(v)`. The origin is a by-value parameter, `old(*p)` for a reference
+  parameter `p`, or a `result` that another clause equates to one of these:
+  safe Rust lets nothing else write what such a value owns. A `result` alone
+  may be a value the call made, and `old(p[1])` is a place it does not hold.
+  Such a clause never reads `v` itself, nor reads it by `at`: the call may have
+  dropped it, and a new box may have its address. The rule does not trust a
+  sidecar's `T: Copy`. The parser refuses any other read, and one inside a
+  generic predicate, where the contract does not show it. A `match` arm in a
+  clause that quantifies no such value, `Option::Some(v) => (v == old(v))`, is
+  allowed because its `==` compares a box by address alone; if it ever compares
+  contents, it needs the same rule;
 - a declared type's value is its direct part and its owned cells' values,
   so `==` stays true equality at every instantiation.
 
@@ -354,8 +369,7 @@ Each step is one pull request.
      returns `*b`. A whole `sizeof(T)` value a resource owns is one cell of
      type `T` (`ResourceCellLayout::name_range`), so `T(*self)` in `Box<T>`
      reads a value, and a `sizeof(T)` read is named by the last change to its
-     object (`ProgramPoint::unchanged_since_extent`). Moving a box out of a
-     box and acceptance case 3 remain.
+     object (`ProgramPoint::unchanged_since_extent`).
    - Moving a box out of a box (implemented; `unwrap_nested` in
      `design/charon-trial/owned-generics`).
    - A declared type's value includes its owned cells' values, and an
@@ -379,8 +393,10 @@ Each step is one pull request.
      field owns what its fields' values own, `Wrap<T>(w)` is `T(w.value)`,
      written out transparently; a by-value value or result of one moves it;
      its drop is `mem::drop<Wrap<T>>`, a step consuming it, with no glue
-     function. A struct holding a box (a list's node) keeps its sidecar's
-     glue contract and its own resource. A named `Wrap<T>(v)` resource needs
+     function. The instantiated `Wrap<Box<u32>>` in
+     [owned options](charon-trial/owned-options/slot.click) owns the box
+     through its substituted field. A recursive struct such as a list's
+     node keeps its sidecar's glue contract and its own resource. A named `Wrap<T>(v)` resource needs
      field access on a value in a resource body, which resource bodies do not
      have.
    - Type resources by type (implemented; `discard_boxed_wrap` and
@@ -391,37 +407,21 @@ Each step is one pull request.
      `T((*b).value)`. A field of abstract type in a whole object of symbolic
      layout is held by that object.
 
-Paused here (2026-12-05) while the kernel's type representation is reworked
-in another thread. Two box special cases remain in
-`src/surface/parser/rust_type_resources.rs`:
+The [kernel type migration](kernel-types.md) has landed.
+[Owned options](charon-trial/owned-options/slot.click) now use the library's
+`Option<T>` at `Box<R>`. The importer retains each field's source type.
+The sidecar derives the active variant's resources and the compiler-placed
+drop follows the same fields. `Some(b)` owns `Box<R>(b)` and `None` has
+an empty body. The same rule handles `Result<Box<T>, u32>`. A record with
+explicit recursive drop glue still supplies its own invariant.
 
-- `Option<Box<R>>` is its own importer type (`Type::OptionBox`, the box's
-  address or null), its sidecar `None`/`Some(b)` are rewritten to `0`/`b`,
-  and its resource is written as `if p != 0 { owns Box<R>(p); }`. The
-  direction agreed with the maintainer: `Option<T>` works as any generic
-  enum, with no `Option` or `Box` case in the kernel (special lowering is
-  acceptable). That is, `Option<Box<R>>` is a value of the library's
-  `spec enum Option<T>` at `Box<R>` (spec datatypes already take pointer
-  payloads, and resources already `match` on them), and a generic enum
-  instance derives its type resource from its variants as a generic struct
-  does from its fields: `Option<Box<R>>(o)` is `match o { Some(b) => owns
-  Box<R>(b), None => {} }`. Safe Rust never reads an enum's bytes, so the
-  null-pointer niche need not appear in the model.
-- A struct field holding a box gains its box's resource by rewriting the
-  field's `owns self.f;` clause (`owned_box_field`).
-
-The first missing piece for the `Option` step is a Rust enum value stored in
-memory, as a struct field. A prototype of `struct Slot { value: Option<u32>,
-count: u32 }` found two gaps: the explicit layout check requires an opaque
-(`InterfaceType::Parameter`) field to be 8-byte aligned, while `Option<u32>`
-is 8 bytes aligned to 4 (algebraic values have one fixed model width,
-`ABSTRACT_VALUE_WIDTH`, which may itself change with the type rework); and
-`Elaborator::enum_program_value_type` does not treat an enum-typed
-`SyntaxTerm::Field` as an enum value, so `s.value` does not lower in a
-contract. Then: enum drop glue (drop the payload of the variant held),
-`Option<Box<R>>` as `Type::Enum`, and removing `Type::OptionBox`. `Vec<T>`
-is the acceptance test after both cases are gone. Start with the
-[owned range cases](#borrowing-an-owned-range).
+For stored enums the [generic stack](charon-trial/generic-stack/stack.click)
+checks a boxed option beside a length, including taking the head, updating
+the length and dropping the tail. The remaining layout case is `Slot {
+value: Option<u32>, count: u32 }`. Its enum is 8 bytes aligned to 4.
+Separate the compiler's extent and alignment from the logical carrier's
+width, and check that a write preserves the adjacent count.
+For `Vec<T>` start with the [owned range cases](#borrowing-an-owned-range).
 
 Acceptance case 5 is part of every step.
 

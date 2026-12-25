@@ -60,9 +60,52 @@ const AND: u8 = 3;
 const OR: u8 = 2;
 const IMPLIES: u8 = 1;
 
+use crate::kernel::machine_integer::uintn::Operator as Unsigned;
+
+fn unsigned_call(op: Unsigned, ty: &str, args: &[String]) -> String {
+    match op {
+        Unsigned::Observe => format!("to_integer({})", args[0]),
+        Unsigned::Literal => format!("({} : {ty})", args[0]),
+        Unsigned::Complement => format!("(~{} : {ty})", args[0]),
+        Unsigned::Add
+        | Unsigned::Subtract
+        | Unsigned::Multiply
+        | Unsigned::And
+        | Unsigned::Or
+        | Unsigned::Xor
+        | Unsigned::ShiftLeft
+        | Unsigned::ShiftRight
+        | Unsigned::Divide
+        | Unsigned::Remainder => {
+            let symbol = match op {
+                Unsigned::Add => "+",
+                Unsigned::Subtract => "-",
+                Unsigned::Multiply => "*",
+                Unsigned::And => "&",
+                Unsigned::Or => "|",
+                Unsigned::Xor => "^",
+                Unsigned::ShiftLeft => "<<",
+                Unsigned::ShiftRight => ">>",
+                Unsigned::Divide => "/",
+                Unsigned::Remainder => "%",
+                _ => unreachable!("binary word operator"),
+            };
+            format!("({} {symbol} {} : {ty})", args[0], args[1])
+        }
+        Unsigned::Bits | Unsigned::Max | Unsigned::Modulus | Unsigned::Wrap | Unsigned::Exact => {
+            let name = crate::surface::integer_conversions::unsigned_primitive_name(op)
+                .expect("a format query or conversion has a library name");
+            format!("{name}<{ty}>({})", args.join(", "))
+        }
+    }
+}
+
 /// Generic kernel names retain the full substitution. Use the same
 /// spelling as proof synthesis, including for an enclosing rigid binder.
 fn call_text(name: &str, arguments: &[String]) -> String {
+    if let Some((op, parameter)) = Unsigned::from_name(name) {
+        return unsigned_call(op, parameter, arguments);
+    }
     let values = arguments.join(", ");
     if name.contains("::<")
         && let Some((head, instance)) = crate::surface::generics::raise_call(name, Vec::new())
@@ -605,6 +648,23 @@ impl Printer<'_> {
                         "subobject bounds of {} cover bytes [{}, {})",
                         origin.text, start.text, end.text,
                     )));
+                }
+                if name == crate::kernel::SUBOBJECT_REACHES_PREDICATE
+                    && let [origin, _, to] = arguments.as_slice()
+                {
+                    let origin = self.term(origin, depth)?;
+                    let to = self.term(to, depth)?;
+                    return Some(atom(format!(
+                        "subobject bounds of {} contain {}",
+                        origin.text, to.text,
+                    )));
+                }
+                if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME
+                    && let [_, left, right] = arguments.as_slice()
+                {
+                    let left = self.term(left, depth)?;
+                    let right = self.term(right, depth)?;
+                    return Some(atom(format!("defined({} - {})", left.text, right.text)));
                 }
                 // Bookkeeping predicates have no Click spelling; their kernel
                 // name is the most honest rendering.
@@ -1225,6 +1285,22 @@ impl Printer<'_> {
             _ => {
                 // An equality reads its operands in whichever type one of
                 // them shows, signed by default.
+                let distance = [left, right]
+                    .into_iter()
+                    .any(|side| self.parameter_byte_distance(side, 1).is_some());
+                if distance {
+                    return Some(atom(format!(
+                        "{} {operator_text} {}",
+                        operand(
+                            comparison_operand(left, self.as_type(left, Hint::Int64, depth)?),
+                            SHIFT
+                        ),
+                        operand(
+                            comparison_operand(right, self.as_type(right, Hint::Int64, depth)?),
+                            SHIFT
+                        )
+                    )));
+                }
                 let hint = self.hint_of(left).or_else(|| self.hint_of(right));
                 let hint = match operand_type {
                     "int32" => hint.or(Some(Hint::Signed32)),
@@ -1356,6 +1432,11 @@ impl Printer<'_> {
         hint: Hint,
         depth: usize,
     ) -> Option<Spelled> {
+        if hint == Hint::Int64
+            && let Some(difference) = self.parameter_byte_distance(value, 1)
+        {
+            return Some(difference);
+        }
         let literal = matches!(
             value.written_literal_bits(),
             Some((
@@ -1751,14 +1832,39 @@ impl Printer<'_> {
         if name.len() > 256 {
             return None;
         }
-        if name.starts_with('$') && self.source_mode() {
+        if name.starts_with('$') && self.source_mode() && Unsigned::from_name(name).is_none() {
             self.labels.count_placeholder();
         }
-        let mut spelled_arguments = Vec::new();
-        for argument in arguments {
-            spelled_arguments.push(self.kernel_argument(argument, depth + 1)?.text);
+        let read_at = arguments.iter().find_map(|argument| {
+            let crate::kernel::KernelTermNode::ArrayReference {
+                point: Some(point), ..
+            } = argument.node()
+            else {
+                return None;
+            };
+            let view = argument.ty().array_reference_element()?.ptr();
+            view.is_slice_pointer().then(|| point.seen_memory())
+        });
+        self.call_read_at(read_at, |printer| {
+            let mut spelled_arguments = Vec::new();
+            for argument in arguments {
+                spelled_arguments.push(printer.kernel_argument(argument, depth + 1)?.text);
+            }
+            printer.spelled_call(name, &spelled_arguments)
+        })
+    }
+
+    /// A call reads its slices at the state it is itself written at, so that
+    /// state, `read_at`, is spelled around the call, as the raiser spells it.
+    fn call_read_at(
+        &mut self,
+        read_at: Option<crate::kernel::SharedMemory>,
+        call: impl FnOnce(&mut Self) -> Option<Spelled>,
+    ) -> Option<Spelled> {
+        match read_at.filter(|_| self.source_mode()) {
+            Some(memory) => self.place_read_in(memory.memory(), call),
+            None => call(self),
         }
-        self.spelled_call(name, &spelled_arguments)
     }
 
     /// A call argument, spelled as a value of its type.
@@ -1995,6 +2101,14 @@ impl Printer<'_> {
             {
                 return Some(difference);
             }
+            if (format, op) == (MachineIntegerType::Int64, Op::Divide)
+                && let Some((_, width)) = right.written_literal_bits()
+                && let Ok(width) = u32::try_from(width)
+                && width > 1
+                && let Some(difference) = self.parameter_byte_distance(left, width)
+            {
+                return Some(difference);
+            }
             if !self.source_mode()
                 && !matches!(
                     (format, op),
@@ -2016,8 +2130,19 @@ impl Printer<'_> {
             } else {
                 operand_hint
             };
-            let left = self.operand_as(left, operand_hint, depth)?;
-            let right = self.operand_as(right, right_hint, depth)?;
+            // A signed operation reads an unsigned one as another value.
+            let mut side = |side: MachineOperandView<'_>, hint: Option<Hint>| {
+                if format == MachineIntegerType::Int64
+                    && hint.is_some()
+                    && matches!(side.binary(), Some((MachineIntegerType::UInt64, ..)))
+                {
+                    self.as_type(side, Hint::Int64, depth)
+                } else {
+                    self.operand_as(side, hint, depth)
+                }
+            };
+            let left = side(left, operand_hint)?;
+            let right = side(right, right_hint)?;
             return Some(binary_spelling(symbol, left, right));
         }
         if let Some((_, MachineUnaryOp::BitwiseNot, child)) = view.unary() {
@@ -2193,6 +2318,40 @@ impl Printer<'_> {
             return None;
         };
         (left_width == right_width).then(|| spelled(format!("{left} - {right}"), ADD))
+    }
+
+    /// `x - y` for two named pointer parameters whose elements are `width`
+    /// bytes wide, given the byte distance of their addresses.
+    fn parameter_byte_distance(
+        &self,
+        distance: MachineOperandView<'_>,
+        width: u32,
+    ) -> Option<Spelled> {
+        let Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, operands)) =
+            distance.binary()
+        else {
+            return None;
+        };
+        let mut names = [None, None];
+        for (name, operand) in names.iter_mut().zip(operands) {
+            let address = operand.integer_address()?.export().ok()?;
+            *name = self
+                .labels
+                .pointer_sources
+                .iter()
+                .filter(|(pointer, _)| {
+                    pointer.base == crate::kernel::AddressBase::ExternalArgument
+                        && matches!(pointer.offset.view(), OffsetView::Int32Scaled { byte_width, .. }
+                            if byte_width == i64::from(width))
+                        && **pointer == address
+                })
+                .map(|(_, name)| name.as_str())
+                .min_by_key(|name| (name.len(), *name));
+        }
+        let [Some(left), Some(right)] = names else {
+            return None;
+        };
+        Some(spelled(format!("{left} - {right}"), ADD))
     }
 
     fn machine_variable(&mut self, variable: &Variable, depth: usize) -> Option<Spelled> {
@@ -3640,6 +3799,9 @@ impl Printer<'_> {
                         format!("at({point}, {name})")
                     }));
                 }
+                if pointer.is_wide() {
+                    return self.slice(pointer, depth + 1);
+                }
                 if crate::surface::diagnostics::integer_pointer_cast(pointer).is_some() {
                     return self.integer_pointer_cast(pointer, depth + 1);
                 }
@@ -3669,25 +3831,36 @@ impl Printer<'_> {
         // A verifier-internal function, such as the integer-to-pointer
         // conversion `$integer-address`, has no Click spelling: a report
         // shows the fact's round-tripping Surface form instead.
-        if name.starts_with('$') && self.source_mode() {
+        if name.starts_with('$') && self.source_mode() && Unsigned::from_name(name).is_none() {
             self.labels.count_placeholder();
         }
-        let mut spelled_arguments = Vec::new();
-        for argument in arguments {
-            let value = match argument {
-                ApplicationArgumentView::Descriptor(argument) => {
-                    self.pure_argument(argument, depth + 1)?
-                }
-                ApplicationArgumentView::Scalar(producer) => {
-                    if let Err(elided) = self.enter(depth + 1) {
-                        return elided;
+        let arguments = arguments.collect::<Vec<_>>();
+        let read_at = arguments.iter().find_map(|argument| match argument {
+            ApplicationArgumentView::Descriptor(PureFunctionArgument::ArrayRef {
+                point: Some(point),
+                pointer: crate::kernel::ProgramValue::Pointer(slice),
+                ..
+            }) if slice.is_wide() => Some(point.seen_memory()),
+            _ => None,
+        });
+        self.call_read_at(read_at, |printer| {
+            let mut spelled_arguments = Vec::new();
+            for argument in arguments {
+                let value = match argument {
+                    ApplicationArgumentView::Descriptor(argument) => {
+                        printer.pure_argument(argument, depth + 1)?
                     }
-                    self.stored_cvalue(producer, depth + 2)?
-                }
-            };
-            spelled_arguments.push(value.text);
-        }
-        self.spelled_call(name, &spelled_arguments)
+                    ApplicationArgumentView::Scalar(producer) => {
+                        if let Err(elided) = printer.enter(depth + 1) {
+                            return elided;
+                        }
+                        printer.stored_cvalue(producer, depth + 2)?
+                    }
+                };
+                spelled_arguments.push(value.text);
+            }
+            printer.spelled_call(name, &spelled_arguments)
+        })
     }
 
     fn spelled_call(&mut self, name: &str, spelled_arguments: &[String]) -> Option<Spelled> {
@@ -3844,7 +4017,15 @@ impl Printer<'_> {
             return None;
         }
         let hint = Hint::of_machine(value.ty());
-        let value = self.operand_as(value.operand_view(), hint, depth)?;
+        let operand = value.operand_view();
+        // The signed reading of an unsigned operation names another value.
+        let value = if hint == Some(Hint::Int64)
+            && matches!(operand.binary(), Some((MachineIntegerType::UInt64, ..)))
+        {
+            self.as_type(operand, Hint::Int64, depth)?
+        } else {
+            self.operand_as(operand, hint, depth)?
+        };
         Some(atom(format!("to_integer({})", value.text)))
     }
 
@@ -4118,6 +4299,15 @@ fn package(
         {
             return Some(atom(typed));
         }
+        Op::Pack(option)
+            if let [key @ AlgebraicValueType::Program(ty)] = option.arguments()
+                && crate::kernel::MachineIntegerType::from_program_type(*ty).is_some()
+                && unsuffixed_decimal(&value.text) =>
+        {
+            let ty = crate::surface::generics::click_type_from_algebraic_value_type(key);
+            let name = crate::surface::diagnostics::describe_let_type(&ty);
+            return Some(atom(format!("pack(({} : {name}))", value.text)));
+        }
         Op::Pack(_) => "pack".to_owned(),
         Op::Tag => "tag".to_owned(),
         Op::Project => {
@@ -4251,11 +4441,15 @@ mod dereference_tests {
     }
 }
 
-/// A numeric literal written in its type; a name or a compound expression
+fn unsuffixed_decimal(text: &str) -> bool {
+    let magnitude = text.strip_prefix('-').unwrap_or(text);
+    !magnitude.is_empty() && magnitude.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// A numeric literal written in its type. A name or a compound expression
 /// keeps its spelling.
 fn typed_literal(text: String, suffix: &str) -> String {
-    let magnitude = text.strip_prefix('-').unwrap_or(&text);
-    if !magnitude.is_empty() && magnitude.chars().all(|c| c.is_ascii_digit()) {
+    if unsuffixed_decimal(&text) {
         format!("{text}{suffix}")
     } else {
         text
@@ -5053,6 +5247,26 @@ mod tests {
         let fact = predicate([current.memory(); 3]);
         assert_eq!(source(&fact, &mut labels), "same(cells, cells, cells)");
         assert_eq!(source(&fact, &mut labels), "same(cells, cells, cells)");
+    }
+
+    #[test]
+    fn unsigned_goals_spell_arithmetic_at_its_own_rigid_type() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call =
+            |op: Unsigned, args: &[String]| call_text(op.signature("T").unwrap().name(), args);
+        let sum = call(
+            Unsigned::Add,
+            &["x".into(), call(Unsigned::Literal, &["1".into()])],
+        );
+        assert_eq!(
+            call(Unsigned::Observe, &[sum]),
+            "to_integer((x + (1 : T) : T))"
+        );
+        assert_eq!(call(Unsigned::Modulus, &[]), "click::integer::modulus<T>()");
+        assert_eq!(
+            call(Unsigned::Exact, &["n".into()]),
+            "click::integer::from_integer<T>(n)"
+        );
     }
 
     #[test]

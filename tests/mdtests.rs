@@ -799,6 +799,7 @@ const NIGHTLY: &[&str] = &[
     "fold_by_with_both_rechecks_after_execute.md",           // 2.0s
     "fold_function_is_nonnegative_by_induction.md",          // 3.9s
     "fold_index_substitution_does_not_reuse_pre_call_reads.md", // 0.6s
+    "fold_join_needs_a_bound_on_the_joined_range.md",        // 0.6s
     "fold_join_needs_the_endpoint_equality.md",              // 0.6s
     "fold_joins_ranges_abutting_by_proved_equality.md",      // 0.5s
     "fold_pointer_argument_body_fact_rejects_other_owner.md", // 5.2s

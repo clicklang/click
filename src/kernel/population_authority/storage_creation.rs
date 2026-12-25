@@ -204,7 +204,7 @@ struct Root {
     empty_populations: PersistentMap<AddressBase, PersistentSet<String>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct SymbolicBatch {
     owner: Holder,
     quantity: StoredMachineTerm,
@@ -333,6 +333,34 @@ impl OpaqueImport {
         i32::try_from(self.owned_members)
             .ok()?
             .checked_sub(i32::try_from(self.entry_owned_members).ok()?)
+    }
+
+    /// Whether this import, reached at a loop back edge, holds the custody and
+    /// states the counts `head` does. Records of which occurrences were born
+    /// or died do not matter once the counts agree.
+    fn returns_custody_of(&self, head: &Self) -> bool {
+        self.authority_holder == head.authority_holder
+            && self.retired_authority == head.retired_authority
+            && self.entry_count == head.entry_count
+            && self.owned_members == head.owned_members
+            && self.symbolic_member_holder == head.symbolic_member_holder
+            && self.symbolic_delta == head.symbolic_delta
+            && self
+                .member_holders
+                .diff(&head.member_holders)
+                .all(|(_, next, head)| next.copied().unwrap_or(0) == head.copied().unwrap_or(0))
+            && self
+                .private_members
+                .changed_entries(&head.private_members)
+                .all(|(_, next, head)| {
+                    next.and_then(|member| member.owner) == head.and_then(|member| member.owner)
+                })
+            && self
+                .named_counts
+                .changed_entries(&head.named_counts)
+                .all(|(_, next, head)| {
+                    next.map_or(0, |change| change.delta) == head.map_or(0, |change| change.delta)
+                })
     }
 
     fn entry_word(&self) -> Option<&StoredMachineTerm> {
@@ -645,6 +673,68 @@ impl CreationEvents {
                 .authority
                 .same_up_to_unestablished_anchors(&right.authority, &renamed)
             && Self::same_records_besides_anchors(left, right)
+    }
+
+    /// Whether a loop back edge reaching this ledger returns the populations
+    /// `head` records. The next visit reads the head's counts, so every
+    /// population the body changed must be back at the head's total, held by
+    /// the head's holders. A net change of zero, such as a member created and
+    /// destroyed in one pass, is no change. A population an acquisition inside
+    /// the body imported is unknown to the head, which makes no claim about
+    /// it; the ledger must only keep no custody of it.
+    ///
+    /// Cost is the entries changed since the head.
+    pub(in crate::kernel) fn returns_populations_of(&self, head: &Self) -> bool {
+        if self.0.identity == head.0.identity {
+            return true;
+        }
+        let (next, head) = (&self.0, &head.0);
+        next.invocation == head.invocation
+            && next.opaque_actor == head.opaque_actor
+            && next.authority.same_populations_as(&head.authority)
+            && next
+                .symbolic_batches
+                .diff(&head.symbolic_batches)
+                .next()
+                .is_none()
+            && next.exact_members.diff(&head.exact_members).all(
+                |(member, next_count, head_count)| {
+                    next_count.copied().unwrap_or(0) == head_count.copied().unwrap_or(0)
+                        // An empty population has no member at any index, so
+                        // the head's exact counts of it still hold.
+                        || Self::is_empty_population_of(next, member)
+                },
+            )
+            && next
+                .opaque_imports
+                .changed_entries(&head.opaque_imports)
+                .all(
+                    |(_, next_import, head_import)| match (next_import, head_import) {
+                        (Some(next_import), Some(head_import)) => {
+                            next_import.returns_custody_of(head_import)
+                        }
+                        (Some(acquired), None) => {
+                            (acquired.retired_authority
+                                || acquired.authority_holder != next.opaque_actor)
+                                && !acquired.member_holders.contains_key(&next.opaque_actor)
+                                && acquired.symbolic_member_holder != Some(next.opaque_actor)
+                        }
+                        (None, _) => false,
+                    },
+                )
+    }
+
+    /// Whether the population governing `member` holds no member at all.
+    fn is_empty_population_of(root: &Root, member: &ResourceDescription) -> bool {
+        member
+            .arguments()
+            .pointer(0)
+            .and_then(|pointer| root.anchors.get(&pointer.address().base))
+            .and_then(|anchor| root.authority.population_at(*anchor, member.family()))
+            .is_some_and(|population| {
+                root.authority.is_empty_population(population)
+                    && !root.symbolic_batches.contains_key(&population)
+            })
     }
 
     fn same_records_besides_anchors(left: &Root, right: &Root) -> bool {
@@ -1348,6 +1438,85 @@ impl CreationEvents {
             .filter(|description| !entry.0.opaque_imports.contains_key(description))
             .cloned()
             .collect()
+    }
+
+    /// Populations held at `entry` that this proof has touched since. Each says
+    /// whether its membership changed, in total or for one exact member, with
+    /// `Some(true)` when members were created; `None` is no net change. Only
+    /// touched populations are visited. When the contract `swallows_control`, a
+    /// population whose authority this proof still holds is left out.
+    pub(in crate::kernel) fn imports_changed_since(
+        &self,
+        entry: &Self,
+        swallows_control: bool,
+    ) -> Vec<(ResourceDescription, Option<bool>)> {
+        entry
+            .0
+            .opaque_imports
+            .changed_entries(&self.0.opaque_imports)
+            .filter_map(|(description, held, import)| {
+                held?;
+                let import = import?;
+                if import.retired_authority
+                    || (swallows_control && import.authority_holder == self.0.opaque_actor)
+                {
+                    return None;
+                }
+                let created = if import.owned_members != import.entry_owned_members {
+                    Some(import.owned_members > import.entry_owned_members)
+                } else if let Some((created, _)) = &import.symbolic_delta {
+                    Some(*created)
+                } else {
+                    import
+                        .named_counts
+                        .values()
+                        .find(|change| change.delta != 0)
+                        .map(|change| change.delta > 0)
+                };
+                Some((description.clone(), created))
+            })
+            .collect()
+    }
+
+    /// Whether the named births and deaths recorded for `population` differ
+    /// from the net change `declared` per member, in total or for one exact
+    /// member; `Some(true)` when more members were created than declared.
+    /// Unnamed members keep no per-occurrence record and report `None`: the
+    /// exchange rules check their quantities.
+    pub(in crate::kernel) fn undeclared_named_change(
+        &self,
+        population: &ResourceDescription,
+        declared: &[(ResourceDescription, i32)],
+    ) -> Option<bool> {
+        if population.schema().is_fieldless() {
+            return None;
+        }
+        let import = self.0.opaque_imports.get(population)?;
+        let mut expected = BTreeMap::<ResourceDescription, i64>::new();
+        for (member, change) in declared {
+            *expected.entry(population.clone()).or_default() += i64::from(*change);
+            if population.population_arity().is_some() {
+                *expected.entry(Self::exact_count_key(member)).or_default() += i64::from(*change);
+            }
+        }
+        let recorded = |member: &ResourceDescription| {
+            import
+                .named_counts
+                .get(member)
+                .map_or(0, |change| i64::from(change.delta))
+        };
+        expected
+            .iter()
+            .map(|(member, change)| recorded(member) - change)
+            .chain(
+                import
+                    .named_counts
+                    .iter()
+                    .filter(|(member, _)| !expected.contains_key(member))
+                    .map(|(_, change)| i64::from(change.delta)),
+            )
+            .find(|excess| *excess != 0)
+            .map(|excess| excess > 0)
     }
 
     /// Net checked births and deaths of an exactly imported population,

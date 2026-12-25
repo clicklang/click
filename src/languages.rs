@@ -127,6 +127,20 @@ impl PreparedProgram {
         }
     }
 
+    /// The program's functions as `other` would hold them. A Rust crate's
+    /// locals and literals name its source, so it is read as `other`'s source.
+    pub fn execution_comparable_with(
+        &self,
+        other: &Self,
+    ) -> Result<std::sync::Arc<PreparedExecution>, String> {
+        match (self, other) {
+            (Self::Rust(import), Self::Rust(other)) => {
+                import.read_as(other.logical_source()).prepared_execution()
+            }
+            _ => self.prepare_execution(),
+        }
+    }
+
     /// The sources the program verifies, as the sidecar names them.
     pub fn logical_sources(&self) -> Vec<&str> {
         match self {
@@ -224,12 +238,25 @@ pub struct PreparedExecution {
     /// it, by that spelling: a C++ class template instance,
     /// `Stored<long long>`, is laid out as `Stored__long_long`.
     pub record_spellings: std::collections::BTreeMap<String, String>,
+    /// The C++ path of each record whose layout name differs from it.
+    pub cpp_record_paths: cpp::names::RecordPaths,
     /// The importer name of each C++ declaration named otherwise because
     /// another shares its path, as overloads do, by the name it has: a head
     /// at that path selects it by signature.
     pub overload_paths: std::collections::BTreeMap<String, String>,
+    pub rust_types: rust::ValueTypes,
+    /// The type parameters each function a Rust import defines or declares
+    /// bounds by `Copy`, by its name.
+    pub rust_copy_parameters:
+        std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     pub rust_binding_conversions: std::collections::BTreeSet<crate::kernel::RustObjectConversion>,
     pub cpp_binding_conversions: std::collections::BTreeSet<crate::kernel::CppObjectConversion>,
+    /// The virtual methods each polymorphic C++ class declares, by its name;
+    /// `None` when its capture was made before they were recorded.
+    pub cpp_virtual_methods: std::collections::BTreeMap<String, Option<Vec<String>>>,
+    /// The size and alignment the compiler gave each datatype the program
+    /// holds, bound while the program is lowered and verified.
+    pub value_layouts: crate::kernel::ValueLayouts,
 }
 
 /// `text` with every whole importer name it contains spelled as its source

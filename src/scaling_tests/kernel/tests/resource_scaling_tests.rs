@@ -940,6 +940,48 @@ fn joining_ranges_by_a_proved_endpoint_ignores_unrelated_equalities() {
     assert_constant_plus_log_growth("joining by a proved endpoint", &samples, 4.0);
 }
 
+/// Covering a range of another element width first asks whether the range's
+/// own byte count wraps. That reads the bounds of its own ends: bounds on
+/// other values add no work, whether the count is exact or wraps.
+#[test]
+fn covering_another_width_ignores_unrelated_bounds() {
+    let range = |end: KernelTerm, width: u32| {
+        crate::kernel::test_terms::int32_width_range(heap_base(TARGET_HEAP), 0, end, width)
+    };
+    for (elements, covered) in [(2, true), (536_870_914, false)] {
+        let samples = [16u64, 64, 256].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let count = int32_var(Variable(3 * TARGET_HEAP));
+            let available = range(int32_literal(16), 1);
+            let required = range(count.clone(), 8);
+            let facts = (0..size).fold(
+                PureFactContext::new().assume_condition_field(
+                    root_condition::int32_equal(count.clone(), int32_literal(elements)),
+                    true,
+                ),
+                |facts, id| {
+                    facts.assume_condition_field(
+                        root_condition::signed_less_equal(
+                            int32_var(Variable(4 * TARGET_HEAP + id)),
+                            int32_literal(100),
+                        ),
+                        true,
+                    )
+                },
+            );
+            let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
+                crate::kernel::primitives::memory_range_covers(&available, &required, &facts)
+            });
+            assert_eq!(answer, covered, "{elements} elements");
+            work
+        });
+        assert!(
+            samples.windows(2).all(|pair| pair[0] == pair[1]),
+            "coverage read unrelated bounds: {samples:?}"
+        );
+    }
+}
+
 /// A call that retires an allocation asks which resource the caller keeps
 /// could still refer to it. Only the kept facts that can name the retired
 /// block are candidates, and they come from the context's indexes, so kept

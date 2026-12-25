@@ -29,8 +29,8 @@ resource repair_pair(root: struct rb_root*) {
     field model: RepairPair;
     // Side 0 records a missing left child. Side 1 records a missing right child.
     field side: int32;
-    field root_node: int32*;
-    field above: int32*;
+    field root_node: struct rb_node*;
+    field above: struct rb_node*;
     field bit: int32;
     field total: int32;
     field single: int32;
@@ -142,6 +142,7 @@ void insert::____rb_erase_color(struct rb_node* parent, struct rb_root* root,
                             });
                             step();
                         }
+                        step(); // Break from the left-side case 2.
                     } else {
                         have top->rb_right == 0;
                         have top->rb_left == leaf;
@@ -181,6 +182,7 @@ void insert::____rb_erase_color(struct rb_node* parent, struct rb_root* root,
                             });
                             step();
                         }
+                        step(); // Break from the right-side case 2.
                     }
                 },
             }

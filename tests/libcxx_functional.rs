@@ -242,3 +242,43 @@ fn libcxx_std_function_refuses_a_reference_capture() {
         "{error}"
     );
 }
+
+/// Calls one lambda twice through a `std::function`.
+fn called_twice(lambda: &str) -> String {
+    format!(
+        "#include <functional>\n\
+         int twice(const std::function<int(int)>& f) noexcept {{ int a = f(0); int b = f(0); return b; }}\n\
+         int caller(int k) noexcept {{ return twice({lambda}); }}\n"
+    )
+}
+
+// A mutable lambda keeps its captures between calls, and Click models each
+// call as reading the values captured. The second call here returns `k + 2`.
+#[test]
+fn libcxx_std_function_refuses_a_mutable_capture() {
+    let source = called_twice("[k](int y) mutable noexcept { k = k + 1; return y + k; }");
+    let Err(error) = import("mutable", &source, "caller") else {
+        panic!("a mutable lambda with a capture was imported");
+    };
+    assert!(
+        error.contains("a C++ lambda that captures must not be mutable"),
+        "{error}"
+    );
+}
+
+// Neither lambda keeps anything from one call to the next.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: imports libc++'s <functional> twice"]
+fn libcxx_std_function_holds_a_constant_capture_or_a_mutable_lambda_without_one() {
+    for (name, lambda) in [
+        ("constant", "[k](int y) noexcept { return y + k + 1; }"),
+        (
+            "captureless",
+            "[](int y) mutable noexcept { y = y + 1; return y; }",
+        ),
+    ] {
+        import(name, &called_twice(lambda), "caller")
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+}

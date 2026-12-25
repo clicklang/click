@@ -280,6 +280,8 @@ pub enum PropositionCloseError {
     UnavailableSide(Proposition),
     ExpectedFiniteUniversal,
     MissingFiniteInstance(Proposition),
+    /// The work budget ran out while an instance was being formed.
+    FiniteInstanceWorkExhausted,
     /// An explicit premise of a guarded induction application is not held.
     InductionPremiseUnavailable(Proposition),
     InstantiateQuantifiedUnavailable,
@@ -1448,14 +1450,12 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                         chosen,
                     ),
                 ),
-                Sort::Pointer(domain) => {
-                    let pointer = domain.symbolic_address(chosen);
-                    let body =
-                        crate::kernel::quantifiers::rename_slice_count(&body, *var, chosen, &sort);
-                    crate::kernel::substitute_pointer_variable_in_proposition(&body, *var, &pointer)
-                }
+                Sort::Pointer(_) => crate::kernel::quantifiers::rename_quantified_variable(
+                    &body, *var, chosen, &sort,
+                )
+                .ok_or(PropositionCloseError::IntegerChoiceFresheningExhausted)?,
                 Sort::Algebraic(algebraic_type) => {
-                    super::super::reasoning::substitute_algebraic_variable_in_proposition(
+                    super::super::reasoning::open_algebraic_variable_in_proposition(
                         &body,
                         *var,
                         &crate::kernel::AlgebraicTerm {
@@ -1463,6 +1463,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                             node: crate::kernel::AlgebraicTermNode::Variable(chosen),
                         },
                     )
+                    .map_err(|_| PropositionCloseError::IntegerChoiceFresheningExhausted)?
                 }
                 _ => unreachable!("checked above"),
             };
@@ -1662,6 +1663,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             return Err(PropositionCloseError::ExpectedFiniteUniversal);
         };
         for (_, instance) in instances {
+            let instance = instance.ok_or(PropositionCloseError::FiniteInstanceWorkExhausted)?;
             // The structural instance check, not the general prover: an
             // instance that is itself quantified is a further proof step.
             if let Some(missing) =
@@ -1680,6 +1682,26 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         (matches!(branch.obligation, ProofObligation::Frontier(_))
             && branch.state.facts.holds_false())
         .then(|| self.closed_focused())
+    }
+
+    /// A single unsigned comparison closed using only the focused goal
+    /// and the explicitly cited, available comparisons.
+    pub fn apply_uintn(&self, premises: &[Proposition]) -> Result<Self, &'static str> {
+        let (goal, facts) = self
+            .focused_proposition()
+            .ok_or("`check_uintn` needs a proposition goal")?;
+        if premises.len() > 4 {
+            return Err("`check_uintn` takes at most four premises");
+        }
+        for premise in premises {
+            if !facts.listed_premise_available(premise, &[], false) {
+                return Err("`check_uintn` cited an unavailable premise");
+            }
+        }
+        if !super::fact_reasoning::uintn::checks(goal.proposition(), premises) {
+            return Err("the listed comparisons do not establish this unsigned claim");
+        }
+        Ok(self.closed_focused())
     }
 
     /// Modus ponens with an explicitly selected implication and evidence.

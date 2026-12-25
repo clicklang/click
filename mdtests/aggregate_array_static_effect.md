@@ -26,5 +26,5 @@ int32 increment() {
 ```
 
 ```expect
-fail: outside the mutable footprint
+fail: missing resource fact `owns byte_offset("aggregate_array_static_effect.c"::increment.static(0).storage(), 4)[0..1]`
 ```

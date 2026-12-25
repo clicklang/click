@@ -151,6 +151,78 @@ fn read_origin_raising_ignores_other_points_with_equal_memory() {
 }
 
 #[test]
+fn a_load_through_a_later_result_uses_only_its_point_and_call() {
+    let function = crate::languages::c::syntax::parse_function(
+        "int32* f() { int32* x; x = later(); return x; }",
+    )
+    .unwrap();
+    // Typed imports retain a separate snapshot of call results at each point.
+    let function = function
+        .clone()
+        .with_test_body(function.to_kernel_function());
+    let layout = crate::surface::lowering::SourceExecutionLayout::for_function(&function).unwrap();
+    assert!(layout.snapshots_step_results());
+    let index = layout
+        .source_path_region(
+            &[SourcePathStep::Call("later".into(), 0)],
+            ProgramPointKind::Exit,
+        )
+        .unwrap();
+    let address = Address::symbolic(Variable(772_100));
+    let before = ProgramPointSelector::test_entry("before".into());
+    let after = ProgramPointSelector::test_entry("after".into());
+    let work = [16usize, 64, 256].map(|size| {
+        let mut points = RecordedStates::new().with_source_layout(layout.clone());
+        for n in 0..size {
+            points.record_call_result(index + n + 1, Some(int32(n as u32)));
+            let point = ProgramPointSelector::test_entry(format!("point{n}"));
+            points.set_call_result_snapshot(&point, Some(points.call_results.clone()));
+        }
+        points.set_call_result_snapshot(&before, Some(points.call_results.clone()));
+        points.record_call_result(
+            index,
+            Some(ProgramValue::typed_pointer(
+                address.clone(),
+                ProgramType::Int32.ptr(),
+            )),
+        );
+        points.set_call_result_snapshot(&after, Some(points.call_results.clone()));
+        let _points = SynthesisRecordedPointsScope::enter(&points);
+        let call = SyntaxTerm::RegionResult(CodeRegionRef::Region(index));
+        let load = |pointer| {
+            SyntaxTerm::Exact(Box::new(synthesize_memory_load(
+                pointer,
+                ProgramType::Int32,
+            )))
+        };
+        let mut earlier = load(call.clone());
+        let mut later = earlier.clone();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            qualify_recorded_load_pointer(&mut earlier, &before, &address);
+            qualify_recorded_load_pointer(&mut later, &after, &address);
+        });
+        let region = layout.result_code_region(index).unwrap();
+        assert_eq!(
+            earlier,
+            load(SyntaxTerm::At {
+                selector: ProgramPointRef {
+                    region: region.clone(),
+                    kind: ProgramPointKind::Exit
+                }
+                .into(),
+                expression: Box::new(SyntaxTerm::RegionResult(region)),
+            })
+        );
+        assert_eq!(later, load(call));
+        work
+    });
+    assert!(
+        work[0] > 0 && work.iter().all(|cost| *cost == work[0]),
+        "{work:?}"
+    );
+}
+
+#[test]
 fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
     for size in [16usize, 64, 256, 1024] {
         let mut state = ExecutionState::new();
@@ -1769,5 +1841,60 @@ fn a_wide_written_read_is_named_without_walking_colliding_reads() {
             .iter()
             .all(|(size, work)| *work <= first_work + 2 * (size / first_size).ilog2() as usize),
         "naming a wide written read walked the colliding reads: {costs:?}"
+    );
+}
+
+/// A resource described in an earlier state is raised at that state's point
+/// by the point's identity, not by a search of the recorded points.
+#[test]
+fn an_earlier_resource_description_is_raised_by_its_own_point() {
+    use crate::kernel::{Address, Resource, ResourceFieldValues, SymbolicMemory};
+    let mut samples = Vec::new();
+    for size in [16u64, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut points = RecordedStates::new();
+        let mut memory = SymbolicMemory::new();
+        let mut state = ExecutionState::new();
+        let mut described = None;
+        for index in 0..size {
+            memory = memory.store(
+                Address::symbolic(Variable(740_000 + index)),
+                t::int32_literal_value(1),
+            );
+            state = state.with_memory(memory.clone());
+            points.insert(
+                ProgramPointSelector::test_entry(format!("point_{index}")),
+                state.clone(),
+            );
+            if index == 1 {
+                described = Some(
+                    Resource::Composite {
+                        name: "held".into(),
+                        arguments: ResourceFieldValues::default(),
+                    }
+                    .described_in(&[], &state.description()),
+                );
+            }
+        }
+        let described = described.unwrap();
+        let _points = SynthesisRecordedPointsScope::enter(&points);
+        let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
+            synthesize_surface_resource_subject(
+                &described,
+                ParameterBinding::default(),
+                &state,
+                &BTreeMap::new(),
+            )
+        });
+        let Some(ResourceSubject::At { selector, .. }) = raised else {
+            panic!("the earlier description was not raised at its point");
+        };
+        assert_eq!(selector, ProgramPointSelector::test_entry("point_1".into()));
+        samples.push(work);
+    }
+    assert!(samples[0] > 0);
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "raising a description visited unrelated points: {samples:?}"
     );
 }

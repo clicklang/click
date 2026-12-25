@@ -71,6 +71,10 @@ facts leave the bound open, the formation owes it as an obligation, the way a
 local array's bound is owed. A pointer whose object has no held range owes
 nothing at formation; the access through it is what is refused.
 
+Rows of a two-dimensional array are checked for subscripts and row pointers,
+but not for an element pointer: after `int *p = &m[0][0];`, Click lets `p` run
+on into `m[1]`, which C does not allow.
+
 Equality across objects is decided from the objects alone, except for the
 one configuration C leaves to object placement: a pointer one past the end of
 one object compared with the start of another (C11 6.5.9p6). That comparison
@@ -82,6 +86,12 @@ int32 a[2];
 int32 b[2];
 return (a + 2) != b;
 ```
+
+The refusal covers only a comparison where Click sees both objects. In a
+function that compares two pointer parameters it is accepted, and the proof
+takes `p == q` to agree with comparing the two addresses as integers. GCC at
+`-O2` can answer the two differently, so do not rely on such a result for a
+one-past-the-end argument.
 
 Comparing the starts of two objects, two pointers into one object, or a
 pointer with null is unaffected
@@ -102,7 +112,10 @@ refused too:
 - testing its truth in `if`, a loop condition, `?:`, `!`, `&&`, or `||`;
 - converting it to an integer by a cast, or to `_Bool` by a cast, an
   assignment, a `return` from a `_Bool` function, or passing it as an
-  argument to a `_Bool` parameter.
+  argument to a `_Bool` parameter;
+- passing it, itself or in a field of a struct passed by value, to a function
+  applied by its contract, which was proved for arguments that have a value
+  (`mdtests/freed_pointer_contract_argument_rejected.md`).
 
 The diagnostic names the operation that uses the pointer, for example
 `use of a pointer into a freed allocation` followed by the line
@@ -121,10 +134,35 @@ Copies count too, so a pointer restored through a byte-representation copy
 is refused in the same way. A symbolic pointer the verifier cannot tie to a
 freed block keeps its ordinary meaning.
 
+The same operations are refused on a pointer to a local whose lifetime has
+ended, by the end of its block or the return of its function
+(`use of a pointer to a local whose lifetime has ended`). Moving the pointer
+is not a use, and a load or store through it is an invalid memory access.
+
+<!-- verified-example: mdtests/a_pointer_to_an_ended_local_may_be_moved.md -->
+
+A `return` of the address of the function's own local, or of a local whose
+block has ended, leaves the caller a pointer whose address is unknown. No
+contract, invariant or `have` can prove it null, non-null, or equal to or
+different from another pointer, including a copy of the same address stored
+elsewhere: GCC returns null for `return &x;` and Clang does not
+(`mdtests/the_returned_address_of_a_local_is_unknown.md`). A function that
+returns a record by value returns its contents and is unaffected. The rule does
+not cover an address known only through a fact, such as a callee's
+`ensures result == p` or a loop's `invariant p == &x`: the returned pointer
+keeps its value there, although GCC may return null for it too.
+
+After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
+are refused until `q` is compared with null
+(`mdtests/a_pointer_cannot_be_compared_while_its_realloc_is_undecided.md`).
+On the path where `q` is null, the block is still alive and `p` keeps its
+ordinary meaning.
+
 Only operations on the value are uses. Reading the pointer out of a variable
-or a structure field, storing it, passing it to a pointer parameter,
-returning it from a pointer-returning function, and a pointer-to-pointer cast
-all move the value without using it. A different
+or a structure field, storing it, passing it to a pointer parameter of a
+function whose body is executed at the call, returning it from a
+pointer-returning function, and a pointer-to-pointer cast all move the value
+without using it. A different
 live pointer is unaffected, so testing it against null is still fine. The
 common idioms therefore verify:
 
@@ -144,6 +182,37 @@ if (p != 0) {
 Compare pointers before the free, as
 `mdtests/byte_representation_compare_before_free.md` does, when a program needs
 the answer.
+
+## A `_Bool` read owes a byte of 0 or 1
+
+A write through `unsigned char *`, `memcpy` or `memset` can leave any byte in
+a `_Bool`, and a byte other than 0 or 1 is no value of the type (C23
+6.2.6.1p5). A read therefore owes that the byte is 0 or 1, unless a `_Bool`
+store of the same function wrote it. A memory clause for a whole struct
+object, a `_Bool` field or a `_Bool` global states this of each `_Bool` it
+names: a caller proves it, and an `owns` clause returns it. In a `loop`
+block, `owns *p;` keeps it as an invariant, and `owns p->n;` leaves the other
+members and their facts alone. Copying a struct owes nothing; reading the
+copied member does.
+
+A function that copies arbitrary bytes over a whole struct cannot return it
+under `owns *p;`. Write `owns uninitialized(*p);` when it may leave any byte
+there, or require the source's flag byte to be 0 or 1. The proof then carries
+the byte across the copy with one `instantiate`. The callee must promise
+`bytes::equal`: `representation` equality alone does not give a byte's number.
+
+Write the fact yourself for an array element, a named resource's body, or a
+loop that writes the object without declaring it:
+
+- `requires (r as (uint8*))[i] <= 1u8;` for element `i` of an array at the
+  start of `*r`;
+- `fact ((&p->on) as (uint8*))[0] <= 1u8;` in a resource body;
+- `invariant ((&p->on) as (uint8*))[0] <= 1u8` in the loop.
+
+Checked examples: `mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md`,
+`mdtests/a_bool_read_after_a_copy_of_a_good_byte.md`,
+`mdtests/a_bool_read_after_a_byte_write_is_refused.md` and
+`mdtests/a_bool_read_after_a_representation_copy_is_refused.md`.
 
 ## Requirements are safety facts
 

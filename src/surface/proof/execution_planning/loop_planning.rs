@@ -544,8 +544,7 @@ fn loop_exit_recorded_states(
             state.clone(),
         );
     }
-    let iterations = crate::kernel::KernelTermImport::default().integer(&iterations.clone().into());
-    recorded_states.record_loop_iterations_root(loop_index, iterations);
+    recorded_states.record_loop_iterations(loop_index, iterations);
     recorded_states
 }
 
@@ -659,10 +658,17 @@ pub(super) fn scoped_loop_exit_facts(
             .map(|_| std::cell::OnceCell::new())
             .collect::<Vec<_>>();
         let exit_scope = |index: usize| {
-            let (state, facts) = &exits[index];
+            let (state, source) = &exits[index];
             let (records, available) = exit_inputs[index].get_or_init(|| {
-                let mut available = context.pure_facts.clone();
-                available.extend(facts.iter().map(|fact| fact.proposition().clone()));
+                // A single unchanged exit passes its exact fact stream through
+                // the join. Only its program points and state are exit-local.
+                let available = if source.shares_storage_with(facts) {
+                    outer_facts.clone()
+                } else {
+                    let mut available = context.pure_facts.clone();
+                    available.extend(source.iter().map(|fact| fact.proposition().clone()));
+                    available
+                };
                 (
                     loop_exit_recorded_states(loop_index, state, iterations, context, environment),
                     available,
@@ -729,6 +735,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     tactics: &[ProofTactic],
     loop_entry: &ExecutionState,
     exit_state: &ExecutionState,
+    iterations: &crate::kernel::IntegerTerm,
     exit_facts: &crate::kernel::ExecutionFacts,
     guard_points: Option<&RecordedRegionPoints>,
     context: &PlanningExecutionContext,
@@ -750,6 +757,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
         ProgramPointKind::Entry,
         loop_entry.clone(),
     );
+    recorded_states.record_loop_iterations(loop_index, iterations);
     if let Some(points) = guard_points {
         recorded_states.record_region_points(points);
     }
@@ -774,6 +782,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     .with_surface_local_scope(&phase_proof_scope(environment))
     .with_clause_scope(loop_clause_scope(environment, loop_index))
     .with_observation_environment(environment.function, environment.resource_environment)
+    .with_loop_iterations(iterations)
     .with_nested_tactic_capture(
         expansion_capture
             .as_deref()
@@ -1208,6 +1217,17 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     })?;
     let invariant_surfaces =
         loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
+    // The generated maintenance proof is written in the original loop
+    // scope. Keep names introduced by obtain instead of printing the
+    // resolved witness as an anonymous kernel value.
+    let declared_invariant_surfaces: Vec<_> = environment
+        .function_block
+        .structural_clauses()
+        .for_loop(loop_index)
+        .into_iter()
+        .flat_map(StructuralClause::items)
+        .map(|item| item.proposition().clone())
+        .collect();
     let frontier = loop_preservation_frontier(
         loop_index,
         loop_body_statement_index,
@@ -1245,14 +1265,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             structural_measure: structural_measure.map(str::to_string),
             // Generated back-edge proofs use the invariant's written
             // bindings from the loop's lexical scope.
-            declared_invariant_surfaces: environment
-                .function_block
-                .structural_clauses()
-                .for_loop(loop_index)
-                .into_iter()
-                .flat_map(StructuralClause::items)
-                .map(|item| item.proposition().clone())
-                .collect(),
+            declared_invariant_surfaces: declared_invariant_surfaces.clone(),
             loop_head_premises: Vec::new(),
             binders: preservation.binders().to_vec(),
             binder_names: Arc::new({
@@ -1401,8 +1414,6 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         &mut unfinished,
         None,
     )?;
-    let invariant_surfaces =
-        loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
     let invariant_premise_surfaces = invariant_surfaces
         .iter()
         .map(|surface| {
@@ -1418,8 +1429,10 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut closers = vec![None; leaves.len()];
     let mut final_exit_candidates = Vec::new();
     let mut early_exits = Vec::new();
-    // The points each leaving path recorded during its pass, from the start
-    // of the pass on: after the loop they name that pass's points.
+    // One entry for each way out of the loop. A path that leaves by a `break`
+    // or a test inside its pass holds the points it recorded, from the start
+    // of the pass on: after the loop they name that pass's points. A way out
+    // that keeps no points, such as a false guard at the head, still counts.
     let pass_start = enclosing_states.history_mark();
     let mut exit_points = Vec::new();
     let mut return_exits = Vec::new();
@@ -1431,6 +1444,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut seen_final_exits = SeenLoopExits::default();
     let mut seen_early_exits = SeenLoopExits::default();
     let mut back_edge_states = Vec::new();
+    let mut exits_at_head = false;
     let mut next_kernel_variable = preservation.next_kernel_variable();
 
     let mut nested_loop_rules = Vec::new();
@@ -1570,12 +1584,12 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         if is_terminal_return_exit || is_early_exit {
             // Nothing is closed on an exit path, so nothing is planned here.
         } else if !has_retained_invariant_body && region_solve.is_some() {
-            if invariant_surfaces.len() != invariant_checks.len() {
+            if declared_invariant_surfaces.len() != invariant_checks.len() {
                 return Err(leaf.step_error(
                     "surface invariants do not align with the lowered invariant bundle",
                 ));
             }
-            for (index, invariant) in invariant_surfaces.iter().enumerate() {
+            for (index, invariant) in declared_invariant_surfaces.iter().enumerate() {
                 let scope = leaf.driver().open_have(invariant.clone())?;
                 let Some(proved) = (scope)
                     .driver()
@@ -1641,11 +1655,22 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                     )
                 })?
         };
-        // An iteration that returns to the head is on no exit's path: the
-        // loop rule reads its writes from this state.
-        if let Some(state) = boundary.as_ref().and_then(LoopBoundary::back_edge_state) {
-            back_edge_states.push(state.clone());
+        // An iteration that returns to the head, or leaves through the head's
+        // own exit, is on no exit's path: the loop rule reads its writes from
+        // this state.
+        if let Some(boundary) = &boundary
+            && (boundary.back_edge_state().is_some() || boundary.exits_at_head())
+        {
+            if let Some(reason) = preservation.unabstracted_write(
+                boundary.state(),
+                environment.function.composite_resource_definitions(),
+                boundary.prepared_edge().assumptions(),
+            ) {
+                return Err(checked.step_error(reason));
+            }
+            back_edge_states.push(boundary.state().clone());
         }
+        exits_at_head |= boundary.as_ref().is_some_and(LoopBoundary::exits_at_head);
         let checked_execution = checked.execution_view()?.execution.clone();
         next_kernel_variable =
             next_kernel_variable.max(checked_execution.core.kernel_variable_mark());
@@ -1786,6 +1811,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             ) {
                 final_exit_candidates.push(exit);
             }
+            exit_points.push(RecordedRegionPoints::default());
         } else if is_early_exit {
             let points = context_execution
                 .presentation
@@ -1852,6 +1878,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             ) {
                 final_exit_candidates.push(candidate);
             }
+            exit_points.push(RecordedRegionPoints::default());
         }
         let closer_tactics = if is_terminal_return_exit
             || is_early_exit
@@ -1922,6 +1949,9 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     if let Some(frontier) = deferred_frontier {
         return Err(frontier);
     }
+    if exits_at_head {
+        exit_points.push(RecordedRegionPoints::default());
+    }
     let certificate = tree.build(closers)?;
     if let Some(site) = proof_site_for_driver.as_ref() {
         for (source, index) in selected_guards {
@@ -1960,7 +1990,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         return_exits,
         nested_loop_rules,
         exit_points,
-        back_edges: preservation.back_edges(back_edge_states),
+        back_edges: preservation.back_edges(back_edge_states, exits_at_head),
     })
 }
 

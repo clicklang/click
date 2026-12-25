@@ -389,6 +389,9 @@ pub(super) struct BinderSet {
     generated: BTreeSet<GeneratedBinderId>,
 }
 impl BinderSet {
+    pub fn is_empty(&self) -> bool {
+        self.written.is_empty() && self.generated.is_empty()
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -450,10 +453,6 @@ impl<V> ScopedBinders<V> {
             names,
             shadowed: Vec::new(),
         }
-    }
-    pub fn reset<N: Into<SurfaceBinder>>(&mut self, values: impl IntoIterator<Item = (N, V)>) {
-        self.names = values.into_iter().collect();
-        self.shadowed.clear();
     }
     pub fn scope(&self) -> crate::surface::scoped_names::Scope {
         crate::surface::scoped_names::Scope(self.shadowed.len())
@@ -596,25 +595,16 @@ impl PartialEq<SurfaceBinder> for &str {
 }
 
 impl SyntaxTerm {
-    /// The field `field` read through `base`, a `R.parameter(s)` chain. The
-    /// parameter's layout is the one the call binds, so the field is resolved
-    /// by name when the read is lowered at the call's parameter point. Its
-    /// `lowered` form names no C object, so a lowering that bypasses that
-    /// resolution refuses it. The parser and the raiser both build the field
-    /// here, so a raised field is the written one.
-    pub(in crate::surface) fn region_parameter_field(base: Self, field: String) -> Self {
-        let lowered = ProgramExpression::Variable(
-            format!(
-                "<{} read at its call>",
-                crate::surface::diagnostics::describe_contract_expression(&base)
-            )
-            .into(),
-        );
+    /// A field of `R.parameter(s)` or `R.result` is resolved by name using
+    /// the layout at the call. Its identity lives in `base` and `field`.
+    /// There is no cached C fragment here. In particular, don't embed a
+    /// diagnostic spelling of the call, which can change during replay.
+    pub(in crate::surface) fn call_field(base: Self, field: String) -> Self {
         Self::Field {
             base: Box::new(base),
             field,
             field_type: None,
-            lowered,
+            lowered: ProgramExpression::Variable("<field read at its call>".into()),
             offset_bytes: crate::kernel::LayoutOffset::Bytes(0),
         }
     }

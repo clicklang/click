@@ -260,7 +260,7 @@ impl PureFactContext {
             if left == right {
                 return Some(true);
             }
-            if left.blocks_proven_distinct(right) {
+            if left.addresses_proven_distinct(right) {
                 return Some(false);
             }
         }

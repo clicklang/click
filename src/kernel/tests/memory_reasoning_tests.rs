@@ -1702,10 +1702,15 @@ fn direct_separation_contains_zero_under_a_constant_lower_bound() {
             ))),
         });
 
-    assert!(assumptions.ranges_directly_disjoint_from_pointer(
-        &[crate::kernel::test_terms::int32_literal_range(owner, 0, 1)],
-        &data,
-    ));
+    // The facts hold two four-byte elements at `data`, not a third.
+    let written = [crate::kernel::test_terms::int32_literal_range(owner, 0, 1)];
+    for (width, separate) in [(4, true), (8, true), (16, false)] {
+        assert_eq!(
+            assumptions.ranges_directly_disjoint_from_access(&written, &data, width),
+            separate,
+            "{width} bytes at `data`"
+        );
+    }
 }
 
 /// The two polarities of the element length an access occupies in a range's
@@ -1757,9 +1762,106 @@ fn constant_field_offset_is_disjoint_from_earlier_constant_range() {
     let first_field = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);
     let third_field = base.offset_by_int32_root(int32_literal(2));
 
-    assert!(
-        PureFactContext::new().ranges_proven_disjoint_from_pointer(&[first_field], &third_field)
+    assert!(PureFactContext::new().ranges_proven_disjoint_from_access(
+        &[first_field],
+        &third_field,
+        4
+    ));
+}
+
+/// Byte 3 of an object lies after its address and inside its first four
+/// bytes: only an access that ends before the byte is separate from it. The
+/// position rule and a true separation of the object's other bytes both see
+/// the first byte alone, so each must place the whole access.
+#[test]
+fn a_range_after_an_address_is_separate_only_from_the_bytes_before_it() {
+    let object = Address::new(
+        AddressBase::ExternalArgument,
+        scale_int32(int32_var(Variable(101)), 4),
     );
+    let bytes = |start, end| {
+        crate::kernel::test_terms::int32_width_range(
+            object.clone(),
+            int32_literal(start),
+            int32_literal(end),
+            1,
+        )
+    };
+    let shifted = crate::kernel::test_terms::int32_width_range(
+        object.offset_by_bytes(3),
+        int32_literal(0),
+        int32_literal(1),
+        1,
+    );
+    let first_byte_apart =
+        PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(bytes(0, 1))),
+            right: Box::new(Resource::Memory(shifted.clone())),
+        });
+    for assumptions in [PureFactContext::new(), first_byte_apart] {
+        for (width, separate) in [(1, true), (4, false), (8, false)] {
+            let written = std::slice::from_ref(&shifted);
+            assert_eq!(
+                assumptions.ranges_proven_disjoint_from_access(written, &object, width),
+                separate,
+                "{width} bytes at byte 0 against byte 3"
+            );
+            assert!(
+                separate
+                    || !assumptions.ranges_directly_disjoint_from_access(written, &object, width),
+                "{width} bytes at byte 0 against byte 3, directly"
+            );
+        }
+        assert!(assumptions.ranges_proven_disjoint_from_access(
+            std::slice::from_ref(&shifted),
+            &object.offset_by_bytes(4),
+            4,
+        ));
+    }
+}
+
+/// The direct rule places the whole access too: below a symbolic start by its
+/// last byte, and beside an affine one by the full span on either side.
+#[test]
+fn a_symbolic_range_is_directly_separate_only_from_whole_accesses() {
+    let object = Address::new(
+        AddressBase::ExternalArgument,
+        scale_int32(int32_var(Variable(101)), 4),
+    );
+    let (start, end) = (int32_var(Variable(102)), int32_var(Variable(103)));
+    let bytes =
+        |start, end| crate::kernel::test_terms::int32_width_range(object.clone(), start, end, 1);
+    let written = [bytes(start.clone(), end)];
+    for (after, clear) in [(0, 1), (2, 2), (3, 4), (7, 8)] {
+        let assumptions = PureFactContext::new().assume_condition_field(
+            root_condition::signed_less_than(int32_literal(after), start.clone()),
+            true,
+        );
+        for width in [1, 2, 4, 8] {
+            assert_eq!(
+                assumptions.ranges_directly_disjoint_from_access(&written, &object, width),
+                width <= clear,
+                "{width} bytes against a range starting after byte {after}"
+            );
+        }
+    }
+
+    let index = int32_var(Variable(104));
+    let access = object.offset_by_root_elements(index.clone(), 1);
+    let at = |offset: u32| int32_sum(index.clone(), int32_literal(offset));
+    for (offset, separate) in [
+        (1, false),
+        (3, false),
+        (4, true),
+        (0u32.wrapping_sub(1), true),
+    ] {
+        let written = [bytes(at(offset), at(offset.wrapping_add(1)))];
+        assert_eq!(
+            PureFactContext::new().ranges_directly_disjoint_from_access(&written, &access, 4),
+            separate,
+            "four bytes at `i` against byte `i + {offset}`"
+        );
+    }
 }
 
 #[test]
@@ -4265,11 +4367,12 @@ fn string_literal_blocks_may_overlap_other_literals() {
     assert!(ok.observable_by_load(&merged));
     let global = AddressBase::Concrete("global:g".to_string());
     let local = AddressBase::Concrete("local:lifetime:0:tmp".to_string());
-    for declared in [&global, &local] {
-        assert!(ok.proven_distinct(declared), "{ok} vs {declared}");
-        assert!(declared.proven_distinct(&ok), "{declared} vs {ok}");
-        assert!(!ok.observable_by_load(declared));
-    }
+    assert!(ok.proven_distinct(&local));
+    assert!(local.proven_distinct(&ok));
+    assert!(!ok.observable_by_load(&local));
+    // clang stores a literal and a constant object with external linkage once.
+    assert!(!ok.proven_distinct(&global));
+    assert!(!global.proven_distinct(&ok));
     assert!(!ok.proven_distinct(&AddressBase::ExternalArgument));
     assert!(ok.observable_by_load(&AddressBase::ExternalArgument));
 }
@@ -4831,10 +4934,21 @@ fn outside_range_probe(
     query_index: KernelTerm,
     assumptions: &PureFactContext,
 ) -> bool {
+    outside_range_access_probe(range_start, range_end, query_index, 4, assumptions)
+}
+
+/// [`outside_range_probe`] for an access of `bytes` bytes at the element.
+fn outside_range_access_probe(
+    range_start: KernelTerm,
+    range_end: KernelTerm,
+    query_index: KernelTerm,
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
     let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let range = int32_range(base.clone(), range_start, range_end);
     let pointer = Address::new(AddressBase::ExternalArgument, scale_int32(query_index, 4));
-    assumptions.ranges_directly_disjoint_from_pointer(&[range], &pointer)
+    assumptions.ranges_directly_disjoint_from_access(&[range], &pointer, bytes)
 }
 
 #[test]
@@ -4852,7 +4966,15 @@ fn a_constant_length_range_bounds_its_own_outside_conclusion() {
     assert!(outside_range_probe(
         index.clone(),
         int32_sum(index.clone(), int32_literal(1)),
+        int32_difference(index.clone(), int32_literal(1)),
+        &PureFactContext::new(),
+    ));
+    // A wider access from `i - 1` reaches into the range.
+    assert!(!outside_range_access_probe(
+        index.clone(),
+        int32_sum(index.clone(), int32_literal(1)),
         int32_difference(index, int32_literal(1)),
+        16,
         &PureFactContext::new(),
     ));
 }

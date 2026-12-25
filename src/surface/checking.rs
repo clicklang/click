@@ -92,7 +92,7 @@ fn produced_range_left_uninitialized(
     resource: &ResourceClause,
     expected: &[ResourceFact],
     parameter_binding: ParameterBinding<'_>,
-    post_state: &ExecutionState,
+    [entry_state, post_state]: [&ExecutionState; 2],
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let segments = match resource {
@@ -107,19 +107,20 @@ fn produced_range_left_uninitialized(
         let Resource::Memory(range) = fact.resource() else {
             return None;
         };
-        let runs = (expected.len() == segments.len())
-            .then(|| {
-                crate::surface::lowering::contract_segment_value_runs(
-                    parameter_binding.parameters,
-                    &segments[index],
-                )
-            })
-            .flatten();
-        (!crate::kernel::memory_range_is_initialized(
-            post_state.memory(),
-            &post_state.memory_point(),
+        let segment = (expected.len() == segments.len()).then(|| &segments[index]);
+        let runs = segment.and_then(|segment| {
+            crate::surface::lowering::contract_segment_value_runs(
+                parameter_binding.parameters,
+                segment,
+            )
+        });
+        let padding = segment.and_then(crate::surface::lowering::contract_segment_padding);
+        (!crate::kernel::returned_range_is_initialized(
+            entry_state,
+            post_state,
             range,
             runs.as_deref(),
+            padding.as_ref(),
             assumptions,
         ))
         .then(|| {
@@ -196,15 +197,15 @@ pub(super) fn prove_ensure_resource<'e>(
                 .with_proof_refusal(refusal));
             }
         };
-        if guard_deferred {
-            return Ok(CheckedResourceClaim::deferred(
+        if guard_active == Some(false) {
+            return Ok(CheckedResourceClaim::inactive(
                 checked_execution,
                 path_index,
                 claim_key,
             ));
         }
-        if guard_active == Some(false) {
-            return Ok(CheckedResourceClaim::inactive(
+        if guard_deferred && guard_active.is_none() {
+            return Ok(CheckedResourceClaim::deferred(
                 checked_execution,
                 path_index,
                 claim_key,
@@ -291,15 +292,13 @@ pub(super) fn prove_ensure_resource<'e>(
                 .resources()
                 .satisfies_fact(expected, &assumptions)
         }) {
-            if !borrowed
-                && let Some(uninitialized) = produced_range_left_uninitialized(
-                    resource,
-                    &expected,
-                    parameter_binding,
-                    post_state,
-                    &assumptions,
-                )
-            {
+            if let Some(uninitialized) = produced_range_left_uninitialized(
+                resource,
+                &expected,
+                parameter_binding,
+                [entry_state, post_state],
+                &assumptions,
+            ) {
                 requirement = Some(uninitialized.clone());
                 return Err(ClickError::new(format!(
                     "`{claim_label}` failed on path {path_index}: the function produces `{uninitialized}` as initialized memory, but has not initialized every byte of it; memory a function returns unwritten is produced as `uninitialized(...)`"
@@ -315,6 +314,13 @@ pub(super) fn prove_ensure_resource<'e>(
                 .unchecked_with_facts(expected.iter().cloned()),
                 deferred_guard: false,
             });
+        }
+        if guard_deferred {
+            return Ok(CheckedResourceClaim::deferred(
+                checked_execution,
+                path_index,
+                claim_key,
+            ));
         }
         let expected = expected
             .iter()
@@ -362,40 +368,6 @@ pub(super) fn prove_ensure_resource<'e>(
             }
         }
     })
-}
-
-pub(super) fn evaluate_witness_tactic_value(
-    witness: &ProofWitness,
-    claim_label: &str,
-    path_index: usize,
-    tactic_index: usize,
-    contract_environment: ContractEnvironment<'_>,
-    pre_state: &ExecutionState,
-    post_state: &ExecutionState,
-    result: Option<FixedStateResult<'_>>,
-    assumptions: &PureFactContext,
-    spec_definitions: SpecDefinitions<'_>,
-    recorded_states: &RecordedStates,
-) -> Result<crate::kernel::ExecutionValue, ClickError> {
-    let mut active_functions = BTreeSet::new();
-    let value = evaluate_contract_expression_with_environment(
-        contract_environment.values,
-        contract_environment.array_refs,
-        pre_state,
-        post_state,
-        result,
-        assumptions,
-        witness.value(),
-        spec_definitions,
-        recorded_states,
-        &mut active_functions,
-    )
-    .map_err(|message| {
-        ClickError::new(format!(
-            "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: could not evaluate witness value: {message}"
-        ))
-    })?;
-    Ok(value)
 }
 
 pub(super) fn apply_witness_tactic(

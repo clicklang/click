@@ -168,6 +168,21 @@ pub fn interface_instance(name: &str) -> Option<(String, Vec<String>)> {
     (rest.is_empty() && method).then_some((trait_name, arguments))
 }
 
+/// The method every instance of one generic trait method shares, `Scale` and
+/// `scale` of `Scale<i32>::scale`, and whether `name` is the instance at
+/// abstract types a generic implementation has, `Scale<T>::scale`. `None` for
+/// a name that is no generic trait's interface function.
+pub fn generic_interface_method(name: &str) -> Option<((String, String), bool)> {
+    let (trait_name, arguments) = interface_instance(name)?;
+    let mut instance = trait_name.clone();
+    for argument in &arguments {
+        push_type_argument(&mut instance, argument);
+    }
+    let method = name.strip_prefix(&instance)?.to_string();
+    let at_types = |argument: &String| SCALARS.contains(&argument.as_str());
+    Some(((trait_name, method), !arguments.iter().all(at_types)))
+}
+
 /// Appends the type an inherent method's `impl` block names: `_T`, the
 /// type's own importer name's length, `_`, and that name.
 pub(crate) fn push_impl_type(encoded: &mut String, type_name: &str) {
@@ -279,6 +294,43 @@ pub fn is_option_path(segments: &[&str]) -> bool {
     matches!(segments, ["Option"] | ["core" | "std", "option", "Option"])
 }
 
+/// Library type paths have short spellings shared by Rust signatures,
+/// logical type arguments and the resources in a contract.
+pub fn library_type(segments: &[&str]) -> Option<&'static str> {
+    if is_option_path(segments) {
+        Some("Option")
+    } else if is_result_path(segments) {
+        Some("Result")
+    } else if is_vec_path(segments) {
+        Some("Vec")
+    } else {
+        None
+    }
+}
+
+/// The short library name of a qualified constructor, without its
+/// arguments. A user's type with the same last path segment stays distinct.
+pub fn library_type_base(base: &str) -> Option<&'static str> {
+    let path = rust_display_name(base)?;
+    library_type(&path.split("::").collect::<Vec<_>>())
+}
+
+/// A source argument substituted into a generic contract. A nested
+/// library type also occurs in logical positions such as Option<T>::Some.
+pub fn contract_type_argument(name: &str) -> Cow<'_, str> {
+    let (base, arguments) = split_type_arguments(name);
+    if !arguments.is_empty()
+        && let Some(short) = library_type_base(&base)
+    {
+        let arguments = arguments
+            .iter()
+            .map(|ty| contract_type_argument(ty))
+            .collect::<Vec<_>>();
+        return Cow::Owned(format!("{short}<{}>", arguments.join(", ")));
+    }
+    display_rust_names(name)
+}
+
 /// The name a sidecar's path of segments denotes: a single segment is the
 /// name itself, a longer path its [`qualified_name`].
 pub fn path_name(segments: &[&str]) -> String {
@@ -353,6 +405,49 @@ pub fn rust_display_name(name: &str) -> Option<String> {
         return Some(format!("{path}{rest}"));
     }
     operator_method_display(&path, rest)
+}
+
+/// Whether a call selector can name the function `name` by its path. A
+/// method's path omits the module of its `impl` block, and an operator
+/// method's names its trait, so neither carries the whole importer name. Such
+/// a call is selected by its position among the calls instead.
+pub fn call_path_is_whole(name: &str) -> bool {
+    let mut rest = match name.strip_prefix(PREFIX) {
+        Some(rest) => rest,
+        // A name at the crate root, with any type arguments after it.
+        None => {
+            let head = name.find("_A").unwrap_or(name.len());
+            if !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            {
+                return false;
+            }
+            &name[head..]
+        }
+    };
+    let mut arguments = false;
+    while !rest.is_empty() {
+        let Some(tail) = rest.strip_prefix('_') else {
+            return false;
+        };
+        let kind = tail.as_bytes().first();
+        let Some((segment, after)) = tail
+            .get(1..)
+            .and_then(|tail| tail.split_once('_'))
+            .and_then(|(length, tail)| tail.split_at_checked(length.parse().ok()?))
+        else {
+            // `load_Average` has no type arguments: the name is an identifier.
+            return !name.starts_with(PREFIX) && !arguments;
+        };
+        match kind {
+            Some(b'I') if !arguments => {}
+            Some(b'A') if call_path_is_whole(segment) => arguments = true,
+            _ => return false,
+        }
+        rest = after;
+    }
+    true
 }
 
 /// The operator-trait methods the importer names after their type, by method
@@ -468,7 +563,7 @@ fn decode(text: &str) -> Option<(String, &str)> {
             // A crate type argument is its own importer name, read as its path.
             let segment = match decode(segment) {
                 Some((path, "")) => path,
-                _ => segment.to_string(),
+                _ => resource_instance_display(segment).unwrap_or_else(|| segment.to_string()),
             };
             match last.strip_suffix('>') {
                 Some(open) => *last = format!("{open}, {segment}>"),
@@ -513,12 +608,6 @@ const SCALAR_NAMES: &[&str] = &[
     "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "bool",
 ];
 
-/// Whether `word` names a box's type resource at a scalar, or an option of
-/// one: `Box_A3_u64` or `Option_A10_Box_A3_u64`.
-fn boxed_scalar_instance(word: &str) -> bool {
-    word.starts_with("Box_A") || word.starts_with("Option_A") && word.contains("Box_A")
-}
-
 /// `text` with each whole identifier that names a generic resource's
 /// instance at Rust types, `Option_A39_Box_A31___rust_q_I10_box_fields_I4_Cell`,
 /// spelled as a sidecar writes it, `Option<Box<box_fields::Cell>>`.
@@ -539,7 +628,6 @@ fn display_resource_instances(text: &str) -> Cow<'_, str> {
         }
         let word = &text[start..at];
         if word.contains("_A")
-            && (word.contains(PREFIX) || boxed_scalar_instance(word))
             && let Some(display) = resource_instance_display(word)
         {
             output.push_str(&text[copied..start]);
@@ -555,8 +643,8 @@ fn display_resource_instances(text: &str) -> Cow<'_, str> {
 }
 
 /// The sidecar spelling of `name` when it is a generic resource's instance
-/// whose every type argument is a Rust item or another such instance:
-/// `Box<box_fields::Cell>` for `Box_A31___rust_q_I10_box_fields_I4_Cell`.
+/// at Rust types. A library type can own an abstract parameter directly,
+/// as in `Option<T>`, without a qualified crate path anywhere in its name.
 pub fn resource_instance_display(name: &str) -> Option<String> {
     if name.starts_with(PREFIX) {
         return None;
@@ -566,21 +654,28 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
         if base.is_empty() || base.contains(PREFIX) {
             return None;
         }
+        let rust_instance = name.contains("Box_A")
+            || name.contains(PREFIX)
+            || is_vec_path(&[base])
+            || is_option_path(&[base])
+            || is_result_path(&[base]);
+        if !rust_instance {
+            return None;
+        }
         let spelled = instance_type_arguments(name, base)?
             .iter()
             .map(|argument| {
                 rust_display_name(argument)
                     .or_else(|| resource_instance_display(argument))
-                    // A box's type resource at a scalar, `Box<u64>`, or at a
-                    // type parameter, `Box<T>`.
+                    // A scalar or type parameter may appear alongside an
+                    // owner, as in Result<Box<T>, u32>.
                     .or_else(|| {
                         let type_parameter = argument
                             .chars()
                             .next()
                             .is_some_and(|first| first.is_ascii_uppercase())
                             && argument.chars().all(|c| c.is_ascii_alphanumeric());
-                        ((base == "Box" && SCALAR_NAMES.contains(&argument.as_str()))
-                            || (base == "Box" && type_parameter))
+                        (SCALAR_NAMES.contains(&argument.as_str()) || type_parameter)
                             .then(|| argument.to_string())
                     })
             })
@@ -592,7 +687,7 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
 /// `text` with every whole importer name it contains spelled as its path.
 pub fn display_rust_names(text: &str) -> Cow<'_, str> {
     if !text.contains(PREFIX) {
-        if text.contains("Box_A") {
+        if text.contains("_A") {
             return display_resource_instances(text);
         }
         return Cow::Borrowed(text);
@@ -613,6 +708,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_call_path_is_whole_when_no_part_of_the_name_is_left_out() {
+        let cell = qualified_name(["box_fields", "Cell"]);
+        let mut boxed = "Box".to_string();
+        push_type_argument(&mut boxed, &cell);
+        let mut new = qualified_name(["Box", "new"]);
+        push_type_argument(&mut new, &boxed);
+        for name in ["walk", "load_Average", "f_A1", &new] {
+            assert!(call_path_is_whole(name), "{name}");
+        }
+        assert!(call_path_is_whole(&qualified_name(["quad", "walk"])));
+
+        // `adler2::Adler32::compute::CHUNK_SIZE` omits the `algo` module.
+        let module = qualified_name(["adler2", "algo"]);
+        let adler = qualified_name(["adler2", "Adler32"]);
+        let constant = method_path_name(&["compute", "CHUNK_SIZE"]);
+        let constant = inherent_method_name(Some(&module), &adler, &constant);
+        assert_eq!(
+            rust_display_name(&constant).as_deref(),
+            Some("adler2::Adler32::compute::CHUNK_SIZE")
+        );
+        let lanes = qualified_name(["adler2", "algo", "U32X4"]);
+        let mut in_argument = qualified_name(["Box", "new"]);
+        push_type_argument(&mut in_argument, &constant);
+        for name in [
+            constant,
+            format!("{lanes}_default"),
+            format!("{lanes}_rem_assign_u32"),
+            in_argument,
+            "<Guard as Destruct>::drop_glue".to_string(),
+        ] {
+            assert!(!call_path_is_whole(&name), "{name}");
+        }
+    }
+
+    #[test]
     fn resource_instances_at_rust_types_read_as_written() {
         let cell = qualified_name(["box_fields", "Cell"]);
         let mut boxed = "Box".to_string();
@@ -625,12 +755,29 @@ mod tests {
         );
         // A name whose arguments are not Rust items is kept.
         assert_eq!(display_rust_names("cell_A3_i32(p)"), "cell_A3_i32(p)");
+        assert_eq!(
+            display_rust_names("fold(Option_A1_T(o)); unfold(Result_A1_T_A3_u32(r));"),
+            "fold(Option<T>(o)); unfold(Result<T, u32>(r));"
+        );
         // A box of a type parameter.
         let mut generic = "Box".to_string();
         push_type_argument(&mut generic, "T");
         assert_eq!(
             display_rust_names(&format!("owns {generic}(b);")),
             "owns Box<T>(b);"
+        );
+        let mut take = qualified_name(["Option", "take"]);
+        push_type_argument(&mut take, &generic);
+        assert_eq!(
+            rust_display_name(&take).as_deref(),
+            Some("Option::take<Box<T>>")
+        );
+        let mut result = "Result".to_string();
+        push_type_argument(&mut result, &generic);
+        push_type_argument(&mut result, "u32");
+        assert_eq!(
+            display_rust_names(&format!("unfold({result}(r));")),
+            "unfold(Result<Box<T>, u32>(r));"
         );
         let mut scalar = "Box".to_string();
         push_type_argument(&mut scalar, "u64");

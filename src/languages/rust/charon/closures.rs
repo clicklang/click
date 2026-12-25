@@ -343,19 +343,24 @@ fn tuple_field_binding(statement: &u::Statement, tuple: a::LocalId) -> Option<(u
 /// Creating a closure for a `&dyn Fn` parameter builds its state from its
 /// captures, takes a reference to it and unsizes that reference:
 /// `t = &k; s = {closure} { _0: move t }; r = &s; q = &(*r); x =
-/// unsize_cast(move q)`. The importer reads this as one creation of a
-/// closure instance in `x` from the captured locals, `k`. A call through a
+/// unsize_cast(move q)`. The importer reads this as the creation of a
+/// closure instance in `s` from the captured locals, `k`, and `x` as a copy
+/// of it. The captures are read where the source writes the closure: a
+/// variable a `move` closure copied may change before the cast. A call through a
 /// `&dyn Fn` reborrows it and passes its arguments as one tuple:
 /// `r = &(*f); a = (move y,); call Fn::call(move r, move a)`, which the
 /// importer reads as a call through `r`, a copy of `f`, with `y`.
 #[derive(Default)]
 pub(super) struct ClosurePlumbing {
-    /// Locals that carry only the plumbing: a closure's state, references
-    /// to it, the references its state holds, and a call's argument tuple.
+    /// Locals that carry only the plumbing: references to a closure's
+    /// state, the references its state holds, and a call's argument tuple.
     pub(super) elided: BTreeSet<a::LocalId>,
     /// The local each closure creation assigns, with the closure's state
     /// type and its captured locals in field order.
     pub(super) creations: BTreeMap<a::LocalId, (a::TypeDeclId, Vec<a::LocalId>)>,
+    /// The closure state each `&dyn Fn` local unsized from a reference to it
+    /// stands for.
+    pub(super) unsized_states: BTreeMap<a::LocalId, a::LocalId>,
     /// The operands of each call's argument tuple, by the tuple's local.
     pub(super) dyn_arguments: BTreeMap<a::LocalId, Vec<a::Operand>>,
 }
@@ -540,28 +545,16 @@ impl Adapter<'_> {
                         _ => return Err(unsupported("closure reference not built locally")),
                     }
                 };
-                let Some(a::Rvalue::Aggregate(
-                    a::AggregateKind::Adt(state_type, None, None),
-                    fields,
-                )) = definitions.get(&state)
+                let Some(a::Rvalue::Aggregate(a::AggregateKind::Adt(state_type, None, None), _)) =
+                    definitions.get(&state)
                 else {
                     return Err(unsupported("closure state not built locally"));
                 };
-                if !matches!(
-                    self.krate
-                        .type_decls
-                        .get(state_type.id)
-                        .map(|decl| &decl.src),
-                    Some(a::TypeSource::Closure { .. })
-                ) {
+                if !self.closure_state(state_type.id) {
                     return Err(unsupported("unsized value other than a closure"));
                 }
-                let captures = state_captures(&definitions, fields, &mut plumbing)?;
-                plumbing.elided.insert(state);
                 plumbing.elided.extend(chain);
-                plumbing
-                    .creations
-                    .insert(created, (state_type.id, captures));
+                plumbing.unsized_states.insert(created, state);
             }
             // A call through `&dyn Fn` passes its arguments as one tuple.
             if let u::TerminatorKind::Call { call, .. } = &block.terminator.kind
@@ -585,8 +578,8 @@ impl Adapter<'_> {
                 plumbing.dyn_arguments.insert(tuple, operands.clone());
             }
         }
-        // A closure state built and not borrowed for a `&dyn Fn` is passed
-        // by value, for an `impl Fn` parameter: the state is the callable.
+        // The state is the callable, whether passed by value for an `impl
+        // Fn` parameter or borrowed for a `&dyn Fn`.
         for block in body.body.iter() {
             for statement in &block.statements {
                 if let u::StatementKind::Assign(target, value) = &statement.kind
@@ -734,8 +727,12 @@ impl Adapter<'_> {
         }
         // A parameter bound by nothing else is an abstract type, whose
         // values the function holds and passes on but does not read.
+        let sized = self.parameters_bound_by(generics, LangItem::Sized);
         for (id, parameter) in generics.types.iter_enumerated() {
             if callable[id.index()].is_none() {
+                if !sized.contains(&parameter.name) {
+                    return Err(unsized_parameter());
+                }
                 callable[id.index()] = Some(Type::Parameter {
                     name: parameter.name.clone(),
                 });
@@ -747,6 +744,16 @@ impl Adapter<'_> {
     /// The names of `generics`' type parameters bound by `Copy`, whose
     /// values Rust never drops.
     pub(super) fn copy_type_parameters(&self, generics: &a::GenericParams) -> BTreeSet<String> {
+        self.parameters_bound_by(generics, LangItem::Copy)
+    }
+
+    /// The names of `generics`' type parameters bound by the trait `item`.
+    /// `Sized` is among a parameter's bounds unless it is declared `?Sized`.
+    pub(super) fn parameters_bound_by(
+        &self,
+        generics: &a::GenericParams,
+        item: LangItem,
+    ) -> BTreeSet<String> {
         generics
             .trait_clauses
             .iter()
@@ -757,19 +764,16 @@ impl Adapter<'_> {
                 else {
                     return None;
                 };
-                let copy = self
+                let bound = self
                     .krate
                     .trait_decls
                     .get(trait_ref.id)
                     .and_then(|decl| decl.item_meta.lang_item.clone())
-                    == Some(LangItem::Copy);
-                copy.then(|| {
-                    generics
-                        .types
-                        .get(*id)
-                        .map(|parameter| parameter.name.clone())
-                })
-                .flatten()
+                    == Some(item.clone());
+                if !bound {
+                    return None;
+                }
+                Some(generics.types.get(*id)?.name.clone())
             })
             .collect()
     }
@@ -843,6 +847,14 @@ impl BodyAdapter<'_, '_> {
                     return Ok(Some(Some(S::Assign {
                         target: self.place(target)?,
                         value,
+                    })));
+                }
+                if let Some(state) = self.plumbing.unsized_states.get(&local) {
+                    return Ok(Some(Some(S::Assign {
+                        target: self.place(target)?,
+                        value: E::Local {
+                            name: self.local(*state)?,
+                        },
                     })));
                 }
                 // `r = &f` of an `impl Fn` parameter is the same value.
@@ -952,4 +964,11 @@ impl Adapter<'_> {
         self.closure_captures = found;
         Ok(())
     }
+}
+
+/// The refusal of a type parameter declared `T: ?Sized`: a box of an unsized
+/// type holds a length or a vtable beside the address, and boxes are
+/// imported as addresses.
+pub(super) fn unsized_parameter() -> String {
+    unsupported("type parameter that may be unsized (`?Sized`)")
 }

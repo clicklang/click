@@ -21,7 +21,11 @@
 //! Every operation touches the entries of the one block it names (O(log n)
 //! to position plus the entries it merges or visits), never unrelated blocks.
 
-use super::{Address, AddressBase, AddressOffset, AliasCandidates, HashedOrdMap, ProgramValue};
+use super::cell_store::offset_stem_and_constant;
+use super::{
+    Address, AddressBase, AddressOffset, AliasCandidates, BlockKeyed, HashedOrdMap, OffsetTree,
+    OffsetView, ProgramValue,
+};
 
 /// See the module comment.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
@@ -70,6 +74,58 @@ impl RecordBlock for Address {
 
 fn constant_start(block: &(impl RecordBlock + ?Sized), offset: i64) -> Address {
     block.constant_start(offset)
+}
+
+/// The entries whose address is computed from the object at `object`. Every
+/// parameter shares one block, so its object is the first operand of a sum
+/// nested to some depth. The offset order compares sums by their left operand
+/// first: one object's entries of one depth are a contiguous key range, and
+/// each depth costs one lookup for the range and one to see whether a deeper
+/// entry exists.
+fn object_entries<'a, V>(
+    map: &'a HashedOrdMap<Address, V>,
+    object: &Address,
+) -> Vec<(&'a Address, &'a V)> {
+    fn sum_depth(address: &Address) -> usize {
+        let mut depth = 0;
+        let mut offset = &address.offset;
+        while let OffsetView::Add(left, _) = offset.view() {
+            depth += 1;
+            offset = left;
+        }
+        depth
+    }
+    let mut entries = Vec::new();
+    let mut work = 1;
+    if object.base != AddressBase::ExternalArgument {
+        entries.extend(
+            map.range(Address::first_key_of(&object.base)..)
+                .take_while(|(at, _)| at.base == object.base),
+        );
+        crate::instrumentation::record_deterministic_work(work + entries.len());
+        return entries;
+    }
+    let bound = |offset: &AddressOffset| Address::range_bound(&object.base, offset.clone());
+    // The least offsets of the current depth, for this object and for any.
+    let mut first = object.offset.clone();
+    let mut any = AddressOffset::constant(i64::MIN);
+    for depth in 0.. {
+        let deep_enough = map
+            .range(bound(&any)..)
+            .next()
+            .is_some_and(|(at, _)| at.base == object.base && sum_depth(at) >= depth);
+        work += 1;
+        if !deep_enough {
+            break;
+        }
+        entries.extend(map.range(bound(&first)..).take_while(|(at, _)| {
+            at.base == object.base && sum_depth(at) == depth && at.object_base() == *object
+        }));
+        first = AddressOffset::first_sum_from(first);
+        any = AddressOffset::first_sum_from(any);
+    }
+    crate::instrumentation::record_deterministic_work(work + entries.len());
+    entries
 }
 
 impl InitializedBytes {
@@ -240,6 +296,41 @@ impl InitializedBytes {
             .filter(|end| *end > offset)
     }
 
+    /// The runs of `block` that meet `start..end`, clipped to it.
+    pub(crate) fn runs_meeting(
+        &self,
+        block: &Address,
+        start: i64,
+        end: i64,
+    ) -> impl Iterator<Item = (i64, i64)> + '_ {
+        let first = self
+            .run_at_or_before(block, start)
+            .map_or(start, |(run, _)| run);
+        self.entries
+            .range(constant_start(block, first)..constant_start(block, end.max(first)))
+            .filter_map(move |(key, length)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let from = key.offset.as_const()?;
+                let to = from + i64::from(*length);
+                (from < end && start < to).then_some((from.max(start), to.min(end)))
+            })
+    }
+
+    /// The runs of `block` recorded at an index rather than a constant offset.
+    pub(super) fn indexed_runs<'a>(
+        &'a self,
+        block: &'a AddressBase,
+    ) -> impl Iterator<Item = (&'a Address, u32)> + 'a {
+        use std::ops::Bound::{Excluded, Unbounded};
+        self.entries
+            .range((Excluded(constant_start(block, i64::MAX)), Unbounded))
+            .take_while(move |(at, _)| at.base == *block)
+            .map(|(at, length)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (at, *length)
+            })
+    }
+
     /// Whether one run of `block` holds every byte in `start..end`.
     pub(crate) fn covers_interval(
         &self,
@@ -406,6 +497,56 @@ impl InitializedBytes {
         true
     }
 
+    /// Forgets the `size` bytes at `pointer`, and every entry of its object
+    /// whose place among them is unknown. Visits that object's entries only.
+    /// Returns whether the record changed.
+    pub(crate) fn forget_in_object(&mut self, pointer: &Address, size: u32) -> bool {
+        let object = pointer.object_base();
+        let (stem, start) = offset_stem_and_constant(&pointer.offset);
+        let end = start.saturating_add(i64::from(size));
+        let mut kept = Vec::new();
+        let mut forgotten = Vec::new();
+        for (at, length) in object_entries(&self.entries, &object) {
+            let (at_stem, at_start) = offset_stem_and_constant(&at.offset);
+            let at_end = at_start.saturating_add(i64::from(*length));
+            if at_stem == stem {
+                if at_end <= start || end <= at_start {
+                    continue;
+                }
+                for (low, high) in [(at_start, start), (end, at_end)] {
+                    if low < high {
+                        kept.push((
+                            at.offset_by_bytes(
+                                u32::try_from(low - at_start).expect("inside a run"),
+                            ),
+                            u32::try_from(high - low).expect("a piece of a run"),
+                        ));
+                    }
+                }
+            }
+            forgotten.push(at.clone());
+        }
+        let partial = object_entries(&self.partial, &object)
+            .into_iter()
+            .map(|(at, _)| at)
+            .filter(|at| {
+                let (at_stem, at_start) = offset_stem_and_constant(&at.offset);
+                at_stem != stem || (start <= at_start && at_start < end)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for at in &forgotten {
+            self.entries.remove(at);
+        }
+        for at in &partial {
+            self.partial.remove(at);
+        }
+        for (at, length) in &kept {
+            self.record(at, *length);
+        }
+        !forgotten.is_empty() || !partial.is_empty()
+    }
+
     /// Forgets every entry of `block`: its object's lifetime ended, so a
     /// later object must start uninitialized.
     pub(crate) fn forget_block(&mut self, block: &AddressBase) {
@@ -553,6 +694,63 @@ mod tests {
 
     fn at(block: &str, offset: i64) -> Address {
         constant_start(&AddressBase::from(block), offset)
+    }
+
+    /// The addresses a parameter's entries are recorded at: the pointer and
+    /// constant, symbolic and mixed displacements of it.
+    fn parameter_addresses(parameter: u64) -> Vec<Address> {
+        let pointer = Address::symbolic(crate::kernel::Variable(parameter));
+        let index = AddressOffset::variable(crate::kernel::Variable(parameter + 100_000));
+        let symbolic = pointer.with_offset(AddressOffset::add(pointer.offset.clone(), index));
+        vec![
+            pointer.clone(),
+            pointer.offset_by_bytes(8),
+            symbolic.clone(),
+            symbolic.offset_by_bytes(8),
+        ]
+    }
+
+    #[test]
+    fn an_objects_entries_are_found_at_every_depth_of_its_offsets() {
+        let mut record = InitializedBytes::default();
+        let parameters = 931_000..931_007;
+        for parameter in parameters.clone() {
+            for address in parameter_addresses(parameter) {
+                record.record(&address, 4);
+                record.record_mask(&address.offset_by_bytes(4), 1);
+            }
+        }
+        record.record(&at("local:other", 0), 4);
+        for parameter in parameters {
+            let object = Address::symbolic(crate::kernel::Variable(parameter));
+            let walked = record
+                .entries
+                .iter()
+                .filter(|(address, _)| {
+                    address.base == object.base && address.object_base() == object
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(walked.len(), 4);
+            assert_eq!(object_entries(&record.entries, &object), walked);
+            assert_eq!(object_entries(&record.partial, &object).len(), 4);
+        }
+    }
+
+    #[test]
+    fn forgetting_in_an_object_keeps_what_lies_provably_outside() {
+        let [pointer, _, symbolic, _] = parameter_addresses(931_100).try_into().unwrap();
+        let other = parameter_addresses(931_101).swap_remove(0);
+        let mut record = InitializedBytes::default();
+        record.record(&pointer, 12);
+        record.record(&symbolic, 1);
+        record.record(&other, 4);
+        assert!(record.forget_in_object(&pointer.offset_by_bytes(4), 4));
+        assert!(record.covers(&pointer, 4));
+        assert!(!record.covers(&pointer.offset_by_bytes(4), 1));
+        assert!(record.covers(&pointer.offset_by_bytes(8), 4));
+        assert!(!record.covers(&symbolic, 1));
+        assert!(record.covers(&other, 4));
+        assert!(!record.forget_in_object(&pointer.offset_by_bytes(4), 4));
     }
 
     #[test]

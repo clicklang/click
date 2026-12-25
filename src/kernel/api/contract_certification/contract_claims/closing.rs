@@ -120,6 +120,7 @@ impl ContractClosingContext {
             goals: ContractClosingGoals::open(),
             checked_transition: None,
             effects: None,
+            returned_clauses: Default::default(),
         }
     }
 
@@ -195,6 +196,14 @@ pub struct ContractExitObligations {
     goals: ContractClosingGoals,
     checked_transition: Option<CheckedResourceTransition>,
     effects: Option<Arc<PreparedEffectGoals>>,
+    returned_clauses: Arc<std::sync::Mutex<Option<ReturnedClausesCheck>>>,
+}
+
+/// Whether every returned clause has a meaning at this outcome under `facts`.
+/// The claims of one outcome share it; a resource change starts another.
+struct ReturnedClausesCheck {
+    facts: PureFactContext,
+    refusal: Option<RuntimeError>,
 }
 
 /// Evidence supplied by the checked resource producer, not a closed goal.
@@ -293,6 +302,7 @@ impl ContractExitObligations {
                 .reopen(ContractClosingGoal::AllocationLifetime),
             checked_transition: None,
             effects: None,
+            returned_clauses: Default::default(),
             ..self.clone()
         }
     }
@@ -334,6 +344,7 @@ impl ContractExitObligations {
                         assumptions,
                         Some(entry),
                     )
+                    .is_ok()
                 })
         {
             return Err(
@@ -365,6 +376,65 @@ impl ContractExitObligations {
             },
             outcome,
         ))
+    }
+
+    /// Refuses a resource claim whose contract returns a clause with no
+    /// meaning at this outcome. The checked transition evaluated every clause.
+    pub fn check_returned_clauses_defined(
+        &self,
+        outcome: &FunctionOutcome,
+        assumptions: &PureFactContext,
+    ) -> Result<(), RuntimeError> {
+        if self.checked_transition.is_some() {
+            return Ok(());
+        }
+        let mut retained = self
+            .returned_clauses
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let refusal = match &*retained {
+            Some(check) if check.facts.holds_the_facts_of(assumptions) => check.refusal.clone(),
+            _ => {
+                let refusal = self.undefined_returned_clause(outcome, assumptions);
+                *retained = Some(ReturnedClausesCheck {
+                    facts: assumptions.clone(),
+                    refusal: refusal.clone(),
+                });
+                refusal
+            }
+        };
+        refusal.map_or(Ok(()), Err)
+    }
+
+    fn undefined_returned_clause(
+        &self,
+        outcome: &FunctionOutcome,
+        assumptions: &PureFactContext,
+    ) -> Option<RuntimeError> {
+        let context = &self.context;
+        let entry = context.transition_entry.get_or_init(|| {
+            crate::kernel::functions::ReturnResourceEntry::bind(
+                &context.transition_caller,
+                &context.function,
+                &context.arguments,
+            )
+        });
+        crate::instrumentation::measure_operation(
+            "kernel",
+            "return resources",
+            "return resources: clause meaning",
+            || {
+                crate::kernel::functions::undefined_return_resource_clause(
+                    &context.transition_caller,
+                    &context.function,
+                    &context.arguments,
+                    outcome,
+                    assumptions,
+                    entry.as_ref(),
+                )
+            },
+        )
+        .map(|error| *error)
     }
 
     /// The ordinary closer reads its own outcome's producer publication,
@@ -452,8 +522,7 @@ impl ContractExitObligations {
         let mut proved = self.clone();
         match kind {
             ContractClosingGoal::ReturnedResources => {
-                if !outcome.is_exceptional
-                    && let FunctionOutcome::RuntimeError(error) = specification.outcome()
+                if let FunctionOutcome::RuntimeError(error) = specification.outcome()
                     && ((self.context.complete_boundary && self.checked_transition.is_none())
                         || !crate::kernel::functions::is_deferred_conditional_resource_effect_error(
                             error,
@@ -494,10 +563,19 @@ impl ContractExitObligations {
                 }
             }
             ContractClosingGoal::AllocationLifetime => {
-                if !outcome.is_exceptional
-                    && self.context.complete_boundary
-                    && self.checked_transition.is_none()
-                {
+                if !outcome.is_exceptional {
+                    crate::kernel::functions::check_fresh_result(
+                        &self.context.caller,
+                        &outcome.state,
+                        &outcome.result,
+                        &self.context.function,
+                        &self.context.arguments,
+                        facts.assumptions(),
+                        &mut ExecutionBudget::beside_live_state(),
+                    )
+                    .map_err(ContractClosingRefusal::Runtime)?;
+                }
+                if self.context.complete_boundary && self.checked_transition.is_none() {
                     self.prove_allocation_lifetime(outcome, claims, facts)?;
                 }
             }
@@ -524,7 +602,7 @@ impl ContractExitObligations {
                         )?;
                     }
                 }
-                self.prove_footprint(outcome, facts.assumptions())?;
+                self.prove_footprint(outcome, claims, facts.assumptions())?;
             }
         }
         proved.goals = proved.goals.close(kind);
@@ -781,8 +859,11 @@ impl ContractExitObligations {
         for claim in &context.resource_claims {
             match claims.evidence(claim.key()) {
                 Some(crate::kernel::proof::ClaimGoalEvidence::Resource(receipt)) => {
+                    // A deferred clause names nothing it returns here. The
+                    // exit check below reads the clauses itself.
                     if receipt.defers_resource_transition {
-                        return Ok(());
+                        all_checked = false;
+                        continue;
                     }
                     returned = returned
                         .unchecked_with_facts(receipt.returned_resources.facts().iter().cloned());
@@ -790,6 +871,8 @@ impl ContractExitObligations {
                 _ => all_checked = false,
             }
         }
+        // A throw leaves a value, but `result` does not name it.
+        let returned_value = (!outcome.is_exceptional).then_some(&outcome.result);
         let mut budget = ExecutionBudget::beside_live_state();
         // Returned resource claims have already accounted for the borrowed
         // and produced units. Allocation checking consumes those descriptions
@@ -797,7 +880,7 @@ impl ContractExitObligations {
         let result = if all_checked {
             crate::kernel::functions::unreturned_allocation_with_checked_returned_resources(
                 &outcome.state,
-                &outcome.result,
+                returned_value,
                 &context.function,
                 &context.arguments,
                 &returned,
@@ -807,7 +890,7 @@ impl ContractExitObligations {
             crate::kernel::functions::unreturned_allocation_at_function_exit(
                 &context.caller,
                 &outcome.state,
-                &outcome.result,
+                returned_value,
                 &context.function,
                 &context.arguments,
                 assumptions,
@@ -827,9 +910,38 @@ impl ContractExitObligations {
         Ok(())
     }
 
+    /// The memory this exit hands its caller. Every caller forgets what it
+    /// knew of it, as of memory it passed in, so writes there are declared.
+    fn returned_memory(
+        &self,
+        outcome: &OutcomeProofCore,
+        claims: &OutcomeClaimGoals,
+        assumptions: &PureFactContext,
+    ) -> Vec<MemoryRange> {
+        self.context
+            .resource_claims
+            .iter()
+            .filter_map(|claim| match claims.evidence(claim.key()) {
+                Some(crate::kernel::proof::ClaimGoalEvidence::Resource(receipt)) => Some(receipt),
+                _ => None,
+            })
+            .flat_map(|receipt| receipt.returned_resources.facts())
+            .filter_map(|fact| {
+                crate::kernel::functions::checked_owned_memory_ranges(
+                    fact,
+                    self.context.function.composite_resource_definitions(),
+                    &outcome.state,
+                    assumptions,
+                )
+            })
+            .flatten()
+            .collect()
+    }
+
     fn prove_footprint(
         &self,
         outcome: &OutcomeProofCore,
+        claims: &OutcomeClaimGoals,
         assumptions: &PureFactContext,
     ) -> Result<(), ContractClosingRefusal> {
         let context = &self.context;
@@ -873,7 +985,12 @@ impl ContractExitObligations {
             ));
         }
         if empty {
-            check_empty_footprint(&context.caller, &writes, assumptions)?;
+            check_writes_to_new_or_returned_memory(
+                &context.caller,
+                &writes,
+                || self.returned_memory(outcome, claims, assumptions),
+                assumptions,
+            )?;
         }
         if framed {
             let has_storage_write = writes
@@ -916,14 +1033,35 @@ impl ContractExitObligations {
 
 /// The empty footprint: no write the history records reaches memory that
 /// existed before the call. Storage the function created is its own.
+#[cfg(any(test, feature = "test-support"))]
 pub fn check_empty_footprint(
     caller: &ExecutionState,
     writes: &crate::kernel::RecordedWrites,
     assumptions: &PureFactContext,
 ) -> Result<(), ContractClosingRefusal> {
-    for (pointer, _) in &writes.accesses {
+    check_writes_to_new_or_returned_memory(caller, writes, Vec::new, assumptions)
+}
+
+/// No write the history records reaches memory that existed before the call,
+/// except memory the function hands back: `returned`, read only when a write
+/// needs it.
+fn check_writes_to_new_or_returned_memory(
+    caller: &ExecutionState,
+    writes: &crate::kernel::RecordedWrites,
+    returned: impl FnOnce() -> Vec<MemoryRange>,
+    assumptions: &PureFactContext,
+) -> Result<(), ContractClosingRefusal> {
+    let returned = std::cell::LazyCell::new(returned);
+    let is_returned = |written: &MemoryRange| {
+        returned.iter().any(|range| {
+            range.is_unnamed_footprint()
+                || crate::kernel::memory_range_covers(range, written, assumptions)
+        })
+    };
+    for (pointer, extent) in &writes.accesses {
         if !writes.created.contains(&pointer.base)
             && preexisting_write(pointer, caller, assumptions)
+            && !is_returned(&MemoryRange::of_access(pointer, *extent))
         {
             return Err(ContractClosingRefusal::Write(pointer.clone()));
         }
@@ -933,6 +1071,7 @@ pub fn check_empty_footprint(
             && preexisting_write(range.base(), caller, assumptions)
             && (!memory_holds_live_heap_allocation_at(before, range.base(), assumptions)
                 || memory_holds_live_heap_allocation_at(caller.memory(), range.base(), assumptions))
+            && !is_returned(range)
         {
             return Err(ContractClosingRefusal::Range(range.clone()));
         }
@@ -977,6 +1116,10 @@ fn preexisting_write(
     while let Some(candidate) = pending.pop() {
         if !seen.insert(candidate.clone()) {
             continue;
+        }
+        // Nothing can change a string literal.
+        if matches!(candidate.base, AddressBase::StringLiteral { .. }) {
+            return false;
         }
         if !candidate.base.is_local_block()
             && !candidate.base.is_havoc_block()

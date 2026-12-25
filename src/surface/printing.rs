@@ -296,6 +296,12 @@ fn integer_comparison_type(other: &SyntaxTerm) -> Option<&'static str> {
     }
 }
 
+/// Whether a printed comparison types this operand's arithmetic itself. An
+/// operand it does not type needs its cast from whoever produces it.
+pub(super) fn comparison_types_arithmetic(expression: &SyntaxTerm) -> bool {
+    machine_arithmetic(expression, None).is_some()
+}
+
 /// Preserve the existing machine-arithmetic type barrier both at states
 /// and in current-state comparison operands. Mathematical Integer operands
 /// do not receive a machine cast. `comparison` is the integer type the
@@ -505,6 +511,29 @@ fn value_equality(proposition: &SyntaxProposition) -> Option<(&SyntaxTerm, &Synt
     .then_some((left, right))
 }
 
+/// A message spells a renamed binder as it was written, unless the text it
+/// stands in already uses that name for something else. Source text keeps the
+/// identity, which comparisons and certificate naming read.
+fn with_written_binder(
+    text: String,
+    binder: &SurfaceBinder,
+    written: Option<&str>,
+    mode: PropositionSpelling,
+) -> String {
+    let (SurfaceBinder::Generated(identity), Some(written)) = (binder, written) else {
+        return text;
+    };
+    if mode != PropositionSpelling::Diagnostic
+        || crate::kernel::GeneratedBinderSpellingScope::is_active()
+        || text
+            .split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_')
+            .any(|word| word == written)
+    {
+        return text;
+    }
+    text.replace(&identity.to_string(), written)
+}
+
 pub(super) fn print_proposition(
     proposition: &SyntaxProposition,
     mode: PropositionSpelling,
@@ -649,23 +678,27 @@ pub(super) fn print_proposition(
         SyntaxProposition::ForAll {
             click_type,
             name,
+            written_name,
             body,
-            ..
-        } => format!(
-            "forall ({name}: {}) {{ {} }}",
-            validation::describe_click_type(click_type),
-            print_proposition(body, mode)
-        ),
-        SyntaxProposition::Exists {
+        }
+        | SyntaxProposition::Exists {
             click_type,
             name,
+            written_name,
             body,
-            ..
-        } => format!(
-            "exists ({name}: {}) {{ {} }}",
-            validation::describe_click_type(click_type),
-            print_proposition(body, mode)
-        ),
+        } => {
+            let quantifier = if matches!(proposition, SyntaxProposition::ForAll { .. }) {
+                "forall"
+            } else {
+                "exists"
+            };
+            let text = format!(
+                "{quantifier} ({name}: {}) {{ {} }}",
+                validation::describe_click_type(click_type),
+                print_proposition(body, mode)
+            );
+            with_written_binder(text, name, written_name.as_deref(), mode)
+        }
         SyntaxProposition::RangeAll { start, end, .. }
         | SyntaxProposition::RangeAny { start, end, .. }
             if let Some(predicate) = lambdas::range_predicate(proposition) =>
@@ -686,8 +719,8 @@ pub(super) fn print_proposition(
             start,
             end,
             item,
+            written_item,
             body,
-            ..
         } => {
             let body = print_proposition(body, mode);
             let (start, end) = (
@@ -700,15 +733,16 @@ pub(super) fn print_proposition(
             ) {
                 format!("({start}..{end}).all(|{item}| {{ {body} }})")
             } else {
-                format!("({start}..{end}).all({item} => {body})")
+                let text = format!("({start}..{end}).all({item} => {body})");
+                with_written_binder(text, item, written_item.as_deref(), mode)
             }
         }
         SyntaxProposition::RangeAny {
             start,
             end,
             item,
+            written_item,
             body,
-            ..
         } => {
             let body = print_proposition(body, mode);
             let (start, end) = (
@@ -721,7 +755,8 @@ pub(super) fn print_proposition(
             ) {
                 format!("({start}..{end}).any(|{item}| {{ {body} }})")
             } else {
-                format!("({start}..{end}).any({item} => {body})")
+                let text = format!("({start}..{end}).any({item} => {body})");
+                with_written_binder(text, item, written_item.as_deref(), mode)
             }
         }
         SyntaxProposition::PredicateCall { name, arguments }
@@ -749,11 +784,7 @@ pub(super) fn print_proposition(
             format!(
                 "{name}{}({})",
                 arguments.type_suffix(),
-                arguments
-                    .iter()
-                    .map(describe_contract_expression)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                arguments.spellings().collect::<Vec<_>>().join(", ")
             )
         }
     }
@@ -1535,7 +1566,12 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::Close | ProofTactic::CloseUnreachable | ProofTactic::CloseByFact => {
             line(output, &prefix, CLOSE_CALL)
         }
-        ProofTactic::ArithmeticUsing(premises) => write_deduce(output, premises, indent),
+        ProofTactic::CheckUintn(premises) => {
+            write_citations(output, "check_uintn", premises, indent)
+        }
+        ProofTactic::ArithmeticUsing(premises) => {
+            write_citations(output, "deduce", premises, indent)
+        }
         ProofTactic::IntroBlock { binder, body } => {
             let name = binder.as_ref().map(ToString::to_string).unwrap_or_default();
             line(output, &prefix, &format!("intro({name}) {{"));
@@ -1546,7 +1582,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::IntroAs(name) => line(output, &prefix, &format!("let {name} = intro();")),
         ProofTactic::IntroBinder(name) => line(output, &prefix, &format!("let {name} = intro();")),
         ProofTactic::Enumerate => line(output, &prefix, "enumerate();"),
-        ProofTactic::Deduce(deduce) => write_deduce(output, &deduce.premises, indent),
+        ProofTactic::Deduce(deduce) => write_citations(output, "deduce", &deduce.premises, indent),
 
         ProofTactic::CloseInvariants => line(output, &prefix, "close_invariants();"),
         ProofTactic::CloseInvariantsBy(body) => {
@@ -1620,7 +1656,7 @@ fn write_proof(output: &mut String, proof: &SourceProof, indent: usize) {
     output.push('}');
 }
 
-fn write_deduce(output: &mut String, premises: &[SyntaxProposition], indent: usize) {
+fn write_citations(output: &mut String, name: &str, premises: &[SyntaxProposition], indent: usize) {
     let arguments = premises
         .iter()
         .map(source_click_proposition)
@@ -1629,7 +1665,7 @@ fn write_deduce(output: &mut String, premises: &[SyntaxProposition], indent: usi
     wrapped_line(
         output,
         &"    ".repeat(indent),
-        &format!("deduce({arguments});"),
+        &format!("{name}({arguments});"),
     );
 }
 
@@ -1777,8 +1813,7 @@ fn format_theorem_application(application: &TheoremApplication) -> String {
         application.arguments.type_suffix(),
         application
             .arguments
-            .iter()
-            .map(describe_contract_expression)
+            .spellings()
             .collect::<Vec<_>>()
             .join(", ")
     )
@@ -1913,6 +1948,24 @@ mod tests {
             panic!("expected a requirement");
         };
         assert_eq!(original, roundtrip, "{written}");
+    }
+
+    #[test]
+    fn raised_uint128_literals_reparse_in_proof_source() {
+        let word = |n| {
+            SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint128_literal(n))
+        };
+        let proposition = SyntaxProposition::Comparison {
+            left: word(1 << 127),
+            operator: ComparisonOperator::LessEqual,
+            right: word(u128::MAX),
+        };
+        let source = source_click_proposition(&proposition);
+        assert!(
+            source.contains(&format!("({} : uint128)", u128::MAX)),
+            "{source}"
+        );
+        parser::parse(&format!("theorem wide() {{ ensures {source}; }}")).unwrap();
     }
 
     #[test]

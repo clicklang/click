@@ -1799,7 +1799,7 @@ fn false_guard_can_keep_a_checked_successor_separate_from_break() {
         Vec::new(),
         Vec::new(),
         &[],
-        Some(&mut |_, _, _, _| Some(LoopOtherwiseExit::Finishing(ExecutionFacts::default()))),
+        Some(&mut |_, _, _, _, _| Some(LoopOtherwiseExit::Finishing(ExecutionFacts::default()))),
         Some(&|_, _, _, facts, check_interface| {
             checked_interfaces.borrow_mut().push(check_interface);
             (vec![true; facts.iter().count()], Vec::new())
@@ -2802,7 +2802,7 @@ fn the_execution_identity_counter_refuses_at_the_first_reserved_range() {
     // quantifier base (`2_000_000`) and algebraic base (`4_000_000`). Spec
     // fold binders have their own origin, so no execution identity is one.
     for name in ["index", "accumulator", "item"] {
-        let binder = crate::kernel::spec::spec_fold_bound_variable(&name.into(), 0);
+        let binder = crate::kernel::spec::spec_fold_bound_variable(&name.into(), 0, 0);
         assert!(
             binder.is_spec_fold_binder() && binder != Variable(binder.0),
             "a spec fold binder must be no identity an execution can issue"
@@ -3053,7 +3053,7 @@ fn a_spec_fold_binder_is_no_other_producer_s_identity() {
     let mut allocated = std::collections::BTreeSet::new();
     for name in ["accumulator", "item", "index", "sum", "nested"] {
         for salt in [0, 1] {
-            let variable = crate::kernel::spec::spec_fold_bound_variable(&name.into(), salt);
+            let variable = crate::kernel::spec::spec_fold_bound_variable(&name.into(), salt, 0);
             assert!(
                 variable.is_spec_fold_binder(),
                 "{name} salt {salt}: {variable:?}"

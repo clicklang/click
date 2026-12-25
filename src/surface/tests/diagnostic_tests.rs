@@ -4933,6 +4933,74 @@ fn a_cast_of_a_pure_value_in_a_resource_fact_is_a_type_error() {
 }
 
 #[test]
+fn generic_arithmetic_in_a_step_proof_reports_a_type_error() {
+    for case in ["ambiguous", "range"] {
+        let path =
+            crate::workspace_root().join(format!("mdtests/generic_arithmetic_step_{case}.md"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let fixture = crate::inputs::parse_mdtest(&path, &source).unwrap();
+        let click = fixture.click_source.as_deref().unwrap();
+        let sources = crate::source::source_refs(&fixture.c_sources);
+        let error = verify_c_sources(click, &sources).expect_err(case);
+        assert_eq!(error.kind(), ClickErrorKind::Type, "{}", error.report());
+        assert_eq!(
+            error.proof_declaration(),
+            Some("check"),
+            "{}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+fn malformed_bound_declarations_are_type_errors() {
+    for (source, expected) in [
+        (
+            "bound Tag<T> {} instance Tag<int> {} instance Tag<int32> {}",
+            "conflicting instances of `Tag<int32>`",
+        ),
+        (
+            "bound Tag<T> {} bound Tag<T> {}",
+            "duplicate bound declaration `Tag`",
+        ),
+    ] {
+        let error = verify_c_sources(source, &[]).unwrap_err();
+        let report = error.report();
+        assert_eq!(error.kind(), ClickErrorKind::Type, "{report}");
+        assert!(report.contains(expected), "{report}");
+    }
+}
+
+#[test]
+fn a_proof_step_names_the_bound_its_call_does_not_meet() {
+    let declarations = "bound Tag<T> {} instance Tag<uint32> {}
+        predicate same<T: Tag>(x: T) { x == x }
+        function count<T: Tag>(x: T) -> Integer { to_integer(1) }";
+    let theorem = |parameter: &str, proof: &str| {
+        format!(
+            "{declarations} theorem t{parameter} {{ ensures 0 == 0 by {{ {proof} close(); }} }}"
+        )
+    };
+    let predicate = "have same(x) by { reveal(same(x)); close(); }";
+    let function = "have count(x) == count(x) by close();";
+    for proof in [predicate, function] {
+        verify_c_sources(&theorem("(x: uint32)", proof), &[]).unwrap();
+        for (parameter, expected) in [
+            ("(x: int32)", "type `int32` has no instance of `Tag`"),
+            (
+                "<U>(x: U)",
+                "type parameter `U` requires the bound `U: Tag`",
+            ),
+        ] {
+            let error = verify_c_sources(&theorem(parameter, proof), &[]).unwrap_err();
+            let report = error.report();
+            assert_ne!(error.kind(), ClickErrorKind::Internal, "{report}");
+            assert!(report.contains(expected), "{report}");
+        }
+    }
+}
+
+#[test]
 fn a_range_over_a_function_pointer_is_a_type_error() {
     // A function pointer points to code, which has no cells, so a range
     // over one is refused in the clause, not reported as unclassified.
@@ -5247,4 +5315,103 @@ fn a_wide_range_bound_read_raises_the_same_rootless_or_rooted() {
     };
     assert_eq!(describe(written), "data[0u64..*len]");
     assert_eq!(describe(rooted), "data[0u64..*len]");
+}
+
+/// The last pass of a `do` loop, and a failed test that changes state, reach
+/// `loop ensuring` only through `otherwise`, so the refusal points there. A
+/// loop that has the block, or a plain test before its body, gets no such line.
+#[test]
+fn a_refused_loop_ensuring_points_to_otherwise_when_the_last_pass_is_lost() {
+    let report = |c: &str, fact: &str, otherwise: &str| {
+        let source = format!(
+            r#"verifying "count.c";
+            int32 count() {{
+                ensures true;
+            }} by {{
+                step_until(loop(0).entry);
+                loop ensuring {{ fact {fact}; }} {{
+                    invariant 0 <= i and i <= 3;
+                    decreases 4 - i;
+                    {otherwise}
+                }}
+            }}"#
+        );
+        verify_c_sources(&source, &[("count.c", c)])
+            .expect_err("the fact is not established")
+            .concise_report()
+    };
+    let do_loop = "int count(void) { int i = 0; do { i = i + 1; } while (i < 3); return i; }";
+    let assigning =
+        "int count(void) { int i = 0; int r = 0; while ((r = i) < 3) { i = i + 1; } return i; }";
+    let plain = "int count(void) { int i = 0; while (i < 3) { i = i + 1; } return i; }";
+    let help = "help: what this loop's last pass or failed test establishes";
+    for (c, fact, otherwise, expected) in [
+        (do_loop, "i == 4", "", true),
+        (assigning, "r == 4", "", true),
+        (do_loop, "i == 4", "otherwise { have i >= 3; }", false),
+        (plain, "i == 4", "", false),
+    ] {
+        let report = report(c, fact, otherwise);
+        assert!(report.contains("did not establish fact"), "{report}");
+        assert_eq!(report.contains(help), expected, "{report}");
+    }
+}
+
+#[test]
+fn an_external_contract_no_call_can_use_is_reported_as_unsupported() {
+    let c = "int g(int b);\nint f(int b) { return g(b); }\n";
+    for clause in [
+        "requires at(function.entry, b == b); ensures true;",
+        "ensures at(function.exit, result == result);",
+    ] {
+        let source = format!(
+            "verifying \"g.c\";\n\
+             extern int32 g(int32 b) {{ {clause} }}\n\
+             int32 f(int32 b) {{ ensures true; }}\n"
+        );
+        let error = verify_c_sources(&source, &[("g.c", c)]).expect_err(clause);
+        let report = error.report();
+        assert_eq!(error.kind(), ClickErrorKind::Unsupported, "{report}");
+        assert!(report.contains("cannot be applied opaquely"), "{report}");
+        assert!(report.contains("a clause uses `at(...)`"), "{report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verify both the conditional view and its decided control"]
+fn opening_a_view_with_an_undecided_guard_is_a_tactic_refusal() {
+    let sources = [("tiny.c", "void f(int x) {}")];
+    let source = r#"verifying "tiny.c";
+        resource maybe(x: int32) { if x == 0 {} }
+        void f(int x) { views maybe(x); } by { with(maybe(x)) {} }
+    "#;
+    let error = verify_c_sources(source, &sources).unwrap_err();
+    assert_eq!(error.proof_refusal(), Some(ProofRefusal::Tactic));
+    let report = error.report();
+    assert!(report.contains("condition is undecided"), "{report}");
+    assert!(report.contains("prove it or its negation"), "{report}");
+    assert!(!report.contains("internal error"), "{report}");
+    let decided = source.replace("views maybe(x);", "views maybe(x); requires x == 0;");
+    verify_c_sources(&decided, &sources).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verify both the pointer distance and its defined control"]
+fn a_pointer_distance_with_an_unsigned_offset_names_the_missing_requirement() {
+    let source = r#"theorem f(p: uint8*, q: uint8*, i: uint64) {
+        requires same_allocation(p, q);
+        ensures to_integer(q - (p + i)) == 0;
+    }"#;
+    let error = verify_click_theorems(source).unwrap_err();
+    let report = error.report();
+    assert_eq!(error.kind(), ClickErrorKind::Proof, "{report}");
+    assert!(report.contains("defined((q - (p + i)))"), "{report}");
+    assert!(!report.contains("as int64"), "{report}");
+    let proved = source.replace(
+        "ensures",
+        "requires p != 0 and q != 0 and p + i != 0; requires q == p + i; ensures",
+    );
+    verify_click_theorems(&proved).unwrap();
 }

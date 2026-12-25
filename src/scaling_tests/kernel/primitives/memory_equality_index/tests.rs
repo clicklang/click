@@ -853,3 +853,87 @@ fn cold_singleton_return_checks_do_not_enumerate_loaded_pointer_alias_stars() {
         "loaded pointer stars: {samples:?}"
     );
 }
+
+/// A symbolic end is shared by the range and footprint indexes. A zero
+/// start uses the base, and only distinct objects need an object lookup.
+#[test]
+fn memory_index_registers_each_range_endpoint_once() {
+    use crate::kernel::equality_graph::ADDRESS_CLASS_REGISTRATIONS as registrations;
+    for count in [1_u64, 8, 64] {
+        for shared in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let resources = ResourceContext::new().unchecked_with_facts((0..count).map(|i| {
+                let base = Address::symbolic(Variable(982_000 + if shared { 0 } else { i }))
+                    .with_offset(AddressOffset::constant(if shared { 0 } else { 4 }));
+                ResourceFact::view_memory(roots::int32_width_range(
+                    base,
+                    0u32,
+                    roots::int32_variable(982_200 + i),
+                    1,
+                ))
+            }));
+            let graph = PureFactContext::new().equality_graph.clone();
+            let before = registrations.get();
+            let index = resources.registered_memory_index(graph);
+            let objects = if shared { 0 } else { count };
+            assert_eq!(registrations.get() - before, (count * 2 + objects) as usize);
+            assert_eq!(index.points.entries.len(), count as usize);
+        }
+    }
+}
+
+#[test]
+fn wide_read_keeps_the_bounded_index_beside_other_wide_aliases() {
+    let mut samples = Vec::new();
+    for count in [1_u64, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let bytes = Address::new(
+            AddressBase::ExternalArgument,
+            roots::int32_var_offset(Variable(970_200), 1),
+        );
+        let query = Address::new(
+            AddressBase::ExternalArgument,
+            roots::int32_var_offset(Variable(970_201), 1),
+        );
+        let i = roots::uint64_var(Variable(970_202));
+        let bounded = bytes.offset_by_typed_elements(roots::view(&i), 1, true, true);
+        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
+            roots::wide_range(
+                bytes.clone(),
+                roots::uint64_literal(0),
+                roots::uint64_literal(1),
+                1,
+            ),
+        ));
+        let mut facts = PureFactContext::new().assume_condition_field(
+            roots::conditions::uint64_less_than(i, roots::uint64_literal(1)),
+            true,
+        );
+        for j in 0..count {
+            let other = roots::uint64_var(Variable(971_000 + j));
+            let alias = bytes.offset_by_typed_elements(roots::view(&other), 1, true, true);
+            facts = facts
+                .assume_condition_field(StoredConditionTerm::address_equal(&query, &alias), true);
+            facts = facts.assume_condition_field(
+                roots::conditions::uint64_less_than(
+                    roots::uint64_var(Variable(972_000 + j)),
+                    roots::uint64_literal(2 + j),
+                ),
+                true,
+            );
+        }
+        resources.synchronize_memory_equalities(&facts);
+        assert!(!resources.permits_memory_read(&query, 1, &facts));
+        let with_alias = facts
+            .clone()
+            .assume_condition_field(StoredConditionTerm::address_equal(&query, &bounded), true);
+        resources.synchronize_memory_equalities(&with_alias);
+        let (permitted, work) = crate::instrumentation::measure_deterministic_work(|| {
+            resources.permits_memory_read(&query, 1, &with_alias)
+        });
+        assert!(permitted);
+        assert!(!resources.permits_memory_read(&query, 2, &with_alias));
+        samples.push(work);
+    }
+    assert!(samples[3] <= samples[0] * 3 + 128, "{samples:?}");
+}

@@ -345,6 +345,81 @@ fn unsigned_conversion_keeps_a_nonnegative_value() {
     assert_eq!(graph.decide_stored(&length_positive), Some(true));
 }
 
+/// `(uint64)(x - 5)` waits on `x` with the offset `-5`: its operand is
+/// non-negative from `x >= 5`, not from `x >= 0`.
+#[test]
+fn a_conversion_waits_for_its_offset_operand_to_be_nonnegative() {
+    use MachineIntegerType::{Int64, UInt64};
+    for (format, spelling) in [
+        (UInt64, MachineCastSpelling::UInt64FromInt32),
+        (Int64, MachineCastSpelling::Int64FromUInt32),
+    ] {
+        let x = variable(0);
+        let wide = cast(spelling, &plus(&x, -5));
+        let tested = written(format, CompareRelation::LessEqual, &wide, &word(format, 90));
+        let at_least = |low| le(&constant(low), &x);
+        let nonnegative = graph(&[(at_least(0), true), (tested.clone(), false)]);
+        assert_eq!(nonnegative.decide_stored(&at_least(5)), None);
+        // The bound that makes the operand non-negative links it, whether
+        // it comes before the conversion or after.
+        for facts in [
+            [(at_least(5), true), (tested.clone(), true)],
+            [(tested.clone(), true), (at_least(5), true)],
+        ] {
+            assert_eq!(
+                graph(&facts).decide_stored(&le(&x, &constant(95))),
+                Some(true)
+            );
+        }
+    }
+}
+
+/// `x - 5` for `x >= 0` is at least `-5`, which converts to the modulus less
+/// five. A converted word below that has a non-negative operand; one that
+/// can equal it settles nothing.
+#[test]
+fn a_bounded_conversion_settles_the_sign_of_its_offset_operand() {
+    use MachineIntegerType::{Int64, UInt64};
+    for (format, spelling, modulus) in [
+        (UInt64, MachineCastSpelling::UInt64FromInt32, 1u128 << 64),
+        (Int64, MachineCastSpelling::Int64FromUInt32, 1u128 << 32),
+    ] {
+        let x = variable(0);
+        let wide = cast(spelling, &plus(&x, -5));
+        let at_least = |low| le(&constant(low), &x);
+        for (relation, bits, settled) in [
+            (CompareRelation::Equal, 3, true),
+            (CompareRelation::LessEqual, modulus - 6, true),
+            (CompareRelation::LessEqual, modulus - 5, false),
+            (CompareRelation::Equal, modulus - 5, false),
+        ] {
+            let tested = written(format, relation, &wide, &word(format, bits));
+            for facts in [
+                [(at_least(0), true), (tested.clone(), true)],
+                [(tested.clone(), true), (at_least(0), true)],
+            ] {
+                let graph = graph(&facts);
+                assert!(!graph.is_contradictory());
+                assert_eq!(
+                    graph.decide_stored(&at_least(5)),
+                    settled.then_some(true),
+                    "{format:?} {relation:?} {bits} {facts:?}"
+                );
+            }
+        }
+        let equal = written(format, CompareRelation::Equal, &wide, &word(format, 3));
+        assert_eq!(
+            graph(&[(at_least(0), true), (equal, true)]).decide_stored(&written(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                &x,
+                &constant(8)
+            )),
+            Some(true)
+        );
+    }
+}
+
 #[test]
 fn contradictions_are_detected_and_decide_no_order() {
     let (x, y) = (variable(0), variable(1));

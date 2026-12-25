@@ -141,24 +141,14 @@ impl EqualityGraph {
     fn pointer_predicate_key(
         proposition: &crate::kernel::Proposition,
     ) -> Option<(Address, terms::PointerFactKey)> {
-        use crate::kernel::{ProgramValue, Proposition, Term};
+        use crate::kernel::Proposition;
         let Proposition::Predicate { name, arguments } = proposition else {
             return None;
         };
-        let (position, pointer) =
-            arguments
-                .iter()
-                .enumerate()
-                .find_map(|(position, argument)| {
-                    if let term_source_0 @ Term::ProgramValue(_) = argument
-                        && let Some(ProgramValue::Pointer(pointer)) =
-                            term_source_0.program_value_native()
-                    {
-                        Some((position, pointer))
-                    } else {
-                        None
-                    }
-                })?;
+        let (position, pointer) = arguments
+            .iter()
+            .enumerate()
+            .find_map(|(position, argument)| Some((position, argument.pointer_value()?)))?;
         // Every coverage fact of one opaque bounds owner shares a bucket, whatever
         // its element width, so a lookup by bounds finds them all.
         if name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) {
@@ -201,9 +191,11 @@ impl EqualityGraph {
         source: &std::sync::Arc<dyn terms::PointerFactSource>,
         insert: bool,
     ) {
-        use crate::kernel::{FunctionContract, ProgramValue, Proposition, Term};
+        use crate::kernel::{FunctionContract, Proposition, Term};
         let proposition = source.proposition();
-        if self.adjust_address_separation_source(source, insert) {
+        if self.adjust_address_separation_source(source, insert)
+            || self.adjust_pointer_distance_source(source, insert)
+        {
             return;
         }
         let mut keys = Self::object_type_keys(proposition);
@@ -243,7 +235,7 @@ impl EqualityGraph {
         if let Proposition::Predicate { name, arguments } = proposition
             && FunctionContract::surface_name_from_predicate(name).is_some()
             && matches!(&(
-                arguments.as_slice()), [Term::ExecutionState(_), term_source_0 @ Term::ProgramValue(_), values @ ..] if matches!((term_source_0.program_value_native(),), (Some(ProgramValue::Pointer(_)),) if values.iter().all(|value| matches!(value, Term::ProgramValue(_)))))
+                arguments.as_slice()), [Term::ExecutionState(_), term_source_0 @ Term::ProgramValue(_), values @ ..] if term_source_0.pointer_value().is_some() && values.iter().all(|value| matches!(value, Term::ProgramValue(_))))
         {
             let address = state.register_pointer_address(&predicate.expect("contract pointer").0);
             state.terms.adjust_pointer_fact(
@@ -275,7 +267,7 @@ impl EqualityGraph {
         &self,
         proposition: &crate::kernel::Proposition,
     ) -> bool {
-        use crate::kernel::{ProgramValue, Proposition, Term};
+        use crate::kernel::{Proposition, Term};
         let Some((pointer, key)) = Self::pointer_predicate_key(proposition) else {
             return false;
         };
@@ -304,10 +296,8 @@ impl EqualityGraph {
                             (
                                 term_source_0 @ Term::ProgramValue(_),
                                 term_source_1 @ Term::ProgramValue(_),
-                            ) if let Some(ProgramValue::Pointer(left)) =
-                                term_source_0.program_value_native()
-                                && let Some(ProgramValue::Pointer(right)) =
-                                    term_source_1.program_value_native() =>
+                            ) if let Some(left) = term_source_0.pointer_value()
+                                && let Some(right) = term_source_1.pointer_value() =>
                             {
                                 self.knows_pointer_equation(
                                     WrittenPointerEquality::Pointer([left, right]),

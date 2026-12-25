@@ -23,11 +23,11 @@
         "sources": {
           "bools.rs": {
             "artifact": {
-              "bytes": 56975,
+              "bytes": 57031,
               "path": ".click/captures/bools/bools.rs.ullbc",
-              "sha256": "84ba037be4ae64a07de44ab6fbf4c1af79bf5af3e1aff7c585a301f2069ac326"
+              "sha256": "96ede17fbc89b036207b778721412042d88320e82f765345798a07267929796a"
             },
-            "identity": "73639cfe005c2b33497f6c27ef6ccc210e5dac8ec8142315a53e1e33ef520692",
+            "identity": "a78dd5f203d916c2a942eaac00223befc0d1b6f1788a00f8035933846a91ef22",
             "inputs": {
               "bools.rs": "92c1f6268b31028223a9437a4cad40af0ba067e6b6154ef6ca1449445920cc0e"
             }

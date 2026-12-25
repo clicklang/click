@@ -4301,6 +4301,8 @@ fn canonical_memory_for_pointer_load_uncached(
     ended.retain(|block| block.observable_by_load(&pointer.base));
     forgotten.ended_local_blocks = ended.clone();
     forgotten.ended_addressable_local_blocks = ended;
+    // Which blocks a call may have freed is no part of this read's bytes.
+    forgotten.retired_heap_blocks = Default::default();
     canonical.record_diagnostic_transform(
         "project memory for pointer read",
         vec![memory.clone()],
@@ -4340,12 +4342,18 @@ pub(in crate::kernel) fn havoc_marker_blocks(
 /// This split has no facts to prove the sum does not wrap, so it never
 /// takes the sum apart; pairs such as `i` and `i + 1` are decided by the
 /// fact-reading ladders instead, which compare the words themselves.
+///
+/// A constant that would take the shift out of `i64` is an atom too, so the
+/// parts always sum to the exact offset.
 pub(in crate::kernel) fn offset_atoms_and_constant(
     offset: &AddressOffset,
 ) -> (Vec<AddressOffset>, i64) {
     fn collect(offset: &AddressOffset, atoms: &mut Vec<AddressOffset>, shift: &mut i64) {
         match offset.view() {
-            OffsetView::Constant(value) => *shift += value,
+            OffsetView::Constant(value) => match shift.checked_add(value) {
+                Some(sum) => *shift = sum,
+                None => atoms.push(offset.clone()),
+            },
             OffsetView::Add(left, right) => {
                 collect(left, atoms, shift);
                 collect(right, atoms, shift);
@@ -4356,8 +4364,9 @@ pub(in crate::kernel) fn offset_atoms_and_constant(
                     .word32_constant()
                     .map(|value| i64::from(value as i32))
                     .and_then(|value| value.checked_mul(byte_width))
+                    .and_then(|bytes| shift.checked_add(bytes))
                 {
-                    Some(bytes) => *shift += bytes,
+                    Some(sum) => *shift = sum,
                     None => atoms.push(offset.clone()),
                 }
             }
@@ -4412,8 +4421,11 @@ pub(in crate::kernel) fn run_access(run: &CellRun, pointer: &Address) -> RunAcce
     }
     let (base_atoms, base_shift) = offset_atoms_and_constant(&run.base().offset);
     let (atoms, shift) = offset_atoms_and_constant(&pointer.offset);
+    let Some(shift) = shift.checked_sub(base_shift) else {
+        return RunAccess::Other;
+    };
     if atoms == base_atoms {
-        return RunAccess::Shift(shift - base_shift);
+        return RunAccess::Shift(shift);
     }
     // One extra atom beyond the base's: remove the base's atoms one by one.
     let mut rest = atoms;
@@ -4430,7 +4442,7 @@ pub(in crate::kernel) fn run_access(run: &CellRun, pointer: &Address) -> RunAcce
         OffsetView::Int32Scaled { index, byte_width } if byte_width > 0 => RunAccess::Scaled {
             index,
             scale: byte_width,
-            shift: shift - base_shift,
+            shift,
         },
         OffsetView::Int64Scaled {
             index,
@@ -4439,7 +4451,7 @@ pub(in crate::kernel) fn run_access(run: &CellRun, pointer: &Address) -> RunAcce
         } if byte_width > 0 => RunAccess::ScaledWide {
             index,
             scale: byte_width,
-            shift: shift - base_shift,
+            shift,
         },
         _ => RunAccess::Other,
     }
@@ -4800,7 +4812,7 @@ fn run_slots_kept_by_load_projection_set(run: &CellRun, pointer: &Address) -> Sl
     match run_access(run, pointer) {
         RunAccess::Shift(shift) => {
             let (low, high) =
-                run_elements_meeting(run, shift, crate::kernel::MAX_SCALAR_ACCESS_BYTES);
+                run_elements_meeting(run, shift, crate::kernel::widest_access_bytes());
             SlotSet::Elements(low, high)
         }
         RunAccess::DistinctBlock
@@ -4822,7 +4834,7 @@ fn run_slots_kept_by_load_projection_set(run: &CellRun, pointer: &Address) -> Sl
 /// the load still reads part of it.
 ///
 /// The load is named here by its address alone, so it contributes
-/// [`MAX_SCALAR_ACCESS_BYTES`]. That is the only sound reading of an unknown
+/// [`widest_access_bytes`]. That is the only sound reading of an unknown
 /// width here: dropping a cell makes two states compare equal at this
 /// load, so every byte the load might read has to be considered. An
 /// eight-byte load at the loaded pointer covers the four bytes above it, and
@@ -4853,7 +4865,7 @@ fn cell_disjoint_from_load_by_constant_offset(
         cell_shift,
         cell_width,
         load_shift,
-        crate::kernel::MAX_SCALAR_ACCESS_BYTES,
+        crate::kernel::widest_access_bytes(),
     )
 }
 

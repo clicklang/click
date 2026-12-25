@@ -93,19 +93,28 @@ pub(in crate::surface) fn instantiate_predicate_definition(
     // The body is lowered at the first array argument's memory. Another
     // array argument read in a different memory, `old(p)` beside `p`, keeps
     // its own: without it, `b[0]` would read the frame's memory and the
-    // body would equate two reads of the same array. Without an array
-    // argument nothing compares against the frame's point, and a
-    // state-independent predicate's canonical frame stands at none.
-    let bound_array_memories = if array_refs.is_empty() {
-        BTreeMap::new()
-    } else {
+    // body would equate two reads of the same array. Then every array names
+    // its state, and a pointer from none of them has no state to read.
+    // Without an array argument nothing compares against the frame's point,
+    // and a state-independent predicate's canonical frame stands at none.
+    let mut bound_array_memories = BTreeMap::new();
+    let mut arrays_at_different_states = false;
+    if let Some(first) = array_refs.values().next() {
+        arrays_at_different_states = array_refs
+            .values()
+            .any(|array_ref| array_ref.point != first.point);
         let frame_point = state.program_point();
-        array_refs
-            .iter()
-            .filter(|(_, array_ref)| array_ref.point != frame_point)
-            .map(|(name, array_ref)| (name.clone(), SpecPoint::At(array_ref.point.clone())))
-            .collect::<BTreeMap<_, _>>()
-    };
+        for (name, array_ref) in &array_refs {
+            let point = if array_ref.point != frame_point {
+                SpecPoint::At(array_ref.point.clone())
+            } else if arrays_at_different_states {
+                SpecPoint::Current
+            } else {
+                continue;
+            };
+            bound_array_memories.insert(name.clone(), point);
+        }
+    }
     // The body takes the route every proof-side proposition takes:
     // elaborated with the parameters bound to the decoded arguments and
     // lowered by the kernel at the decoded state.
@@ -117,6 +126,7 @@ pub(in crate::surface) fn instantiate_predicate_definition(
         spec_definitions,
         crate::surface::proof::FixedStateLoweringOptions {
             bound_array_memories: Some(&bound_array_memories),
+            arrays_at_different_states,
             ..Default::default()
         },
     )
@@ -168,7 +178,13 @@ pub(in crate::surface) fn decode_predicate_arguments(
                         parameter.name()
                     ));
                 };
-                default_point.get_or_insert(point);
+                // The body's own reads select their versions from the state.
+                let point = if point.is_whole_state_read() {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone()
+                };
+                default_point.get_or_insert_with(|| point.clone());
                 let element_type = parameter
                     .interface_type()
                     .to_kernel_type()
@@ -187,7 +203,7 @@ pub(in crate::surface) fn decode_predicate_arguments(
                 array_refs.insert(
                     parameter.name().to_string(),
                     ClickArrayRef {
-                        point: point.clone(),
+                        point,
                         pointer: pointer.address().clone(),
                         element_type,
                     },
@@ -207,7 +223,7 @@ pub(in crate::surface) fn decode_predicate_arguments(
         }
         let mut frame = state.as_ref().clone();
         if let Some(point) = default_point {
-            frame.set_memory_of(&ExecutionState::at_point(point));
+            frame.set_memory_of(&ExecutionState::at_point(&point));
         }
         return Ok((frame, values, array_refs));
     }

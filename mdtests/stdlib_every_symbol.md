@@ -5,6 +5,81 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The [native range fixture](int_range_native.md) and the
+[Direction instance](bound_direction.md) use the range operations and laws.
+The native instances in [the library](../library/int_range.click) bind the
+following definitions and proofs, verified by the standard library gate.
+`int_range::clip`, `int_range::clip_inside`, `int_range::clip_range`,
+`int_range::lo_int8`, `int_range::hi_int8`, `int_range::clamp_int8`,
+`int_range::limits_int8`, `int_range::read_int8`, `int_range::rebuild_int8`,
+`int_range::lo_int16`, `int_range::hi_int16`, `int_range::clamp_int16`,
+`int_range::limits_int16`, `int_range::read_int16`, `int_range::rebuild_int16`,
+`int_range::lo_int32`, `int_range::hi_int32`, `int_range::clamp_int32`,
+`int_range::limits_int32`, `int_range::read_int32`, `int_range::rebuild_int32`,
+`int_range::lo_int64`, `int_range::hi_int64`, `int_range::clamp_int64`,
+`int_range::limits_int64`, `int_range::read_int64`, `int_range::rebuild_int64`,
+`int_range::lo_int128`, `int_range::hi_int128`, `int_range::clamp_int128`,
+`int_range::limits_int128`, `int_range::read_int128`,
+`int_range::rebuild_int128`, `int_range::lo_uint8`, `int_range::hi_uint8`,
+`int_range::clamp_uint8`, `int_range::limits_uint8`, `int_range::read_uint8`,
+`int_range::rebuild_uint8`, `int_range::lo_uint16`, `int_range::hi_uint16`,
+`int_range::clamp_uint16`, `int_range::limits_uint16`, `int_range::read_uint16`,
+`int_range::rebuild_uint16`, `int_range::lo_uint32`, `int_range::hi_uint32`,
+`int_range::clamp_uint32`, `int_range::limits_uint32`, `int_range::read_uint32`,
+`int_range::rebuild_uint32`, `int_range::lo_uint64`, `int_range::hi_uint64`,
+`int_range::clamp_uint64`, `int_range::limits_uint64`, `int_range::read_uint64`,
+`int_range::rebuild_uint64`, `int_range::lo_uint128`, `int_range::hi_uint128`,
+`int_range::clamp_uint128`, `int_range::limits_uint128`,
+`int_range::read_uint128`, `int_range::rebuild_uint128`, `IntRange`,
+`IntRange::lo`, `IntRange::hi`, `IntRange::value`, `IntRange::clamp`,
+`IntRange::limits`, `IntRange::read`, `IntRange::rebuild`.
+
+The sealed [signed](intn_endpoints.md) and [unsigned](uintn_endpoints.md) families add widths and endpoint proofs.
+`int_range::half_range`, `int_range::width_int8`, `int_range::endpoints_int8`,
+`int_range::width_int16`, `int_range::endpoints_int16`,
+`int_range::width_int32`, `int_range::endpoints_int32`,
+`int_range::width_int64`, `int_range::endpoints_int64`,
+`int_range::width_int128`, `int_range::endpoints_int128`,
+`int_range::width_uint8`, `int_range::endpoints_uint8`,
+`int_range::width_uint16`, `int_range::endpoints_uint16`,
+`int_range::width_uint32`, `int_range::endpoints_uint32`,
+`int_range::width_uint64`, `int_range::endpoints_uint64`,
+`int_range::width_uint128`, `int_range::endpoints_uint128`, `intn`,
+`intn::bits`, `intn::width`, `intn::endpoints`, `uintn`, `uintn::bits`,
+`uintn::width`, `uintn::endpoints`.
+
+A signed [literal](intn_literal.md) reads back as its mathematical integer at every native signed width.
+`int_range::half_range_minimum`, `range::signed_byte`.
+
+The [shared range arithmetic fixtures](range_add.md) exercise the addition policies and the library proves the following results.
+`range::observed`, `range::mod_euclid`, `range::div_euclid`, `range::mod_range`,
+`range::div_reconstruct`, `range::residue_cancel`, `range::shift_range`,
+`range::shift_cancel`, `range::exact_clamp`, `range::injective`,
+`range::checked_add`, `range::saturating_add`, `range::exact_add`,
+`range::saturating_read`, `range::outside`, `range::rotate`,
+`range::wrapping_add`, `range::wrapping_sub`, `range::rotate_read`,
+`range::add_sub_cancel`.
+
+The unsigned arithmetic laws `integer::increment_gt`,
+`integer::add_to_integer`, `integer::add_with_carry`,
+`integer::carry_of_add_lt`, `integer::subtract_to_integer`,
+`integer::subtract_with_borrow` and `integer::multiply_to_integer` are
+exercised in [uintn_library.md](uintn_library.md).
+
+The quotient and remainder observations `integer::divide_to_integer` and
+`integer::remainder_to_integer` appear in [uintn_word_laws.md](uintn_word_laws.md).
+
+The unsigned word laws `integer::and_commute`, `integer::and_associate`,
+`integer::or_commute`, `integer::and_or`, `integer::or_disjoint`,
+`integer::mask_keep`, `integer::xor_cancel`,
+`integer::complement_to_integer`, `integer::shift_zero`,
+`integer::shift_left_mul`, `integer::shift_left_exact`,
+`integer::shift_right_div`,
+`integer::shift_right_le`, `integer::quotient_remainder`,
+`integer::and_zero`, `integer::or_zero`, `integer::mask_subset`,
+`integer::mask_add_clear`, `integer::or_masked` are exercised in
+[uintn_word_laws.md](uintn_word_laws.md).
+
 The shared UTF-8 operations `utf8::continuation`, `utf8::multibyte`, `utf8::valid_range`, `utf8::valid`, `utf8::ascii`, `utf8::boundary`, `utf8::ascii_valid`, `utf8::empty`, `utf8::endpoints`, `utf8::cover`, `utf8::single`, `utf8::interior`, `utf8::ascii_boundaries`, `utf8::slice`, `utf8::concat` are exercised in
 [utf8_ranges.md](utf8_ranges.md).
 
@@ -234,8 +309,11 @@ The unsigned address-word laws are checked in
 
 The byte-pointer distance axiom is checked in
 [`uint8_pointer_distance_of_offset_uint64.md`](uint8_pointer_distance_of_offset_uint64.md)
+and [`uint8_pointer_distance_of_a_bounded_offset_uint64.md`](uint8_pointer_distance_of_a_bounded_offset_uint64.md),
 and refused without its offset premise in
-[`uint8_pointer_distance_of_offset_uint64_needs_the_offset.md`](uint8_pointer_distance_of_offset_uint64_needs_the_offset.md):
+[`uint8_pointer_distance_of_offset_uint64_needs_the_offset.md`](uint8_pointer_distance_of_offset_uint64_needs_the_offset.md)
+and for an offset outside `ptrdiff_t` in
+[`uint8_pointer_distance_of_offset_uint64_needs_a_ptrdiff_offset.md`](uint8_pointer_distance_of_offset_uint64_needs_a_ptrdiff_offset.md):
 `integer::uint8_pointer_distance_of_offset_uint64`.
 
 The scalar-pointer translation and association families are checked by the
@@ -911,6 +989,30 @@ theorem docs_use_int32_lt_of_le_of_ne(left: int32, right: int32) {
     }
 }
 
+theorem docs_unsigned_formats() {
+    ensures integer::bits<uint16>() == 16;
+    ensures integer::modulus<uint8>() == 256;
+    ensures integer::max<uint8>() == 255;
+    ensures integer::from_integer<uint16>(256) == 256;
+    ensures integer::wrapping_from<uint8>(-1) == 255;
+}
+
+theorem docs_unsigned_operations(a: uint16, b: uint16) {
+    requires a != b;
+    ensures (a + b - b : uint16) == a by { apply(integer::add_sub_cancel(a, b)); }
+    ensures (a + a : uint16) != (a + b : uint16) by { apply(integer::add_distinct(a, a, b)); }
+    ensures integer::wrapping_add(a, b) == (a + b : uint16) by { reveal(integer::wrapping_add(a, b)); close(); }
+    ensures integer::wrapping_sub(a, b) == (a - b : uint16) by { reveal(integer::wrapping_sub(a, b)); close(); }
+    ensures integer::wrapping_mul(a, b) == (a * b : uint16) by { reveal(integer::wrapping_mul(a, b)); close(); }
+}
+
+theorem docs_distance(x: uint8, limit: uint8) {
+    requires x < limit;
+    ensures to_integer(((0 - x) + (limit - 1) : uint8)) < to_integer(((0 - x) + limit : uint8)) by {
+        apply(integer::difference_decreases_after_increment(x, limit));
+    }
+}
+
 predicate docs_use_uint32_wrapping_add(left: uint32, right: uint32) {
     integer::uint32_wrapping_add(left, right) == integer::uint32_wrapping_add(left, right)
 }
@@ -1024,6 +1126,26 @@ theorem plus_skips_one_byte(s: Str) {
 
 predicate docs_use_str_equal(a: Str, b: Str) {
     str::equal(a, b)
+}
+
+function docs_use_snapshot(a: uint8[], n: uint64) -> Representation {
+    representation(a[0..n])
+}
+
+theorem representation_tail(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: uint64) {
+    requires lo <= mid;
+    requires mid <= hi;
+    requires representation(a[0..mid]) == representation(b[0..mid]);
+    requires representation(a[mid..hi]) == representation(b[mid..hi]);
+    ensures representation(a[lo..lo]) == representation(b[hi..hi]) by {
+        apply(bytes::representation_empty(a, lo, b, hi));
+        close();
+    }
+    ensures representation(a[lo..hi]) == representation(b[lo..hi]) by {
+        apply(bytes::representation_slice(a, b, 0u64, mid, lo, mid));
+        apply(bytes::representation_join(a, b, lo, mid, hi));
+        close();
+    }
 }
 
 predicate docs_use_bytes_equal_range(left: uint8[], right: uint8[], lo: uint64, hi: uint64) {
@@ -2866,6 +2988,34 @@ theorem check_uint64_to_float32_le(a: uint64, b: uint64) {
 theorem check_uint64_to_float64_le(a: uint64, b: uint64) {
     requires to_integer(a) <= to_integer(b);
     ensures (a as double) <= (b as double) by { apply(click::float_order::uint64_to_float64_le(a, b)); }
+}
+
+theorem check_uint64_large_is_negative(d: uint64) {
+    requires d > 9223372036854775807u64;
+    ensures (d as int64) < 0i64 by { apply(integer::uint64_large_is_negative(d)); }
+}
+
+theorem check_uint64_nonnegative_signed_bound(d: uint64) {
+    requires 0i64 <= (d as int64);
+    ensures d <= 9223372036854775807u64 by { apply(integer::uint64_nonnegative_signed_bound(d)); }
+}
+
+theorem check_uint64_signed_step(d: uint64, k: uint64) {
+    requires k <= d;
+    requires d <= 9223372036854775807u64;
+    ensures to_integer(((d - k) as uint64) as int64) == to_integer(d as int64) - to_integer(k) by { apply(integer::uint64_signed_step(d, k)); }
+}
+
+theorem check_uint64_subtract_sum(a: uint64, b: uint64, c: uint64, k: uint64) {
+    requires c == ((b + k) as uint64);
+    ensures ((a - c) as uint64) == ((((a - b) as uint64) - k) as uint64) by { apply(integer::uint64_subtract_sum(a, b, c, k)); }
+}
+
+theorem check_uint8_pointer_distance_after_step(p: uint8*, e: uint8*, k: uint64) {
+    requires defined(e - p);
+    requires defined(e - (p + k));
+    requires to_integer(k) <= to_integer(e - p);
+    ensures to_integer(e - (p + k)) == to_integer(e - p) - to_integer(k) by { apply(integer::uint8_pointer_distance_after_step(p, e, k)); }
 }
 ```
 

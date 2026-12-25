@@ -2091,6 +2091,21 @@ fn recursion_paths(
     Ok(walk_termination_paths(&walk, statement, lower_bounds)?.continuing)
 }
 
+/// A constant in a measure, as Click source writes it.
+fn measure_constant_spelling(value: &crate::kernel::StoredProgramValue) -> Option<String> {
+    let (format, word) = value.value().written_machine()?;
+    let word = word.written_input_view();
+    match format {
+        MachineIntegerType::Int32 | MachineIntegerType::UInt8 => word
+            .word32_constant()
+            .map(|value| format!("{}", value as i32)),
+        MachineIntegerType::UInt32 => word.word32_constant().map(|value| format!("{value}u32")),
+        MachineIntegerType::UInt64 => word.uint64_constant().map(|value| format!("{value}u64")),
+        MachineIntegerType::Int64 => word.int64_constant().map(|value| format!("{value}i64")),
+        _ => None,
+    }
+}
+
 /// The identity spelling of a measure, which [`loop_measures_name_same_declaration`]
 /// compares a pure component's written source against and which a pure
 /// component's source is built from. It must keep telling different measures
@@ -2107,15 +2122,7 @@ fn termination_measure_key(measure: &ProgramExpression) -> String {
     };
     match measure {
         Variable(name) => name.to_string(),
-        Value(value)
-            if let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt8, word)) =
-                value.value().written_machine() =>
-        {
-            match word.written_input_view().word32_constant() {
-                Some(value) => format!("{}", value as i32),
-                None => format!("{measure:?}"),
-            }
-        }
+        Value(value) => measure_constant_spelling(value).unwrap_or_else(|| format!("{measure:?}")),
         Add(left, right) => binary(left, right, "+"),
         Subtract(left, right) => binary(left, right, "-"),
         Multiply(left, right) => binary(left, right, "*"),
@@ -2158,15 +2165,7 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
     };
     match measure {
         Variable(name) => name.to_string(),
-        Value(value)
-            if let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt8, word)) =
-                value.value().written_machine() =>
-        {
-            match word.written_input_view().word32_constant() {
-                Some(value) => format!("{}", value as i32),
-                None => "…".to_string(),
-            }
-        }
+        Value(value) => measure_constant_spelling(value).unwrap_or_else(|| "…".to_string()),
         Add(left, right) => binary(left, right, "+"),
         Subtract(left, right) => binary(left, right, "-"),
         Multiply(left, right) => binary(left, right, "*"),
@@ -2226,8 +2225,7 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
         | EnumField { .. }
         | EnumIs { .. }
         | StepResult { .. }
-        | StringLiteral(_)
-        | Value(_) => "…".to_string(),
+        | StringLiteral(_) => "…".to_string(),
     }
 }
 
@@ -3455,13 +3453,21 @@ fn verified_loop_ranking_measures(
     BTreeMap<usize, Vec<LoopTerminationMeasure>>,
     BTreeSet<usize>,
 ) {
+    summarized_loop_ranking_measures(rules.iter().filter_map(|rule| rule.loop_evidence.as_ref()))
+}
+
+/// The measures of the summarized loops that every summary ranks, and the
+/// loops that some summary leaves unranked.
+fn summarized_loop_ranking_measures<'a>(
+    summarized: impl Iterator<Item = &'a loop_evidence::LoopEvidence>,
+) -> (
+    BTreeMap<usize, Vec<LoopTerminationMeasure>>,
+    BTreeSet<usize>,
+) {
     let mut certified: BTreeMap<usize, Vec<LoopTerminationMeasure>> = BTreeMap::new();
     let mut unranked = BTreeSet::new();
-    for rule in rules {
+    for evidence in summarized {
         charge_termination_work(1);
-        let Some(evidence) = &rule.loop_evidence else {
-            continue;
-        };
         match &evidence.measure {
             Some(measure) => certified
                 .entry(evidence.index)
@@ -3481,11 +3487,12 @@ fn verified_loop_ranking_measures(
 
 /// A 32-bit measure as `sum(coefficient * atom) + constant`. Both 32-bit
 /// formats share wrapping arithmetic modulo 2^32, so either format's sums,
-/// differences and constant products are read.
+/// differences and constant products are read. Coefficients and the
+/// constant are residues modulo 2^32, each held as its `i32` representative.
 fn ranking_affine_form(
     format: MachineIntegerType,
     term: MachineOperandView<'_>,
-) -> (BTreeMap<crate::kernel::StoredMachineTerm, i64>, i64) {
+) -> (BTreeMap<crate::kernel::StoredMachineTerm, i32>, i32) {
     let atom = |term| {
         let mut atom = BTreeMap::new();
         atom.insert(
@@ -3495,19 +3502,19 @@ fn ranking_affine_form(
         (atom, 0)
     };
     let combine = |left, right, negate: bool| {
-        let (mut terms, constant): (BTreeMap<_, i64>, i64) = ranking_affine_form(format, left);
+        let (mut terms, constant): (BTreeMap<_, i32>, i32) = ranking_affine_form(format, left);
         let (right_terms, right_constant) = ranking_affine_form(format, right);
         let constant = if negate {
-            constant.saturating_sub(right_constant)
+            constant.wrapping_sub(right_constant)
         } else {
-            constant.saturating_add(right_constant)
+            constant.wrapping_add(right_constant)
         };
         for (term, coefficient) in right_terms {
             let current = terms.get(&term).copied().unwrap_or_default();
             let updated = if negate {
-                current.saturating_sub(coefficient)
+                current.wrapping_sub(coefficient)
             } else {
-                current.saturating_add(coefficient)
+                current.wrapping_add(coefficient)
             };
             if updated == 0 {
                 terms.remove(&term);
@@ -3517,22 +3524,21 @@ fn ranking_affine_form(
         }
         (terms, constant)
     };
-    let scale = |term, constant: i64| {
+    let scale = |term, constant: i32| {
         let (terms, term_constant) = ranking_affine_form(format, term);
         (
             terms
                 .into_iter()
-                .map(|(term, coefficient)| (term, coefficient.saturating_mul(constant)))
+                .map(|(term, coefficient)| (term, coefficient.wrapping_mul(constant)))
                 .filter(|(_, coefficient)| *coefficient != 0)
                 .collect(),
-            term_constant.saturating_mul(constant),
+            term_constant.wrapping_mul(constant),
         )
     };
     if let Some(value) = term.written_word32() {
-        return (BTreeMap::new(), i64::from(value as i32));
+        return (BTreeMap::new(), value as i32);
     }
-    let constant =
-        |view: MachineOperandView<'_>| view.word32_constant().map(|value| i64::from(value as i32));
+    let constant = |view: MachineOperandView<'_>| view.word32_constant().map(|value| value as i32);
     match term.binary() {
         Some((
             MachineIntegerType::Int32 | MachineIntegerType::UInt32,
@@ -3567,7 +3573,7 @@ fn canonical_ranking_term(format: MachineIntegerType, term: &KernelTerm) -> Kern
                 format,
                 MachineBinaryOp::Multiply,
                 [
-                    MachineOperandView::Shared(&word(magnitude as u32)),
+                    MachineOperandView::Shared(&word(magnitude)),
                     term.operand_view(),
                 ],
             )
@@ -3584,7 +3590,7 @@ fn canonical_ranking_term(format: MachineIntegerType, term: &KernelTerm) -> Kern
             format,
             MachineBinaryOp::Subtract,
             &result,
-            &word(constant.unsigned_abs() as u32),
+            &word(constant.unsigned_abs()),
         )
     } else {
         KernelTerm::folded_word(
@@ -4302,6 +4308,80 @@ fn self_call_loop_indices(
     }
 }
 
+/// Declarations without a body of their own, each with the names whose bodies
+/// a call to it may execute: a trait method's interface function with its
+/// implementations, a C++ virtual method with its overrides, a generic
+/// function's instance with the generic function, an external function with
+/// the functions its arguments let it call back.
+/// Contracts are read off the declaration, so the call graph names no body;
+/// these are the edges that lead back into the verified ones.
+pub type TerminationDispatch = BTreeMap<String, BTreeSet<String>>;
+
+/// The entry of a [`TerminationDispatch`] that stands for every function whose
+/// address the program takes, which a call through a pointer may run.
+pub const CALLBACKS_DISPATCH: &str = "#callbacks";
+
+/// The dispatching declarations a call to which may be reached again before it
+/// returns. No descent is owed at such a call: its interface states no
+/// measure, so nothing ranks a cycle through it.
+///
+/// A call through a pointer may run any function of `addressed`, those whose
+/// address the program takes. One node stands for them all, so pointer calls
+/// and callbacks add up rather than multiply.
+///
+/// Linear in the call graph, the dispatch edges and `addressed`.
+fn recursive_dispatch<'a>(
+    calls: &BTreeMap<String, BTreeSet<CallDependency>>,
+    dispatch: &TerminationDispatch,
+    addressed: impl Iterator<Item = &'a String>,
+) -> BTreeSet<String> {
+    if dispatch.is_empty() {
+        return BTreeSet::new();
+    }
+    let node_of = calls
+        .keys()
+        .chain(dispatch.keys())
+        .map(String::as_str)
+        .chain([CALLBACKS_DISPATCH])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .enumerate()
+        .map(|(node, name)| (name, node))
+        .collect::<BTreeMap<_, _>>();
+    let mut edges = vec![Vec::new(); node_of.len()];
+    for (name, node) in &node_of {
+        let called = calls.get(*name).into_iter().flatten();
+        let called = called.map(|callee| match callee {
+            CallDependency::Named(callee) if callee.ends_with("#indirect") => CALLBACKS_DISPATCH,
+            CallDependency::Named(callee) | CallDependency::CppVirtual(callee) => callee.as_str(),
+        });
+        let bodies = dispatch.get(*name).into_iter().flatten();
+        let bodies = bodies.map(String::as_str);
+        edges[*node] = called
+            .chain(bodies)
+            .inspect(|_| charge_termination_work(1))
+            .filter_map(|callee| node_of.get(callee).copied())
+            .collect();
+    }
+    edges[node_of[CALLBACKS_DISPATCH]] = addressed
+        .inspect(|_| charge_termination_work(1))
+        .filter_map(|callback| node_of.get(callback.as_str()).copied())
+        .collect();
+    let height = component_heights(&edges);
+    dispatch
+        .iter()
+        .filter(|(name, bodies)| {
+            bodies.iter().any(|body| {
+                charge_termination_work(1);
+                node_of
+                    .get(body.as_str())
+                    .is_some_and(|body| height[*body] == height[node_of[name.as_str()]])
+            })
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 /// Proposes a height for every node of the termination call graph: zero for a
 /// function that calls no other node, and otherwise one more than its highest
 /// callee outside its own recursive cycle. The members of a cycle share a
@@ -4339,15 +4419,24 @@ pub fn program_termination_height_plan(
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
+    names
+        .into_iter()
+        .zip(component_heights(&edges))
+        .map(|(name, height)| (name.clone(), height))
+        .collect()
+}
 
+/// The height of each node: one more than its highest callee outside its own
+/// cycle, so an edge joins equal heights exactly when it lies on a cycle.
+fn component_heights(edges: &[Vec<usize>]) -> Vec<usize> {
     const UNVISITED: usize = usize::MAX;
-    let mut discovery = vec![UNVISITED; names.len()];
-    let mut low = vec![0; names.len()];
-    let mut on_stack = vec![false; names.len()];
-    let mut height = vec![UNVISITED; names.len()];
+    let mut discovery = vec![UNVISITED; edges.len()];
+    let mut low = vec![0; edges.len()];
+    let mut on_stack = vec![false; edges.len()];
+    let mut height = vec![UNVISITED; edges.len()];
     let mut stack = Vec::new();
     let mut next_discovery = 0;
-    for root in 0..names.len() {
+    for root in 0..edges.len() {
         if discovery[root] != UNVISITED {
             continue;
         }
@@ -4402,11 +4491,7 @@ pub fn program_termination_height_plan(
             }
         }
     }
-    names
-        .into_iter()
-        .zip(height)
-        .map(|(name, height)| (name.clone(), height))
-        .collect()
+    height
 }
 
 /// Why a function has no termination evidence. Exactly one reason is
@@ -4421,6 +4506,10 @@ pub enum TerminationRefusal {
     UnmeasuredRecursion { callee: String },
     /// `callee` has no termination evidence of its own.
     Callee { callee: String },
+    /// A call to `callee`, a trait method's interface, a virtual method, a
+    /// generic function's instance or an external function that calls back,
+    /// may reach the same call again.
+    RecursiveDispatch { callee: String },
     /// A call through the object `object` is authorized by the named contract
     /// `contract`, which is declared `diverges`. A contract is the whole of
     /// what a pointer call may assume, so one that admits divergence admits an
@@ -4446,6 +4535,10 @@ impl std::fmt::Display for TerminationRefusal {
             Self::Callee { callee } => {
                 write!(formatter, "callee `{callee}` has no termination evidence")
             }
+            Self::RecursiveDispatch { callee } => write!(
+                formatter,
+                "the call to `{callee}` can execute a body that makes the same call again, and no measure ranks recursion through a trait method's interface, a virtual method, a generic function's instance or an external function's callback"
+            ),
             Self::DivergingContract { object, contract } => write!(
                 formatter,
                 "the named contract `{contract}` is declared `diverges`, so the call through `{object}` may not return"
@@ -5213,6 +5306,36 @@ mod ranking_member_tests {
         )
     }
 
+    /// A coefficient or constant of any size names its residue modulo 2^32:
+    /// `x * k * k * k` for `k = 2^31 + 1` is `x * k`, not `0`.
+    #[test]
+    fn a_measure_coefficient_is_its_residue() {
+        let uint32 = MachineIntegerType::UInt32;
+        let multiply = |term: &KernelTerm, factor: u32| {
+            KernelTerm::folded_word(
+                uint32,
+                MachineBinaryOp::Multiply,
+                term,
+                &word(uint32, factor),
+            )
+        };
+        let odd = 0x8000_0001;
+        let value = uint32_var(21);
+        let once = multiply(&value, odd);
+        let thrice = multiply(&multiply(&once, odd), odd);
+        assert_eq!(
+            canonical_ranking_term(uint32, &thrice),
+            canonical_ranking_term(uint32, &once),
+        );
+        // `(x + 4) * m * m` for `m = 2^31 - 1` is `x + 4`.
+        let sum = KernelTerm::folded_word(uint32, MachineBinaryOp::Add, &value, &word(uint32, 4));
+        let max = 0x7fff_ffff;
+        assert_eq!(
+            canonical_ranking_term(uint32, &multiply(&multiply(&sum, max), max)),
+            canonical_ranking_term(uint32, &sum),
+        );
+    }
+
     /// `4 - x` over a `uint32 x` is a uint32 expression under C's usual
     /// arithmetic conversions, so it ranks by unsigned order: its
     /// nonnegativity member is `true` and its decrease member is the unsigned
@@ -5893,6 +6016,7 @@ mod local_descent_tests {
                 plans: &[],
                 assumed_terminating: &BTreeSet::new(),
                 cpp_virtual_terminating: &BTreeSet::new(),
+                dispatch: &TerminationDispatch::new(),
                 diverging_contracts: &BTreeSet::new(),
                 has_unselected_functions: false,
             })

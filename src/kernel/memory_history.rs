@@ -62,6 +62,16 @@ pub(crate) fn resource_field_values_proven_equal(
     assumptions: &PureFactContext,
 ) -> bool {
     match (left, right) {
+        // A program enum carries the same algebraic value as a model
+        // field. Match its resource index with the same typed evidence.
+        (
+            crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(left)),
+            crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(right)),
+        ) => resource_field_values_proven_equal(
+            crate::kernel::ResourceFieldValue::Algebraic(left),
+            crate::kernel::ResourceFieldValue::Algebraic(right),
+            assumptions,
+        ),
         (
             crate::kernel::ResourceFieldValue::Program(left),
             crate::kernel::ResourceFieldValue::Program(right),
@@ -80,6 +90,10 @@ pub(crate) fn resource_field_values_proven_equal(
         ) => {
             left.algebraic_type == right.algebraic_type
                 && (left == right
+                    || matches!((&left.node, &right.node),
+                        (AlgebraicTermNode::MemoryLoad { point: a, pointer: pa },
+                         AlgebraicTermNode::MemoryLoad { point: b, pointer: pb })
+                            if pa == pb && same_algebraic_cell(a, b, pa, &left.algebraic_type, assumptions))
                     || assumptions.proves_exact(&Proposition::Equal(
                         Term::Algebraic(left.clone().into()),
                         Term::Algebraic(right.clone().into()),
@@ -138,6 +152,12 @@ pub fn resource_field_roots_proven_equal(
     use crate::kernel::ResourceFieldRoot as Field;
     match (left, right) {
         (Field::Program(left), Field::Program(right)) => {
+            if matches!(left.program_type(), ProgramType::Parameter(_))
+                && let (Some(left), Some(right)) =
+                    (left.value().algebraic(), right.value().algebraic())
+            {
+                return algebraic_roots_proven_equal(&left, &right, assumptions);
+            }
             retained_program_values_proven_equal_for_memory_resolution(left, right, assumptions)
         }
         (Field::Algebraic(left), Field::Algebraic(right)) => {
@@ -180,6 +200,36 @@ pub(crate) fn instance_field_roots_proven_equal(
     resource_field_roots_proven_equal(left, right, assumptions)
 }
 
+/// An unchanged resource argument may name a parameter cell before and
+/// after a call. Use the recorded call edge and the one value the caller
+/// held in the cell. Never infer preservation merely from an equal address.
+fn same_algebraic_cell(
+    a: &ProgramPoint,
+    b: &ProgramPoint,
+    cell: &Address,
+    ty: &AlgebraicType,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Some(width) = AccessExtent::of_algebraic(ty).bytes() else {
+        return false;
+    };
+    let framed = |old: &ProgramPoint, new: &ProgramPoint| {
+        let current = new.seen_memory();
+        let Some(step) = new.path_link().recorded_call_havoc(&current) else {
+            return false;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let base = step.base();
+        let holds_old = old.seen_memory() == *base
+            || matches!(base.memory().known_value(cell),
+            Some(ProgramValue::Parameter(term)) if term.algebraic_type == *ty
+                && matches!(&term.node, AlgebraicTermNode::MemoryLoad { point, pointer }
+                    if point == old && pointer.as_ref() == cell));
+        holds_old && step_preserves_typed_read(&step, &current, cell, width, assumptions)
+    };
+    framed(a, b) || framed(b, a)
+}
+
 /// The algebraic comparison of [`resource_field_values_proven_equal`] over
 /// two retained roots of one algebraic type.
 fn algebraic_roots_proven_equal(
@@ -193,6 +243,17 @@ fn algebraic_roots_proven_equal(
     // Identity, then the context's equality. Interned roots of one syntax are
     // one root, so no structural comparison of the two terms is made.
     if left == right {
+        return true;
+    }
+    if let (
+        KernelType::Algebraic(ty),
+        KernelTermNode::AlgebraicRead(a),
+        KernelTermNode::AlgebraicRead(b),
+    ) = (left.ty(), left.node(), right.node())
+        && a.parts().1 == b.parts().1
+        && let Ok(cell) = a.parts().1.written()
+        && same_algebraic_cell(a.parts().0, b.parts().0, cell, ty, assumptions)
+    {
         return true;
     }
     let (Some(left), Some(right)) = (
@@ -310,6 +371,8 @@ pub fn resources_directly_match(
                         "resource memory match: width",
                         || left.element_width() == right.element_width(),
                     )
+                    // An object with a field taken out is not the object.
+                    && left.holes() == right.holes()
                     && match (left.kind(), right.kind()) {
                         // 64-bit bounds, such as a whole object of abstract
                         // size, `[0, sizeof(T))`, match as written.
@@ -2683,6 +2746,37 @@ pub(in crate::kernel) fn forward_range_offset_from_pointer(
     }
 }
 
+/// `offset + range.start`, how far the range's first element lies after a
+/// pointer that `offset` places before the range's base, when a positive
+/// answer means that the range begins after the pointer.
+///
+/// The sum is taken modulo 2^32. A range that holds the pointer starts less
+/// than its own length before it, so the sum's sign is right while that length
+/// is below 2^31. Only one-byte elements allow a longer range, and only from a
+/// negative start; the sum must then be shown not to overflow.
+pub(in crate::kernel) fn forward_range_start(
+    range: &MemoryRange,
+    offset: &SharedMachineIntegerTerm,
+    assumptions: &PureFactContext,
+) -> Option<SharedMachineIntegerTerm> {
+    let start = range.start_operand();
+    if range.element_width() == 1
+        && range.signed_constant_start().is_none_or(|start| start < 0)
+        && !crate::kernel::assumptions::held_index_add_nonoverflow(
+            assumptions,
+            offset.operand_view(),
+            start,
+        )
+    {
+        return None;
+    }
+    Some(crate::kernel::assumptions::index_binary(
+        MachineBinaryOp::Add,
+        offset.operand_view(),
+        start,
+    ))
+}
+
 /// The whole-element index of `pointer` in a range based at `base` whose
 /// elements are `element_width` bytes wide.
 ///
@@ -2856,11 +2950,7 @@ pub(in crate::kernel) fn typed_range_disjoint_from_pointer_evidence(
         return None;
     }
     let offset = forward_range_offset_from_pointer(range, pointer)?;
-    let range_start = crate::kernel::assumptions::index_binary(
-        MachineBinaryOp::Add,
-        offset.operand_view(),
-        range.start_operand(),
-    );
+    let range_start = forward_range_start(range, &offset, assumptions)?;
     let positive = PositiveTermEvidence::for_view(range_start.operand_view(), assumptions)?;
     Some(RangeDisjointFromPointerEvidence::ForwardOffset { offset, positive })
 }
@@ -3805,32 +3895,42 @@ pub(super) fn typed_read_has_same_memory_source(
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
+    let before = intern_memory_ref(before);
+    let current = intern_memory_ref(after);
+    crate::instrumentation::record_deterministic_work(1);
+    if current == before {
+        return true;
+    }
+    let Some(step) = current.derivation() else {
+        return false;
+    };
+    // Only the named adjacent transition is implicit. Longer arguments
+    // must provide explicit intermediate read-validity facts.
+    step.base() == &before
+        && step_preserves_typed_read(&step, &current, pointer, bytes, assumptions)
+}
+
+/// Check the typed range against the selected transition. Its caller
+/// supplies the edge from the memory DAG or from the executing path.
+fn step_preserves_typed_read(
+    step: &MemoryDerivation,
+    produced: &SharedMemory,
+    pointer: &Address,
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
     // Complete pointer identity needs the explicit, whole-byte separation
     // premises too, rather than only the planner's address-distinctness rungs.
     let _scope = ExplicitReadScope(EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true)));
     with_extended_dag_bridging(|| {
-        let before = intern_memory_ref(before);
-        let current = intern_memory_ref(after);
-        crate::instrumentation::record_deterministic_work(1);
-        if current == before {
-            return true;
-        }
-        let Some(step) = current.derivation() else {
-            return false;
-        };
-        // Only the named adjacent transition is implicit. Longer arguments
-        // must provide explicit intermediate read-validity facts.
-        if step.base() != &before {
-            return false;
-        }
         let evidence = crate::kernel::resource_tracker::step_effect::Evidence {
             assumptions,
             cross_loop_havoc: true,
         };
         matches!(
             crate::kernel::resource_tracker::step_effect::affects(
-                &step,
-                &current,
+                step,
+                produced,
                 crate::kernel::resource_tracker::TrackedResource::Cell {
                     pointer,
                     bytes: bytes.into()

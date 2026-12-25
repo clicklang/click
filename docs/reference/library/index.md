@@ -40,7 +40,9 @@ how far it is trusted:
 | [`click::option`](#clickoption) | implicit | specification |
 | [`click::result`](#clickresult) | implicit | specification |
 | [`click::fold`](#clickfold) | `import click::fold;` | specification |
+| [`click::int_range`](#clickint_range) | implicit | specification |
 | [`click::integer`](#clickinteger) | `import click::integer;` | specification |
+| [`click::range`](#clickrange) | `import click::range;` | specification |
 | [`click::float_order`](#floating-point-order) | `import click::float_order;` | specification, with trusted axioms |
 | [`click::permutation`](#clickpermutation) | `import click::permutation;` | specification |
 | [`click::bytes`](#clickbytes) | `import click::bytes;`, or with `click::c::string` | specification |
@@ -52,7 +54,6 @@ how far it is trusted:
 | [`click::c::math`](#clickcmath) | C declaration or call of a modeled math function | C library interface |
 | [`click::c::string`](#clickcstring) | `import click::c::string;`, or when the C declares or calls a modeled string function | C library interface and specification |
 | [`click::cpp::vector_state`](#c-standard-library-interfaces) | `import click::cpp::vector_state;` | specification |
-| [`click::cpp::span_state`](#c-standard-library-interfaces) | `import click::cpp::span_state;` | specification |
 | [C++ standard library interfaces](#c-standard-library-interfaces), `library/cpp/` (not a module) | when a C++ import calls one of its functions | C++ library interface |
 | [`click::rust::i8` ... `click::rust::usize`](#clickrusti8-through-clickrustusize) | `import click::rust::u32;`; named by path in Rust core-method contracts | specification |
 | [`click::rust::option`](#clickrustoption) | `import click::rust::option;` | specification |
@@ -831,9 +832,1310 @@ theorem integer_last(lo: Integer, hi: Integer, init: Integer, step: fn(Integer, 
 
 **Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
 
+## `click::int_range`
+
+The implicit module `library/int_range.click` declares the open
+[bound](../language/grammar.md#bound-laws) `IntRange`. Write
+`IntRange::value(x)`, `IntRange::clamp<T>(n)` and
+`apply(IntRange::read<T>(n))`. The observing function is injective because
+`rebuild` recovers the input. The image is the whole inclusive interval
+because `read` gives the exact result inside its limits. This bound alone
+supplies neither literal syntax nor machine arithmetic.
+
+See [a user-defined instance](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md)
+and [the ten native formats](https://github.com/clicklang/click/blob/master/mdtests/int_range_native.md).
+
+```click
+// Total conversions between a logical value and its inclusive interval.
+function clip(n: Integer, l: Integer, h: Integer) -> Integer {
+    if n < l { l } else { if n > h { h } else { n } }
+}
+
+theorem clip_inside(n: Integer, l: Integer, h: Integer) {
+    requires l <= n;
+    requires n <= h;
+    ensures int_range::clip(n, l, h) == n by {
+        reveal(int_range::clip(n, l, h));
+        have not (n < l) by { close(); }
+        have not (n > h) by { close(); }
+        have (if n > h { h } else { n }) == n by { close(); }
+        have (if n < l { l } else { if n > h { h } else { n } }) ==
+            (if n > h { h } else { n }) by { close(); }
+        close();
+    }
+}
+
+theorem clip_range(x: Integer, l: Integer, h: Integer) {
+    requires l <= h;
+    ensures l <= int_range::clip(x, l, h) by {
+        reveal(int_range::clip(x, l, h));
+        if x < l { close(); } else {
+            if x > h { close(); } else { close(); }
+        }
+    }
+    ensures int_range::clip(x, l, h) <= h by {
+        reveal(int_range::clip(x, l, h));
+        if x < l { close(); } else {
+            if x > h { close(); } else { close(); }
+        }
+    }
+}
+
+bound IntRange<T> {
+    function lo() -> Integer;
+    function hi() -> Integer;
+    function value(x: T) -> Integer;
+    function clamp(n: Integer) -> T;
+
+    law limits() {
+        ensures lo() <= hi();
+    }
+    law read(n: Integer) {
+        ensures value(clamp(n)) == int_range::clip(n, lo(), hi());
+    }
+    law rebuild(x: T) {
+        ensures clamp(value(x)) == x;
+    }
+}
+```
+
+### Native range instances
+
+The specific functions and theorem names below are qualified by `int_range::`.
+Each declaration selects `to_integer` for its observation. Clipping keeps the
+input of every exact conversion in range.
+
+```click
+function lo_int8() -> Integer { -128 }
+function hi_int8() -> Integer { 127 }
+function clamp_int8(n: Integer) -> int8 {
+    to_int8(int_range::clip(n, -128, 127))
+}
+
+theorem limits_int8() {
+    ensures int_range::lo_int8() <= int_range::hi_int8() by {
+        reveal(int_range::lo_int8());
+        reveal(int_range::hi_int8());
+        close();
+    }
+}
+
+theorem read_int8(n: Integer) {
+    ensures to_integer(int_range::clamp_int8(n)) == int_range::clip(n, int_range::lo_int8(), int_range::hi_int8()) by {
+        reveal(int_range::lo_int8());
+        reveal(int_range::hi_int8());
+        rewrite(int_range::lo_int8(), (-128 : Integer));
+        rewrite(int_range::hi_int8(), (127 : Integer));
+        apply(int_range::clip_range(n, -128, 127));
+        have to_integer(to_int8(int_range::clip(n, -128, 127))) == int_range::clip(n, -128, 127);
+        reveal(int_range::clamp_int8(n));
+        close();
+    }
+}
+
+theorem rebuild_int8(x: int8) {
+    ensures int_range::clamp_int8(to_integer(x)) == x by {
+        reveal(int_range::lo_int8());
+        reveal(int_range::hi_int8());
+        have int_range::lo_int8() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int8();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int8(), int_range::hi_int8()));
+        apply(int_range::read_int8(to_integer(x)));
+        have to_integer(int_range::clamp_int8(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int8> {
+    function lo = int_range::lo_int8;
+    function hi = int_range::hi_int8;
+    function value = to_integer;
+    function clamp = int_range::clamp_int8;
+    law limits = int_range::limits_int8;
+    law read = int_range::read_int8;
+    law rebuild = int_range::rebuild_int8;
+}
+
+function lo_int16() -> Integer { -32768 }
+function hi_int16() -> Integer { 32767 }
+function clamp_int16(n: Integer) -> int16 {
+    to_int16(int_range::clip(n, -32768, 32767))
+}
+
+theorem limits_int16() {
+    ensures int_range::lo_int16() <= int_range::hi_int16() by {
+        reveal(int_range::lo_int16());
+        reveal(int_range::hi_int16());
+        close();
+    }
+}
+
+theorem read_int16(n: Integer) {
+    ensures to_integer(int_range::clamp_int16(n)) == int_range::clip(n, int_range::lo_int16(), int_range::hi_int16()) by {
+        reveal(int_range::lo_int16());
+        reveal(int_range::hi_int16());
+        rewrite(int_range::lo_int16(), (-32768 : Integer));
+        rewrite(int_range::hi_int16(), (32767 : Integer));
+        apply(int_range::clip_range(n, -32768, 32767));
+        have to_integer(to_int16(int_range::clip(n, -32768, 32767))) == int_range::clip(n, -32768, 32767);
+        reveal(int_range::clamp_int16(n));
+        close();
+    }
+}
+
+theorem rebuild_int16(x: int16) {
+    ensures int_range::clamp_int16(to_integer(x)) == x by {
+        reveal(int_range::lo_int16());
+        reveal(int_range::hi_int16());
+        have int_range::lo_int16() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int16();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int16(), int_range::hi_int16()));
+        apply(int_range::read_int16(to_integer(x)));
+        have to_integer(int_range::clamp_int16(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int16> {
+    function lo = int_range::lo_int16;
+    function hi = int_range::hi_int16;
+    function value = to_integer;
+    function clamp = int_range::clamp_int16;
+    law limits = int_range::limits_int16;
+    law read = int_range::read_int16;
+    law rebuild = int_range::rebuild_int16;
+}
+
+function lo_int32() -> Integer { -2147483648 }
+function hi_int32() -> Integer { 2147483647 }
+function clamp_int32(n: Integer) -> int32 {
+    to_int32(int_range::clip(n, -2147483648, 2147483647))
+}
+
+theorem limits_int32() {
+    ensures int_range::lo_int32() <= int_range::hi_int32() by {
+        reveal(int_range::lo_int32());
+        reveal(int_range::hi_int32());
+        close();
+    }
+}
+
+theorem read_int32(n: Integer) {
+    ensures to_integer(int_range::clamp_int32(n)) == int_range::clip(n, int_range::lo_int32(), int_range::hi_int32()) by {
+        reveal(int_range::lo_int32());
+        reveal(int_range::hi_int32());
+        rewrite(int_range::lo_int32(), (-2147483648 : Integer));
+        rewrite(int_range::hi_int32(), (2147483647 : Integer));
+        apply(int_range::clip_range(n, -2147483648, 2147483647));
+        have to_integer(to_int32(int_range::clip(n, -2147483648, 2147483647))) == int_range::clip(n, -2147483648, 2147483647);
+        reveal(int_range::clamp_int32(n));
+        close();
+    }
+}
+
+theorem rebuild_int32(x: int32) {
+    ensures int_range::clamp_int32(to_integer(x)) == x by {
+        reveal(int_range::lo_int32());
+        reveal(int_range::hi_int32());
+        have int_range::lo_int32() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int32();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int32(), int_range::hi_int32()));
+        apply(int_range::read_int32(to_integer(x)));
+        have to_integer(int_range::clamp_int32(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int32> {
+    function lo = int_range::lo_int32;
+    function hi = int_range::hi_int32;
+    function value = to_integer;
+    function clamp = int_range::clamp_int32;
+    law limits = int_range::limits_int32;
+    law read = int_range::read_int32;
+    law rebuild = int_range::rebuild_int32;
+}
+
+function lo_int64() -> Integer { -9223372036854775808 }
+function hi_int64() -> Integer { 9223372036854775807 }
+function clamp_int64(n: Integer) -> int64 {
+    to_int64(int_range::clip(n, -9223372036854775808, 9223372036854775807))
+}
+
+theorem limits_int64() {
+    ensures int_range::lo_int64() <= int_range::hi_int64() by {
+        reveal(int_range::lo_int64());
+        reveal(int_range::hi_int64());
+        close();
+    }
+}
+
+theorem read_int64(n: Integer) {
+    ensures to_integer(int_range::clamp_int64(n)) == int_range::clip(n, int_range::lo_int64(), int_range::hi_int64()) by {
+        reveal(int_range::lo_int64());
+        reveal(int_range::hi_int64());
+        rewrite(int_range::lo_int64(), (-9223372036854775808 : Integer));
+        rewrite(int_range::hi_int64(), (9223372036854775807 : Integer));
+        apply(int_range::clip_range(n, -9223372036854775808, 9223372036854775807));
+        have to_integer(to_int64(int_range::clip(n, -9223372036854775808, 9223372036854775807))) == int_range::clip(n, -9223372036854775808, 9223372036854775807);
+        reveal(int_range::clamp_int64(n));
+        close();
+    }
+}
+
+theorem rebuild_int64(x: int64) {
+    ensures int_range::clamp_int64(to_integer(x)) == x by {
+        reveal(int_range::lo_int64());
+        reveal(int_range::hi_int64());
+        have int_range::lo_int64() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int64();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int64(), int_range::hi_int64()));
+        apply(int_range::read_int64(to_integer(x)));
+        have to_integer(int_range::clamp_int64(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int64> {
+    function lo = int_range::lo_int64;
+    function hi = int_range::hi_int64;
+    function value = to_integer;
+    function clamp = int_range::clamp_int64;
+    law limits = int_range::limits_int64;
+    law read = int_range::read_int64;
+    law rebuild = int_range::rebuild_int64;
+}
+
+function lo_int128() -> Integer { -170141183460469231731687303715884105728 }
+function hi_int128() -> Integer { 170141183460469231731687303715884105727 }
+function clamp_int128(n: Integer) -> int128 {
+    to_int128(int_range::clip(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727))
+}
+
+theorem limits_int128() {
+    ensures int_range::lo_int128() <= int_range::hi_int128() by {
+        reveal(int_range::lo_int128());
+        reveal(int_range::hi_int128());
+        close();
+    }
+}
+
+theorem read_int128(n: Integer) {
+    ensures to_integer(int_range::clamp_int128(n)) == int_range::clip(n, int_range::lo_int128(), int_range::hi_int128()) by {
+        reveal(int_range::lo_int128());
+        reveal(int_range::hi_int128());
+        rewrite(int_range::lo_int128(), (-170141183460469231731687303715884105728 : Integer));
+        rewrite(int_range::hi_int128(), (170141183460469231731687303715884105727 : Integer));
+        apply(int_range::clip_range(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727));
+        have to_integer(to_int128(int_range::clip(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727))) == int_range::clip(n, -170141183460469231731687303715884105728, 170141183460469231731687303715884105727);
+        reveal(int_range::clamp_int128(n));
+        close();
+    }
+}
+
+theorem rebuild_int128(x: int128) {
+    ensures int_range::clamp_int128(to_integer(x)) == x by {
+        reveal(int_range::lo_int128());
+        reveal(int_range::hi_int128());
+        have int_range::lo_int128() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_int128();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_int128(), int_range::hi_int128()));
+        apply(int_range::read_int128(to_integer(x)));
+        have to_integer(int_range::clamp_int128(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<int128> {
+    function lo = int_range::lo_int128;
+    function hi = int_range::hi_int128;
+    function value = to_integer;
+    function clamp = int_range::clamp_int128;
+    law limits = int_range::limits_int128;
+    law read = int_range::read_int128;
+    law rebuild = int_range::rebuild_int128;
+}
+
+function lo_uint8() -> Integer { 0 }
+function hi_uint8() -> Integer { 255 }
+function clamp_uint8(n: Integer) -> uint8 {
+    to_uint8(int_range::clip(n, 0, 255))
+}
+
+theorem limits_uint8() {
+    ensures int_range::lo_uint8() <= int_range::hi_uint8() by {
+        reveal(int_range::lo_uint8());
+        reveal(int_range::hi_uint8());
+        close();
+    }
+}
+
+theorem read_uint8(n: Integer) {
+    ensures to_integer(int_range::clamp_uint8(n)) == int_range::clip(n, int_range::lo_uint8(), int_range::hi_uint8()) by {
+        reveal(int_range::lo_uint8());
+        reveal(int_range::hi_uint8());
+        rewrite(int_range::lo_uint8(), (0 : Integer));
+        rewrite(int_range::hi_uint8(), (255 : Integer));
+        apply(int_range::clip_range(n, 0, 255));
+        have to_integer(to_uint8(int_range::clip(n, 0, 255))) == int_range::clip(n, 0, 255);
+        reveal(int_range::clamp_uint8(n));
+        close();
+    }
+}
+
+theorem rebuild_uint8(x: uint8) {
+    ensures int_range::clamp_uint8(to_integer(x)) == x by {
+        reveal(int_range::lo_uint8());
+        reveal(int_range::hi_uint8());
+        have int_range::lo_uint8() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_uint8();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_uint8(), int_range::hi_uint8()));
+        apply(int_range::read_uint8(to_integer(x)));
+        have to_integer(int_range::clamp_uint8(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<uint8> {
+    function lo = int_range::lo_uint8;
+    function hi = int_range::hi_uint8;
+    function value = to_integer;
+    function clamp = int_range::clamp_uint8;
+    law limits = int_range::limits_uint8;
+    law read = int_range::read_uint8;
+    law rebuild = int_range::rebuild_uint8;
+}
+
+function lo_uint16() -> Integer { 0 }
+function hi_uint16() -> Integer { 65535 }
+function clamp_uint16(n: Integer) -> uint16 {
+    to_uint16(int_range::clip(n, 0, 65535))
+}
+
+theorem limits_uint16() {
+    ensures int_range::lo_uint16() <= int_range::hi_uint16() by {
+        reveal(int_range::lo_uint16());
+        reveal(int_range::hi_uint16());
+        close();
+    }
+}
+
+theorem read_uint16(n: Integer) {
+    ensures to_integer(int_range::clamp_uint16(n)) == int_range::clip(n, int_range::lo_uint16(), int_range::hi_uint16()) by {
+        reveal(int_range::lo_uint16());
+        reveal(int_range::hi_uint16());
+        rewrite(int_range::lo_uint16(), (0 : Integer));
+        rewrite(int_range::hi_uint16(), (65535 : Integer));
+        apply(int_range::clip_range(n, 0, 65535));
+        have to_integer(to_uint16(int_range::clip(n, 0, 65535))) == int_range::clip(n, 0, 65535);
+        reveal(int_range::clamp_uint16(n));
+        close();
+    }
+}
+
+theorem rebuild_uint16(x: uint16) {
+    ensures int_range::clamp_uint16(to_integer(x)) == x by {
+        reveal(int_range::lo_uint16());
+        reveal(int_range::hi_uint16());
+        have int_range::lo_uint16() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_uint16();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_uint16(), int_range::hi_uint16()));
+        apply(int_range::read_uint16(to_integer(x)));
+        have to_integer(int_range::clamp_uint16(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<uint16> {
+    function lo = int_range::lo_uint16;
+    function hi = int_range::hi_uint16;
+    function value = to_integer;
+    function clamp = int_range::clamp_uint16;
+    law limits = int_range::limits_uint16;
+    law read = int_range::read_uint16;
+    law rebuild = int_range::rebuild_uint16;
+}
+
+function lo_uint32() -> Integer { 0 }
+function hi_uint32() -> Integer { 4294967295 }
+function clamp_uint32(n: Integer) -> uint32 {
+    to_uint32(int_range::clip(n, 0, 4294967295))
+}
+
+theorem limits_uint32() {
+    ensures int_range::lo_uint32() <= int_range::hi_uint32() by {
+        reveal(int_range::lo_uint32());
+        reveal(int_range::hi_uint32());
+        close();
+    }
+}
+
+theorem read_uint32(n: Integer) {
+    ensures to_integer(int_range::clamp_uint32(n)) == int_range::clip(n, int_range::lo_uint32(), int_range::hi_uint32()) by {
+        reveal(int_range::lo_uint32());
+        reveal(int_range::hi_uint32());
+        rewrite(int_range::lo_uint32(), (0 : Integer));
+        rewrite(int_range::hi_uint32(), (4294967295 : Integer));
+        apply(int_range::clip_range(n, 0, 4294967295));
+        have to_integer(to_uint32(int_range::clip(n, 0, 4294967295))) == int_range::clip(n, 0, 4294967295);
+        reveal(int_range::clamp_uint32(n));
+        close();
+    }
+}
+
+theorem rebuild_uint32(x: uint32) {
+    ensures int_range::clamp_uint32(to_integer(x)) == x by {
+        reveal(int_range::lo_uint32());
+        reveal(int_range::hi_uint32());
+        have int_range::lo_uint32() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_uint32();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_uint32(), int_range::hi_uint32()));
+        apply(int_range::read_uint32(to_integer(x)));
+        have to_integer(int_range::clamp_uint32(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<uint32> {
+    function lo = int_range::lo_uint32;
+    function hi = int_range::hi_uint32;
+    function value = to_integer;
+    function clamp = int_range::clamp_uint32;
+    law limits = int_range::limits_uint32;
+    law read = int_range::read_uint32;
+    law rebuild = int_range::rebuild_uint32;
+}
+
+function lo_uint64() -> Integer { 0 }
+function hi_uint64() -> Integer { 18446744073709551615 }
+function clamp_uint64(n: Integer) -> uint64 {
+    to_uint64(int_range::clip(n, 0, 18446744073709551615))
+}
+
+theorem limits_uint64() {
+    ensures int_range::lo_uint64() <= int_range::hi_uint64() by {
+        reveal(int_range::lo_uint64());
+        reveal(int_range::hi_uint64());
+        close();
+    }
+}
+
+theorem read_uint64(n: Integer) {
+    ensures to_integer(int_range::clamp_uint64(n)) == int_range::clip(n, int_range::lo_uint64(), int_range::hi_uint64()) by {
+        reveal(int_range::lo_uint64());
+        reveal(int_range::hi_uint64());
+        rewrite(int_range::lo_uint64(), (0 : Integer));
+        rewrite(int_range::hi_uint64(), (18446744073709551615 : Integer));
+        apply(int_range::clip_range(n, 0, 18446744073709551615));
+        have to_integer(to_uint64(int_range::clip(n, 0, 18446744073709551615))) == int_range::clip(n, 0, 18446744073709551615);
+        reveal(int_range::clamp_uint64(n));
+        close();
+    }
+}
+
+theorem rebuild_uint64(x: uint64) {
+    ensures int_range::clamp_uint64(to_integer(x)) == x by {
+        reveal(int_range::lo_uint64());
+        reveal(int_range::hi_uint64());
+        have int_range::lo_uint64() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_uint64();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_uint64(), int_range::hi_uint64()));
+        apply(int_range::read_uint64(to_integer(x)));
+        have to_integer(int_range::clamp_uint64(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<uint64> {
+    function lo = int_range::lo_uint64;
+    function hi = int_range::hi_uint64;
+    function value = to_integer;
+    function clamp = int_range::clamp_uint64;
+    law limits = int_range::limits_uint64;
+    law read = int_range::read_uint64;
+    law rebuild = int_range::rebuild_uint64;
+}
+
+function lo_uint128() -> Integer { 0 }
+function hi_uint128() -> Integer { 340282366920938463463374607431768211455 }
+function clamp_uint128(n: Integer) -> uint128 {
+    to_uint128(int_range::clip(n, 0, 340282366920938463463374607431768211455))
+}
+
+theorem limits_uint128() {
+    ensures int_range::lo_uint128() <= int_range::hi_uint128() by {
+        reveal(int_range::lo_uint128());
+        reveal(int_range::hi_uint128());
+        close();
+    }
+}
+
+theorem read_uint128(n: Integer) {
+    ensures to_integer(int_range::clamp_uint128(n)) == int_range::clip(n, int_range::lo_uint128(), int_range::hi_uint128()) by {
+        reveal(int_range::lo_uint128());
+        reveal(int_range::hi_uint128());
+        rewrite(int_range::lo_uint128(), (0 : Integer));
+        rewrite(int_range::hi_uint128(), (340282366920938463463374607431768211455 : Integer));
+        apply(int_range::clip_range(n, 0, 340282366920938463463374607431768211455));
+        have to_integer(to_uint128(int_range::clip(n, 0, 340282366920938463463374607431768211455))) == int_range::clip(n, 0, 340282366920938463463374607431768211455);
+        reveal(int_range::clamp_uint128(n));
+        close();
+    }
+}
+
+theorem rebuild_uint128(x: uint128) {
+    ensures int_range::clamp_uint128(to_integer(x)) == x by {
+        reveal(int_range::lo_uint128());
+        reveal(int_range::hi_uint128());
+        have int_range::lo_uint128() <= to_integer(x);
+        have to_integer(x) <= int_range::hi_uint128();
+        apply(int_range::clip_inside(to_integer(x), int_range::lo_uint128(), int_range::hi_uint128()));
+        apply(int_range::read_uint128(to_integer(x)));
+        have to_integer(int_range::clamp_uint128(to_integer(x))) == to_integer(x);
+        close();
+    }
+}
+
+instance IntRange<uint128> {
+    function lo = int_range::lo_uint128;
+    function hi = int_range::hi_uint128;
+    function value = to_integer;
+    function clamp = int_range::clamp_uint128;
+    law limits = int_range::limits_uint128;
+    law read = int_range::read_uint128;
+    law rebuild = int_range::rebuild_uint128;
+}
+```
+
+### Native families
+
+Click supplies the two sealed children of `IntRange` and their widths.
+At width `w`, `int_range::half_range(w)` is 2 to the power `w - 1`.
+Each native instance establishes the width and endpoint laws with ordinary
+theorems. On unsigned parameters `uintn::bits<T>()` is the existing
+`integer::bits<T>()` operation.
+
+```click
+// Half the number of values at a native width. Other arguments return zero.
+function half_range(w: Integer) -> Integer {
+    if w == 8 { 128 } else {
+        if w == 16 { 32768 } else {
+            if w == 32 { 2147483648 } else {
+                if w == 64 { 9223372036854775808 } else {
+                    if w == 128 { 170141183460469231731687303715884105728 } else {
+                        0
+                    }
+                }
+            }
+        }
+    }
+}
+
+bound intn<T> extends IntRange<T>, Packable<T> {
+    function bits() -> Integer;
+    law width() {
+        ensures bits() == 8 or bits() == 16 or bits() == 32 or bits() == 64 or bits() == 128;
+    }
+    law endpoints() {
+        ensures IntRange::lo<T>() == -int_range::half_range(bits());
+        ensures IntRange::hi<T>() + 1 == int_range::half_range(bits());
+    }
+}
+
+theorem width_int8() {
+    ensures intn::bits<int8>() == 8 or
+            intn::bits<int8>() == 16 or
+            intn::bits<int8>() == 32 or
+            intn::bits<int8>() == 64 or
+            intn::bits<int8>() == 128 by {
+        have intn::bits<int8>() == 8;
+        close();
+    }
+}
+
+theorem endpoints_int8() {
+    ensures int_range::lo_int8() == -int_range::half_range(intn::bits<int8>()) by {
+        reveal(int_range::lo_int8());
+        have intn::bits<int8>() == 8;
+        rewrite(intn::bits<int8>(), (8 : Integer));
+        reveal(int_range::half_range(8));
+        close();
+    }
+    ensures int_range::hi_int8() + 1 == int_range::half_range(intn::bits<int8>()) by {
+        reveal(int_range::hi_int8());
+        have intn::bits<int8>() == 8;
+        rewrite(intn::bits<int8>(), (8 : Integer));
+        reveal(int_range::half_range(8));
+        close();
+    }
+}
+
+instance intn<int8> {
+    law width = int_range::width_int8;
+    law endpoints = int_range::endpoints_int8;
+}
+
+theorem width_int16() {
+    ensures intn::bits<int16>() == 8 or
+            intn::bits<int16>() == 16 or
+            intn::bits<int16>() == 32 or
+            intn::bits<int16>() == 64 or
+            intn::bits<int16>() == 128 by {
+        have intn::bits<int16>() == 16;
+        close();
+    }
+}
+
+theorem endpoints_int16() {
+    ensures int_range::lo_int16() == -int_range::half_range(intn::bits<int16>()) by {
+        reveal(int_range::lo_int16());
+        have intn::bits<int16>() == 16;
+        rewrite(intn::bits<int16>(), (16 : Integer));
+        reveal(int_range::half_range(16));
+        close();
+    }
+    ensures int_range::hi_int16() + 1 == int_range::half_range(intn::bits<int16>()) by {
+        reveal(int_range::hi_int16());
+        have intn::bits<int16>() == 16;
+        rewrite(intn::bits<int16>(), (16 : Integer));
+        reveal(int_range::half_range(16));
+        close();
+    }
+}
+
+instance intn<int16> {
+    law width = int_range::width_int16;
+    law endpoints = int_range::endpoints_int16;
+}
+
+theorem width_int32() {
+    ensures intn::bits<int32>() == 8 or
+            intn::bits<int32>() == 16 or
+            intn::bits<int32>() == 32 or
+            intn::bits<int32>() == 64 or
+            intn::bits<int32>() == 128 by {
+        have intn::bits<int32>() == 32;
+        close();
+    }
+}
+
+theorem endpoints_int32() {
+    ensures int_range::lo_int32() == -int_range::half_range(intn::bits<int32>()) by {
+        reveal(int_range::lo_int32());
+        have intn::bits<int32>() == 32;
+        rewrite(intn::bits<int32>(), (32 : Integer));
+        reveal(int_range::half_range(32));
+        close();
+    }
+    ensures int_range::hi_int32() + 1 == int_range::half_range(intn::bits<int32>()) by {
+        reveal(int_range::hi_int32());
+        have intn::bits<int32>() == 32;
+        rewrite(intn::bits<int32>(), (32 : Integer));
+        reveal(int_range::half_range(32));
+        close();
+    }
+}
+
+instance intn<int32> {
+    law width = int_range::width_int32;
+    law endpoints = int_range::endpoints_int32;
+}
+
+theorem width_int64() {
+    ensures intn::bits<int64>() == 8 or
+            intn::bits<int64>() == 16 or
+            intn::bits<int64>() == 32 or
+            intn::bits<int64>() == 64 or
+            intn::bits<int64>() == 128 by {
+        have intn::bits<int64>() == 64;
+        close();
+    }
+}
+
+theorem endpoints_int64() {
+    ensures int_range::lo_int64() == -int_range::half_range(intn::bits<int64>()) by {
+        reveal(int_range::lo_int64());
+        have intn::bits<int64>() == 64;
+        rewrite(intn::bits<int64>(), (64 : Integer));
+        reveal(int_range::half_range(64));
+        close();
+    }
+    ensures int_range::hi_int64() + 1 == int_range::half_range(intn::bits<int64>()) by {
+        reveal(int_range::hi_int64());
+        have intn::bits<int64>() == 64;
+        rewrite(intn::bits<int64>(), (64 : Integer));
+        reveal(int_range::half_range(64));
+        close();
+    }
+}
+
+instance intn<int64> {
+    law width = int_range::width_int64;
+    law endpoints = int_range::endpoints_int64;
+}
+
+theorem width_int128() {
+    ensures intn::bits<int128>() == 8 or
+            intn::bits<int128>() == 16 or
+            intn::bits<int128>() == 32 or
+            intn::bits<int128>() == 64 or
+            intn::bits<int128>() == 128 by {
+        have intn::bits<int128>() == 128;
+        close();
+    }
+}
+
+theorem endpoints_int128() {
+    ensures int_range::lo_int128() == -int_range::half_range(intn::bits<int128>()) by {
+        reveal(int_range::lo_int128());
+        have intn::bits<int128>() == 128;
+        rewrite(intn::bits<int128>(), (128 : Integer));
+        reveal(int_range::half_range(128));
+        close();
+    }
+    ensures int_range::hi_int128() + 1 == int_range::half_range(intn::bits<int128>()) by {
+        reveal(int_range::hi_int128());
+        have intn::bits<int128>() == 128;
+        rewrite(intn::bits<int128>(), (128 : Integer));
+        reveal(int_range::half_range(128));
+        close();
+    }
+}
+
+instance intn<int128> {
+    law width = int_range::width_int128;
+    law endpoints = int_range::endpoints_int128;
+}
+
+bound uintn<T> extends IntRange<T>, Packable<T> {
+    function bits() -> Integer;
+    law width() {
+        ensures bits() == 8 or bits() == 16 or bits() == 32 or bits() == 64 or bits() == 128;
+    }
+    law endpoints() {
+        ensures IntRange::lo<T>() == 0;
+        ensures IntRange::hi<T>() + 1 == 2 * int_range::half_range(bits());
+    }
+}
+
+theorem width_uint8() {
+    ensures uintn::bits<uint8>() == 8 or
+            uintn::bits<uint8>() == 16 or
+            uintn::bits<uint8>() == 32 or
+            uintn::bits<uint8>() == 64 or
+            uintn::bits<uint8>() == 128 by {
+        have uintn::bits<uint8>() == 8;
+        close();
+    }
+}
+
+theorem endpoints_uint8() {
+    ensures int_range::lo_uint8() == 0 by {
+        reveal(int_range::lo_uint8());
+        close();
+    }
+    ensures int_range::hi_uint8() + 1 == 2 * int_range::half_range(uintn::bits<uint8>()) by {
+        reveal(int_range::hi_uint8());
+        have uintn::bits<uint8>() == 8;
+        rewrite(uintn::bits<uint8>(), (8 : Integer));
+        reveal(int_range::half_range(8));
+        close();
+    }
+}
+
+instance uintn<uint8> {
+    law width = int_range::width_uint8;
+    law endpoints = int_range::endpoints_uint8;
+}
+
+theorem width_uint16() {
+    ensures uintn::bits<uint16>() == 8 or
+            uintn::bits<uint16>() == 16 or
+            uintn::bits<uint16>() == 32 or
+            uintn::bits<uint16>() == 64 or
+            uintn::bits<uint16>() == 128 by {
+        have uintn::bits<uint16>() == 16;
+        close();
+    }
+}
+
+theorem endpoints_uint16() {
+    ensures int_range::lo_uint16() == 0 by {
+        reveal(int_range::lo_uint16());
+        close();
+    }
+    ensures int_range::hi_uint16() + 1 == 2 * int_range::half_range(uintn::bits<uint16>()) by {
+        reveal(int_range::hi_uint16());
+        have uintn::bits<uint16>() == 16;
+        rewrite(uintn::bits<uint16>(), (16 : Integer));
+        reveal(int_range::half_range(16));
+        close();
+    }
+}
+
+instance uintn<uint16> {
+    law width = int_range::width_uint16;
+    law endpoints = int_range::endpoints_uint16;
+}
+
+theorem width_uint32() {
+    ensures uintn::bits<uint32>() == 8 or
+            uintn::bits<uint32>() == 16 or
+            uintn::bits<uint32>() == 32 or
+            uintn::bits<uint32>() == 64 or
+            uintn::bits<uint32>() == 128 by {
+        have uintn::bits<uint32>() == 32;
+        close();
+    }
+}
+
+theorem endpoints_uint32() {
+    ensures int_range::lo_uint32() == 0 by {
+        reveal(int_range::lo_uint32());
+        close();
+    }
+    ensures int_range::hi_uint32() + 1 == 2 * int_range::half_range(uintn::bits<uint32>()) by {
+        reveal(int_range::hi_uint32());
+        have uintn::bits<uint32>() == 32;
+        rewrite(uintn::bits<uint32>(), (32 : Integer));
+        reveal(int_range::half_range(32));
+        close();
+    }
+}
+
+instance uintn<uint32> {
+    law width = int_range::width_uint32;
+    law endpoints = int_range::endpoints_uint32;
+}
+
+theorem width_uint64() {
+    ensures uintn::bits<uint64>() == 8 or
+            uintn::bits<uint64>() == 16 or
+            uintn::bits<uint64>() == 32 or
+            uintn::bits<uint64>() == 64 or
+            uintn::bits<uint64>() == 128 by {
+        have uintn::bits<uint64>() == 64;
+        close();
+    }
+}
+
+theorem endpoints_uint64() {
+    ensures int_range::lo_uint64() == 0 by {
+        reveal(int_range::lo_uint64());
+        close();
+    }
+    ensures int_range::hi_uint64() + 1 == 2 * int_range::half_range(uintn::bits<uint64>()) by {
+        reveal(int_range::hi_uint64());
+        have uintn::bits<uint64>() == 64;
+        rewrite(uintn::bits<uint64>(), (64 : Integer));
+        reveal(int_range::half_range(64));
+        close();
+    }
+}
+
+instance uintn<uint64> {
+    law width = int_range::width_uint64;
+    law endpoints = int_range::endpoints_uint64;
+}
+
+theorem width_uint128() {
+    ensures uintn::bits<uint128>() == 8 or
+            uintn::bits<uint128>() == 16 or
+            uintn::bits<uint128>() == 32 or
+            uintn::bits<uint128>() == 64 or
+            uintn::bits<uint128>() == 128 by {
+        have uintn::bits<uint128>() == 128;
+        close();
+    }
+}
+
+theorem endpoints_uint128() {
+    ensures int_range::lo_uint128() == 0 by {
+        reveal(int_range::lo_uint128());
+        close();
+    }
+    ensures int_range::hi_uint128() + 1 == 2 * int_range::half_range(uintn::bits<uint128>()) by {
+        reveal(int_range::hi_uint128());
+        have uintn::bits<uint128>() == 128;
+        rewrite(uintn::bits<uint128>(), (128 : Integer));
+        reveal(int_range::half_range(128));
+        close();
+    }
+}
+
+instance uintn<uint128> {
+    law width = int_range::width_uint128;
+    law endpoints = int_range::endpoints_uint128;
+}
+```
+
+The native width minimum used by derived signed range proofs is checked here.
+
+```click
+// Every native signed format includes all the signed bytes.
+theorem half_range_minimum(w: Integer) {
+    requires w == 8 or w == 16 or w == 32 or w == 64 or w == 128;
+    ensures 128 <= int_range::half_range(w) by {
+        reveal(int_range::half_range(w));
+        if w == 8 { close(); } else {
+            if w == 16 { close(); } else {
+                if w == 32 { close(); } else {
+                    if w == 64 { close(); } else {
+                        have w == 128;
+                        close();
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+## `click::range`
+
+Source: `library/range.click`, `import click::range;`. It derives results from
+the native interval laws and the ordinary Integer order theorems.
+
+To prove `to_integer((-1 : T)) == -1` for `T: intn`, write
+`apply(range::signed_byte<T>(-1))`.
+
+```click
+import click::int_range;
+import click::integer;
+
+// A signed literal in every native format has its mathematical reading.
+theorem signed_byte<T: intn>(n: Integer) {
+    requires -128 <= n;
+    requires n <= 127;
+    ensures IntRange::value(IntRange::clamp<T>(n)) == n by {
+        apply(intn::width<T>());
+        apply(int_range::half_range_minimum(intn::bits<T>()));
+        apply(intn::endpoints<T>());
+        apply(integer::negate_order(128, int_range::half_range(intn::bits<T>())));
+        have -int_range::half_range(intn::bits<T>()) <= -128;
+        have IntRange::lo<T>() <= n;
+        have 127 <= IntRange::hi<T>();
+        have n <= IntRange::hi<T>();
+        apply(IntRange::read<T>(n));
+        apply(int_range::clip_inside(n, IntRange::lo<T>(), IntRange::hi<T>()));
+        close();
+    }
+}
+```
+
+Import `click::range` to calculate on any `T: IntRange`, including signed
+and unsigned words. Let `s` be the sum of the two observations and let
+`l` and `h` be the inclusive limits.
+
+| Call | Result |
+| --- | --- |
+| `range::checked_add(x, y)` | `Some` of the exact value inside the interval and `None` outside it |
+| `range::saturating_add(x, y)` | Clamp `s` to the interval |
+| `range::wrapping_add(x, y)` | Read back `l + mod_euclid(s - l, h - l + 1)` |
+| `range::wrapping_sub(x, y)` | Use the same rule for the difference |
+
+For an exact result use `apply(range::exact_add(x, y))`. Both endpoint
+requirements must hold. It proves the checked result is `Some` of the
+saturating result and that the latter reads back as `s`. To handle overflow
+use `range::outside` or the total `range::saturating_read` equation.
+`range::add_sub_cancel` proves wrapping cancellation for every instance,
+including intervals whose low endpoint is negative.
+
+See the [endpoint cases](https://github.com/clicklang/click/blob/master/mdtests/range_add.md)
+and the [generic cancellation clients](https://github.com/clicklang/click/blob/master/mdtests/range_wrap.md).
+
+```click
+// Shared arithmetic on a nonempty inclusive integer interval.
+theorem observed<T: IntRange>(x: T) {
+    ensures IntRange::lo<T>() <= IntRange::value(x) by {
+        apply(IntRange::limits<T>());
+        apply(IntRange::rebuild(x));
+        apply(IntRange::read<T>(IntRange::value(x)));
+        apply(int_range::clip_range(IntRange::value(x), IntRange::lo<T>(), IntRange::hi<T>()));
+        close();
+    }
+    ensures IntRange::value(x) <= IntRange::hi<T>() by {
+        apply(IntRange::limits<T>());
+        apply(IntRange::rebuild<T>(x));
+        apply(IntRange::read<T>(IntRange::value(x)));
+        apply(int_range::clip_range(IntRange::value(x), IntRange::lo<T>(), IntRange::hi<T>()));
+        close();
+    }
+}
+
+// Use the least nonnegative remainder even for a negative dividend.
+// Both total functions return zero at a nonpositive divisor. Every
+// reconstruction or cancellation theorem requires a positive divisor.
+function mod_euclid(n: Integer, d: Integer) -> Integer {
+    if d <= 0 { 0 } else {
+        let r: Integer = truncating_remainder(n, d);
+        if r < 0 { r + d } else { r }
+    }
+}
+
+function div_euclid(n: Integer, d: Integer) -> Integer {
+    if d <= 0 { 0 } else {
+        let r: Integer = truncating_remainder(n, d);
+        let q: Integer = truncating_quotient(n, d);
+        if r < 0 { q - 1 } else { q }
+    }
+}
+
+theorem mod_range(n: Integer, d: Integer) {
+    requires d > 0;
+    ensures 0 <= range::mod_euclid(n, d) and range::mod_euclid(n, d) < d by {
+        have d != 0;
+        have not (d <= 0);
+        apply(integer::positive_divisor_remainder_lower(n, d));
+        apply(integer::positive_divisor_remainder_upper(n, d));
+        reveal(range::mod_euclid(n, d));
+        if truncating_remainder(n, d) < 0 {
+            have range::mod_euclid(n, d) == truncating_remainder(n, d) + d;
+            have 0 <= truncating_remainder(n, d) + d;
+            have truncating_remainder(n, d) + d < d;
+            rewrite(range::mod_euclid(n, d), truncating_remainder(n, d) + d);
+            close();
+        } else {
+            have range::mod_euclid(n, d) == truncating_remainder(n, d);
+            have 0 <= truncating_remainder(n, d);
+            have truncating_remainder(n, d) < d;
+            rewrite(range::mod_euclid(n, d), truncating_remainder(n, d));
+            close();
+        }
+    }
+}
+
+theorem div_reconstruct(n: Integer, d: Integer) {
+    requires d > 0;
+    ensures n == range::div_euclid(n, d) * d + range::mod_euclid(n, d) by {
+        have d != 0;
+        have not (d <= 0);
+        apply(integer::truncation_identity(n, d));
+        reveal(range::div_euclid(n, d));
+        reveal(range::mod_euclid(n, d));
+        if truncating_remainder(n, d) < 0 {
+            have range::div_euclid(n, d) == truncating_quotient(n, d) - 1;
+            have range::mod_euclid(n, d) == truncating_remainder(n, d) + d;
+            have range::div_euclid(n, d) + 1 == truncating_quotient(n, d);
+            apply(integer::multiply_add(range::div_euclid(n, d), 1, d));
+            have 1 * d == d;
+            have truncating_quotient(n, d) * d == range::div_euclid(n, d) * d + d;
+            close();
+        } else {
+            have range::div_euclid(n, d) == truncating_quotient(n, d);
+            have range::mod_euclid(n, d) == truncating_remainder(n, d);
+            close();
+        }
+    }
+}
+
+// The first reduction may cross either endpoint many times. Its quotient
+// cancels the second quotient because the original x already lies in [0,d).
+theorem residue_cancel(x: Integer, y: Integer, d: Integer) {
+    let a: Integer = x + y;
+    let b: Integer = range::mod_euclid(a, d) - y;
+    let q: Integer = range::div_euclid(a, d);
+    let t: Integer = range::div_euclid(b, d);
+    let r: Integer = range::mod_euclid(b, d);
+    requires 0 <= x;
+    requires x < d;
+    ensures r == x by {
+        have 0 < d;
+        have 1 <= d;
+        have d != 0;
+        apply(range::mod_range(b, d));
+        have 0 <= r;
+        have r <= d - 1;
+        apply(range::div_reconstruct(a, d));
+        apply(range::div_reconstruct(b, d));
+        have a == q * d + range::mod_euclid(a, d);
+        have b == t * d + r;
+        have x == q * d + b;
+        have x == q * d + (t * d + r);
+        apply(integer::multiply_add(q, t, d));
+        have x == (q + t) * d + r;
+        apply(integer::nonnegative_remainder_from_reconstruction(x, d, q + t, r));
+        have x <= d - 1;
+        have 0 * d == 0;
+        have x == 0 * d + x;
+        apply(integer::nonnegative_remainder_from_reconstruction(x, d, 0, x));
+        close();
+    }
+}
+
+theorem shift_range(l: Integer, h: Integer, n: Integer) {
+    let d: Integer = h - l + 1;
+    requires l <= h;
+    ensures l <= l + range::mod_euclid(n, d) and l + range::mod_euclid(n, d) <= h by {
+        have 0 < d;
+        apply(range::mod_range(n, d));
+        have 0 <= range::mod_euclid(n, d);
+        have range::mod_euclid(n, d) < d;
+        have l <= l + range::mod_euclid(n, d);
+        have l + range::mod_euclid(n, d) <= h;
+        close();
+    }
+}
+
+theorem shift_cancel(x: Integer, y: Integer, l: Integer, h: Integer) {
+    let d: Integer = h - l + 1;
+    let a: Integer = x - l + y;
+    let v: Integer = l + range::mod_euclid(a, d);
+    requires l <= x;
+    requires x <= h;
+    ensures l + range::mod_euclid(v - l + (-y), d) == x by {
+        have 0 <= x - l;
+        have x - l < d;
+        apply(range::residue_cancel(x - l, y, d));
+        have v - l + (-y) == range::mod_euclid(a, d) - y;
+        rewrite(v - l + (-y), range::mod_euclid(a, d) - y);
+        have range::mod_euclid(range::mod_euclid(a, d) - y, d) == x - l;
+        close();
+    }
+}
+
+theorem exact_clamp<T: IntRange>(n: Integer) {
+    let l: Integer = IntRange::lo<T>();
+    let h: Integer = IntRange::hi<T>();
+    requires l <= n;
+    requires n <= h;
+    ensures IntRange::value(IntRange::clamp<T>(n)) == n by {
+        apply(IntRange::read<T>(n));
+        apply(int_range::clip_inside(n, l, h));
+        close();
+    }
+}
+
+theorem injective<T: IntRange>(x: T, y: T) {
+    requires IntRange::value(x) == IntRange::value(y);
+    ensures x == y by {
+        apply(IntRange::rebuild(x));
+        apply(IntRange::rebuild(y));
+        close();
+    }
+}
+
+function checked_add<T: IntRange>(x: T, y: T) -> Option<T> {
+    let s: Integer = IntRange::value(x) + IntRange::value(y);
+    if s < IntRange::lo<T>() { Option<T>::None } else {
+        if s > IntRange::hi<T>() { Option<T>::None } else {
+            Option<T>::Some(IntRange::clamp<T>(s))
+        }
+    }
+}
+
+function saturating_add<T: IntRange>(x: T, y: T) -> T {
+    IntRange::clamp<T>(IntRange::value(x) + IntRange::value(y))
+}
+
+theorem exact_add<T: IntRange>(x: T, y: T) {
+    let s: Integer = IntRange::value(x) + IntRange::value(y);
+    requires IntRange::lo<T>() <= s;
+    requires s <= IntRange::hi<T>();
+    ensures range::checked_add(x, y) == Option<T>::Some(range::saturating_add(x, y)) by {
+        reveal(range::checked_add(x, y));
+        reveal(range::saturating_add(x, y));
+        have not (s < IntRange::lo<T>());
+        have not (s > IntRange::hi<T>());
+        have (if s > IntRange::hi<T>() { Option<T>::None } else {
+            Option<T>::Some(IntRange::clamp<T>(s))
+        }) == Option<T>::Some(IntRange::clamp<T>(s));
+        have range::checked_add(x, y) == Option<T>::Some(IntRange::clamp<T>(s));
+        have range::saturating_add(x, y) == IntRange::clamp<T>(s);
+        close();
+    }
+    ensures IntRange::value(range::saturating_add(x, y)) == s by {
+        reveal(range::saturating_add(x, y));
+        apply(range::exact_clamp<T>(s));
+        close();
+    }
+}
+
+theorem saturating_read<T: IntRange>(x: T, y: T) {
+    let s: Integer = IntRange::value(x) + IntRange::value(y);
+    ensures IntRange::value(range::saturating_add(x, y)) == int_range::clip(s, IntRange::lo<T>(), IntRange::hi<T>()) by {
+        reveal(range::saturating_add(x, y));
+        apply(IntRange::read<T>(s));
+        close();
+    }
+}
+
+theorem outside<T: IntRange>(x: T, y: T) {
+    let s: Integer = IntRange::value(x) + IntRange::value(y);
+    requires s < IntRange::lo<T>() or IntRange::hi<T>() < s;
+    ensures range::checked_add(x, y) == Option<T>::None by {
+        reveal(range::checked_add(x, y));
+        if s < IntRange::lo<T>() {
+            close();
+        } else {
+            have s > IntRange::hi<T>();
+            have (if s > IntRange::hi<T>() { Option<T>::None } else {
+                Option<T>::Some(IntRange::clamp<T>(s))
+            }) == Option<T>::None;
+            close();
+        }
+    }
+}
+
+function rotate<T: IntRange>(x: T, delta: Integer) -> T {
+    let l: Integer = IntRange::lo<T>();
+    let d: Integer = IntRange::hi<T>() - l + 1;
+    IntRange::clamp<T>(l + range::mod_euclid(IntRange::value(x) - l + delta, d))
+}
+
+function wrapping_add<T: IntRange>(x: T, y: T) -> T {
+    range::rotate(x, IntRange::value(y))
+}
+
+function wrapping_sub<T: IntRange>(x: T, y: T) -> T {
+    range::rotate(x, -IntRange::value(y))
+}
+
+theorem rotate_read<T: IntRange>(x: T, delta: Integer) {
+    let l: Integer = IntRange::lo<T>();
+    let h: Integer = IntRange::hi<T>();
+    let d: Integer = h - l + 1;
+    let n: Integer = IntRange::value(x) - l + delta;
+    let v: Integer = l + range::mod_euclid(n, d);
+    ensures IntRange::value(range::rotate(x, delta)) == v by {
+        apply(IntRange::limits<T>());
+        apply(range::shift_range(l, h, n));
+        have l <= v;
+        have v <= h;
+        apply(range::exact_clamp<T>(v));
+        reveal(range::rotate(x, delta));
+        close();
+    }
+}
+
+theorem add_sub_cancel<T: IntRange>(x: T, y: T) {
+    let a: Integer = IntRange::value(x);
+    let b: Integer = IntRange::value(y);
+    let l: Integer = IntRange::lo<T>();
+    let h: Integer = IntRange::hi<T>();
+    let d: Integer = h - l + 1;
+    let v: Integer = l + range::mod_euclid(a - l + b, d);
+    let z: T = range::wrapping_add(x, y);
+    ensures range::wrapping_sub(z, y) == x by {
+        apply(range::observed(x));
+        apply(range::shift_cancel(a, b, l, h));
+        reveal(range::wrapping_add(x, y));
+        apply(range::rotate_read(x, b));
+        have IntRange::value(z) == v;
+        reveal(range::wrapping_sub(z, y));
+        apply(range::rotate_read(z, -b));
+        have IntRange::value(range::wrapping_sub(z, y)) == l + range::mod_euclid(v - l + (-b), d);
+        have IntRange::value(range::wrapping_sub(z, y)) == a;
+        apply(range::injective(range::wrapping_sub(z, y), x));
+        close();
+    }
+}
+```
+
+
 ## `click::integer`
 
-Source: `library/integer.click`, `import click::integer;`. Width-specific order, definedness and `to_integer` lemmas, unsigned wrapping operations, round trips through the `to_*` conversions, and `Integer` truncating-division laws. [Trust](../../concepts/trust.md#the-click-library) says which theorems are kernel standard theorems.
+Source: `library/integer.click`, `import click::integer;`. Generic unsigned wrapping operations and arithmetic proofs, width-specific order, definedness and `to_integer` lemmas, round trips through the `to_*` conversions, and `Integer` truncating-division laws. [Trust](../../concepts/trust.md#the-click-library) says which theorems are kernel standard theorems.
 
 See also [additional integer laws](#additional-integer-laws) for order,
 arithmetic, address and pointer lemmas.
@@ -1178,13 +2480,10 @@ Both bounds are required, including when the final program result is in range.
 theorem uint32_add_to_integer(left: uint32, right: uint32) {
     requires to_integer(left) + to_integer(right) <= 4294967295;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
-        have 0 <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have 0 + 0 <= (to_integer(left) + to_integer(right)) by {
-            apply(integer::add_le(0, to_integer(left), 0, to_integer(right)));
-            close();
+        have to_integer(left) + to_integer(right) < integer::modulus<uint32>() by {
+            deduce(to_integer(left) + to_integer(right) <= 4294967295);
         }
-        have 0 <= (to_integer(left) + to_integer(right)) by close();
+        apply(integer::add_to_integer(left, right));
         close();
     }
 }
@@ -1200,32 +2499,7 @@ Unsigned machine addition agrees with mathematical addition when the mathematica
 theorem uint32_subtract_to_integer(left: uint32, right: uint32) {
     requires right <= left;
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
-        have to_integer(right) <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have to_integer(left) <= 4294967295 by close();
-        have to_integer(right) + -to_integer(right) <= (to_integer(left) + -to_integer(right)) by {
-            apply(integer::add_le(to_integer(right), to_integer(left), -to_integer(right), -to_integer(right)));
-            close();
-        }
-        have 0 == to_integer(right) + -to_integer(right) by close();
-        have (to_integer(left) - to_integer(right)) == (to_integer(left) + -to_integer(right)) by close();
-        have 0 <= (to_integer(left) - to_integer(right)) by {
-            apply(integer::le_substitute(to_integer(right) + -to_integer(right), (to_integer(left) + -to_integer(right)), 0, (to_integer(left) - to_integer(right))));
-            close();
-        }
-        have -to_integer(right) <= 0 by {
-            apply(integer::negate_order(0, to_integer(right)));
-            close();
-        }
-        have (to_integer(left) + -to_integer(right)) <= 4294967295 + 0 by {
-            apply(integer::add_le(to_integer(left), 4294967295, -to_integer(right), 0));
-            close();
-        }
-        have to_integer(4294967295u64) == 4294967295 + 0 by close();
-        have (to_integer(left) - to_integer(right)) <= 4294967295 by {
-            apply(integer::le_substitute((to_integer(left) + -to_integer(right)), 4294967295 + 0, (to_integer(left) - to_integer(right)), 4294967295));
-            close();
-        }
+        apply(integer::subtract_to_integer(left, right));
         close();
     }
 }
@@ -1241,13 +2515,15 @@ Unsigned subtraction agrees with Integer subtraction under the native unsigned n
 theorem uint32_divide_to_integer(left: uint32, right: uint32) {
     requires right != 0u32;
     requires to_integer(right) != 0;
-    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right));
+    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right)) by {
+        apply(integer::divide_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned division agrees with Integer truncating division when both evaluation domains exclude zero. No overflow bound on the dividend is required.
+Applies `integer::divide_to_integer` at `uint32` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint32_remainder_to_integer`
 
@@ -1255,13 +2531,15 @@ Unsigned division agrees with Integer truncating division when both evaluation d
 theorem uint32_remainder_to_integer(left: uint32, right: uint32) {
     requires right != 0u32;
     requires to_integer(right) != 0;
-    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right));
+    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right)) by {
+        apply(integer::remainder_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned remainder agrees with Integer truncating remainder when both evaluation domains exclude zero. A machine comparison is read through its `to_integer` observations, so the native guard `right != 0u32` alone meets both premises.
+Applies `integer::remainder_to_integer` at `uint32` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint32_multiply_to_integer`
 
@@ -1269,67 +2547,62 @@ Unsigned remainder agrees with Integer truncating remainder when both evaluation
 theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
     requires right == 0u32 or left <= 4294967295u32 / right;
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by {
-        have 0 <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have 0 * to_integer(right) <= (to_integer(left) * to_integer(right)) by {
-            apply(integer::multiply_order_nonnegative(0, to_integer(left), to_integer(right)));
-            close();
-        }
-        have 0 <= (to_integer(left) * to_integer(right)) by close();
-        if right == 0u32 {
-            have to_integer(right) == 0 by close();
-            have (to_integer(left) * to_integer(right)) == 0 by {
-                rewrite(to_integer(right), 0);
-                close();
-            }
-            have (to_integer(left) * to_integer(right)) <= 4294967295 by {
+        have (to_integer(left) * to_integer(right)) <= 4294967295 by {
+            if right == 0u32 {
+                have to_integer(right) == 0 by close();
+                have (to_integer(left) * to_integer(right)) == 0 by {
+                    rewrite(to_integer(right), 0);
+                    close();
+                }
                 apply(integer::le_substitute(0, 4294967295, (to_integer(left) * to_integer(right)), 4294967295));
                 close();
-            }
-            close();
-        } else {
-            have to_integer(right) != 0 by close();
-            have to_integer(left) <= to_integer(4294967295u32 / right) by {
-                cases {
-                    right == 0u32 => { close(); }
-                    to_integer(left) <= to_integer(4294967295u32 / right) => { close(); }
+            } else {
+                have 0 <= to_integer(right) by close();
+                have to_integer(right) != 0 by close();
+                have to_integer(left) <= to_integer(4294967295u32 / right) by {
+                    cases {
+                        right == 0u32 => { close(); }
+                        to_integer(left) <= to_integer(4294967295u32 / right) => { close(); }
+                    }
                 }
-            }
-            have to_integer(4294967295u32 / right) == truncating_quotient(4294967295, to_integer(right)) by {
-                apply(integer::uint32_divide_to_integer(4294967295u32, right));
-                close();
-            }
-            have to_integer(left) <= truncating_quotient(4294967295, to_integer(right)) by {
-                rewrite(truncating_quotient(4294967295, to_integer(right)), to_integer(4294967295u32 / right));
-                close();
-            }
-            have 4294967295 == (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)) by {
-                apply(integer::truncation_identity(4294967295, to_integer(right)));
-                close();
-            }
-            have 0 <= truncating_remainder(4294967295, to_integer(right)) by {
-                apply(integer::nonnegative_dividend_remainder(4294967295, to_integer(right)));
-                close();
-            }
-            have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0 <= (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)) by {
-                apply(integer::add_le((truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 0, truncating_remainder(4294967295, to_integer(right))));
-                close();
-            }
-            have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) == (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0 by close();
-            have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) <= 4294967295 by {
-                apply(integer::le_substitute((truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0, (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 4294967295));
-                close();
-            }
-            have (to_integer(left) * to_integer(right)) <= (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) by {
-                apply(integer::multiply_order_nonnegative(to_integer(left), truncating_quotient(4294967295, to_integer(right)), to_integer(right)));
-                close();
-            }
-            have (to_integer(left) * to_integer(right)) <= 4294967295 by {
+                have to_integer(4294967295u32 / right) == truncating_quotient(4294967295, to_integer(right)) by {
+                    apply(integer::uint32_divide_to_integer(4294967295u32, right));
+                    close();
+                }
+                have to_integer(left) <= truncating_quotient(4294967295, to_integer(right)) by {
+                    rewrite(truncating_quotient(4294967295, to_integer(right)), to_integer(4294967295u32 / right));
+                    close();
+                }
+                have 4294967295 == (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)) by {
+                    apply(integer::truncation_identity(4294967295, to_integer(right)));
+                    close();
+                }
+                have 0 <= truncating_remainder(4294967295, to_integer(right)) by {
+                    apply(integer::nonnegative_dividend_remainder(4294967295, to_integer(right)));
+                    close();
+                }
+                have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0 <= (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)) by {
+                    apply(integer::add_le((truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 0, truncating_remainder(4294967295, to_integer(right))));
+                    close();
+                }
+                have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) == (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0 by close();
+                have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) <= 4294967295 by {
+                    apply(integer::le_substitute((truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0, (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 4294967295));
+                    close();
+                }
+                have (to_integer(left) * to_integer(right)) <= (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) by {
+                    apply(integer::multiply_order_nonnegative(to_integer(left), truncating_quotient(4294967295, to_integer(right)), to_integer(right)));
+                    close();
+                }
                 apply(integer::le_trans((to_integer(left) * to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 4294967295));
                 close();
             }
-            close();
         }
+        have to_integer(left) * to_integer(right) < integer::modulus<uint32>() by {
+            deduce((to_integer(left) * to_integer(right)) <= 4294967295);
+        }
+        apply(integer::multiply_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1378,13 +2651,10 @@ A mathematical product bound establishes the native checked-multiplication guard
 theorem uint64_add_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) + to_integer(right) <= 18446744073709551615;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
-        have 0 <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have 0 + 0 <= (to_integer(left) + to_integer(right)) by {
-            apply(integer::add_le(0, to_integer(left), 0, to_integer(right)));
-            close();
+        have to_integer(left) + to_integer(right) < integer::modulus<uint64>() by {
+            deduce(to_integer(left) + to_integer(right) <= 18446744073709551615);
         }
-        have 0 <= (to_integer(left) + to_integer(right)) by close();
+        apply(integer::add_to_integer(left, right));
         close();
     }
 }
@@ -1566,13 +2836,10 @@ and the incremented word remains at most the upper bound.
 theorem uint64_multiply_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) * to_integer(right) <= 18446744073709551615;
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by {
-        have 0 <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have 0 * to_integer(right) <= (to_integer(left) * to_integer(right)) by {
-            apply(integer::multiply_order_nonnegative(0, to_integer(left), to_integer(right)));
-            close();
+        have to_integer(left) * to_integer(right) < integer::modulus<uint64>() by {
+            deduce(to_integer(left) * to_integer(right) <= 18446744073709551615);
         }
-        have 0 <= (to_integer(left) * to_integer(right)) by close();
+        apply(integer::multiply_to_integer(left, right));
         close();
     }
 }
@@ -1623,32 +2890,7 @@ program exposes a division-based overflow guard.
 theorem uint64_subtract_to_integer(left: uint64, right: uint64) {
     requires to_integer(right) <= to_integer(left);
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
-        have to_integer(right) <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have to_integer(left) <= 18446744073709551615 by close();
-        have to_integer(right) + -to_integer(right) <= (to_integer(left) + -to_integer(right)) by {
-            apply(integer::add_le(to_integer(right), to_integer(left), -to_integer(right), -to_integer(right)));
-            close();
-        }
-        have 0 == to_integer(right) + -to_integer(right) by close();
-        have (to_integer(left) - to_integer(right)) == (to_integer(left) + -to_integer(right)) by close();
-        have 0 <= (to_integer(left) - to_integer(right)) by {
-            apply(integer::le_substitute(to_integer(right) + -to_integer(right), (to_integer(left) + -to_integer(right)), 0, (to_integer(left) - to_integer(right))));
-            close();
-        }
-        have -to_integer(right) <= 0 by {
-            apply(integer::negate_order(0, to_integer(right)));
-            close();
-        }
-        have (to_integer(left) + -to_integer(right)) <= 18446744073709551615 + 0 by {
-            apply(integer::add_le(to_integer(left), 18446744073709551615, -to_integer(right), 0));
-            close();
-        }
-        have to_integer(18446744073709551615u64) == 18446744073709551615 + 0 by close();
-        have (to_integer(left) - to_integer(right)) <= 18446744073709551615 by {
-            apply(integer::le_substitute((to_integer(left) + -to_integer(right)), 18446744073709551615 + 0, (to_integer(left) - to_integer(right)), 18446744073709551615));
-            close();
-        }
+        apply(integer::subtract_to_integer(left, right));
         close();
     }
 }
@@ -1664,13 +2906,15 @@ Unsigned subtraction agrees with Integer subtraction when the subtrahend is at m
 theorem uint64_divide_to_integer(left: uint64, right: uint64) {
     requires right != 0u64;
     requires to_integer(right) != 0;
-    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right));
+    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right)) by {
+        apply(integer::divide_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned division agrees with the truncating Integer quotient. Both native and observed nonzero divisor premises are required.
+Applies `integer::divide_to_integer` at `uint64` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint64_remainder_to_integer`
 
@@ -1678,13 +2922,15 @@ Unsigned division agrees with the truncating Integer quotient. Both native and o
 theorem uint64_remainder_to_integer(left: uint64, right: uint64) {
     requires right != 0u64;
     requires to_integer(right) != 0;
-    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right));
+    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right)) by {
+        apply(integer::remainder_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned remainder agrees with the truncating Integer remainder. Both native and observed nonzero divisor premises are required.
+Applies `integer::remainder_to_integer` at `uint64` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint64_le_of_to_integer_le`
 
@@ -2025,15 +3271,17 @@ A proved non-strict order between exact signed observations establishes the nati
 ### `integer::uint32_difference_decreases_after_increment`
 
 ```click
-axiom uint32_difference_decreases_after_increment(value: uint32, bound: uint32) {
+theorem uint32_difference_decreases_after_increment(value: uint32, bound: uint32) {
     requires value < bound;
-    ensures to_integer((0u32 - value) + (bound - 1u32)) < to_integer((0u32 - value) + bound);
+    ensures to_integer((0u32 - value) + (bound - 1u32)) < to_integer((0u32 - value) + bound) by {
+        apply(integer::difference_decreases_after_increment(value, bound));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved. Under `value < bound` neither `bound - value` nor `(bound - 1) - value` wraps, so the left side is one less than the right.
+The `uint32` specialization of `integer::difference_decreases_after_increment`.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::int32_eq_of_le_of_not_lt`
 
@@ -2079,12 +3327,103 @@ theorem int32_lt_of_le_of_ne(left: int32, right: int32) {
 
 ### Unsigned wrapping arithmetic
 
-`import click::integer;` provides the C operations on unsigned
-values, which wrap modulo `2^32` or `2^64`, as functions. A
-specification's `+`, `-` and `*` compare exact
-Integers, so a claim about C's modular result names these instead; a
-comparison between machine values with no Integer arithmetic keeps its C
-meaning (`mdtests/wrapping_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md`).
+With `import click::integer;`, the functions `integer::wrapping_add`,
+`integer::wrapping_sub` and `integer::wrapping_mul` take two words of
+the same unsigned type. Each result wraps modulo `integer::modulus<T>()`.
+All five unsigned formats support these functions. For example,
+`integer::wrapping_add<uint8>(255, 1)` returns zero.
+
+A comparison such as `result == x + y` uses an exact sum. Use
+`result == (x + y : T)` or `result == integer::wrapping_add(x, y)`
+for the modular sum at `T`. The original 32-bit and 64-bit functions
+remain available and each still opens with one `reveal`. See
+`mdtests/uintn_library.md` and `mdtests/uintn_legacy.md`.
+
+### `integer::bits`
+
+```click
+function bits<T: uintn>() -> Integer;
+```
+
+The number of bits of `T`. It lies between 8 and 128 inclusive.
+
+[uintn_conversion.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_conversion.md) checks this function.
+
+### `integer::modulus`
+
+```click
+function modulus<T: uintn>() -> Integer;
+```
+
+The mathematical integer 2 raised to the bit count of `T`. As an `Integer` it can denote 2^128.
+
+[uintn_conversion.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_conversion.md) checks this function.
+
+### `integer::max`
+
+```click
+function max<T: uintn>() -> Integer;
+```
+
+The largest value representable in `T`, returned as a mathematical integer one less than the modulus.
+
+[uintn_conversion.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_conversion.md) checks this function.
+
+### `integer::from_integer`
+
+```click
+function from_integer<T: uintn>(n: Integer) -> T;
+```
+
+The unique word whose observation is `n`. Its domain requires `0 <= n` and `n < integer::modulus<T>()`.
+
+[uintn_conversion.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_conversion.md) checks this function.
+
+### `integer::wrapping_from`
+
+```click
+function wrapping_from<T: uintn>(n: Integer) -> T;
+```
+
+The unsigned representative of `n` modulo `integer::modulus<T>()`. This takes every integer. In particular `-1` yields the maximum.
+
+[uintn_conversion.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_conversion.md) checks this function.
+
+### `integer::wrapping_add`
+
+```click
+function wrapping_add<T: uintn>(left: T, right: T) -> T {
+    left + right
+}
+```
+
+The sum in `T`, reduced modulo `integer::modulus<T>()`. The two operands must have one unsigned type.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this function.
+
+### `integer::wrapping_sub`
+
+```click
+function wrapping_sub<T: uintn>(left: T, right: T) -> T {
+    left - right
+}
+```
+
+The difference in `T`. A borrow adds the modulus to the mathematical difference.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this function.
+
+### `integer::wrapping_mul`
+
+```click
+function wrapping_mul<T: uintn>(left: T, right: T) -> T {
+    left * right
+}
+```
+
+The product in `T`, reduced modulo the modulus. A nonzero factor may still have a zero product with another nonzero word.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this function.
 
 ### `integer::uint32_wrapping_add`
 
@@ -5216,6 +6555,50 @@ function count(bytes: uint8[], lo: int32, hi: int32, value: uint8) -> int32 {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
+### `bytes::representation_empty`
+
+```click
+axiom representation_empty(a: uint8[], x: uint64, b: uint8[], y: uint64) {
+    ensures representation(a[x..x]) == representation(b[y..y]);
+}
+```
+
+All empty snapshots are equal, even at different positions in different arrays. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `bytes::representation_slice`
+
+```click
+axiom representation_slice(a: uint8[], b: uint8[], lo: uint64, hi: uint64, start: uint64, end: uint64) {
+    requires lo <= start;
+    requires start <= end;
+    requires end <= hi;
+    requires representation(a[lo..hi]) == representation(b[lo..hi]);
+    ensures representation(a[start..end]) == representation(b[start..end]);
+}
+```
+
+Equal snapshots on an interval give equal snapshots on every subinterval of it. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `bytes::representation_join`
+
+```click
+axiom representation_join(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: uint64) {
+    requires lo <= mid;
+    requires mid <= hi;
+    requires representation(a[lo..mid]) == representation(b[lo..mid]);
+    requires representation(a[mid..hi]) == representation(b[mid..hi]);
+    ensures representation(a[lo..hi]) == representation(b[lo..hi]);
+}
+```
+
+Two adjacent intervals with equal representations give equality on their union. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
 ### `bytes::equal`
 
 ```click
@@ -7735,9 +9118,12 @@ Click does not verify an implementation of the external function.
 
 ```click
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
-    views source[0..bytes];
+    requires bytes == 0u64 implies destination != 0;
+    requires bytes == 0u64 implies source != 0;
+    views uninitialized(source[0..bytes]);
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
 ```
@@ -7750,13 +9136,28 @@ destination is refused
 ([`mdtests/byte_representation_overlapping_copy_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_overlapping_copy_rejected.md)),
 and `viewable` alone, which grants no read authority, does not lend the
 source
-([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). This exact
-standard-library declaration also carries the checked representation-copy
-effect: after the call, each initialized typed cell whose complete byte
+([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). The
+`representation` postcondition also preserves typed cells. After the call,
+each initialized typed cell whose complete byte
 representation lies in the copied range is established at the mapped
 destination offset. A source cell the copy would split, a symbolic range, an
 unaligned destination, and an untyped source establish no typed value. The
-effect is bound to this declaration, not to the name `memcpy`.
+same [representation postcondition](../../internals/byte-representation.md#the-representation-copy-effect)
+can be verified on a
+[wrapper](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md)
+and on [forward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
+and [backward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_backwards.md)
+loops. The loops need an initialized source for their C loads. The library
+accepts a raw view so it can also transfer unwritten padding.
+
+Both pointers must be non-null even when `bytes` is zero (C11 7.24.1p2): GCC at
+`-O2` deletes a later null test of either one
+([`mdtests/memcpy_of_no_bytes_needs_a_destination.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_of_no_bytes_needs_a_destination.md)).
+The requirement holds when the caller knows `bytes` is not zero. A caller that
+owns or views at least one byte at the pointer proves it with
+[`separation::viewable_offset_nonnull`](#separationviewable_offset_nonnull)
+([`mdtests/byte_functions_accept_no_bytes_at_non_null_pointers.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_functions_accept_no_bytes_at_non_null_pointers.md)).
+`memcmp` and `memset` have the same requirement.
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 
@@ -7766,6 +9167,8 @@ effect is bound to this declaration, not to the name `memcpy`.
 
 ```click
 int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
+    requires bytes == 0u64 implies left != 0;
+    requires bytes == 0u64 implies right != 0;
     views left[0..bytes];
     views right[0..bytes];
     requires forall (k: uint64) { k < bytes implies defined(left[k]) and defined(right[k]) };
@@ -7773,7 +9176,7 @@ int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
 }
 ```
 
-**Meaning:** Reads both `bytes`-long byte ranges (a `size_t` count, as in C) under views, without mutation. Equal ranges yield zero. For unequal ranges, the first differing byte determines the sign, with both bytes interpreted as unsigned: smaller left means negative and larger left means positive. No exact magnitude is promised. Views are shared, so one viewed or owned range can be both operands. The zero-count case yields zero. The external contract is an assumption about the C library; the `bytes::comparison_*` theorems are checked consequences of its comparison relation.
+**Meaning:** Reads both `bytes`-long byte ranges (a `size_t` count, as in C) under views, without mutation. Equal ranges yield zero. For unequal ranges, the first differing byte determines the sign, with both bytes interpreted as unsigned: smaller left means negative and larger left means positive. No exact magnitude is promised. Views are shared, so one viewed or owned range can be both operands. The zero-count case yields zero; both pointers must be non-null there too, as for [`memcpy`](#memcpy). The external contract is an assumption about the C library; the `bytes::comparison_*` theorems are checked consequences of its comparison relation.
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 
@@ -7783,6 +9186,7 @@ int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
 
 ```click
 uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
+    requires bytes == 0u64 implies destination != 0;
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures (0u64..bytes).all(|k| {
@@ -7794,7 +9198,8 @@ uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
 **Meaning:** Fills `bytes` bytes (a `size_t` count, as in C) of an owned
 destination with `value` converted to `unsigned char`, and returns the
 destination pointer. Every `int32` fill value is accepted. Conversion reduces
-it modulo 256: `-1` fills with 255 and `300` fills with 44.
+it modulo 256: `-1` fills with 255 and `300` fills with 44. The destination must
+be non-null even for a zero count, as for [`memcpy`](#memcpy).
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 
@@ -8176,7 +9581,8 @@ destination authority.
 ### `std::vector<unsigned char>`
 
 The `click::cpp::vector_state::vector_state` resource records an existing
-byte vector's length and backing address. `size()`, `empty()`, and
+byte vector's length and backing address. It owns the vector object's 24
+bytes, so a caller holding it cannot overwrite the object. `size()`, `empty()`, and
 `data()` preserve it. Const `operator[]` preserves it too and returns a
 reference at the given byte offset when the index is less than the length.
 A caller that reads through the reference needs authority
@@ -8195,6 +9601,7 @@ through a bounded vector subscript.
 abstract resource vector_state(vector: const void*) {
     field length: uint64;
     field data: uint8*;
+    owns (vector as (uint8*))[0..24];
 }
 
 unsigned long std::vector<unsigned char>::size() const {
@@ -8231,42 +9638,36 @@ const unsigned char& std::vector<unsigned char>::operator[](unsigned long index)
 ### `std::span<T>`
 
 The catalog also supplies copy construction and `empty()` for dynamic
-`std::span<int>`. These use the logical descriptor resource
-`click::cpp::span_state::span_state`, defined in `library/cpp/span_state.click`.
-Copy construction produces a new descriptor resource with the same address
-and count while preserving the source. `empty()` observes the count and
-preserves the descriptor. The resource grants no access to backing memory.
+`std::span<int>`. They read the span's own fields through `std_span_data` and
+`std_span_size`. Copy construction initializes a new span with the source's
+address and count. Neither grants access to the backing memory.
 
 ```click
-abstract resource span_state(span: uint8*) {
-    field data: int32*;
-    field count: uint64;
-}
-
 template<class T> std::span<T>::span(const std::span<T>& source) {
-    owns input: span_state(&source as (uint8*));
-    produces copy: span_state(this as (uint8*));
-    ensures input.data == old(input.data);
-    ensures input.count == old(input.count);
-    ensures copy.data == input.data;
-    ensures copy.count == input.count;
+    views std_span_data(source);
+    views std_span_size(source);
+    consumes uninitialized(this[0..1]);
+    produces this[0..1];
+    ensures std_span_data(this) == std_span_data(source);
+    ensures std_span_size(this) == std_span_size(source);
 }
 
 template<class T> bool std::span<T>::empty() const {
-    owns state: span_state(this as (uint8*));
-    ensures state.data == old(state.data);
-    ensures state.count == old(state.count);
-    ensures state.count == 0u64 implies result;
-    ensures state.count != 0u64 implies not result;
+    views std_span_size(this);
+    ensures std_span_size(this) == 0u64 implies result;
+    ensures std_span_size(this) != 0u64 implies not result;
 }
 ```
 
 
 The dynamic pointer/count constructor initializes the descriptor and establishes
-its address and count. Its contract grants no authority over the backing.
+its address and count. It requires the range's byte size to fit a `uint64`,
+which holds of every valid range and makes `size_bytes()` an exact product.
+Its contract grants no authority over the backing.
 
 ```click
 template<class T> std::span<T>::span<T *>(T* first, unsigned long count) {
+    requires count * sizeof(T) <= 18446744073709551615;
     consumes uninitialized(this[0..1]);
     produces this[0..1];
     ensures std_span_data(this) == first;
@@ -10058,40 +11459,74 @@ core-method contracts are in [Rust integer methods](#rust-integer-methods).
 ### `Vec<T>` methods
 
 ```click
+type Vec<T> {
+    abstract;
+}
 fn Vec::new<T>() -> Vec<T> {
+    produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
 }
 fn Vec::with_capacity<T>(capacity: usize) -> Vec<T> {
+    produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
 }
 fn Vec::push<T>(v: &mut Vec<T>, x: T) {
     owns *v;
+    consumes Vec<T>(*v);
+    moves_in T(x);
+    produces Vec<T>(*v);
     requires click::rust::vec::len(*v) < 18446744073709551615u64;
     ensures *v == click::rust::vec::push(old(*v), x);
     ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) + 1;
     ensures click::rust::vec::get(*v, click::rust::vec::len(old(*v))) == x;
     ensures forall (k: usize) { k < click::rust::vec::len(old(*v)) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
+fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces Vec<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::vec::len(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::vec::len(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies result == Option<T>::Some(click::rust::vec::get(old(*v), click::rust::vec::len(*v)));
+    ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+}
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
+    views Vec<T>(*v);
     ensures result == click::rust::vec::len(old(*v));
 }
 fn Vec::index<T>(v: &Vec<T>, i: usize) -> T {
     views *v;
+    views Vec<T>(*v);
     requires i < click::rust::vec::len(*v);
     ensures result == click::rust::vec::get(old(*v), i);
 }
 ```
 
-**Meaning:** Each call's effect on the library's `Vec<T>` value
-([`click::rust::vec`](#clickrustvec)). The capacity is outside the model.
-`v[i]` requires `i` in bounds, as Rust panics otherwise. A vector holds at
-most `u64::MAX` elements, and `push` requires room below it; Rust's own
-allocation limit is smaller and aborts rather than returns.
+**Meaning:** Each vector owns its backing storage and the resources of its
+initialized elements. The [logical sequence](#rust-vectors) determines
+length and element values. Sequence equality alone gives no ownership.
+A push moves in the new element's resource. A pop moves the last
+element's resource through `Some` and leaves the shorter vector with the
+caller. Popping an empty vector returns `None`. Drop consumes the remaining
+vector, including any elements still in it. Shared borrows grant a view.
+An index read requires an in-bounds index and a supported scalar element.
+The [intact transfers](../language/index.md#read-and-write-resources) on
+push and pop preserve an element's owned cells and their allocations.
+The vector can reallocate its own storage independently.
 
-**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+**Kind:** Each contract is a trusted Rust core assumption. Capacity and the
+backing address are private. The model assumes successful allocation on
+normal return and requires room below `u64::MAX` before a push.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/vec-values/vecs.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.rs) in `charon_vec_values_read_as_the_library_vec`, and refuses each claim mutated false and an index not shown in bounds.
+**Verified use:** [The vector tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs)
+check [scalar reads](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.rs)
+in `charon_vec_values_read_as_the_library_vec` and
+[generic owners](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.rs)
+in `charon_vectors_transfer_each_element_once`. They reject an unchecked
+index, a mutation with only slot ownership and duplicate element transfers.
 
 ### `Box<T>`
 
@@ -10245,49 +11680,83 @@ fn Option::take<T>(o: &mut Option<T>) -> Option<T> {
 ```
 
 **Meaning:** `o.take()` is `mem::replace(o, None)`: it returns the option
-`*o` held and leaves `None` there. The importer declares it at a scalar
-payload, `Option::take<u32>`; an option of a box is still lowered to the move
-the call makes ([Boxes](../rust.md#boxes)).
+`*o` held and leaves `None` there. Both `Option::take<u32>` and
+`Option::take<Box<T>>` use this contract. It writes the slot and leaves
+the payload storage alone. See [type resources](../rust.md#type-resources).
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `scalar_taken` and `take_param` in [`design/charon-trial/option-take/take.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-take/take.rs) in `charon_option_take_moves_out_and_leaves_none`.
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs)
+checks the scalar and boxed calls in [`option-take`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-take/take.rs).
+The [`owned-options` proof](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click)
+checks that a generic caller can take twice and recover the original payload.
 
 ### `Option<T>` and `Result<T, E>` unwrapping
 
 ```click
 fn Option::unwrap<T>(o: Option<T>) -> T {
+    moves_in Option<T>(o);
+    moves_out T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 fn Option::expect<T>(o: Option<T>) -> T {
+    moves_in Option<T>(o);
+    moves_out T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 fn Option::unwrap_or<T>(o: Option<T>, d: T) -> T {
+    consumes Option<T>(o);
+    consumes T(d);
+    produces T(result);
     ensures result == click::rust::option::unwrap_or(o, d);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
+    ensures o == Option<T>::None implies result == d;
 }
 fn Result::unwrap<T, E>(r: Result<T, E>) -> T {
+    consumes Result<T, E>(r);
+    produces T(result);
     requires exists (value: T) { r == Result<T, E>::Ok(value) };
     ensures r == Result<T, E>::Ok(result);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 fn Result::expect<T, E>(r: Result<T, E>) -> T {
+    consumes Result<T, E>(r);
+    produces T(result);
     requires exists (value: T) { r == Result<T, E>::Ok(value) };
     ensures r == Result<T, E>::Ok(result);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
+    consumes Result<T, E>(r);
+    consumes T(d);
+    produces T(result);
     ensures result == click::rust::result::unwrap_or(r, d);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
+    ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;
 }
 ```
 
 **Meaning:** `unwrap` and `expect` require `Some` or `Ok`, as Rust panics
 otherwise, and return its payload; `expect`'s message serves the panic alone
 and is not passed. `unwrap_or` is the library's `option::unwrap_or` or
-`result::unwrap_or`. The importer declares them at a scalar payload.
+`result::unwrap_or`. The receiver transfers its active payload's resource.
+An option's `unwrap` and `expect` transfer the contents of an owner
+intact, including the allocation inside a nested `Some(Some(b))`.
+`unwrap_or` also consumes the default. Only the selected result returns
+its type resource. The equality with `old(v)` preserves the payload's
+value across the call, including the cell of a box. When the default
+is selected, `result == d` gives the corresponding guarantee for it.
+Scalar arguments transfer no resources. The error type of these `Result`
+methods must be a scalar.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import/panics.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/panics.rs) verifies `unwrapped` and `expected` in [`design/charon-trial/panics/panics.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/panics/panics.rs) and refuses an unwrap not shown `Some`; [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `Result` `unwrap`, `expect` and `unwrap_or` in [`design/charon-trial/result-values/results.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.rs) in `charon_result_values_read_as_click_results`; [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `Option::unwrap_or` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs).
+**Verified use:** [`owned-options`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click) verifies the transfer at `Box<T>`.
+[`tests/rust_import/panics.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/panics.rs) verifies `unwrapped` and `expected` in [`design/charon-trial/panics/panics.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/panics/panics.rs) and refuses an unwrap not shown `Some`; [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `Result` `unwrap`, `expect` and `unwrap_or` in [`design/charon-trial/result-values/results.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.rs) in `charon_result_values_read_as_click_results`; [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `Option::unwrap_or` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs).
 
 ## Rust integer methods
 
@@ -10746,6 +12215,8 @@ theorem separate_emp(A: Resource) { ensures separate(separation::emp, A); }
 ```click
 theorem separate_elements<T, I>(p: T*, i: I, j: I) {
     requires i != j;
+    requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
+    requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures separate(memory(p[i]), memory(p[j]));
 }
 ```
@@ -10760,7 +12231,17 @@ an interval or inspecting memory history. These are logical resource descriptors
 the law grants no ownership or permission to read or write either element.
 Executable pointer arithmetic and accesses retain their normal definedness checks.
 
-The premise is the disequality of the index values at type `I`. For an
+Addresses repeat after 2^64 bytes: for a `uint64*` `p`, `p + 2305843009213693952u64`
+is `p` again. The last two premises say that both elements lie within one such
+span, whichever comes first. `sizeof(T)` is the element's size at each use. The
+index types alone prove them for every `int32` index and for one-byte elements,
+and there `apply` asks for nothing. For other 64-bit indices, `apply` proves them
+from bounds on the indices: a constant one, or `i < n` and `j < n` where
+`p[0..n]` is owned or viewed
+([`element_addresses_repeat_after_the_address_space.md`](https://github.com/clicklang/click/blob/master/mdtests/element_addresses_repeat_after_the_address_space.md),
+[`owned_elements_at_64_bit_indices_are_separate.md`](https://github.com/clicklang/click/blob/master/mdtests/owned_elements_at_64_bit_indices_are_separate.md)).
+
+The first premise is the disequality of the index values at type `I`. For an
 `int32` index `m - 1` that is `((m - 1) as int32) != 0`, not the
 mathematical Integer fact `m - 1 != 0`, which is a
 different proposition. State the word fact with `have ((m - 1) as int32) != 0 by
@@ -10776,6 +12257,8 @@ close();`, which `close()` proves from the Integer fact where the facts keep
 ```click
 theorem distinct_elements<T, I>(p: T*, i: I, j: I) {
     requires i != j;
+    requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
+    requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures &p[i] != &p[j];
 }
 ```
@@ -10783,9 +12266,10 @@ theorem distinct_elements<T, I>(p: T*, i: I, j: I) {
 **Meaning:** Unequal indices of one typed array give unequal element
 addresses. Like `separation::separate_elements`, both indices have the same inferred
 type `I` (`int32`, `int64`, or `uint64`), the addresses are the exact scaled
-offsets `p + i * sizeof(T)` and `p + j * sizeof(T)`, and the premise is the
+offsets `p + i * sizeof(T)` and `p + j * sizeof(T)`, and the first premise is the
 disequality of the index values at type `I`, such as
-`((m - 1) as int32) != 0` or `j != 0u64`. The law states only the address
+`((m - 1) as int32) != 0` or `j != 0u64`. The other two are the span premises of
+`separation::separate_elements`. The law states only the address
 disequality; it grants no ownership and checks no pointer arithmetic.
 `close()` applies it to a goal `&q[j] != &q[0]` after proving the index
 disequality. Expansion states the premise with `have` before `apply`
@@ -10858,6 +12342,7 @@ their usual evaluation obligations.
 theorem separate_adjacent_ranges<T, I>(p: T*, lo: I, mid: I, hi: I) {
     requires lo <= mid;
     requires mid <= hi;
+    requires (to_integer(hi) - to_integer(lo)) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures separate(memory(p[lo..mid]), memory(p[mid..hi]));
 }
 ```
@@ -10866,8 +12351,10 @@ theorem separate_adjacent_ranges<T, I>(p: T*, lo: I, mid: I, hi: I) {
 Either interval may be empty. The bounds share one index type (`int32` or
 `uint64`); descriptors use exact element coordinates, without endpoint
 subtraction or modular byte arithmetic. The law grants no ownership or access
-permission. Application requires both explicit ordering premises and does not
-inspect memory history or search for ranges.
+permission. Application requires both explicit ordering premises, and that the
+two intervals together span at most the 2^64 bytes after which addresses repeat;
+as in `separation::separate_elements`, `int32` bounds and one-byte elements prove
+that themselves. It does not inspect memory history or search for ranges.
 
 **Verified use:** [`mdtests/separation_adjacent_ranges.md`](https://github.com/clicklang/click/blob/master/mdtests/separation_adjacent_ranges.md).
 
@@ -11109,72 +12596,561 @@ Alignment weakening and masked tags use proved helpers; the elementary word
 and scalar-pointer offset laws are trusted axioms. Pointer offsets retain their
 element width and either an `int32` or `int64` index.
 
-### `integer::uint64_and_commute`
+### `integer::add_sub_cancel`
 
 ```click
-axiom uint64_and_commute(a: uint64, b: uint64) {
-    ensures (a & b) == (b & a);
+theorem add_sub_cancel<T: uintn>(x: T, y: T) {
+    ensures (x + y - y : T) == x;
+    ensures (x + y - x : T) == y;
 }
 ```
 
-**Axiom:** trusted, not proved.
+Either addend can be recovered by subtracting the other from the wrapping sum. No range premise is needed.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
+
+### `integer::add_distinct`
+
+```click
+theorem add_distinct<T: uintn>(base: T, a: T, b: T) {
+    requires a != b;
+    ensures (base + a : T) != (base + b : T) by {
+        deduce(a != b);
+    }
+}
+```
+
+Adding the same word to distinct inputs preserves their inequality even if one sum wraps.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
+
+### `integer::increment_gt`
+
+```click
+theorem increment_gt<T: uintn>(x: T) {
+    requires to_integer(x) < integer::max<T>();
+    ensures (x + 1 : T) > x by {
+        deduce(to_integer(x) < integer::max<T>());
+    }
+}
+```
+
+A word smaller than the maximum increases when incremented in its format.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
+
+### `integer::add_to_integer`
+
+```click
+theorem add_to_integer<T: uintn>(x: T, y: T) {
+    requires to_integer(x) + to_integer(y) < integer::modulus<T>();
+    ensures to_integer((x + y : T)) == to_integer(x) + to_integer(y) by {
+        deduce(to_integer(x) + to_integer(y) < integer::modulus<T>());
+    }
+    ensures x <= (x + y : T) by {
+        deduce(to_integer(x) + to_integer(y) < integer::modulus<T>());
+    }
+}
+```
+
+A sum strictly below the modulus has its exact observation and is at least its left addend.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
+
+### `integer::add_with_carry`
+
+```click
+theorem add_with_carry<T: uintn>(x: T, y: T) {
+    requires integer::modulus<T>() <= to_integer(x) + to_integer(y);
+    ensures to_integer((x + y : T)) == to_integer(x) + to_integer(y) - integer::modulus<T>() by {
+        deduce(integer::modulus<T>() <= to_integer(x) + to_integer(y));
+    }
+    ensures (x + y : T) < x by {
+        deduce(integer::modulus<T>() <= to_integer(x) + to_integer(y));
+    }
+}
+```
+
+A sum at least as large as the modulus loses one modulus and is less than its left addend.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
+
+### `integer::carry_of_add_lt`
+
+```click
+theorem carry_of_add_lt<T: uintn>(x: T, y: T) {
+    requires (x + y : T) < x;
+    ensures integer::modulus<T>() <= to_integer(x) + to_integer(y) by {
+        deduce((x + y : T) < x);
+    }
+}
+```
+
+A wrapping sum below its left addend implies a carry.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
+
+### `integer::subtract_to_integer`
+
+```click
+theorem subtract_to_integer<T: uintn>(x: T, y: T) {
+    requires y <= x;
+    ensures to_integer((x - y : T)) == to_integer(x) - to_integer(y) by {
+        deduce(y <= x);
+    }
+}
+```
+
+Subtracting a smaller or equal word gives the exact mathematical difference.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
+
+### `integer::subtract_with_borrow`
+
+```click
+theorem subtract_with_borrow<T: uintn>(x: T, y: T) {
+    requires x < y;
+    ensures to_integer((x - y : T)) == to_integer(x) - to_integer(y) + integer::modulus<T>() by {
+        deduce(x < y);
+    }
+    ensures (x - y : T) > x by {
+        deduce(x < y);
+    }
+}
+```
+
+Subtracting a larger word adds the modulus to the mathematical difference. The result exceeds the minuend.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
+
+### `integer::multiply_to_integer`
+
+```click
+theorem multiply_to_integer<T: uintn>(x: T, y: T) {
+    requires to_integer(x) * to_integer(y) < integer::modulus<T>();
+    ensures to_integer((x * y : T)) == to_integer(x) * to_integer(y) by {
+        deduce(to_integer(x) * to_integer(y) < integer::modulus<T>());
+    }
+}
+```
+
+A product below the modulus has its exact mathematical value.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
+
+### `integer::difference_decreases_after_increment`
+
+```click
+theorem difference_decreases_after_increment<T: uintn>(value: T, bound: T) {
+    requires value < bound;
+    let distance: T = bound - value;
+    ensures to_integer(((0 - value) + (bound - 1) : T)) < to_integer(((0 - value) + bound : T)) by {
+        have distance >= 1 by {
+            deduce(value < bound);
+        }
+        have ((0 - value) + (bound - 1) : T) == (distance - 1 : T) by close();
+        have ((0 - value) + bound : T) == distance by close();
+        rewrite(((0 - value) + (bound - 1) : T), (distance - 1 : T));
+        rewrite(((0 - value) + bound : T), distance);
+        deduce(distance >= 1);
+    }
+}
+```
+
+If `value < bound`, incrementing `value` decreases the remaining distance. The proof first shows that the distance is positive, then rewrites each wrapping sum in terms of it.
+
+[uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
+
+### `integer::and_commute`
+
+```click
+theorem and_commute<T: uintn>(a: T, b: T) {
+    ensures (a & b : T) == (b & a : T);
+}
+```
+
+Interchanging the operands of bitwise AND preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::and_associate`
+
+```click
+theorem and_associate<T: uintn>(a: T, b: T, c: T) {
+    ensures ((a & b) & c : T) == (a & (b & c) : T);
+}
+```
+
+Regrouping a chain of bitwise AND preserves every bit.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_commute`
+
+```click
+theorem or_commute<T: uintn>(a: T, b: T) {
+    ensures (a | b : T) == (b | a : T);
+}
+```
+
+Interchanging the operands of bitwise OR preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::and_or`
+
+```click
+theorem and_or<T: uintn>(a: T, b: T, mask: T) {
+    ensures ((a | b) & mask : T) == ((a & mask) | (b & mask) : T);
+}
+```
+
+Masking a bitwise OR gives the OR of the masked operands.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_disjoint`
+
+```click
+theorem or_disjoint<T: uintn>(a: T, b: T) {
+    requires (a & b : T) == 0;
+    ensures (a | b : T) == (a + b : T) by {
+        deduce((a & b : T) == 0);
+    }
+}
+```
+
+When no bit is set in both operands, their sum generates no carry. Their OR is the same word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::mask_keep`
+
+```click
+theorem mask_keep<T: uintn>(a: T, mask: T) {
+    requires (a & (~mask) : T) == 0;
+    ensures (a & mask : T) == a by {
+        deduce((a & (~mask) : T) == 0);
+    }
+}
+```
+
+A mask keeps a value with no bits outside the mask.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::xor_cancel`
+
+```click
+theorem xor_cancel<T: uintn>(a: T, b: T) {
+    ensures ((a ^ b) ^ b : T) == a;
+}
+```
+
+XOR with the same operand twice restores the input.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::complement_to_integer`
+
+```click
+theorem complement_to_integer<T: uintn>(a: T) {
+    ensures to_integer((~a : T)) == integer::max<T>() - to_integer(a);
+}
+```
+
+The mathematical reading of the complement is the maximum minus the original reading.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_zero`
+
+```click
+theorem shift_zero<T: uintn>(a: T) {
+    ensures (a << 0 : T) == a;
+    ensures (a >> 0 : T) == a;
+}
+```
+
+Shifting either way by zero preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_left_mul`
+
+```click
+theorem shift_left_mul<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a << k : T) == (a * (1 << k) : T);
+}
+```
+
+Within the count domain, shifting left is modular multiplication by the corresponding power of two.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_right_div`
+
+```click
+theorem shift_right_div<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a >> k : T) == (a / (1 << k) : T);
+}
+```
+
+Within the count domain, shifting right divides by the corresponding power of two and rounds down.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_right_le`
+
+```click
+theorem shift_right_le<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a >> k : T) <= a;
+}
+```
+
+An unsigned right shift by a valid count never increases the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::quotient_remainder`
+
+```click
+theorem quotient_remainder<T: uintn>(a: T, b: T) {
+    requires b != 0;
+    ensures to_integer(a) == to_integer((a / b : T)) * to_integer(b) + to_integer((a % b : T)) by {
+        deduce(b != 0);
+    }
+    ensures (a % b : T) < b by {
+        deduce(b != 0);
+    }
+    ensures (a / b : T) <= a by {
+        deduce(b != 0);
+    }
+}
+```
+
+For a nonzero divisor, the exact quotient times the divisor plus the remainder equals the dividend. The remainder is below the divisor and the quotient is at most the dividend.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::and_zero`
+
+```click
+theorem and_zero<T: uintn>(x: T) {
+    ensures (x & 0 : T) == 0;
+}
+```
+
+Clearing every bit gives the zero word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_zero`
+
+```click
+theorem or_zero<T: uintn>(x: T) {
+    ensures (x | 0 : T) == x;
+}
+```
+
+Taking the bitwise OR with zero preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::mask_subset`
+
+```click
+theorem mask_subset<T: uintn>(base: T, large: T, small: T) {
+    requires (base & large : T) == 0;
+    requires (large & small : T) == small;
+    ensures (base & small : T) == 0 by {
+        deduce((base & large : T) == 0, (large & small : T) == small);
+    }
+}
+```
+
+Clearing a mask clears every submask.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::mask_add_clear`
+
+```click
+theorem mask_add_clear<T: uintn>(base: T, tag: T, mask: T) {
+    requires (base & (~mask) : T) == 0;
+    requires (tag & mask : T) == 0;
+    ensures ((base + tag) & mask : T) == base by {
+        deduce((base & (~mask) : T) == 0, (tag & mask : T) == 0);
+    }
+}
+```
+
+A base inside a mask and a tag outside it have no common bits. Masking their sum recovers the base.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_masked`
+
+```click
+theorem or_masked<T: uintn>(base: T, tag: T, mask: T) {
+    requires (base & mask : T) == 0;
+    ensures (base | (tag & mask) : T) == (base + (tag & mask) : T) by {
+        deduce((base & mask : T) == 0);
+    }
+}
+```
+
+If the base has no bits inside the mask, adding the masked tag equals setting those bits by OR.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::divide_to_integer`
+
+```click
+theorem divide_to_integer<T: uintn>(a: T, b: T) {
+    requires to_integer(b) != 0;
+    ensures to_integer((a / b : T)) == truncating_quotient(to_integer(a), to_integer(b)) by {
+        deduce(to_integer(b) != 0);
+    }
+}
+```
+
+The integer observation of an unsigned quotient is the truncating quotient of the two observations when the divisor is positive.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::remainder_to_integer`
+
+```click
+theorem remainder_to_integer<T: uintn>(a: T, b: T) {
+    requires to_integer(b) != 0;
+    ensures to_integer((a % b : T)) == truncating_remainder(to_integer(a), to_integer(b)) by {
+        deduce(to_integer(b) != 0);
+    }
+}
+```
+
+For a positive divisor the unsigned remainder agrees with the truncating remainder of the two observations.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_left_exact`
+
+```click
+theorem shift_left_exact<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    requires to_integer(a) * to_integer((1 << k : T)) < integer::modulus<T>();
+    ensures to_integer((a << k : T)) == to_integer(a) * to_integer((1 << k : T)) by {
+        deduce(to_integer(a) * to_integer((1 << k : T)) < integer::modulus<T>());
+    }
+}
+```
+
+A left shift is exact when the count is valid and the mathematical product fits. The word `(1 << k : T)` is the positive scale 2^k.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::uint64_and_commute`
+
+```click
+theorem uint64_and_commute(a: uint64, b: uint64) {
+    ensures (a & b) == (b & a) by {
+        apply(integer::and_commute(a, b));
+    }
+}
+```
+
+The `uint64` specialization of `integer::and_commute`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_and_associate`
 
 ```click
-axiom uint64_and_associate(a: uint64, b: uint64, c: uint64) {
-    ensures ((a & b) & c) == (a & (b & c));
+theorem uint64_and_associate(a: uint64, b: uint64, c: uint64) {
+    ensures ((a & b) & c) == (a & (b & c)) by {
+        apply(integer::and_associate(a, b, c));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::and_associate`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_commute`
 
 ```click
-axiom uint64_or_commute(a: uint64, b: uint64) {
-    ensures (a | b) == (b | a);
+theorem uint64_or_commute(a: uint64, b: uint64) {
+    ensures (a | b) == (b | a) by {
+        apply(integer::or_commute(a, b));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::or_commute`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_and_or`
 
 ```click
-axiom uint64_and_or(a: uint64, b: uint64, mask: uint64) {
-    ensures ((a | b) & mask) == ((a & mask) | (b & mask));
+theorem uint64_and_or(a: uint64, b: uint64, mask: uint64) {
+    ensures ((a | b) & mask) == ((a & mask) | (b & mask)) by {
+        apply(integer::and_or(a, b, mask));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::and_or`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_and_zero`
 
 ```click
 theorem uint64_and_zero(a: uint64) {
-    ensures (a & 0u64) == 0u64 by close();
+    ensures (a & 0u64) == 0u64 by {
+        apply(integer::and_zero(a));
+    }
 }
 ```
+
+The `uint64` specialization of `integer::and_zero`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_zero`
 
 ```click
 theorem uint64_or_zero(a: uint64) {
-    ensures (a | 0u64) == a by close();
+    ensures (a | 0u64) == a by {
+        apply(integer::or_zero(a));
+    }
 }
 ```
+
+The `uint64` specialization of `integer::or_zero`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_disjoint`
 
 ```click
-axiom uint64_or_disjoint(a: uint64, b: uint64) {
+theorem uint64_or_disjoint(a: uint64, b: uint64) {
     requires (a & b) == 0u64;
-    ensures (a | b) == ((a + b) as uint64);
+    ensures (a | b) == ((a + b) as uint64) by {
+        apply(integer::or_disjoint(a, b));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::or_disjoint`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_mask_add_low`
 
@@ -11215,47 +13191,63 @@ axiom uint64_mask_multiple(value: uint64, factor: uint64, mask: uint64) {
 ### `integer::uint64_mask_keep`
 
 ```click
-axiom uint64_mask_keep(base: uint64, mask: uint64) {
+theorem uint64_mask_keep(base: uint64, mask: uint64) {
     requires (base & (~mask)) == 0u64;
-    ensures (base & mask) == base;
+    ensures (base & mask) == base by {
+        apply(integer::mask_keep(base, mask));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::mask_keep`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_mask_add_clear`
 
 ```click
-axiom uint64_mask_add_clear(base: uint64, tag: uint64, mask: uint64) {
+theorem uint64_mask_add_clear(base: uint64, tag: uint64, mask: uint64) {
     requires ((~mask) & ((~mask) + 1u64)) == 0u64;
     requires (base & (~mask)) == 0u64;
     requires (tag & mask) == 0u64;
-    ensures ((base + tag) & mask) == base;
+    ensures ((base + tag) & mask) == base by {
+        apply(integer::mask_add_clear(base, tag, mask));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::mask_add_clear`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_add_distinct`
 
 ```click
-axiom uint64_add_distinct(base: uint64, a: uint64, b: uint64) {
+theorem uint64_add_distinct(base: uint64, a: uint64, b: uint64) {
     requires a != b;
-    ensures ((base + a) as uint64) != ((base + b) as uint64);
+    ensures ((base + a) as uint64) != ((base + b) as uint64) by {
+        apply(integer::add_distinct(base, a, b));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::add_distinct`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_add_subtract_cancel`
 
 ```click
-axiom uint64_add_subtract_cancel(a: uint64, b: uint64) {
-    ensures ((((a + b) as uint64) - a) as uint64) == b;
+theorem uint64_add_subtract_cancel(a: uint64, b: uint64) {
+    ensures ((((a + b) as uint64) - a) as uint64) == b by {
+        apply(integer::add_sub_cancel(a, b));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved. Wrapping addition and subtraction cancel for every pair of words.
+The `uint64` specialization that subtracts the first addend from the sum.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_add_low`
 
@@ -11277,16 +13269,14 @@ theorem uint64_mask_subset(base: uint64, large: uint64, small: uint64) {
     requires (base & large) == 0u64;
     requires (large & small) == small;
     ensures (base & small) == 0u64 by {
-        apply(integer::uint64_and_associate(base, large, small));
-        apply(integer::uint64_and_commute(0u64, small));
-        rewrite(small, large & small);
-        rewrite(base & (large & small), (base & large) & small);
-        rewrite(base & large, 0u64);
-        rewrite(0u64 & small, small & 0u64);
-        close();
+        apply(integer::mask_subset(base, large, small));
     }
 }
 ```
+
+The `uint64` specialization of `integer::mask_subset`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_masked`
 
@@ -11294,20 +13284,14 @@ theorem uint64_mask_subset(base: uint64, large: uint64, small: uint64) {
 theorem uint64_or_masked(base: uint64, tag: uint64, mask: uint64) {
     requires (base & mask) == 0u64;
     ensures (base | (tag & mask)) == ((base + (tag & mask)) as uint64) by {
-        have (base & (tag & mask)) == 0u64 by {
-            apply(integer::uint64_and_commute(tag, mask));
-            apply(integer::uint64_and_associate(base, mask, tag));
-            apply(integer::uint64_and_commute(0u64, tag));
-            rewrite(tag & mask, mask & tag);
-            rewrite(base & (mask & tag), (base & mask) & tag);
-            rewrite(base & mask, 0u64);
-            rewrite(0u64 & tag, tag & 0u64);
-            close();
-        }
-        apply(integer::uint64_or_disjoint(base, tag & mask));
+        apply(integer::or_masked(base, tag, mask));
     }
 }
 ```
+
+The `uint64` specialization of `integer::or_masked`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint8_pointer_add_address_int32`
 
@@ -11346,14 +13330,18 @@ axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
     requires p != 0 and q != 0;
     requires same_allocation(p, q);
     requires q == p + k;
+    requires k <= 9223372036854775807u64;
+    ensures defined(q - p);
     ensures to_integer(q - p) == to_integer(k);
 }
 ```
 
 **Axiom:** trusted, not proved. Two byte pointers into one allocation, one
-formed from the other by an offset, are that offset apart (C11 6.5.6p9).
-Pointer equality relates addresses, not the element coordinates a
-subtraction reads, so `e == p + 6u64` alone does not give `e - p == 6`.
+formed from the other by an offset, are that offset apart (C11 6.5.6p9). The
+offset must fit in `ptrdiff_t`, since the signed difference never equals a
+larger one.
+It also gives `defined(q - p)`: a later subtraction of the pair needs no
+other bound on the distance.
 
 ### `integer::int8_pointer_add_address_int32`
 
@@ -12942,6 +14930,86 @@ theorem uint64_shift_left_exact(x: uint64, k: int32) {
 ```
 
 **Proved:** from `integer::uint64_shift_left_bits`. When x * 2^k fits in 64 bits, `x << k` is exactly x * 2^k.
+
+### `integer::uint64_large_is_negative`
+
+```click
+theorem uint64_large_is_negative(d: uint64) {
+    requires d > 9223372036854775807u64;
+    ensures (d as int64) < 0i64 by { close(); }
+}
+```
+
+**Proved:** automatically. A word above the signed maximum reads as a negative `int64`.
+
+### `integer::uint64_nonnegative_signed_bound`
+
+```click
+theorem uint64_nonnegative_signed_bound(d: uint64) {
+    requires 0i64 <= (d as int64);
+    ensures d <= 9223372036854775807u64 by {
+        if d <= 9223372036854775807u64 {
+            close();
+        } else {
+            have d > 9223372036854775807u64 by { close(); }
+            apply(integer::uint64_large_is_negative(d));
+            have false by { deduce((d as int64) < 0i64, 0i64 <= (d as int64)); }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** from `integer::uint64_large_is_negative`. A word whose signed reading is nonnegative is at most the signed maximum.
+
+### `integer::uint64_signed_step`
+
+```click
+theorem uint64_signed_step(d: uint64, k: uint64) {
+    requires k <= d;
+    requires d <= 9223372036854775807u64;
+    ensures to_integer(((d - k) as uint64) as int64) == to_integer(d as int64) - to_integer(k) by {
+        have to_integer((d - k) as uint64) == to_integer(d) - to_integer(k) by { close(); }
+        have to_integer(((d - k) as uint64) as int64) == to_integer((d - k) as uint64) by { close(); }
+        have to_integer(d as int64) == to_integer(d) by { close(); }
+        close();
+    }
+}
+```
+
+**Proved:** automatically. Subtracting `k <= d` from a word that fits `int64` subtracts `k` from its signed reading.
+
+### `integer::uint64_subtract_sum`
+
+```click
+theorem uint64_subtract_sum(a: uint64, b: uint64, c: uint64, k: uint64) {
+    requires c == ((b + k) as uint64);
+    ensures ((a - c) as uint64) == ((((a - b) as uint64) - k) as uint64) by { close(); }
+}
+```
+
+**Proved:** automatically. Subtracting `b + k` is subtracting `b` and then `k`, modulo 2^64.
+
+### `integer::uint8_pointer_distance_after_step`
+
+```click
+theorem uint8_pointer_distance_after_step(p: uint8*, e: uint8*, k: uint64) {
+    requires defined(e - p);
+    requires defined(e - (p + k));
+    requires to_integer(k) <= to_integer(e - p);
+    ensures to_integer(e - (p + k)) == to_integer(e - p) - to_integer(k) by {
+        apply(integer::uint8_pointer_add_address_uint64(p, k));
+        apply(integer::uint64_nonnegative_signed_bound((address(e) - address(p)) as uint64));
+        have to_integer(((address(e) - address(p)) as uint64) as int64)
+            == to_integer((address(e) - address(p)) as uint64) by { close(); }
+        apply(integer::uint64_signed_step((address(e) - address(p)) as uint64, k));
+        apply(integer::uint64_subtract_sum(address(e), address(p), address(p + k), k));
+        close();
+    }
+}
+```
+
+**Proved:** from `integer::uint64_signed_step` and `integer::uint64_subtract_sum`. Moving the lower pointer up by `k` bytes shortens the distance by `k`. Use it after `p += k` in a loop bounded by `e - p`.
 
 ## Floating-point order
 

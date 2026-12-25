@@ -446,6 +446,10 @@ impl<K> HashedOrdSet<K> {
         self.set.len()
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.set.is_empty()
+    }
+
     #[cfg(test)]
     pub(crate) fn content_hash(&self) -> u64 {
         self.hash

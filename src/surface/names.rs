@@ -50,13 +50,38 @@ pub(super) struct TopLevelDeclaration {
 pub(super) fn top_level_declarations(tokens: &[Token]) -> Vec<TopLevelDeclaration> {
     let mut declarations = Vec::new();
     let mut depth = 0usize;
+    let mut bound = None;
     for (index, token) in tokens.iter().enumerate() {
         match token {
             Token::LBrace | Token::LParen | Token::LBracket => depth += 1,
             Token::RBrace | Token::RParen | Token::RBracket => {
                 depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    bound = None;
+                }
+            }
+            Token::Ident(word)
+                if depth == 1 && matches!(word.as_str(), "function" | "law") && bound.is_some() =>
+            {
+                if let (Some(owner), Some(Token::Ident(slot))) = (bound, tokens.get(index + 1)) {
+                    declarations.push(TopLevelDeclaration {
+                        kind: if word == "law" {
+                            DeclarationKind::Theorem
+                        } else {
+                            DeclarationKind::Function
+                        },
+                        name: format!("{owner}::{slot}"),
+                        at: index + 1,
+                    });
+                }
             }
             Token::Ident(word) if depth == 0 => {
+                if word == "bound"
+                    && let Some(Token::Ident(name)) = tokens.get(index + 1)
+                {
+                    bound = Some(name);
+                    continue;
+                }
                 let kind = match word.as_str() {
                     // A library `axiom` is cited as a theorem is.
                     "theorem" | "axiom" => DeclarationKind::Theorem,
@@ -152,11 +177,9 @@ pub(super) fn library_integer_parameters()
                 ) {
                     continue;
                 }
-                if let Some(integers) = super::parser::written_integer_parameters(
-                    tokens,
-                    declaration.at + 1,
-                    declaration.kind,
-                ) {
+                if let Some(integers) =
+                    super::parser::written_integer_parameters(tokens, declaration.at + 1)
+                {
                     positions.insert(resolved_name(identity, &declaration.name), integers);
                 }
             }
@@ -301,11 +324,13 @@ const QUALIFIED_MODULES: &[&str] = &[
     "library/nat.click",
     "library/list.click",
     "library/bytes.click",
+    "library/int_range.click",
     "library/utf8.click",
     "library/c/string.interface.click",
     "library/permutation.click",
     "library/fold.click",
     "library/integer.click",
+    "library/range.click",
     "library/float_order.click",
     "library/c/stdarg.click",
     "library/c/stdio.click",
@@ -329,6 +354,10 @@ const QUALIFIED_MODULES: &[&str] = &[
 /// Whether the library declaration `name` in module `identity` is known to
 /// the verifier by its qualified identity.
 pub(in crate::surface) fn is_qualified_declaration(identity: &str, name: &str) -> bool {
+    // Operations and laws already have their declaring bound's qualifier.
+    if name.contains("::") {
+        return false;
+    }
     library_theorem_names()
         .get(identity)
         .is_some_and(|names| names.contains(name))

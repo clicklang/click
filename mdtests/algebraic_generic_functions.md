@@ -73,8 +73,8 @@ theorem generic_list_instances(
         reveal(is_empty(TestList<int32>::Nil));
         close();
     }
-    ensures identity(7) == 7 by {
-        reveal(identity(7));
+    ensures identity<int32>(7) == 7 by {
+        reveal(identity<int32>(7));
         close();
     }
     ensures head_or(TestList<int32>::Cons(value, tail), 0) == value by {

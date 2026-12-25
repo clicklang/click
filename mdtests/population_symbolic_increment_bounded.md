@@ -20,6 +20,8 @@ void increment(int32* o, int32 n) {
     requires count(tok(o)) == 0;
     requires 0 < n;
     requires n < 2147483647;
+    produces n of tok(o);
+    produces tok(o);
     ensures count(tok(o)) == n + 1;
 }
 ```

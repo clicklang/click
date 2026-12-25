@@ -183,6 +183,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5storeR6HolderIiEi",
       "name": "store",
       "parameter_type_spellings": [
         "Holder<int> &",
@@ -405,6 +406,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7throughR4WrapIiEi",
       "name": "through",
       "parameter_type_spellings": [
         "Wrap<int> &",
@@ -528,6 +530,7 @@
           "start_line": 2
         }
       },
+      "link_symbol": "_ZN6HolderIiE3putEi",
       "name": "Holder__int_put",
       "parameter_type_spellings": [
         "int"
@@ -625,6 +628,7 @@
           "start_line": 3
         }
       },
+      "link_symbol": "_ZNK6HolderIiE3getEv",
       "name": "Holder__int_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -705,6 +709,7 @@
           "start_line": 9
         }
       },
+      "link_symbol": "_ZN4WrapIiED1Ev",
       "name": "Wrap__int_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -754,6 +759,7 @@
         "record_declaration_id": "c:@S@Holder>#$@S@__click_T",
         "record_name": "Holder__param_T"
       },
+      "link_symbol": "_ZN6HolderI9__click_TE3putES0_",
       "name": "Holder__param_T_put",
       "parameter_type_spellings": [
         "T"
@@ -849,6 +855,7 @@
           "start_line": 11
         }
       },
+      "link_symbol": "_ZN4WrapIiE3putEi",
       "name": "Wrap__int_put",
       "parameter_type_spellings": [
         "int"
@@ -935,6 +942,7 @@
         "record_declaration_id": "c:@S@Holder>#$@S@__click_T",
         "record_name": "Holder__param_T"
       },
+      "link_symbol": "_ZNK6HolderI9__click_TE3getEv",
       "name": "Holder__param_T_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1014,6 +1022,7 @@
           "start_line": 12
         }
       },
+      "link_symbol": "_ZNK4WrapIiE3getEv",
       "name": "Wrap__int_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1135,6 +1144,7 @@
         "record_declaration_id": "c:@S@Wrap>#$@S@__click_T",
         "record_name": "Wrap__param_T"
       },
+      "link_symbol": "_ZN4WrapI9__click_TED1Ev",
       "name": "Wrap__param_T_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1251,6 +1261,7 @@
         "record_declaration_id": "c:@S@Wrap>#$@S@__click_T",
         "record_name": "Wrap__param_T"
       },
+      "link_symbol": "_ZN4WrapI9__click_TE3putES0_",
       "name": "Wrap__param_T_put",
       "parameter_type_spellings": [
         "T"
@@ -1385,6 +1396,7 @@
         "record_declaration_id": "c:@S@Wrap>#$@S@__click_T",
         "record_name": "Wrap__param_T"
       },
+      "link_symbol": "_ZNK4WrapI9__click_TE3getEv",
       "name": "Wrap__param_T_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1513,6 +1525,7 @@
         "record_declaration_id": "c:@S@Wrap>#$@S@__click_T",
         "record_name": "Wrap__param_T"
       },
+      "link_symbol": "_ZN4WrapI9__click_TE6assignES0_",
       "name": "Wrap__param_T_assign",
       "parameter_type_spellings": [
         "T"
@@ -1590,7 +1603,11 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(int x) noexcept = 0 // 73d0368d4151a087bb8c198e99d16b37ad29f4590c4ebaa3334f37d222ef47a2",
+        "virtual int get() const noexcept = 0 // b504832dc429f9e9efbba2412a650f63022b52511ac32cfba8c5475368e96757"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1678,7 +1695,11 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 6
-      }
+      },
+      "virtual_methods": [
+        "void put(int x) noexcept override // 07506b8ac989648de2850e5639c6c75230f8430277134bbb49cc350e116919f5",
+        "int get() const noexcept override // 769a0f0462d62ccc60789d3614e69ae1cddecfdaa9a1f530667755382e1d9380"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1698,7 +1719,11 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(T x) noexcept = 0 // 89523c623ac4d5cfc5e893f62f628633b2c3ce599470ff21bbd842e579d5ab8b",
+        "virtual T get() const noexcept = 0 // b1e1d23ff3de31e2ed4bbf8e1fce03a895f77376e18b69de0df1e447a72b6e81"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1784,7 +1809,11 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 6
-      }
+      },
+      "virtual_methods": [
+        "void put(T x) noexcept override // c0f2225a79c93bb6fc0111d73540e647445fc47c9534e623b85b73fff21190f4",
+        "T get() const noexcept override // 8fce9e557303e0c5891a92babf56d8268cff5cf6ecd8bee241e701ae1c3b8bf2"
+      ]
     }
   ],
   "schema": 62

@@ -1390,17 +1390,16 @@ fn specification_conditional_lowering_ignores_unrelated_ambient_facts() {
 
 /// A verified call publishes its callee's ensures. An ensure written as an
 /// implication keeps its premises unless each is exactly available at the
-/// call, so what the caller happens to know elsewhere cannot change what that
-/// publication costs. The premise here is never available, the case that used
-/// to end in the general prover's whole-context fallbacks; the call context
-/// really does grow along this axis (9 to 66 condition facts over the four
-/// sizes), while ensure publication measures 71 units at every one of them.
+/// call. The first call can pay for building the deferred stated-fact
+/// index. Measure publication again with that shared prefix already indexed,
+/// keeping both calls and all indexing work in the whole-proof bound.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn verified_call_ensure_premises_ignore_unrelated_ambient_facts() {
     let mut samples = Vec::new();
     let mut ensure_work = Vec::new();
+    let mut cold_work = Vec::new();
     for size in [8, 16, 32, 64] {
         let unrelated = (0..size)
             .map(|index| {
@@ -1431,23 +1430,26 @@ fn verified_call_ensure_premises_ignore_unrelated_ambient_facts() {
                  ensures result == 0;\n\
              }} by {{\n{unrelated}    step_until(function.exit);\n    close();\n}}\n"
         );
-        let (verified, sample) = scaling_sample(size, || {
-            verify_c_sources(
-                &click_source,
-                &[
-                    (
-                        "ensure_premise_callee.c",
-                        "int32 ensure_premise_callee(int32 flag, int32* cell) {\n    \
+        let ((verified, work), events) = crate::instrumentation::collect(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                verify_c_sources(
+                    &click_source,
+                    &[
+                        (
+                            "ensure_premise_callee.c",
+                            "int32 ensure_premise_callee(int32 flag, int32* cell) {\n    \
                          if (flag > 0) {\n        cell[0] = 1;\n    }\n    return 0;\n}\n",
-                    ),
-                    (
-                        "ensure_premise_scaling_caller.c",
-                        "int32 ensure_premise_scaling_caller(int32 count, int32* cell) {\n    \
+                        ),
+                        (
+                            "ensure_premise_scaling_caller.c",
+                            "int32 ensure_premise_scaling_caller(int32 count, int32* cell) {\n    \
+                         ensure_premise_callee(count, cell);\n    \
                          int32 status = ensure_premise_callee(count, cell);\n    \
                          return status;\n}\n",
-                    ),
-                ],
-            )
+                        ),
+                    ],
+                )
+            })
         });
         verified.unwrap_or_else(|error| {
             panic!(
@@ -1455,14 +1457,36 @@ fn verified_call_ensure_premises_ignore_unrelated_ambient_facts() {
                 error.message()
             )
         });
-        ensure_work.push(
-            sample
-                .named_work
-                .get("operation `verified call ensure lowering`")
-                .copied()
-                .unwrap_or(0),
-        );
-        samples.push(sample);
+        let calls = events
+            .iter()
+            .filter_map(|event| match event {
+                crate::instrumentation::VerificationEvent::OperationFinished {
+                    function,
+                    name,
+                    work,
+                    ..
+                } if name == "verified call ensure lowering"
+                    && function == "ensure_premise_callee" =>
+                {
+                    Some(*work)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [first, second] = calls.as_slice() else {
+            panic!("expected two ensure publications at size {size}: {calls:?}");
+        };
+        cold_work.push(ScalingSample {
+            size,
+            work: *first,
+            named_work: BTreeMap::new(),
+        });
+        ensure_work.push(*second);
+        samples.push(ScalingSample {
+            size,
+            work,
+            named_work: BTreeMap::new(),
+        });
     }
     assert!(
         ensure_work[0] > 0,
@@ -1471,6 +1495,10 @@ fn verified_call_ensure_premises_ignore_unrelated_ambient_facts() {
     assert!(
         ensure_work.iter().all(|work| *work == ensure_work[0]),
         "publishing callee ensures grew with unrelated ambient facts: {ensure_work:?}"
+    );
+    assert_near_linear_scaling(
+        "first ensure publication including deferred keys",
+        &cold_work,
     );
     assert_near_linear_scaling("verified call ensure premises", &samples);
 }
@@ -5560,7 +5588,9 @@ fn counter_call_chain(call_count: usize) -> (String, String) {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 12s in the parallel gate"]
 fn counter_call_chain_ensure_lowering_stays_flat_per_call() {
-    const LOWERING: &str = "verified call provisional ensure lowering";
+    // touch transfers no allocation token or folded resource, so its
+    // ensures are lowered only against the final post-call state.
+    const LOWERING: &str = "verified call ensure lowering";
     let mut last_lowering = Vec::new();
     let mut totals = Vec::new();
     for size in [1, 2, 4, 8] {
@@ -6768,6 +6798,59 @@ fn chain_ordered_index_stores_in(
     (c_source, click_source)
 }
 
+/// Applying an element law reads its own premises, not the state: its span
+/// premises are proved by the index type (`int32`) or cited (`uint64`).
+#[test]
+fn applying_an_element_law_does_not_scan_unrelated_facts() {
+    use crate::instrumentation::{VerificationEvent, collect};
+    for (index, span) in [
+        ("int32", ""),
+        (
+            "uint64",
+            "requires (to_integer(i) - to_integer(j) + 1) * to_integer(8u64) <= 18446744073709551616;
+             requires (to_integer(j) - to_integer(i) + 1) * to_integer(8u64) <= 18446744073709551616;",
+        ),
+    ] {
+        let work = [8, 32, 128].map(|unrelated| {
+            let parameters = (0..unrelated)
+                .map(|k| format!(", x{k}: {index}"))
+                .collect::<String>();
+            let facts = (1..unrelated)
+                .map(|k| format!("requires x{} != x{k};\n", k - 1))
+                .collect::<String>();
+            let source = format!(
+                "theorem apart(p: int64*, i: {index}, j: {index}{parameters}) {{
+                     requires i != j;
+                     {span}
+                     {facts}
+                     ensures &p[i] != &p[j] by {{
+                         apply(click::separation::distinct_elements(p, i, j));
+                         close();
+                     }}
+                 }}"
+            );
+            let (verified, events) = collect(|| verify_c_sources(&source, &[]));
+            verified.unwrap_or_else(|error| panic!("{unrelated} facts: {}", error.report()));
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    VerificationEvent::TacticFinished { tactic, work, .. }
+                        if tactic.tactic_name == "apply" =>
+                    {
+                        Some(work)
+                    }
+                    _ => None,
+                })
+                .expect("one application")
+        });
+        assert!(work[0] > 0);
+        assert!(
+            work[2] <= work[0] + work[0] / 4,
+            "{index}: {work:?} at 8, 32 and 128 unrelated facts"
+        );
+    }
+}
+
 /// Carry the checked value of the first cell across a store to a later index.
 fn step_preserving_first_ordered_cell(
     array: &str,
@@ -7272,6 +7355,47 @@ fn loop_with_break_exits_work(exits: usize, c_branches: bool) -> usize {
         )
     });
     work
+}
+
+/// Checking a written claim at a single unchanged exit must not index
+/// that exit's invariants a second time.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies six single-exit loops at increasing invariant counts"]
+fn a_single_loop_exit_reuses_the_joined_fact_indexes() {
+    let c = "void paint(int32 k) { while (true) { break; } }";
+    let indexed = |size, claim| {
+        let invariants = (0..size)
+            .map(|i| format!("invariant k < {i} implies k < {i};\n"))
+            .collect::<String>();
+        let proof = format!(
+            "verifying \"paint.c\";
+void paint(int32 k) {{ ensures 1 == 1; }} by {{
+    loop {{
+        decreases 0;
+        {invariants}
+        initialize by close();
+        maintain by {{ {claim} step(); }}
+    }}
+    step();
+    close();
+}}"
+        );
+        crate::kernel::proof::take_fact_entry_counts();
+        verify_c_sources(&proof, &[("paint.c", c)])
+            .unwrap_or_else(|error| panic!("single exit: {}", error.message()));
+        crate::kernel::proof::take_fact_entry_counts().0
+    };
+    let samples = [1, 4, 12].map(|size| {
+        let without = indexed(size, "");
+        let with = indexed(size, "have k == k by close();");
+        (size, without, with.saturating_sub(without))
+    });
+    assert!(samples[2].1 > samples[0].1, "{samples:?}");
+    assert!(
+        samples[2].2 <= samples[0].2 + 3,
+        "a claim reindexed the joined facts: (invariants, base, extra) {samples:?}"
+    );
 }
 
 /// A loop exit fact that one exit states and the next does not stops at that
@@ -12532,7 +12656,7 @@ int32 probe() {{
     let after = statement({calls}).exit;
     have 0 != 255 by {{ close(); }}
     have separate(memory(g[255]), memory(g[0])) by {{
-        apply(click::separation::separate_elements(g, 255, 0));
+        apply(click::separation::separate_elements(g, (255 : int32), 0));
     }}
     have separate(statement({calls}).footprint, memory(g[0])) by {{
         close();
@@ -13483,4 +13607,192 @@ fn resource_definitions_compile_once_per_file_not_per_function_or_step() {
         compiles.iter().all(|compiled| *compiled == compiles[0]),
         "definition compiles grew with the number of functions: {compiles:?}"
     );
+}
+
+/// A pure function of a slice records the state its body reads. Keeping its
+/// value across stores elsewhere costs a bounded amount for each store, and
+/// grows with the slice's length no more than a function of a pointer does.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 5s, whole verifications at several sizes"]
+fn slice_function_frames_scale_with_stores_and_not_with_length() {
+    use crate::instrumentation::measure_deterministic_work;
+    let work = |of_slice: bool, stores: usize, length: usize| {
+        let body = (0..stores)
+            .map(|index| format!("q[{index}] = 1; "))
+            .collect::<String>();
+        let program = format!("void w(unsigned char* p, unsigned char* q) {{ {body}}}");
+        let call = if of_slice {
+            format!("head(slice::from_raw_parts(p, {length}u64))")
+        } else {
+            "first(p)".to_string()
+        };
+        let source = format!(
+            "import click::rust::slice; verifying \"w.c\"; \
+             function head(s: Slice<uint8>) -> uint8 {{ slice::as_ptr(s)[0] }} \
+             function first(s: uint8*) -> uint8 {{ s[0] }} \
+             void w(uint8* p, uint8* q) {{ views p[0..{length}]; owns q[0..{stores}]; \
+             requires {call} == 7u8; ensures {call} == 7u8; }}"
+        );
+        let (result, work) =
+            measure_deterministic_work(|| verify_c_sources(&source, &[("w.c", &program)]));
+        result.unwrap();
+        work
+    };
+    work(true, 2, 2);
+    let by_stores = [4, 8, 16].map(|stores| work(true, stores, 2));
+    for pair in by_stores.windows(2) {
+        assert!(pair[1] <= pair[0] * 2, "stores: {by_stores:?}");
+    }
+    let growth = |of_slice| work(of_slice, 4, 1 << 20) - work(of_slice, 4, 2);
+    let (of_slice, of_pointer) = (growth(true), growth(false));
+    assert!(
+        of_slice <= of_pointer * 2,
+        "length: slice {of_slice}, pointer {of_pointer}"
+    );
+}
+
+/// A caller cannot keep a cell the call may write. Finding that out must not
+/// try to separate the cell from every other cell the call may write.
+#[test]
+fn refusing_to_frame_a_written_cell_is_linear_in_the_cells_the_call_writes() {
+    let samples = [4usize, 8, 16].map(|size| {
+        let owned = (0..size)
+            .map(|cell| format!("    owns a[{}];\n", 2 * cell))
+            .collect::<String>();
+        let stores = (0..size)
+            .map(|cell| format!("    a[{}] = 1;\n", 2 * cell))
+            .collect::<String>();
+        let c =
+            format!("void put(int32* a) {{\n{stores}}}\nvoid run(int32* a) {{\n    put(a);\n}}\n");
+        let last = 2 * (size - 1);
+        let source = format!(
+            r#"verifying "probe.c";
+void put(int32* a) {{
+{owned}}}
+void run(int32* a) {{
+{owned}}} by {{
+    step(put);
+    have a[{last}] == at(statement(0).entry, a[{last}]) by {{
+        close();
+    }}
+}}
+"#
+        );
+        let (verified, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&source, &[("probe.c", &c)])
+        });
+        let error = verified.expect_err("the call may write the cell");
+        assert!(
+            error.message().contains("`close()` failed"),
+            "{size} cells: {}",
+            error.message()
+        );
+        let refused = tactics
+            .iter()
+            .filter(|sample| sample.tactic.tactic_name == "close")
+            .collect::<Vec<_>>();
+        assert_eq!(refused.len(), 1, "{size} cells: {tactics:?}");
+        (size, refused[0].inclusive_work)
+    });
+    eprintln!("written cells and refusal work: {samples:?}");
+    for pair in samples.windows(2) {
+        let [(_, smaller), (size, larger)] = pair else {
+            unreachable!()
+        };
+        // Twice the cells: linear work at most doubles.
+        assert!(
+            *larger <= 2 * smaller + smaller / 4,
+            "refusal work grew faster than the written cells at {size}: {samples:?}"
+        );
+    }
+}
+
+/// Each produced claim needs every returned clause to have a meaning at the
+/// exit. The claims of one exit share that evaluation, also when the contract's
+/// returned resources are not established together: here the last is not held.
+#[test]
+fn produced_claims_share_the_check_that_returned_clauses_have_a_meaning() {
+    let work = |claims: usize, unrelated: usize| {
+        let produced = (0..claims)
+            .map(|cell| format!("    produces a[{cell}..{}];\n", cell + 1))
+            .collect::<String>();
+        let held = (0..unrelated)
+            .map(|cell| format!("    owns u[{}];\n", 2 * cell))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "probe.c";
+void g(int32* a, int32* b, int32* u) {{
+    consumes a[0..{claims}];
+{held}{produced}    produces b[0..1];
+}}
+"#
+        );
+        let (result, sample) = scaling_sample(claims, || {
+            verify_c_sources(
+                &source,
+                &[("probe.c", "void g(int *a, int *b, int *u) { }")],
+            )
+        });
+        let error = result.expect_err("the function does not hold `b`");
+        assert!(error.message().contains("b[0]"), "{}", error.message());
+        *sample
+            .named_work
+            .get("operation `return resources: clause meaning`")
+            .unwrap_or_else(|| panic!("the check ran: {:?}", sample.named_work))
+    };
+    for (name, samples) in [
+        ("claims", [8, 16, 32].map(|size| work(size, 0))),
+        ("held ranges", [8, 16, 32].map(|size| work(4, size))),
+    ] {
+        eprintln!("{name}: {samples:?}");
+        for pair in samples.windows(2) {
+            assert!(
+                pair[1] <= 2 * pair[0] + pair[0] / 4,
+                "{name}: the exit check grew faster than its input: {samples:?}"
+            );
+        }
+    }
+}
+
+/// Vary the logical prefix length without adding source statements. Every
+/// head and back edge should still require just one symbolic induction.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: twelve loop proofs including refusal paths"]
+fn representation_prefix_step() {
+    let fixture = crate::inputs::parse_mdtest(
+        std::path::Path::new("representation_loop_temp.md"),
+        include_str!("../../../../mdtests/representation_loop_temp.md"),
+    )
+    .unwrap();
+    let (name, c) = &fixture.c_sources[0];
+    for store in ["d[i] = byte;", "d[i] = 0;", "d[i] = byte ^ 0;"] {
+        let body = c.replace("d[i] = byte;", store);
+        let samples = [8, 32, 128, 512].map(|size| {
+            let source = fixture.click_source.as_deref().unwrap().replace(
+                "views s[0..n];",
+                &format!("requires n == {size}u64;\n    views s[0..n];"),
+            );
+            let (result, sample) = scaling_sample(size, || {
+                verify_c_sources(&source, &[(name.as_str(), body.as_str())])
+            });
+            if store == "d[i] = byte;" {
+                result.unwrap_or_else(|error| panic!("{}", error.message()));
+            } else {
+                let error = result.expect_err("no preserved singleton");
+                assert!(
+                    error
+                        .message()
+                        .contains("could not establish `representation(d, i, (i + 1))"),
+                    "{error:?}"
+                );
+            }
+            sample.work
+        });
+        assert!(
+            samples[0] > 0 && samples.iter().all(|w| *w <= samples[0] + samples[0] / 10),
+            "{store}: {samples:?}"
+        );
+    }
 }

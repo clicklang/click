@@ -55,6 +55,8 @@ expectation. `--changed-since` does not take an mdtest.
 
 For a directory target, Click recursively finds sidecars and groups them by
 project. It skips hidden directories, `target` directories, and symbolic links.
+A file there that owns a claim is still selected when a selected sidecar
+imports it, directly or through other modules, and it lies under the target.
 It prints one progress line per verified sidecar and a final count of
 sidecars and projects.
 
@@ -165,6 +167,9 @@ return. This is the directory form of the single-sidecar rule that refuses an
 `extern` declaration of a function one of its own `verifying` sources defines.
 Verify the defining source in the declaring sidecar as well (`verifying
 "callee.c" as callee;`), or put both in one sidecar.
+The check compares the sidecars of one [project](#target-selection). An `extern`
+declaration of a function that another project verifies stays an assumption, and
+its `assumptions:` line names it.
 Incremental explanation prints selected and reused functions with the reason
 for any full rebuild; an incremental verification prints the same assumption
 lines for the claims it actually verifies.

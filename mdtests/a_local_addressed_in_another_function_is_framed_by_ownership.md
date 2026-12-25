@@ -53,7 +53,7 @@ int32* echo(int32* p) {
 }
 
 uint8* literal_source() {
-    produces result[0..3];
+    ensures result == literal_source.string_literal(0) as (uint8 *);
     ensures result[0] == 'o';
     ensures result[1] == 'k';
     ensures result[2] == '\0';

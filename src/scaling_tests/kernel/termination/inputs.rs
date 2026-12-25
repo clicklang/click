@@ -33,6 +33,7 @@ fn completed_input_selection_and_consumption_ignore_unrelated_source_and_bodies(
             &program_termination_height_plan(&inputs.rules, &[]),
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &TerminationDispatch::new(),
             &BTreeSet::new(),
             &BTreeSet::new(),
             false,

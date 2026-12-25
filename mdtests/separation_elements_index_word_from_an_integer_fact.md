@@ -1,6 +1,6 @@
 # `separation::separate_elements` takes its index word fact from an Integer fact
 
-`separation::separate_elements(q, m - 1, 0)` requires `i != j` of the `int32` index
+`separation::separate_elements(q, (m - 1 : int32), 0)` requires `i != j` of the `int32` index
 words: `((m - 1) as int32) != 0`. The contract states the Integer fact
 `m - 1 != 0`, which `apply ... using { m - 1 != 0; }` refuses as a
 different fact. `close()` proves the word fact from it, by cases on the word
@@ -40,7 +40,7 @@ int32 read_first(int32 m) {
         have defined(m - 1) by close();
         have ((m - 1) as int32) != 0 by close();
         have separate(memory(q[m - 1]), memory(q[0])) by {
-            apply(separation::separate_elements(q, m - 1, 0));
+            apply(separation::separate_elements(q, (m - 1 : int32), 0));
         }
         have separate(statement(3).footprint, memory(q[0])) by {
             deduce(separate(memory(q[m - 1]), memory(q[0])));

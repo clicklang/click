@@ -253,6 +253,41 @@ fn a_bound_on_a_shared_value_costs_the_same_beside_any_number_of_dependents() {
     );
 }
 
+/// A bound on one converted word that settles its operand's sign costs the
+/// same beside 64 to 4,096 other conversions waiting on that operand: it
+/// reads its own link, and the operand's new bound visits a bounded number.
+#[test]
+fn settling_one_conversion_costs_the_same_beside_any_number_that_wait() {
+    let x = super::variable(0);
+    let format = MachineIntegerType::UInt64;
+    let tested = |offset: i32, relation, bits| {
+        let wide = super::cast(
+            crate::kernel::MachineCastSpelling::UInt64FromInt32,
+            &super::plus(&x, -offset),
+        );
+        super::written(format, relation, &wide, &super::word(format, bits))
+    };
+    let mut samples = Vec::new();
+    for size in [64, 256, 1024, 4096] {
+        let mut graph = DifferenceGraph::new();
+        graph.assume_stored_condition(&super::le(&super::constant(0), &x), true);
+        for offset in 1..=size {
+            graph.assume_stored_condition(&tested(offset, CompareRelation::Equal, 7), false);
+        }
+        let (_, settled) = graph_work(|| {
+            graph.assume_stored_condition(&tested(size, CompareRelation::Equal, 3), true)
+        });
+        let (answer, query) =
+            graph_work(|| graph.decide_stored(&super::le(&super::constant(size), &x)));
+        assert_eq!(answer, Some(true));
+        samples.push((settled, query));
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[0] == pair[1]),
+        "settling a conversion should not grow with the others that wait: {samples:?}"
+    );
+}
+
 /// Written bounds must remain available beyond the graph walk's edge cap.
 /// Both directions and strictness use only the selected edge, not its hub.
 #[test]

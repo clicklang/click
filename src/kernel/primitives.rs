@@ -191,13 +191,24 @@ impl Hash for RetainedMachineVariable {
     }
 }
 
+/// The primitive snapshot function declared in `library/primitives.click`.
+pub const REPRESENTATION_FUNCTION_NAME: &str = "representation";
+
 pub const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
 pub const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
+/// The byte distance between two pointers of different origins fits in
+/// `ptrdiff_t`: what `defined(q - p)` states beyond `same_allocation(q, p)`.
+pub const POINTER_DISTANCE_PREDICATE_NAME: &str = "__click_pointer_distance";
 /// The prefix of the fact that opaque subobject bounds cover a range of
 /// `element_width`-byte elements: `{prefix}{element_width}(start, from, to)`
 /// (`design/pointer-subobject-bounds.md`, Phase C).
 pub const SUBOBJECT_COVERS_PREDICATE_PREFIX: &str = "__click_subobject_covers_";
+/// `defined(p + i)`: the opaque bounds of `p` contain the sum, one past their
+/// end included. It shares the coverage facts' index by its prefix. It names
+/// both positions, never the range between them: an empty or reversed range
+/// is held for free, and would claim nothing about either end.
+pub const SUBOBJECT_REACHES_PREDICATE: &str = "__click_subobject_covers_position";
 
 /// The Click spelling of the kernel predicate `name`: `same_allocation`
 /// for the built-in, the declared name for a contract or a
@@ -207,6 +218,7 @@ pub fn predicate_source_name(name: &str) -> Option<&str> {
     match name {
         SAME_ALLOCATION_PREDICATE_NAME => Some("same_allocation"),
         LITTLE_ENDIAN_PREDICATE_NAME => Some("little_endian"),
+        POINTER_DISTANCE_PREDICATE_NAME => Some("defined"),
         _ => FunctionContract::surface_name_from_predicate(name)
             .or_else(|| (!name.starts_with("__click_")).then_some(name)),
     }
@@ -383,11 +395,19 @@ mod cell_version_intervals;
 mod derivations;
 mod heap_effective_types;
 mod initialized_bytes;
+mod object_padding;
 mod observed_population_families;
 pub(crate) use heap_effective_types::HeapEffectiveTypes;
 pub(crate) use initialized_bytes::InitializedBytes;
+pub use object_padding::ObjectPadding;
+pub(in crate::kernel) use object_padding::{
+    PaddedObjectMap, map_padded_objects, padded_starts, padded_starts_entering,
+};
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
+mod held_since;
+pub(in crate::kernel) use held_since::HeldSince;
+pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
@@ -397,6 +417,7 @@ pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::held_read_fingerprint;
+pub(in crate::kernel) use memory_state::indexed_byte_bounds;
 pub(crate) use memory_state::placing_kept_range;
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
@@ -437,7 +458,7 @@ pub use descriptor_values::{
 mod resource_fields;
 pub(crate) use resource_fields::ResourceFieldRoot;
 pub use resource_fields::StoredResourceField;
-pub use resource_fields::{ResourceFieldValue, ResourceFieldValues};
+pub use resource_fields::{ResourceFieldValue, ResourceFieldValues, ResourceMoment};
 mod resource_algebra;
 pub use resource_algebra::coalesce_written_resource_descriptions;
 #[cfg(any(test, feature = "test-support"))]
@@ -581,6 +602,8 @@ pub enum Producer {
     ResourceWitness,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
+    /// The unknown address a `return` of the function's own local leaves.
+    EndedLocalAddress,
 }
 
 // Hash the number before the origin, as before the fields were reordered for
@@ -1233,7 +1256,7 @@ impl LoadKind {
             Self::Int128 | Self::UInt128 => 16,
             // A cell holding a value of algebraic type keeps the model width;
             // the bytes the read reaches are its extent.
-            Self::Algebraic(_) => ABSTRACT_VALUE_WIDTH,
+            Self::Algebraic(parameter) => parameter.cell_width(),
         }
     }
 
@@ -1990,7 +2013,57 @@ impl<'a> RetainedPointerMetadata<'a> {
     }
 }
 
+/// What a claim about opaque bounds says of them.
+pub enum OpaqueBoundsClaim {
+    /// `defined(&p->f)`: they cover the `width` bytes at `start`.
+    Covers { start: Address, width: u32 },
+    /// `defined(p + i)`: they contain this position.
+    Contains(Address),
+}
+
+/// The bounds identity a claim names, and what it says of them. A claim of
+/// another width or of symbolic extent is a held range's own coverage, which
+/// no `defined(...)` states.
+pub fn opaque_bounds_claim(proposition: &Proposition) -> Option<(Address, OpaqueBoundsClaim)> {
+    let Proposition::Predicate { arguments, .. } = proposition else {
+        return None;
+    };
+    let Some(Term::ProgramValue(owner)) = arguments.first() else {
+        return None;
+    };
+    let claim = match SubobjectBounds::claimed_position(proposition) {
+        Some([_, to]) => OpaqueBoundsClaim::Contains(to.clone()),
+        None => match SubobjectBounds::covered_range(proposition)? {
+            (start, count, 1) => OpaqueBoundsClaim::Covers {
+                start,
+                width: count.operand_view().word32_constant()?,
+            },
+            _ => return None,
+        },
+    };
+    Some((owner.pointer()?.address().clone(), claim))
+}
+
+/// Whether `pointer` keeps the opaque bounds `owner` identifies.
+pub fn pointer_keeps_opaque_bounds(pointer: &Pointer, owner: &Address) -> bool {
+    !pointer.bounds_are_known() && pointer.bounds_owner() == Some(owner)
+}
+
 impl SubobjectBounds {
+    /// The positions `[from, to]` a `defined(p + i)` claim names.
+    pub(crate) fn claimed_position(proposition: &Proposition) -> Option<[&Address; 2]> {
+        let Proposition::Predicate { name, arguments } = proposition else {
+            return None;
+        };
+        if name != SUBOBJECT_REACHES_PREDICATE {
+            return None;
+        }
+        let [_, Term::ProgramValue(from), Term::ProgramValue(to)] = arguments.as_slice() else {
+            return None;
+        };
+        Some([from.pointer()?.address(), to.pointer()?.address()])
+    }
+
     /// The fact that these opaque bounds cover `range`.
     pub(crate) fn coverage_fact(&self, range: &MemoryRange) -> Proposition {
         let pointer = |pointer: Address| {
@@ -2272,6 +2345,27 @@ impl Pointer {
         Some(SubobjectBounds::constant(origin.clone(), 0).coverage_fact(range))
     }
 
+    /// The claim that this pointer's opaque bounds contain `position`.
+    pub(in crate::kernel) fn opaque_position_fact(
+        &self,
+        position: &Address,
+    ) -> Option<Proposition> {
+        if self.bounds_are_known() {
+            return None;
+        }
+        let origin = self.bounds_owner()?;
+        let pointer = |address: &Address| {
+            Term::ProgramValue(
+                ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Void.ptr()))
+                    .into(),
+            )
+        };
+        Some(Proposition::Predicate {
+            name: SUBOBJECT_REACHES_PREDICATE.to_string(),
+            arguments: vec![pointer(origin), pointer(self.address()), pointer(position)],
+        })
+    }
+
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {
         (
             self.provenance(),
@@ -2547,6 +2641,10 @@ impl std::fmt::Display for StringLiteralId {
 /// The bit of a heap identity that marks a block which may be zero bytes
 /// ([`AddressBase::possibly_empty_heap_identity`]).
 const POSSIBLY_EMPTY_HEAP: u64 = 1 << 62;
+
+/// The bit of a heap identity that marks a block a function contract
+/// allocated ([`AddressBase::contract_heap_identity`]).
+const CONTRACT_HEAP: u64 = 1 << 61;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum AddressBase {
@@ -2839,10 +2937,54 @@ impl AddressBase {
         identity | POSSIBLY_EMPTY_HEAP
     }
 
+    /// The heap identity of a block that a contract's `allocates(result, n)`
+    /// creates. One reserved bit marks it, because the allocator it came from
+    /// promises only what the contract states, not `malloc`'s alignment.
+    pub(in crate::kernel) fn contract_heap_identity(identity: u64) -> u64 {
+        debug_assert_eq!(identity & CONTRACT_HEAP, 0);
+        identity | CONTRACT_HEAP
+    }
+
+    /// The alignment of this block's first byte, from how the block was made:
+    /// `malloc`'s for a block the C allocator made, and the alignment recorded
+    /// when the compiler placed it for a local, static, or global.
+    pub(in crate::kernel) fn intrinsic_alignment(&self) -> Option<u64> {
+        match self {
+            Self::Heap(identity) => {
+                (identity & CONTRACT_HEAP == 0).then_some(HEAP_ALLOCATION_ALIGNMENT)
+            }
+            block => registered_block_alignment(block),
+        }
+    }
+
     /// Whether this is a heap block that may be zero bytes
     /// ([`Self::possibly_empty_heap_identity`]).
     pub(in crate::kernel) fn is_possibly_empty_heap(&self) -> bool {
         matches!(self, Self::Heap(identity) if identity & POSSIBLY_EMPTY_HEAP != 0)
+    }
+
+    /// Whether this is the block of the object a call created to return: the
+    /// allocation or aggregate temporary minted under the result's own
+    /// identity, not a block that existed before the call.
+    pub(in crate::kernel) fn is_object_created_as(&self, identity: Variable) -> bool {
+        match self {
+            Self::Heap(block) => block & !(POSSIBLY_EMPTY_HEAP | CONTRACT_HEAP) == identity.0,
+            Self::Temporary(block) => *block == identity.0,
+            _ => false,
+        }
+    }
+
+    /// Whether addresses in the two blocks are proven to differ because the
+    /// blocks do. Distinct blocks hold disjoint bytes, but a block that may be
+    /// empty, a Rust box of a zero-sized type, can share its address with
+    /// another: only nonempty blocks' addresses differ. No block's address is
+    /// null.
+    pub(in crate::kernel) fn addresses_proven_distinct(&self, other: &Self) -> bool {
+        let null = |base: &Self| matches!(base, Self::Concrete(name) if name == "null");
+        self.proven_distinct(other)
+            && (null(self)
+                || null(other)
+                || !self.is_possibly_empty_heap() && !other.is_possibly_empty_heap())
     }
 
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
@@ -2873,7 +3015,7 @@ impl AddressBase {
                 crate::kernel::is_load_variable(variable)
                     && crate::kernel::eval::loaded_pointer_predates_block(variable, object)
             }
-            Self::Load(load) => {
+            Self::Load(load) | Self::SliceData(load) => {
                 crate::kernel::eval::loaded_pointer_read_predates_block(load, object)
             }
             _ => false,
@@ -2900,10 +3042,16 @@ impl AddressBase {
         // explicit disequality in the assumptions can separate it.
         if matches!(
             self,
-            Self::Symbolic(_) | Self::Load(_) | Self::PureFunctionApplication(_)
+            Self::Symbolic(_)
+                | Self::Load(_)
+                | Self::SliceData(_)
+                | Self::PureFunctionApplication(_)
         ) || matches!(
             other,
-            Self::Symbolic(_) | Self::Load(_) | Self::PureFunctionApplication(_)
+            Self::Symbolic(_)
+                | Self::Load(_)
+                | Self::SliceData(_)
+                | Self::PureFunctionApplication(_)
         ) {
             return false;
         }
@@ -2916,9 +3064,11 @@ impl AddressBase {
                 && matches!(right, Self::ExternalArgument | Self::ExternalObject(_))
         };
         // A literal can overlap another literal (including a suffix)
-        // but is never a declared object or a function.
+        // but is never a function or a declared object, except that clang
+        // merges one into a constant object with external linkage.
         let literal_versus_declared = |left: &Self, right: &Self| {
             matches!(left, Self::StringLiteral { .. })
+                && !matches!(right, Self::Concrete(name) if Self::is_global_name(name))
                 && matches!(
                     right,
                     Self::AggregateReturn { .. }
@@ -5161,6 +5311,10 @@ pub enum SpecPredicateArgument {
     ArrayRef {
         point: SpecPoint,
         pointer: SpecExpression,
+        /// The predicate's body reads memory outside its arguments' own
+        /// blocks, so the argument stands at the whole state rather than at
+        /// the version of its block.
+        whole_state: bool,
     },
 }
 
@@ -5328,6 +5482,8 @@ pub enum SpecResource {
     Composite {
         name: String,
         arguments: Vec<SpecExpression>,
+        /// The state a footprint read from memory is described in.
+        moment: Option<SpecResourceMoment>,
     },
     Token {
         name: String,
@@ -5596,8 +5752,12 @@ pub enum ProgramStatement {
         access_types: [ProgramType; 2],
         label: String,
     },
+    /// With `exact`, `condition` equates two values by representation, for
+    /// which C has no operator: its `==` equates signed zeros and refuses a
+    /// NaN.
     Assert {
         condition: ProgramExpression,
+        exact: bool,
         label: Option<String>,
     },
     /// Statements run in order: a source block, or a statement region an
@@ -5804,7 +5964,12 @@ pub struct MemorySegment {
 /// two segments that differ only here are the same clause: an override's
 /// `views *this` is its interface's.
 #[derive(Clone, Debug, Default)]
-pub struct SegmentValueRuns(pub(super) Option<std::sync::Arc<[(u32, u32)]>>);
+pub struct SegmentValueRuns {
+    pub(super) runs: Option<std::sync::Arc<[(u32, u32)]>>,
+    /// The gaps those runs leave in each element, known whatever the number
+    /// of elements.
+    pub(super) padding: Option<ObjectPadding>,
+}
 
 impl PartialEq for SegmentValueRuns {
     fn eq(&self, _: &Self) -> bool {
@@ -6549,6 +6714,7 @@ impl AggregateLayout {
 /// execute (or even inspect) the concrete body.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct FunctionContractInterface {
+    pub(super) representation_copy: Option<RepresentationCopyEffect>,
     pub(crate) object_type_requirements: ObjectTypeRequirements,
     pub(crate) return_object_type_guarantee: Option<crate::kernel::effective_type::CAccessClass>,
     pub(crate) return_type: ProgramType,
@@ -6645,11 +6811,17 @@ pub struct FunctionContractInterface {
     /// this function's entry model.
     pub(crate) recursion_binder: Option<String>,
     pub(crate) recursion_resource: Option<usize>,
+    /// The signature is marked `diverges`: a call need not return. What it
+    /// implements must be marked too.
+    pub(crate) diverges: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ProgramFunction {
     pub(super) program_entry: bool,
+    /// The program may start threads, so reading its non-constant static
+    /// storage needs an owner or a view.
+    pub(super) shared_static_storage: bool,
     pub(super) name: String,
     /// Header-provided `static inline` or `static __always_inline` functions
     /// have a checked body but no
@@ -6763,6 +6935,26 @@ impl ProgramFunction {
         self.address_taken_locals
             .0
             .get_or_init(|| crate::kernel::termination::address_taken_locals(&self.body))
+    }
+
+    /// An address-taken scalar, pointer or fixed-width datatype parameter
+    /// needs a private slot at entry. A rigid parameter of unknown size
+    /// cannot use the fixed-width storage path.
+    pub(crate) fn stored_scalar_parameters(&self) -> impl Iterator<Item = &ProgramParameter> {
+        let address_taken = self.address_taken_locals();
+        self.parameters().iter().filter(move |parameter| {
+            (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
+                && (parameter.program_type().is_thin_pointer()
+                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits()
+                    || matches!(parameter.program_type(), ProgramType::Parameter(name)
+                        if !name.is_type_parameter()))
+        })
+    }
+
+    /// Whether entering the function gives a direct value parameter
+    /// storage that its caller's state does not have.
+    pub fn stores_a_scalar_parameter(&self) -> bool {
+        self.stored_scalar_parameters().next().is_some()
     }
 }
 
@@ -6931,6 +7123,13 @@ pub struct CompositeResourceDefinition {
     pub(super) thread_confined: bool,
     /// Transitive mutex-authority ingredient marker; contract protocol effects are not modeled yet.
     pub(super) contains_mutex_authority: bool,
+    /// Whether the body has a `views` clause of its own. Computed when
+    /// definitions are installed.
+    pub(super) has_a_view: bool,
+    /// Whether the body owns a resource whose own body has a `views`, at any
+    /// depth. The body's own `views` clauses do not count. Computed when
+    /// definitions are installed.
+    pub(super) nests_a_view: bool,
     /// Declared `authorized resource`: only these families take part in
     /// population accounting.
     pub(super) authorized: bool,
@@ -6938,12 +7137,23 @@ pub struct CompositeResourceDefinition {
     /// contains or names such a family. Computed when definitions are
     /// installed; any other family has no population effect.
     pub(super) reaches_population: bool,
+    /// Whether an instance can own a heap allocation, itself or through a
+    /// contained family. Computed when definitions are installed.
+    pub(super) may_own_allocation: bool,
     /// Whether the owned footprint reaches memory no clause instance names:
     /// the definition is on a cycle of families, binds an existential witness
     /// in an instance body, or contains or names a child of such a
     /// definition. Computed when definitions are installed
     /// (`owned_footprint_reach`).
     pub(super) owned_footprint_unnamed: bool,
+    /// Whether what an instance covers is read from memory: the same name and
+    /// arguments can cover other bytes in another state. Computed when
+    /// definitions are installed (`owned_footprint_reach`).
+    pub(super) footprint_reads_memory: bool,
+    /// Whether every cell that footprint is read from is one the instance
+    /// owns, so that nothing can change it while the instance is held folded.
+    /// Computed with `footprint_reads_memory`.
+    pub(super) footprint_reads_only_owned_cells: bool,
     /// Whether a body fact mentions an allocation-liveness claim
     /// (`loadable(...)`, directly or through a predicate). A borrow of the
     /// composite stabilizes its memory and tokens, not the liveness of
@@ -7213,6 +7423,16 @@ impl VerifiedLoopRules {
     }
 }
 
+/// Promises that also constrain helpers run inside this proof.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ProvedFunction {
+    pub(super) name: Arc<str>,
+    pub(super) diverges: bool,
+    /// Exact writable input ranges that may receive unwritten fragments.
+    /// Conservative unwritten-object markers alone cannot confer this right.
+    pub(super) raw_outputs: HashedOrdSet<MemoryRange>,
+}
+
 #[derive(Clone, Default)]
 pub struct ExecutionEnvironment {
     // A proof-local rule choice. This is not installed in the project environment.
@@ -7267,6 +7487,8 @@ pub struct ExecutionEnvironment {
     /// [`FunctionInstanceBinders`]. It is part of this environment's
     /// identity, since it decides the identity a produced instance takes.
     pub(super) function_binders: Option<std::sync::Arc<FunctionInstanceBinders>>,
+    /// The function whose proof steps the body.
+    pub(super) proved_function: Option<ProvedFunction>,
     /// Exact contract certification may split an undecided conditional
     /// resource effect at a verified call boundary. Ordinary proof execution
     /// leaves this off, so an undecided guard remains an actionable call
@@ -7305,6 +7527,7 @@ impl std::fmt::Debug for ExecutionEnvironment {
             .field("verified_loop_rules", &self.verified_loop_rules)
             .field("recursion_anchor", &self.recursion_anchor)
             .field("function_binders", &self.function_binders)
+            .field("proved_function", &self.proved_function)
             .field(
                 "allow_conditional_resource_cases",
                 &self.allow_conditional_resource_cases,
@@ -7332,6 +7555,7 @@ impl PartialEq for ExecutionEnvironment {
             && self.verified_loop_rules == other.verified_loop_rules
             && self.recursion_anchor == other.recursion_anchor
             && self.function_binders == other.function_binders
+            && self.proved_function == other.proved_function
             && self.allow_conditional_resource_cases == other.allow_conditional_resource_cases
     }
 }
@@ -7511,21 +7735,43 @@ impl Ord for FunctionContract {
     }
 }
 
-/// A recognized byte-representation copy primitive's checked effect.
-///
-/// The effect transfers initialized typed cells from the source byte range of
-/// a call to its destination byte range whenever the copy covers each cell's
-/// complete representation. It is attached to the exact declaration the
-/// surface matched, not inferred from a function name, so a user function that
-/// happens to be called `memcpy` never acquires it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// An unconditional equality between a final and an entry byte range.
+/// Constructed only after matching both parameter ranges to borrowed inputs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct RepresentationCopyEffect {
+    pub(super) destination_input: usize,
+    /// Plain views are checked by the ordinary initialization obligation.
+    pub(super) raw_source_input: Option<usize>,
     /// Argument position of the destination byte pointer (`uint8[]`).
     pub destination_argument: usize,
     /// Argument position of the source byte pointer (`uint8[]`).
     pub source_argument: usize,
     /// Argument position of the runtime byte count (`uint64` in the library contract).
     pub bytes_argument: usize,
+}
+
+/// Initialization changes to borrowed storage in a call. Ordinary typed
+/// borrows retain initialization. Raw output has no such guarantee.
+pub(super) enum CallInitialization {
+    Copy(RepresentationCopyRange),
+    /// A copy whose source bytes are all written initializes this span.
+    Written {
+        destination: Address,
+        bytes: u32,
+    },
+    Forget(Vec<(Address, u32)>),
+    /// A copy initializes this span but for the bytes of its source's padding
+    /// nothing wrote, given as offsets and lengths.
+    WrittenBut {
+        destination: Address,
+        bytes: u32,
+        unwritten: Vec<(u32, u32)>,
+    },
+    /// The callee returns padded objects, whose padding it may have changed.
+    Padding {
+        objects: Vec<(Address, Option<u32>, ObjectPadding)>,
+        rest: Option<Box<CallInitialization>>,
+    },
 }
 
 /// An exact byte span of a checked representation copy whose source may
@@ -7547,24 +7793,11 @@ pub struct ExternalFunctionRule {
     /// outside the current partial-verification selection. It never escapes
     /// that selection's environment.
     pub(super) scoped_unselected: bool,
-    /// Set only for a recognized byte-copy declaration whose checked effect
-    /// the kernel applies after the external contract.
-    pub(super) representation_copy: Option<RepresentationCopyEffect>,
 }
 
 impl ExternalFunctionRule {
     pub(in crate::kernel) fn is_scoped_unselected(&self) -> bool {
         self.scoped_unselected
-    }
-    /// Attaches the checked representation-copy effect to this rule. The
-    /// caller must have matched an exact declaration, not a bare name.
-    pub fn with_representation_copy(mut self, effect: RepresentationCopyEffect) -> Self {
-        self.representation_copy = Some(effect);
-        self
-    }
-
-    pub(in crate::kernel) fn representation_copy(&self) -> Option<RepresentationCopyEffect> {
-        self.representation_copy
     }
 }
 
@@ -7923,6 +8156,11 @@ pub enum UndefinedBehavior {
     /// operation through `crate::kernel::locate_undefined_behavior`; the
     /// kernel's name for the allocation is not something the reader wrote.
     FreedPointerUse,
+    /// The same for a pointer to a local whose lifetime has ended.
+    EndedLocalPointerUse,
+    /// The value of a pointer into a block passed to a `realloc` whose
+    /// result has not been compared with null, so the block may be gone.
+    ReallocatedPointerUse,
     /// An equality comparison whose answer C11 6.5.9p6 leaves to the
     /// implementation's object layout: one operand may be one past the end
     /// of its object and the other the start of a different object, and the
@@ -7981,8 +8219,14 @@ impl UndefinedBehavior {
             Self::InvalidShift => "invalid shift".to_string(),
             Self::InvalidMemory => "invalid memory access".to_string(),
             Self::UninitializedRead => "read of uninitialized storage".to_string(),
+            Self::ReallocatedPointerUse => "use of a pointer into a block that `realloc` may have freed: \
+                 compare the result with null first"
+                .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::EndedLocalPointerUse => "use of a pointer to a local whose lifetime has ended: \
+                 its value is indeterminate"
                 .to_string(),
             Self::OnePastEndComparison => "comparison of a one-past-the-end pointer with the start \
                  of another object: whether the two objects are adjacent is unspecified"
@@ -8092,6 +8336,13 @@ pub struct ReturnedBorrowRefusal {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ReturnedBorrowReason {
     ExplicitSourceRequired,
+    /// The output owns a resource that has a `views` in its body.
+    NestedView,
+    /// The output's `views` are under an `if` the caller has not decided.
+    UndecidedView,
+    /// The output has a `views` and is counted: more than one unit, or one
+    /// of a family the call observes a count of.
+    CountedView,
     UnevaluableSource,
     InactiveSource,
     UnrecoverableSource(ResourceFact),
@@ -8144,6 +8395,9 @@ pub enum RuntimeError {
         operation: &'static str,
     },
     IndeterminatePointeeType,
+    /// `defined(&p[i])`. The address is defined where it stays in its object,
+    /// and a state need not know the object's extent.
+    ElementAddressDefinedness,
     /// Evaluation refused an operation for a reason in Click's own term
     /// representation, not in the program or proof: an internal error.
     /// `operation` names the C operation and `reason` what was refused.
@@ -8261,6 +8515,11 @@ pub enum RuntimeError {
         alignment: u32,
     },
     UnsupportedMutexStorageRetirement,
+    /// A local's lifetime ends while a resource or another party still owns
+    /// some of its storage.
+    AutomaticStorageOwnerMissing {
+        local: String,
+    },
     /// The automatic object cannot expire while initialized mutex storage
     /// is known (or may be constrained) to lie in it.
     MutexStorageScopeEnd {
@@ -8270,6 +8529,11 @@ pub enum RuntimeError {
     },
     InvalidFree(InvalidFree),
     UnresolvedAllocationOutcome,
+    /// A resource still folded at the exit, which the contract does not return
+    /// and whose body can own an allocation.
+    UnopenedAllocationHolder {
+        resource: Box<ResourceFact>,
+    },
     LiveAllocationLeak {
         allocation: Box<ResourceFact>,
         /// The declared resource obligation whose body keeps `allocation`
@@ -8352,6 +8616,8 @@ pub enum ExecutionLimit {
     BoolOrdered,
     /// Arithmetic on a `Bool`, an implicit promotion included.
     BoolArithmetic,
+    /// An exact conversion of a closed Integer outside the target range.
+    IntegerConversionOutOfRange(MachineIntegerType),
     /// A conditional with an `int32` arm and a `Bool` arm.
     MixedBoolArms,
     /// A symbolic specification conditional whose pointer arms cannot share a value.
@@ -8469,6 +8735,11 @@ impl ExecutionLimit {
             Self::BoolComparedWithInteger => "a `Bool` compared with an integer".to_string(),
             Self::BoolOrdered => "an order on `Bool`".to_string(),
             Self::BoolArithmetic => "arithmetic on a `Bool`".to_string(),
+            Self::IntegerConversionOutOfRange(ty) => {
+                let (lower, upper) = ty.bounds();
+                let prefix = if ty.is_signed() { "int" } else { "uint" };
+                format!("exact conversion to `{prefix}{}` requires an Integer from {lower} through {upper}", ty.bits())
+            }
             Self::MixedBoolArms => "a conditional with an integer and a `Bool` arm".to_string(),
             Self::SymbolicPointerConditional => {
                 "a symbolic choice between distinct pointer values".to_string()
@@ -8582,6 +8853,10 @@ impl RuntimeError {
         }
     }
 
+    /// Why `defined(&p[i])` was refused
+    /// ([`Self::ElementAddressDefinedness`]).
+    pub const ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim an element's address, which is defined only inside the object the pointer points into: state the bounds of the index, or that the element is defined, `defined(p[i])`";
+
     /// Why a heap allocation's size was refused, and which sizes are
     /// accepted ([`Self::HeapAllocationSize`]).
     pub const HEAP_ALLOCATION_SIZE_MESSAGE: &'static str = "heap allocation size must be proved to fit a heap block: a symbolic 64-bit (`size_t`) `malloc` or `realloc` size is accepted where the facts prove it at least 1 and at most PTRDIFF_MAX (9223372036854775807) bytes, `malloc(n * w)`, `realloc(p, n * w)` and `calloc(n, w)` where they prove `1 <= n <= PTRDIFF_MAX / w`, and a product of two symbolic sizes not at all";
@@ -8668,6 +8943,17 @@ pub struct ExecutionBudget {
     /// why, and this is the why (a load of the wrong width, a read no
     /// resource permits). Diagnostic only: no evaluation reads it back.
     pub(super) dropped_runtime_error: Option<RuntimeError>,
+    /// How many evaluation paths a specification lowering dropped because
+    /// the kernel could not evaluate them: an operation it does not support
+    /// at a type, a fold body it cannot state, a comparison it cannot build.
+    /// Such a path is neither true nor false. A lowering that closes the
+    /// remaining paths into one proposition, as an existential and
+    /// `defined(...)` do, reads this count around its body and lowers to no
+    /// proposition when it grew: without the path, the proposition could be
+    /// `false` where the written one holds.
+    /// A path dropped because its operation is undefined, or because its
+    /// facts contradict each other, is not counted.
+    pub(super) unevaluated_spec_paths: u64,
     /// The first undefined behavior a specification evaluation dropped while
     /// every path of some sub-evaluation ended in it and none in a runtime
     /// error: a C operand whose operation is undefined wherever it is read,
@@ -8892,7 +9178,9 @@ pub struct LocalEnvironment {
     pub(super) slots: crate::persistent::PersistentMap<Address, BindingName>,
     /// The slots that can designate automatic storage. Value-only parameter
     /// pseudo-slots never have a block and do not participate in lifetime ends.
-    automatic_slots: crate::persistent::PersistentMap<Address, ()>,
+    /// Each is keyed after whether its local's address is never taken, so the
+    /// slots a pointer value can designate are the first ones.
+    automatic_slots: crate::persistent::PersistentMap<(bool, Address), ()>,
     /// Each scalar object's name under a fingerprint of the integer term it
     /// holds, kept with `bindings`: naming a value looks up the objects that
     /// may hold it instead of comparing it with every binding.
@@ -8910,6 +9198,9 @@ pub struct LocalEnvironment {
         Address,
         crate::persistent::PersistentMap<BindingName, ()>,
     >,
+    /// The snapshot carried by a direct unsigned-byte load into a private
+    /// automatic. Rebinding the local drops it, even for the same number.
+    pub(super) byte_origins: PersistentMap<BindingName, StoredAlgebraicTerm>,
     pub(super) visible_names: PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>,
 }
 
@@ -9031,6 +9322,11 @@ pub struct ForgottenKnowledge {
     /// these belong in a read's projection. Maintained wherever
     /// `ended_local_blocks` changes, so naming never scans the whole set.
     pub(super) ended_addressable_local_blocks: HashedOrdSet<AddressBase>,
+    /// Heap blocks a call was handed and may have freed, whose claims the
+    /// state dropped without a definite deallocation. A pointer read in a
+    /// later state may still point into one, so the block counts as handed
+    /// out ([`SymbolicMemory::heap_identity_allocated`]).
+    pub(super) retired_heap_blocks: HashedOrdSet<AddressBase>,
     /// Set where cached values were dropped without the memory itself being
     /// known unchanged; see [`ForgottenFrom`]. Carried by later stores and by
     /// the projections used for load naming, so a state that has forgotten
@@ -9251,6 +9547,10 @@ impl SymbolicMemory {
                     && self.forgotten.ended_local_blocks.eq_relative_to(
                         &other.forgotten.ended_local_blocks,
                         &base.forgotten.ended_local_blocks,
+                    )
+                    && self.forgotten.retired_heap_blocks.eq_relative_to(
+                        &other.forgotten.retired_heap_blocks,
+                        &base.forgotten.retired_heap_blocks,
                     )))
             && (std::sync::Arc::ptr_eq(&self.heap, &other.heap)
                 || self.heap.eq_relative_to(&other.heap, &base.heap))
@@ -9343,6 +9643,9 @@ impl SymbolicMemory {
         if self.forgotten.ended_local_blocks != other.forgotten.ended_local_blocks {
             parts.push("ended local lifetimes");
         }
+        if self.forgotten.retired_heap_blocks != other.forgotten.retired_heap_blocks {
+            parts.push("heap blocks a call may have freed");
+        }
         if self.forgotten.forgotten_from != other.forgotten.forgotten_from {
             parts.push("which earlier memory each forgot values from");
         }
@@ -9387,6 +9690,11 @@ impl std::hash::Hash for SymbolicMemory {
         self.heap.hash(state);
         self.forgotten.forgotten_from.hash(state);
         self.forgotten.join_inputs.hash(state);
+        // An unused record must not reshuffle ordinary state names.
+        if !self.forgotten.retired_heap_blocks.is_empty() {
+            "retired_heap_blocks".hash(state);
+            self.forgotten.retired_heap_blocks.hash(state);
+        }
     }
 }
 
@@ -9457,6 +9765,11 @@ impl SymbolicMemory {
                     .cmp(&other.forgotten.forgotten_from)
             })
             .then_with(|| self.forgotten.join_inputs.cmp(&other.forgotten.join_inputs))
+            .then_with(|| {
+                self.forgotten
+                    .retired_heap_blocks
+                    .cmp(&other.forgotten.retired_heap_blocks)
+            })
     }
 }
 
@@ -9696,8 +10009,8 @@ impl AllocationSize {
     }
 
     /// The block's complete byte range, `base[0..bytes]`.
-    /// Automatic storage uses Int32 byte indices even for a symbolic
-    /// layout query. Match the range installed when the local was declared.
+    /// For operations on Int32 byte slices. A symbolic aggregate's
+    /// owner uses the allocation's own index width (see `byte_range`).
     pub(in crate::kernel) fn local_storage_range(&self, base: Address) -> MemoryRange {
         MemoryRange::new_with_element_width(
             base,
@@ -9754,6 +10067,9 @@ pub(super) struct HeapMemory {
     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
     /// allocations these carry neither freshness nor deallocation authority.
     pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+    /// The padding of objects a clause names, unwritten until a store meets
+    /// it; see [`object_padding`].
+    pub(super) padded_objects: PaddedObjectMap,
     /// Bytes of storage with an initialization history — fresh heap
     /// allocations and automatic (`local:`) objects — that a C store has
     /// initialized, whether or not their cached value survives. A store the
@@ -9778,6 +10094,10 @@ pub(super) struct HeapMemory {
     /// refined. Success then retires it and installs the copied prefix;
     /// failure simply resolves the new result to null.
     pub(super) pending_reallocations: HashedOrdMap<Address, PendingReallocation>,
+    /// The old block of each entry of `pending_reallocations`, to the result
+    /// it waits for. An index of that map, so comparisons and hashes of heap
+    /// states leave it out.
+    pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
@@ -9809,6 +10129,10 @@ impl std::hash::Hash for HeapMemory {
             "uninitialized_objects".hash(state);
             self.uninitialized_objects.hash(state);
         }
+        if !self.padded_objects.is_empty() {
+            "padded_objects".hash(state);
+            self.padded_objects.hash(state);
+        }
     }
 }
 
@@ -9835,6 +10159,9 @@ impl HeapMemory {
             && self
                 .uninitialized_objects
                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
+            && self
+                .padded_objects
+                .eq_relative_to(&other.padded_objects, &base.padded_objects)
             && self
                 .initialized
                 .eq_relative_to(&other.initialized, &base.initialized)
@@ -9916,6 +10243,9 @@ impl HeapMemory {
 pub struct MemoryBlock {
     pub(super) size: AllocationSize,
     pub(super) read_only: bool,
+    /// Another thread may write this static object, so a program read must
+    /// find an owner or a view of the bytes it reads.
+    pub(super) shared: bool,
     /// A complete automatic scalar's declared type, independent of whether
     /// its representation has been initialized. Untyped blocks and arrays
     /// carry no scalar declaration.
@@ -10227,6 +10557,24 @@ impl MemoryStateIdentity {
         Self {
             shallow: MemoryShallowIdentity::of(memory),
         }
+    }
+
+    /// Whether both identities name one interned state. Building a state
+    /// again from the same inputs gives the same interned state, but on its
+    /// own storage when a cell keeps its written producer, as a 64-bit
+    /// parameter's does; `==` separates those two. Two arena lookups: an
+    /// interned state's storage stays pinned, so its address names nothing
+    /// else.
+    pub fn names_same_interned_state(self, other: Self) -> bool {
+        self == other
+            || C_MEMORY_ARENA.with(|arena| {
+                let arena = arena.borrow();
+                let interned = &arena.1.shallow_identities;
+                interned
+                    .get(&self.shallow)
+                    .zip(interned.get(&other.shallow))
+                    .is_some_and(|((left, _), (right, _))| left == right)
+            })
     }
 }
 
@@ -11541,6 +11889,10 @@ pub struct ExecutionState {
     /// beside the immutable ledger lets nested candidate calls reuse the
     /// caller's participant when lending a view.
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
+    /// The views that came out of an owned resource this path opened.
+    pub(super) opened_resource_views: OpenedResourceViews,
+    /// Since when the resources held here have covered what they cover now.
+    pub(super) held_since: Option<Arc<HeldSince>>,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -11588,6 +11940,9 @@ pub struct ExecutionState {
     /// nothing — the outermost one — has nothing to collide with and keeps
     /// the plain spelling.
     pub(super) enclosing_frame_holds_locals: bool,
+    /// Whether this frame's function returns a record by value, which a
+    /// `return` carries as the record's address.
+    pub(super) returns_record: bool,
     /// The results of the calls a statement makes inside its expressions,
     /// by the call's number in its function, while that statement runs: the
     /// call step sets one, the rest of the statement reads it, and the
@@ -11604,6 +11959,49 @@ pub struct ExecutionState {
 }
 
 impl ExecutionState {
+    /// Records the `occurrences` an owned resource had for its views when it
+    /// was opened. Cost is those occurrences.
+    pub fn record_opened_resource_views(
+        &mut self,
+        occurrences: impl IntoIterator<Item = ResourceOccurrenceId>,
+    ) {
+        for occurrence in occurrences {
+            crate::instrumentation::record_deterministic_work(1);
+            self.opened_resource_views.0.insert(occurrence);
+        }
+    }
+
+    /// Whether a resource may keep `view` though no borrow holds it: an opened
+    /// resource already held it, nothing in the program can write or end its
+    /// memory, or its range is proved empty and names no memory.
+    pub fn unborrowed_view_is_stable(
+        &self,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.opened_resource_held_view(view, assumptions)
+            || view.memory_view_range().is_some_and(|range| {
+                self.memory()
+                    .is_permanent_constant_block(&range.base().base)
+                    || resource_algebra::memory_range_is_proven_empty(range, assumptions)
+            })
+    }
+
+    /// Whether `view` is one an opened resource already held. Cost is the
+    /// occurrences the view index gives for it.
+    pub fn opened_resource_held_view(
+        &self,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        !self.opened_resource_views.0.is_empty()
+            && self
+                .resources
+                .view_occurrences_for_fact(view, assumptions)
+                .iter()
+                .any(|occurrence| self.opened_resource_views.0.contains(occurrence))
+    }
+
     // Resource contexts compare their contents structurally. Execution also
     // distinguishes independently issued nonempty borrow journals. Read that
     // identity from the same root as call planning. Keep this exhaustive.
@@ -11618,6 +12016,9 @@ impl ExecutionState {
             resources,
             borrow_ledger,
             borrow_participant,
+            opened_resource_views,
+            // Selects between descriptions of the same bytes.
+            held_since: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -11631,6 +12032,7 @@ impl ExecutionState {
             next_local_frame,
             next_local_lifetime,
             enclosing_frame_holds_locals,
+            returns_record,
             step_results,
             aggregate_step_objects,
             literal_values,
@@ -11647,6 +12049,7 @@ impl ExecutionState {
                 resources,
                 borrow_ledger,
                 borrow_participant,
+                opened_resource_views,
                 resources.borrow_dependencies.live_identity(),
             ),
             (
@@ -11665,6 +12068,7 @@ impl ExecutionState {
                 next_local_frame,
                 next_local_lifetime,
                 enclosing_frame_holds_locals,
+                returns_record,
                 step_results,
                 aggregate_step_objects,
                 literal_values,
@@ -11695,6 +12099,35 @@ impl Hash for ExecutionState {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.identity_key().hash(state);
     }
+}
+
+/// The view occurrences that came out of an owned resource when a path opened
+/// it. Such a resource may be closed around the same view again; any other
+/// view no borrow backs would be stored for the first time. An occurrence is
+/// never reused, so a mark ends with the view it was made for, and a view
+/// filed again under another occurrence has none. Provenance only: two states
+/// compare, hash and order alike whatever their marks.
+#[derive(Clone, Debug, Default)]
+pub struct OpenedResourceViews(imbl::HashSet<ResourceOccurrenceId>);
+
+impl PartialEq for OpenedResourceViews {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for OpenedResourceViews {}
+impl PartialOrd for OpenedResourceViews {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for OpenedResourceViews {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
+}
+impl Hash for OpenedResourceViews {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
 }
 
 /// The mints one path has made, oldest first. A fork shares the log, and each
@@ -12734,6 +13167,11 @@ pub(super) struct ResourceContextStorage {
     /// index still decides which changed facts it actually supplies.
     pub(super) observable_projection_source:
         Option<(std::sync::Arc<()>, std::sync::Arc<ResourceContextStorage>)>,
+    /// In a loop body, what the enclosing frame holds and the loop did not
+    /// take. It grants nothing, and is omitted from semantic equality, hashing
+    /// and ordering: it says only that those bytes are not the body's. A loop
+    /// exit rebuilds the enclosing frame's own context, without it.
+    pub(super) withheld: Option<std::sync::Arc<ResourceContext>>,
     /// Legacy callers that explicitly enumerate every fact pay the
     /// output-sized materialization once per immutable state.
     pub(super) materialized: std::sync::OnceLock<Vec<ResourceFact>>,
@@ -12887,6 +13325,10 @@ pub(super) struct ResourceContextIndex {
     /// denotation depends on: the element base and the guard cells. A store,
     /// havoc, or free visits only the facts filed under its own block.
     pub(super) iterated_by_block: PersistentMap<AddressBase, ResourceEntryIds>,
+    /// The iterated facts whose element or guard block stands for an address
+    /// the caller chose. An equality may place such a block inside any other,
+    /// so an event in any block visits these beside its own bucket.
+    pub(super) iterated_with_aliasing_block: ResourceEntryIds,
     /// Owned iterated facts keyed by their instantiated clause without holes.
     /// Membership changes at individual indices do not change this key.
     pub(super) owned_iterated_by_clause: PersistentMap<IteratedMemory, ResourceEntryIds>,
@@ -13501,6 +13943,7 @@ impl Resource {
             _ => return false,
         };
         left.len() == right.len()
+            && left.same_moment(right)
             && left.iter().zip(right.iter()).all(|(a, b)| match (a, b) {
                 (ResourceFieldValue::Program(a), ResourceFieldValue::Program(b)) => {
                     program_matches(a, b)
@@ -14489,6 +14932,9 @@ pub struct ResourceSpec {
     quantity: ResourceQuantity,
     quantity_state_source: ResourceStateSource,
     role: ResourceTransferRole,
+    /// An assumed transfer changes custody without changing the memory
+    /// or retiring the allocations the resource covers.
+    pub(in crate::kernel) intact_transfer: bool,
     state_source: ResourceStateSource,
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
@@ -14643,6 +15089,7 @@ impl ResourceSpec {
             quantity,
             quantity_state_source: ResourceStateSource::Current,
             role,
+            intact_transfer: false,
             state_source,
             guard: None,
             view_iteration: None,
@@ -14960,6 +15407,23 @@ impl ResourceSpec {
         self.role
     }
 
+    /// A library promise on a consumed or produced owner. In particular,
+    /// this is never a way to turn an owned loan into a read-only one.
+    pub fn with_intact_transfer(mut self) -> Option<Self> {
+        if self.access != ResourceAccessMode::Own
+            || self.role == ResourceTransferRole::Borrow
+            || !matches!(
+                self.term,
+                ResourceTerm::Composite { .. } | ResourceTerm::Token { .. }
+            )
+            || self.quantity != ResourceQuantity::One
+        {
+            return None;
+        }
+        self.intact_transfer = true;
+        Some(self)
+    }
+
     pub fn state_source(&self) -> ResourceStateSource {
         self.state_source
     }
@@ -15227,6 +15691,7 @@ impl ResourceSpec {
 
     pub fn with_role(mut self, role: ResourceTransferRole) -> Self {
         self.role = role;
+        self.intact_transfer &= role != ResourceTransferRole::Borrow;
         self
     }
 
@@ -15255,6 +15720,7 @@ impl PartialEq for ResourceSpec {
             && self.quantity == other.quantity
             && self.quantity_state_source == other.quantity_state_source
             && self.role == other.role
+            && self.intact_transfer == other.intact_transfer
             && self.state_source == other.state_source
             && self.guard == other.guard
             && self.view_iteration == other.view_iteration
@@ -15274,6 +15740,7 @@ impl Hash for ResourceSpec {
         self.quantity.hash(state);
         self.quantity_state_source.hash(state);
         self.role.hash(state);
+        self.intact_transfer.hash(state);
         self.state_source.hash(state);
         self.guard.hash(state);
         self.view_iteration.hash(state);
@@ -15291,7 +15758,7 @@ impl Ord for ResourceSpec {
             self.access,
             &self.quantity,
             self.quantity_state_source,
-            self.role,
+            (self.role, self.intact_transfer),
             self.state_source,
             &self.guard,
             &self.view_iteration,
@@ -15305,7 +15772,7 @@ impl Ord for ResourceSpec {
                 other.access,
                 &other.quantity,
                 other.quantity_state_source,
-                other.role,
+                (other.role, other.intact_transfer),
                 other.state_source,
                 &other.guard,
                 &other.view_iteration,
@@ -15599,9 +16066,11 @@ impl Term {
             _ => None,
         }
     }
-    pub(crate) fn program_value_native(&self) -> Option<&ProgramValue> {
+    /// The pointer this argument holds. Other values are not exported: a
+    /// machine word may have no native value to export.
+    pub(crate) fn pointer_value(&self) -> Option<&Pointer> {
         match self {
-            Self::ProgramValue(value) => Some(value.old_form()),
+            Self::ProgramValue(value) => value.pointer(),
             _ => None,
         }
     }
@@ -17153,6 +17622,15 @@ impl ReasoningPolicy {
     pub(super) const RETAIN_REQUIRED_OBLIGATIONS: Self = Self(1 << 10);
     pub(super) const RETAIN_ARGUMENT_DOMAINS: Self = Self(1 << 11);
     pub(super) const RETAIN_WRITTEN_STATEMENT_DOMAINS: Self = Self(1 << 12);
+    /// Evaluate the address `defined(&p->f)` claims: the member lies in `p`'s
+    /// own bounds.
+    pub(super) const CLAIM_MEMBER_COVERAGE: Self = Self(1 << 13);
+    /// Evaluate a resource clause that entry or an unfold assumes: the
+    /// members its place selects lie in their pointers' bounds.
+    pub(super) const ASSUME_CLAUSE_PLACES: Self = Self(1 << 14);
+    /// Evaluate the place of any other resource clause, such as one a call or
+    /// a fold supplies, which owes what [`Self::ASSUME_CLAUSE_PLACES`] assumes.
+    pub(super) const OWE_CLAUSE_PLACES: Self = Self(1 << 15);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0

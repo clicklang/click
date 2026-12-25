@@ -22,12 +22,6 @@ pub use source_access::{
 };
 pub use source_access::{StatementAssignSource, StatementStoreSource};
 
-/// Version of the resource and stable-view semantics used by proof
-/// artifacts.  This is deliberately separate from source and compiler
-/// identities: changing the authority interpretation must invalidate an old
-/// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 75;
-
 pub mod assumptions;
 mod difference_graph;
 pub mod effective_type;
@@ -47,6 +41,7 @@ mod functions;
 mod integer_exclusions;
 pub use functions::call_supplier_selection;
 mod owned_footprint_reach;
+pub use owned_footprint_reach::strongly_connected_components;
 mod pointer_provenance;
 mod population_access;
 // Population authority: checked anchor lifetimes, registrations and the C
@@ -60,11 +55,11 @@ mod thread_confinement;
 pub use functions::ResourceBodyClauseRecord;
 pub use functions::check_produced_view_source;
 pub use functions::interface_join_instance_fields;
-pub use functions::memory_range_is_initialized;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::rewrite_resource_instance_selecting_children;
 pub use functions::unfold_resource_instance_naming_cells;
+pub use functions::with_program_function_result;
 pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
     composite_resource_contained_value_domains, instance_body_memory_children,
@@ -72,8 +67,9 @@ pub use functions::{
     instantiate_private_member_body_facts, lower_composite_resource_condition,
     lower_composite_resource_contained, lower_composite_resource_required_facts,
 };
+pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
 pub use resource_description::{ResourceDescription, ResourceReference};
-pub use thread_confinement::propagate_population_reach;
+pub use thread_confinement::propagate_body_reach;
 mod iterated;
 pub(crate) use iterated::apply_iterated_step;
 pub(in crate::kernel) use iterated::plan_iterated_guard_store;
@@ -140,6 +136,7 @@ pub use fold_read_summary::{CheckedFoldReadSummary, FoldReadDecline, FoldReadDef
 pub use fold_read_summary::{
     clear_fold_read_summaries, register_fold_read_definition, registered_fold_read_summary,
 };
+pub use types::{MAX_VALUE_CELL_BYTES, ValueLayout, ValueLayoutScope, ValueLayouts};
 pub mod reasoning;
 pub use reasoning::order_reasoning::automatic_enumeration_fits;
 #[cfg(any(test, feature = "test-support"))]
@@ -149,7 +146,6 @@ mod spec;
 pub use spec::LOOP_ITERATIONS_VARIABLE;
 pub(crate) use spec::LoweredTermPath;
 pub use spec::SpecCaptureRefusal;
-pub use spec::predicate_array_read_point;
 #[cfg(any(test, feature = "test-support"))]
 pub use spec::pure_slice_application_value;
 pub use spec::required_constructions::is_required_construction;
@@ -157,6 +153,7 @@ pub use spec::{
     algebraic_argument_evaluation_guards, capture_spec_algebraic_value, capture_spec_integer_value,
     capture_spec_integer_value_with_guards, refine_object_pointer_argument_using_facts,
 };
+pub use spec::{array_ref_read_point, predicate_array_read_point};
 pub use spec::{retained_sequence_equality_view, sequence_membership_view};
 mod termination;
 pub use termination::StatementProofInput;
@@ -273,6 +270,7 @@ pub use reasoning::memory_resolution::with_closure_failure_memo;
 pub(crate) use reasoning::memory_resolution::{ClosureFactCheck, closure_memoized_fact_check};
 pub use reasoning::resolve_load_variables_from_registry;
 pub use reasoning::substitute_pointer_value_in_proposition;
+#[cfg(test)]
 pub(crate) use reasoning::substitute_pointer_variable_in_proposition;
 pub use reasoning::substitute_shared_integer_variable_in_pure_proposition;
 pub use reasoning::{LoweringIntroduction, LoweringIntroductions};
@@ -281,10 +279,11 @@ pub use reasoning::{
     collect_spec_integer_bound_variables, collect_spec_integer_variables,
 };
 pub use termination::{
-    IndependentTerminationInputs, OrdinaryTerminationScope, ProgramContractBodies,
-    ProgramContractFailure, ProgramContractGoal, ProgramContractProof, ProgramTerminationInputs,
-    ProgramTerminationProof, ProvedProgramContracts, TerminationAtomKind, TerminationCause,
-    TerminationCheck, TerminationCheckReport, termination_predicate_spelling,
+    CALLBACKS_DISPATCH, IndependentTerminationInputs, OrdinaryTerminationScope,
+    ProgramContractBodies, ProgramContractFailure, ProgramContractGoal, ProgramContractProof,
+    ProgramTerminationInputs, ProgramTerminationProof, ProvedProgramContracts, TerminationAtomKind,
+    TerminationCause, TerminationCheck, TerminationCheckReport, TerminationDispatch,
+    termination_predicate_spelling,
 };
 pub use termination::{
     TerminationRefusal, TerminationVerdicts, UnsuitableCallback, program_function_callees,
@@ -379,6 +378,7 @@ pub struct VerificationSessionState {
     opening_witnesses: u64,
     witness_floor: u64,
     mints: u64,
+    value_layouts: types::ValueLayouts,
 }
 
 /// The kernel tables of the session a returned error was built in, which
@@ -509,6 +509,7 @@ impl VerificationSession {
             opening_witnesses: quantifiers::opening_witness_count(),
             witness_floor: quantifiers::witness_floor(),
             mints: model_fields::mint_count(),
+            value_layouts: types::ValueLayouts::current(),
         }
     }
 
@@ -565,6 +566,7 @@ fn install_session_tables(state: &VerificationSessionState) {
     quantifiers::reset_opening_witnesses(state.opening_witnesses);
     quantifiers::reset_witness_floor(state.witness_floor);
     model_fields::reset_mints(state.mints);
+    state.value_layouts.clone().install();
     reasoning::clear_memory_lacks_variable();
     eval::clear_load_canonicalization_caches();
     memory_history::clear_canonical_form_caches();

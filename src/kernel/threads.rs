@@ -361,8 +361,25 @@ impl PendingThreadCreate {
         let success = assumptions.decide_boolean_operand(condition.producer_view())?;
         let mut selected = visible.clone();
         selected.pending_thread_create = None;
+        // Both recorded authorities stand at the create. A local declared
+        // since then owns its storage under either outcome.
+        let declared = self.storage.deltas.iter().filter_map(|(_, delta)| {
+            crate::instrumentation::record_deterministic_work(1);
+            match delta {
+                PendingThreadMemoryDelta::Declare { block, bytes }
+                    if visible.memory().has_block(block) =>
+                {
+                    Some(ResourceFact::own_memory(MemoryRange::object(
+                        Address::new(block.clone(), super::AddressOffset::constant(0)),
+                        crate::kernel::LayoutSize::Bytes(*bytes),
+                    )))
+                }
+                _ => None,
+            }
+        });
         if success {
             self.storage.success.install(&mut selected);
+            selected.resources = selected.resources.unchecked_with_facts(declared);
             let mut memory = self.storage.success_memory.clone();
             for (_, delta) in &self.storage.deltas {
                 crate::instrumentation::record_deterministic_work(1);
@@ -388,6 +405,24 @@ impl PendingThreadCreate {
                 memory,
             );
             selected.carry_mint_log(&mints);
+            // The visible path's locals have not been through the worker's
+            // writes, which the success memory holds.
+            if let Some(ledger) = &self.storage.success.thread_ledger {
+                let handle = super::MachineOperandView::Shared(&self.storage.handle_value)
+                    .thread_handle()?;
+                let kept = selected.resources().clone();
+                super::functions::refresh_locals_after_forgetting(
+                    &mut selected,
+                    &ledger.right(handle)?.completion.effects,
+                    &kept,
+                    assumptions,
+                );
+            }
+            super::pthread::refresh_local_holding_handle(
+                &mut selected,
+                &self.storage.handle_slot,
+                assumptions,
+            );
             if let Some(name) = selected
                 .locals
                 .slots
@@ -427,6 +462,7 @@ impl PendingThreadCreate {
             }
         } else {
             self.storage.failure.install(&mut selected);
+            selected.resources = selected.resources.unchecked_with_facts(declared);
         }
         Some(selected)
     }
@@ -617,6 +653,22 @@ impl ThreadLedger {
 
     pub(super) fn has_live_rights(&self) -> bool {
         !self.storage.rights.is_empty()
+    }
+
+    /// Whether two path states hold the same live completion rights. Creating
+    /// and joining a worker between them leaves the rights equal although
+    /// the ledgers differ. Work is the rights the two do not share.
+    pub(super) fn same_live_rights(left: Option<&Self>, right: Option<&Self>) -> bool {
+        match (left, right) {
+            (Some(left), Some(right)) => left
+                .storage
+                .rights
+                .changed_entries(&right.storage.rights)
+                .next()
+                .is_none(),
+            (Some(only), None) | (None, Some(only)) => !only.has_live_rights(),
+            (None, None) => true,
+        }
     }
 
     pub(super) fn local_view_binding(&self, fact: &ResourceFact) -> Option<&BorrowBinding> {
@@ -1176,6 +1228,15 @@ impl ThreadContext {
         {
             return Ok(Err(super::RuntimeError::FunctionContract(
                 "worker partition belongs to a different parent".into(),
+            )));
+        }
+        if !self.parent.keeps_open_members(
+            self.parent.resources(),
+            &completion.plan.caller_resources_after_requirements,
+            assumptions,
+        ) {
+            return Ok(Err(super::RuntimeError::FunctionContract(
+                super::population_access::OPEN_MEMBER_REFUSAL.into(),
             )));
         }
         if completion

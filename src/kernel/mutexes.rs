@@ -54,15 +54,27 @@ impl<'a> ProtocolSite<'a> {
         }
     }
 
-    /// Installs `memory` at `state`, a step of its own, or stages it as a
-    /// step of the call in progress.
+    /// Installs `memory`, in which `forgotten` was forgotten, at `state`: a
+    /// step of its own, or stages it as a step of the call in progress. A
+    /// call's locals are its caller's, which its return refreshes.
     pub(in crate::kernel) fn install(
         self,
         state: &mut ExecutionState,
         memory: crate::kernel::SymbolicMemory,
+        forgotten: &[super::MemoryRange],
+        assumptions: &PureFactContext,
     ) {
         match self {
-            Self::Own => state.set_memory_directly(memory),
+            Self::Own => {
+                state.set_memory_directly(memory);
+                let kept = state.resources().clone();
+                super::functions::refresh_locals_after_forgetting(
+                    state,
+                    forgotten,
+                    &kept,
+                    assumptions,
+                );
+            }
             Self::InCall { .. } => state.stage_memory_directly(memory),
         }
     }
@@ -2048,7 +2060,7 @@ impl MutexLedger {
                 .any(super::MemoryRange::is_unnamed_footprint)
                 .then(|| {
                     super::functions::call_kept_ownership(
-                        &state.resources,
+                        &state.owners_kept_outside_open_members(&state.resources, assumptions),
                         definitions,
                         assumptions,
                     )
@@ -2076,7 +2088,7 @@ impl MutexLedger {
                 .and_then(|introduced| introduced.mint_id),
             crate::kernel::model_fields::minted_instance_origins(&fresh),
         );
-        site.install(&mut next, memory);
+        site.install(&mut next, memory, &ranges, assumptions);
         next.mutex_ledger = Some(ledger.with_inserted(
             mutex.clone(),
             MutexEntry::Unlocked {
@@ -3333,6 +3345,17 @@ mod tests {
         let slot = state.locals().slot("holder").unwrap().clone();
         let state = state
             .with_memory(super::super::SymbolicMemory::new().with_block(slot.base.clone(), 88));
+        let resources =
+            state
+                .resources()
+                .clone()
+                .unchecked_with_fact(super::super::ResourceFact::own_memory(
+                    super::super::MemoryRange::object(
+                        slot.clone(),
+                        crate::kernel::LayoutSize::Bytes(88),
+                    ),
+                ));
+        let state = state.with_resource_context(resources);
         (state, slot.offset_by_bytes(8))
     }
 
@@ -3359,14 +3382,22 @@ mod tests {
             context.state.resources = super::super::ResourceContext::new();
             let before = context.state().clone();
             assert_eq!(
-                super::super::eval::end_scope_automatic_lifetimes(context.state(), &names),
+                super::super::eval::end_scope_automatic_lifetimes(
+                    context.state(),
+                    &names,
+                    &crate::kernel::PureFactContext::default()
+                ),
                 Err(expected.clone())
             );
             assert_eq!(context.state(), &before);
         }
         let destroyed = initialized.destroy(&address, &assumptions).unwrap();
-        let expired =
-            super::super::eval::end_scope_automatic_lifetimes(destroyed.state(), &names).unwrap();
+        let expired = super::super::eval::end_scope_automatic_lifetimes(
+            destroyed.state(),
+            &names,
+            &crate::kernel::PureFactContext::default(),
+        )
+        .unwrap();
         assert!(!expired.memory().has_block(&address.base));
         assert!(expired.locals().get("holder").is_none());
     }
@@ -3401,6 +3432,7 @@ mod tests {
             let paths = eval::paths_after_scope_exit(
                 vec![StatementExecutionPath::new(outcome, vec![].into(), vec![])],
                 &["holder".into()],
+                &crate::kernel::PureFactContext::default(),
             );
             assert!(matches!(
                 paths[0].outcome,

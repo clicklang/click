@@ -196,8 +196,21 @@ pub fn literal_machine_comparison_value(
     if format.bits() > 64 {
         return None;
     }
+    // Check closed Integer calculations here, so lowering retains even
+    // the two written remainders of a concrete wrapping conversion.
+    let conversion = |operand: MachineOperandView<'_>| {
+        if let Some(pair) = operand.checked_literal_integer_conversion() {
+            return Some(pair);
+        }
+        let (destination, input) = operand.stored_integer_conversion()?;
+        let value = crate::kernel::proof::integer_arithmetic::literal_integer_value(&input)?;
+        Some((
+            destination,
+            crate::kernel::MachineIntegerConstant::from_integer(destination, &value)?,
+        ))
+    };
     let literal_at = |operand: MachineOperandView<'_>, ty: MachineIntegerType| {
-        if let Some((destination, value)) = operand.checked_literal_integer_conversion() {
+        if let Some((destination, value)) = conversion(operand) {
             return KernelMachineLiteral::from_term_bits(destination, value.bits()).constant_at(ty);
         }
         operand.constant_at(ty)
@@ -207,7 +220,7 @@ pub fn literal_machine_comparison_value(
         // constant arithmetic. A top-level Integer conversion must be in range.
         let bits = |operand: MachineOperandView<'_>| {
             if operand.integer_conversion_destination().is_some() {
-                let (destination, value) = operand.checked_literal_integer_conversion()?;
+                let (destination, value) = conversion(operand)?;
                 return (destination.bits() == 64).then_some(value.bits() as u64);
             }
             operand.int64_constant().map(|n| n as u64)

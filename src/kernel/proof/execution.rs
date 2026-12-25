@@ -1067,6 +1067,7 @@ fn checks_population_member_exchange(
         || before.next_local_frame != after.next_local_frame
         || before.next_local_lifetime != after.next_local_lifetime
         || before.enclosing_frame_holds_locals != after.enclosing_frame_holds_locals
+        || before.returns_record != after.returns_record
     {
         return Err("population member rewrite changed unrelated execution state".into());
     }
@@ -1297,10 +1298,10 @@ impl PreparedResourceOpening {
         }) {
             let children =
                 before.checked_authority_wrapper_body(selected, definition, assumptions)?;
-            let named = before.naming_resource_cells(crate::kernel::resource_body_cells(
-                definition.contains(),
-                &children,
-            ));
+            let named = before.naming_resource_cells(
+                crate::kernel::resource_body_cells(definition.contains(), &children),
+                assumptions,
+            );
             (children, named)
         } else if scoped && definition.is_authorized() {
             let mut named = before.clone();
@@ -1604,10 +1605,10 @@ impl CheckedResourceRewrite {
             ));
         }
         let after_state = if exposing && opening.is_none() {
-            let named = before_state.naming_resource_cells(crate::kernel::resource_body_cells(
-                definition.contains(),
-                children,
-            ));
+            let named = before_state.naming_resource_cells(
+                crate::kernel::resource_body_cells(definition.contains(), children),
+                assumptions,
+            );
             let mut next = after_state.clone();
             next.keep_memory_of(&named);
             next
@@ -1739,6 +1740,7 @@ impl CheckedResourceRewrite {
             || before_state.next_local_frame != after_state.next_local_frame
             || before_state.next_local_lifetime != after_state.next_local_lifetime
             || before_state.enclosing_frame_holds_locals != after_state.enclosing_frame_holds_locals
+            || before_state.returns_record != after_state.returns_record
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1748,6 +1750,7 @@ impl CheckedResourceRewrite {
         selected: &ResourceFact,
         after_state: &ExecutionState,
         after_facts: &PureFactStore,
+        definitions: &[CompositeResourceDefinition],
         definition: &CompositeResourceDefinition,
         selected_children: Option<Arc<[(String, InstanceId)]>>,
     ) -> Result<Self, String> {
@@ -1859,9 +1862,12 @@ impl CheckedResourceRewrite {
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         for child in expanded.facts() {
             if let Some(owned) = child.owned_resource() {
+                let state = before_state.description();
+                let described =
+                    |resource: &Resource| Box::new(resource.described_in(definitions, &state));
                 allowed.push(Proposition::ResourceContains {
-                    parent: Box::new(selected.resource().clone()),
-                    child: Box::new(owned.clone()),
+                    parent: described(selected.resource()),
+                    child: described(owned),
                 })
             }
         }
@@ -2027,6 +2033,13 @@ impl CheckedResourceRewrite {
             checked.before_state = before_state.clone();
             return Ok(checked);
         }
+        if !after_state.keeps_open_members(
+            before_state.resources(),
+            after_state.resources(),
+            after_facts.assumptions(),
+        ) {
+            return Err(crate::kernel::population_access::OPEN_MEMBER_REFUSAL.into());
+        }
         // A family that reaches no population keeps its ordinary definition
         // law; only population-reaching bodies take the checks below.
         let reaches_population = match selected.resource() {
@@ -2076,6 +2089,7 @@ impl CheckedResourceRewrite {
                     selected,
                     after_state,
                     after_facts,
+                    function.composite_resource_definitions(),
                     definition,
                     selected_children.clone(),
                 );
@@ -2228,6 +2242,7 @@ impl CheckedResourceRewrite {
                         selected,
                         function.composite_resource_definitions(),
                         &after_state.program_point(),
+                        &after_state.description(),
                         assumptions,
                     )
                 {
@@ -2652,10 +2667,16 @@ impl CheckedAutomaticLifetimeEnd {
     pub(crate) fn before_state(&self) -> &ExecutionState {
         &self.before_state
     }
-    fn advance_checked(&self, state: &ExecutionState) -> Option<ExecutionState> {
+    /// `facts` are the ones the trace has established where the scope ends.
+    fn advance_checked(
+        &self,
+        state: &ExecutionState,
+        facts: &PureFactContext,
+    ) -> Option<ExecutionState> {
         if state != &self.before_state
             || self.after_state
-                != crate::kernel::eval::end_scope_automatic_lifetimes(state, &self.names).ok()?
+                != crate::kernel::eval::end_scope_automatic_lifetimes(state, &self.names, facts)
+                    .ok()?
         {
             return None;
         }
@@ -2724,14 +2745,17 @@ fn observed_containment_facts(
     parent: &Resource,
     children: &[ResourceFact],
     witnesses: &crate::kernel::functions::PrivateResourceWitnesses,
+    definitions: &[CompositeResourceDefinition],
+    state: &crate::kernel::StateDescription,
 ) -> Vec<Proposition> {
+    let described = |resource: &Resource| Box::new(resource.described_in(definitions, state));
     children
         .iter()
         .filter_map(ResourceFact::owned_resource)
         .map(|child| {
             witnesses.close(Proposition::ResourceContains {
-                parent: Box::new(parent.clone()),
-                child: Box::new(child.clone()),
+                parent: described(parent),
+                child: described(child),
             })
         })
         .collect()
@@ -2918,6 +2942,7 @@ impl CheckedResourceObservation {
             (body.children, body.raw_children, body.anonymous_witnesses)
         };
         let observed_at = after_state.program_point();
+        let described = after_state.description();
         let body_is_already_exposed = raw_children.iter().any(ResourceFact::is_own)
             && raw_children
                 .iter()
@@ -3030,8 +3055,13 @@ impl CheckedResourceObservation {
             anonymous_witnesses,
             [observed.resource()],
         );
-        let containment =
-            observed_containment_facts(observed.resource(), &raw_children, &witnesses);
+        let containment = observed_containment_facts(
+            observed.resource(),
+            &raw_children,
+            &witnesses,
+            function.composite_resource_definitions(),
+            &described,
+        );
         if projects_body
             && let Some(propositions) =
                 crate::kernel::functions::evaluate_composite_resource_loadable_propositions(
@@ -4198,6 +4228,7 @@ impl CheckedProofCaseJoin {
             state: constructed_state,
             next_kernel_variable,
             arm_interface_resources,
+            arm_dropped_resources,
             introduced,
             interface_lowerings,
         } = construct_interface_abstraction(
@@ -4238,6 +4269,12 @@ impl CheckedProofCaseJoin {
                 "a conditional heap deallocation must be represented by an arm-sensitive owned resource",
             );
         }
+        check_dropped_allocations(
+            function,
+            &arm_dropped_resources,
+            [arm_cores[0].reached_state(), arm_cores[1].reached_state()],
+            arm_facts,
+        )?;
         let effect_facts = common_non_memory_effect_facts(arm_effect_facts);
         Ok(Self {
             partition,
@@ -4327,6 +4364,8 @@ impl CheckedProofCaseJoin {
 /// whole resource context.
 struct InterfaceJoinResources {
     arm_interface_resources: [Vec<ResourceFact>; 2],
+    /// What each arm still owns that the successor does not keep.
+    arm_dropped_resources: [Vec<ResourceFact>; 2],
     successor_interface_resources: Vec<ResourceFact>,
     successor_interface_resource_facts: Vec<Proposition>,
     /// What neither arm changed, with the checked interface resources
@@ -4362,7 +4401,7 @@ fn interface_join_resources(
             .iter()
             .filter(|fact| fact.is_view())
         {
-            if !remaining.satisfies_fact(required, facts.assumptions()) {
+            if !remaining.supplies_fact_in_order(required, facts.assumptions()) {
                 return Err("an interface resource is not owned by one concrete arm");
             }
         }
@@ -4390,6 +4429,12 @@ fn interface_join_resources(
         parent.reached_state().resources(),
     )
     .ok_or("the interface arm resources do not descend from the branch root")?;
+    let arm_dropped_resources = dropped_owned_resources(
+        &arm_residuals,
+        &common_resources,
+        parent.reached_state().resources(),
+    )
+    .ok_or("the interface arm resources do not descend from the branch root")?;
     // Successor expressions can read through the retained common frame,
     // while named interface models are supplied by the arm abstraction.
     // This is a lowering scope only; final ownership is constructed below
@@ -4411,30 +4456,152 @@ fn interface_join_resources(
         }
         successor_interface_resources.push(fact);
     }
-    // A view already established by the common residual needs no second
-    // occurrence. Match the builder's non-consuming view route so unrelated
-    // allocation owners do not change resource ordering at this interface.
-    let additions = successor_interface_resources
+    let assumptions = successor_facts.assumptions();
+    let owners = successor_interface_resources
         .iter()
-        .filter(|fact| {
-            fact.is_own() || !common_resources.satisfies_fact(fact, successor_facts.assumptions())
-        })
+        .filter(|fact| fact.is_own())
         .cloned()
         .collect::<Vec<_>>();
-    let assumptions = successor_facts.assumptions();
     let (expected_resources, mut inserted) = common_resources
-        .install_established_partition(additions, assumptions)
+        .install_established_partition(owners, assumptions)
         .map_err(|_| "the interface resources do not form a valid successor context")?;
     // Keep the native representation of structural resource witnesses.
     // Each other published occurrence can coalesce with its indexed neighbors.
     inserted.retain(|(fact, _)| !expected_resources.protects_structural_resource(fact.resource()));
-    let expected_resources = expected_resources.normalized_delta(inserted, assumptions);
+    let mut expected_resources = expected_resources.normalized_delta(inserted, assumptions);
+    for (index, view) in successor_interface_resources.iter().enumerate() {
+        // What the successor holds already supplies the view, as an
+        // observation of its owner.
+        if view.is_own() || expected_resources.satisfies_fact(view, assumptions) {
+            continue;
+        }
+        let source = |arm: usize| {
+            interface_view_source(
+                arms[arm].reached_state(),
+                &arm_interface_resources[arm],
+                index,
+                arm_facts[arm].assumptions(),
+            )
+        };
+        const STILL_OWNED: &str = "an interface `views` clause names memory whose owner the \
+             interface does not export; the joined path could write it beside the view";
+        expected_resources = match (source(0), source(1)) {
+            (Some(InterfaceViewSource::Lent), Some(InterfaceViewSource::Lent)) => {
+                expected_resources
+                    .install_established_partition([view.clone()], assumptions)
+                    .map_err(|_| "the interface resources do not form a valid successor context")?
+                    .0
+            }
+            (
+                Some(InterfaceViewSource::Exported(left)),
+                Some(InterfaceViewSource::Exported(right)),
+            ) if left == right => {
+                let owner = &successor_interface_resources[left];
+                let (occurrence, _) = expected_resources
+                    .unique_owned_occurrence_for_fact(owner)
+                    .ok_or(STILL_OWNED)?;
+                expected_resources
+                    .unchecked_with_supported_facts_from_occurrence_with_memory_and_occurrences(
+                        occurrence,
+                        owner,
+                        [view.clone()],
+                        joined_state.memory(),
+                    )
+                    .0
+            }
+            _ => return Err(STILL_OWNED),
+        };
+    }
     Ok(InterfaceJoinResources {
         arm_interface_resources,
+        arm_dropped_resources,
         successor_interface_resources,
         successor_interface_resource_facts,
         expected_resources,
     })
+}
+
+/// Where an arm's view of an interface resource comes from.
+enum InterfaceViewSource {
+    /// Lent to the function, so nothing it owns can write the memory.
+    Lent,
+    /// An observation of the owner this interface clause exports.
+    Exported(usize),
+}
+
+/// The source of the view clause `index` in one arm, or `None` when it
+/// observes an owner the interface does not export, or a borrow this function
+/// can end. The joined path could then write the memory beside the view, and
+/// the joined name need not say which owner to give up. Reads the view's own
+/// indexed suppliers.
+fn interface_view_source(
+    arm: &ExecutionState,
+    exports: &[ResourceFact],
+    index: usize,
+    assumptions: &PureFactContext,
+) -> Option<InterfaceViewSource> {
+    let view = &exports[index];
+    let resources = arm.resources();
+    if let Some(owner) = resources.owner_supplying_view(view, assumptions) {
+        return exports
+            .iter()
+            .position(|export| export == owner)
+            .map(InterfaceViewSource::Exported);
+    }
+    resources
+        .view_occurrences_for_fact(view, assumptions)
+        .into_iter()
+        .any(|occurrence| {
+            resources.view_occurrence_is_principal(occurrence)
+                && arm.view_is_lent_for_the_call(occurrence)
+        })
+        .then_some(InterfaceViewSource::Lent)
+}
+
+/// The owned resources of each arm that `common` does not keep. An arm's
+/// resource can be lost only when one of the arms changed it, so this visits
+/// the arms' changes since the split and no unrelated part of the frame.
+fn dropped_owned_resources(
+    arms: &[ResourceContext],
+    common: &ResourceContext,
+    split: &ResourceContext,
+) -> Option<[Vec<ResourceFact>; 2]> {
+    let mut changed = arms[0].changed_facts_since(split)?;
+    changed.extend(arms[1].changed_facts_since(split)?);
+    changed.retain(ResourceFact::is_own);
+    Some([0, 1].map(|index| {
+        changed
+            .iter()
+            .filter(|fact| {
+                arms[index].owned_occurrences_for_fact(fact).len()
+                    > common.owned_occurrences_for_fact(fact).len()
+            })
+            .cloned()
+            .collect()
+    }))
+}
+
+/// Refuses a join that loses an allocation: the authority must be freed or
+/// returned, and the successor could no longer be asked for either.
+fn check_dropped_allocations(
+    function: &ProgramFunction,
+    arm_dropped_resources: &[Vec<ResourceFact>; 2],
+    arm_states: [&ExecutionState; 2],
+    arm_facts: [&PureFactStore; 2],
+) -> Result<(), &'static str> {
+    for index in [0, 1] {
+        for fact in &arm_dropped_resources[index] {
+            if crate::kernel::functions::may_hold_allocation(
+                fact,
+                function,
+                arm_states[index],
+                arm_facts[index].assumptions(),
+            ) {
+                return Err("an arm owns an allocation that the joined state does not keep");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Accept only the facts supplied by the arms and the written interface.
@@ -4497,6 +4664,7 @@ struct CheckedInterfaceAbstraction {
     state: ExecutionState,
     next_kernel_variable: u64,
     arm_interface_resources: [Vec<ResourceFact>; 2],
+    arm_dropped_resources: [Vec<ResourceFact>; 2],
     introduced: Vec<Proposition>,
     interface_lowerings: Vec<[CheckedInterfaceLowering; 3]>,
 }
@@ -4563,6 +4731,7 @@ fn construct_interface_abstraction(
     }
     let InterfaceJoinResources {
         arm_interface_resources,
+        arm_dropped_resources,
         successor_interface_resources,
         successor_interface_resource_facts,
         expected_resources,
@@ -4699,6 +4868,7 @@ fn construct_interface_abstraction(
         state: constructed_state,
         next_kernel_variable,
         arm_interface_resources,
+        arm_dropped_resources,
         introduced,
         interface_lowerings,
     })
@@ -4887,6 +5057,7 @@ impl CheckedExecutionBranch {
             state: constructed_state,
             next_kernel_variable,
             arm_interface_resources,
+            arm_dropped_resources,
             introduced,
             interface_lowerings,
         } = construct_interface_abstraction(
@@ -4921,6 +5092,12 @@ impl CheckedExecutionBranch {
                 "a conditional heap deallocation must be represented by an arm-sensitive owned resource",
             );
         }
+        check_dropped_allocations(
+            function,
+            &arm_dropped_resources,
+            [arms[0].reached_state(), arms[1].reached_state()],
+            arm_facts,
+        )?;
         let interface_effect_facts = common_non_memory_effect_facts(arm_effect_facts);
         Ok((
             Self {
@@ -5838,6 +6015,8 @@ pub struct ExecutionFrontier {
     pub loop_update: Option<(Arc<ProgramStatement>, usize)>,
     /// How this path reached the loop body's boundary, once it has.
     pub loop_control: LoopControlExit,
+    /// The control transfers a frame around this `branch` arm takes.
+    pub enclosing_control: EnclosingControl,
     pub loop_phase_source: Option<LoopPhaseSource>,
     /// A proof-only natural cycle's source back edge, when this frontier is
     /// executing that loop body. Matching `goto` evidence reaches the typed
@@ -5848,7 +6027,69 @@ pub struct ExecutionFrontier {
     pub natural_exit_target: Option<crate::kernel::ControlTargetId>,
 }
 
+/// The control transfers taken by the frames around a bounded `branch` arm.
+/// The arm holds no frame of its parent, so it records here, when it opens,
+/// which transfers are not its own: neither the proved loop around it nor the
+/// function's caller receives them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EnclosingControl {
+    /// An entered loop or `switch` takes a `break`.
+    breaks: bool,
+    /// An entered loop takes a `continue`.
+    continues: bool,
+    /// An entered `try` or unwind cleanup takes a throw.
+    throws: bool,
+}
+
+impl EnclosingControl {
+    fn with_frames<'a>(
+        mut self,
+        frames: impl Iterator<Item = &'a ProofExecutionContinuation>,
+    ) -> Self {
+        for frame in frames {
+            crate::instrumentation::record_deterministic_work(1);
+            self.breaks |= frame.loop_control.is_some() || frame.switch_exit.is_some();
+            self.continues |= frame.loop_control.is_some();
+            self.throws |= frame.exceptional.is_some();
+        }
+        self
+    }
+}
+
 impl ExecutionFrontier {
+    /// Bound this frontier to one arm of a C `if`. The arm owns only its own
+    /// statements; the parent keeps the frames around them.
+    pub fn enter_branch_arm(&mut self) {
+        self.enclosing_control = self
+            .enclosing_control
+            .with_frames(self.continuations.iter());
+        self.continuations = PersistentSequence::default();
+        self.region = ExecutionRegionKind::BranchArm;
+    }
+
+    /// Whether a frame around this arm, rather than one of its own, takes a
+    /// `break`, a `continue` or a throw made here.
+    pub fn break_leaves_arm(&self) -> bool {
+        self.enclosing_control.breaks
+            && !EnclosingControl::default()
+                .with_frames(self.continuations.iter())
+                .breaks
+    }
+
+    pub fn continue_leaves_arm(&self) -> bool {
+        self.enclosing_control.continues
+            && !EnclosingControl::default()
+                .with_frames(self.continuations.iter())
+                .continues
+    }
+
+    pub fn throw_leaves_arm(&self) -> bool {
+        self.enclosing_control.throws
+            && !EnclosingControl::default()
+                .with_frames(self.continuations.iter())
+                .throws
+    }
+
     pub fn in_switch_case(&self) -> bool {
         self.continuations
             .last()
@@ -5877,6 +6118,7 @@ impl ExecutionFrontier {
             && self.in_loop_body == other.in_loop_body
             && self.loop_update == other.loop_update
             && self.loop_control == other.loop_control
+            && self.enclosing_control == other.enclosing_control
             && self.loop_phase_source == other.loop_phase_source
             && self.natural_backedge_target == other.natural_backedge_target
             && self.natural_exit_target == other.natural_exit_target
@@ -6782,6 +7024,7 @@ fn retain_return_context(
                     &authority,
                     definition,
                     &published.program_point(),
+                    &published.description(),
                     executed_under,
                 )
             {
@@ -7233,14 +7476,15 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                 }
             }
             CheckedExecutionEvent::AutomaticLifetimeEnd(end) => {
-                if let Some((outcome, _)) = completed.as_mut().or(fallthrough.as_mut()) {
+                if let Some((outcome, executed_under)) = completed.as_mut().or(fallthrough.as_mut())
+                {
                     let state = match outcome {
                         StatementOutcome::Return { state, .. }
                         | StatementOutcome::Throw { state, .. } => state,
                         _ => return Err("lifetime end follows a stateless outcome"),
                     };
                     **state = end
-                        .advance_checked(state)
+                        .advance_checked(state, executed_under)
                         .ok_or("lifetime end has mismatched state")?;
                 }
             }
@@ -7926,7 +8170,11 @@ impl ExecutionProofCore {
         let footprint_bound = self.last_footprint.as_ref().and_then(|footprint| {
             let bound = footprint.resource_bound.as_ref()?;
             Some(Proposition::ResourceContains {
-                parent: Box::new(bound.clone()),
+                // The region's footprint is what the bound covered at its entry.
+                parent: Box::new(bound.described_in(
+                    function.composite_resource_definitions(),
+                    &footprint.entry_description(),
+                )),
                 child: Box::new(Resource::Footprint(footprint.clone())),
             })
         });
@@ -7943,6 +8191,19 @@ impl ExecutionProofCore {
             for call in &call_events {
                 trace.push(CheckedExecutionEvent::Call(call.clone()));
             }
+        }
+        let leaves_arm = match &outcome {
+            StatementOutcome::LoopTestFalse(_) | StatementOutcome::Break(_) => {
+                self.frontier.break_leaves_arm()
+            }
+            StatementOutcome::Continue(_) => self.frontier.continue_leaves_arm(),
+            StatementOutcome::Throw { .. } => self.frontier.throw_leaves_arm(),
+            _ => false,
+        };
+        if leaves_arm {
+            return Err(EvidenceRefusal::from(
+                "this statement leaves the `branch` arm for a loop, `switch` or handler around it; write `finish()` before it",
+            ));
         }
         self.evidence_source = matches!(&outcome, StatementOutcome::Normal(_))
             .then_some(source_after.clone())
@@ -10321,12 +10582,13 @@ impl ExecutionProofCore {
         &mut self,
         state: &ExecutionState,
         names: &[BindingName],
+        facts: &PureFactContext,
     ) -> Result<ExecutionState, RuntimeError> {
         self.last_footprint = None;
         if names.is_empty() {
             return Ok(state.clone());
         }
-        let after_state = crate::kernel::eval::end_scope_automatic_lifetimes(state, names)?;
+        let after_state = crate::kernel::eval::end_scope_automatic_lifetimes(state, names, facts)?;
         if after_state == *state {
             return Ok(after_state);
         }
@@ -11692,6 +11954,7 @@ impl ExecutionProofCore {
         retained_after_state.locals = before_state.locals().clone();
         retained_after_state.enclosing_frame_holds_locals =
             before_state.enclosing_frame_holds_locals;
+        retained_after_state.returns_record = before_state.returns_record;
         Arc::make_mut(&mut retained_after_state.population_effects).predicate_count_permissions =
             before_state
                 .population_effects

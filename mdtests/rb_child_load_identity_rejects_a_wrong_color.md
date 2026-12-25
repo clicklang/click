@@ -7,8 +7,8 @@ words is `mdtests/rb_replace_node_with_children.md`). Here the refold
 proposes `Color::Black` for a child whose arm bound an arbitrary color. The
 exact body-fact check still has to discharge `(((old & 1) | address(new_node)) & 1) == color_bit(Color::Black)`
 and the premise says only that the word's bit is `color_bit(lc)`, so the fold
-is refused. The proof preserves the original child pointer across the three
-field stores of the record assignment before opening the child for reparenting.
+is refused. The proof preserves the original child pointer across the
+record assignment before opening the child for reparenting.
 
 ```c filename=rbtree.h
 #ifndef RBTREE_H
@@ -107,16 +107,6 @@ void reparent_left_child(struct rb_node* victim, struct rb_node* new_node,
                     step();
                     have separate(statement(0).region(0).footprint, memory(victim->rb_left)) by close();
                     have victim->rb_left == at(statement(0).region(0).entry, victim->rb_left) by {
-                        close();
-                    }
-                    step();
-                    have separate(statement(0).region(1).footprint, memory(victim->rb_left)) by close();
-                    have victim->rb_left == at(statement(0).region(1).entry, victim->rb_left) by {
-                        close();
-                    }
-                    step();
-                    have separate(statement(0).region(2).footprint, memory(victim->rb_left)) by close();
-                    have victim->rb_left == at(statement(0).region(2).entry, victim->rb_left) by {
                         close();
                     }
                     let { left: lleft, right: lright } = unfold(l);

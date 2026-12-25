@@ -20,6 +20,7 @@ pub(super) fn check_concrete_branch_interface(
     written_assertions: &[ProofAssertion],
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     available_pure_facts: &PureFactStore,
     result: Option<FixedStateResult<'_>>,
 ) -> Result<(PureFactStore, Vec<Proposition>), ClickError> {
@@ -42,12 +43,13 @@ pub(super) fn check_concrete_branch_interface(
                 let ProofAssertion::Fact(written_fact) = written else {
                     unreachable!("resolved interface assertion retains its written kind");
                 };
-                let fact = lower_fixed_state_proposition_with_assumptions(
+                let fact = lower_fixed_state_proposition_with_integer_values(
                         surface_fact,
                         concrete_facts.assumptions(),
                         parameter_binding,
                         FixedStateFrame::from_result(proof_context.old_reference_state(&execution.core.frontier, state), state, result, &execution.presentation.recorded_states),
-                        proof_context.spec_definitions.without_termination(),
+                        integer_values,
+                    proof_context.spec_definitions.without_termination(),
                     )
                     .map_err(|message| {
                         ClickError::new(format!(
@@ -99,7 +101,7 @@ pub(super) fn check_concrete_branch_interface(
                 if !is_observed_core
                     && !state
                         .resources()
-                        .satisfies_fact(&expected, concrete_facts.assumptions())
+                        .supplies_fact_in_order(&expected, concrete_facts.assumptions())
                 {
                     return Err(ClickError::new(format!(
                         "`{claim_label}` tactic {tactic_index}: `{interface_name}` did not establish resource fact: {}",
@@ -131,6 +133,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     written_assertions: &[ProofAssertion],
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     available_pure_facts: &mut PureFactStore,
     join_inputs: Option<BranchInterfaceJoinInputs<'_>>,
     // `join_next_kernel_variable` is the counter every sibling arm abstracts
@@ -145,6 +148,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
         written_assertions,
         execution,
         proof_context,
+        integer_values,
         available_pure_facts,
         None,
     )?;
@@ -314,6 +318,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                     &exported_pure_facts,
                     parameter_binding,
                     FixedStateFrame::new(&old_reference, &abstract_state, None, &interface_records),
+                    integer_values,
                     proof_context.spec_definitions.without_termination(),
                 )
                 .map_err(|message| {
@@ -519,6 +524,47 @@ fn describe_step_proof_context(
         );
     }
     description
+}
+
+/// Completes the empty branch arm at `arm_index`: ends the locals of every
+/// scope that finishes with it, then records the exit state of each branch
+/// that completes there. An arm with no statement leaves the same scopes as
+/// one whose last statement falls through.
+pub(in crate::surface::proof) fn leave_empty_branch_arm(
+    execution: &mut ExecutionProofState,
+    proof_context: &ExecutionProofContext<'_>,
+    arm_index: usize,
+    facts: &PureFactContext,
+) -> Result<(), ClickError> {
+    let layout = &proof_context.constants.source_layout;
+    let state = (*execution.core.state).clone();
+    let state = execution
+        .core
+        .record_automatic_lifetime_end(&state, layout.automatic_exits(arm_index, false), facts)
+        .map_err(|error| {
+            ClickError::new(format!(
+                "{}{}",
+                crate::surface::diagnostics::describe_runtime_error_over_locals(&error, &state),
+                crate::surface::diagnostics::describe_execution_statement_site(),
+            ))
+            .with_kind(runtime_refusal_kind(&error))
+            .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(&error))
+        })?;
+    execution
+        .presentation
+        .recorded_states
+        .record_effect(execution.core.last_footprint.as_ref());
+    execution.core.state = state.clone().into();
+    for &exited in layout.exited_branch_regions(arm_index) {
+        record_statement_program_state(
+            &mut execution.presentation.recorded_states,
+            proof_context.function_block,
+            exited,
+            ProgramPointKind::Exit,
+            state.clone(),
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn execute_branch_step_from_frontier_position(
@@ -755,44 +801,12 @@ pub(super) fn execute_branch_step_from_frontier_position(
         // layout supplies its control successor and statically completed
         // branch regions.
         let skip_index = execution.core.frontier.next_statement_index;
-        let state = (*execution.core.state).clone();
-        let state = execution
-            .core
-            .record_automatic_lifetime_end(
-                &state,
-                proof_context
-                    .constants
-                    .source_layout
-                    .automatic_exits(skip_index, false),
-            )
-            .map_err(|error| {
-                ClickError::new(format!(
-                    "{}{}",
-                    crate::surface::diagnostics::describe_runtime_error_over_locals(&error, &state),
-                    crate::surface::diagnostics::describe_execution_statement_site(),
-                ))
-                .with_kind(runtime_refusal_kind(&error))
-                .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(&error))
-            })?;
-        execution
-            .presentation
-            .recorded_states
-            .record_effect(execution.core.last_footprint.as_ref());
-        execution.core.state = state.clone().into();
-        for exited in proof_context
-            .constants
-            .source_layout
-            .exited_branch_regions(skip_index)
-            .to_vec()
-        {
-            record_statement_program_state(
-                &mut execution.presentation.recorded_states,
-                function_block,
-                exited,
-                ProgramPointKind::Exit,
-                state.clone(),
-            );
-        }
+        leave_empty_branch_arm(
+            execution,
+            proof_context,
+            skip_index,
+            available_pure_facts.store().assumptions(),
+        )?;
         let successor = proof_context
             .constants
             .source_layout
@@ -886,6 +900,10 @@ fn execute_concrete_loop_head_step(
         ProgramPointKind::Entry,
         current_state.clone(),
     );
+    execution
+        .presentation
+        .recorded_states
+        .enter_stepped_pass(loop_index);
     execution.core.frontier.execution_start_state = Some(execution_start_state);
     let sources = execution
         .core
@@ -2585,16 +2603,6 @@ fn execute_step_from_frontier_position_selecting_path(
     let mut loop_return_transitions = Vec::new();
     if matches!(loop_step_policy, LoopStepPolicy::ApplyVerifiedRule)
         && transitions.len() > 1
-        && transitions
-            .iter()
-            .filter(|transition| {
-                matches!(
-                    transition.outcome,
-                    StatementOutcome::Normal(_) | StatementOutcome::Jump { .. }
-                )
-            })
-            .count()
-            == 1
         && transitions.iter().all(|transition| {
             matches!(
                 transition.outcome,
@@ -2605,15 +2613,39 @@ fn execute_step_from_frontier_position_selecting_path(
             )
         })
     {
-        let (returned, continuing): (Vec<_>, Vec<_>) =
-            transitions.into_iter().partition(|transition| {
-                matches!(
-                    transition.outcome,
-                    StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
-                )
-            });
-        transitions = continuing;
-        loop_return_transitions = returned;
+        // A jump is a live continuation too. Facts on the normal exit
+        // (including its iteration count) are not prerequisites at entry.
+        let mut fallthrough = 0;
+        let mut jumps = 0;
+        for transition in &transitions {
+            match transition.outcome {
+                StatementOutcome::Normal(_) => fallthrough += 1,
+                StatementOutcome::Jump { .. } => jumps += 1,
+                _ => {}
+            }
+        }
+        let continuing_count = fallthrough + jumps;
+        if loop_index.is_some() && jumps > 0 && continuing_count > 1 {
+            let guidance = if fallthrough == 1 && jumps == 1 {
+                "Execution can fall through or jump to a label. Use `otherwise { finish(); ... }` to prove the false-guard path separately."
+            } else {
+                "The loop can jump to different labels. Prove the outgoing paths separately."
+            };
+            return Err(ClickError::new(format!(
+                "`{claim_label}` tactic {tactic_index}: `{tactic_name}` has multiple continuing exits. {guidance}"
+            )));
+        }
+        if continuing_count == 1 {
+            let (returned, continuing): (Vec<_>, Vec<_>) =
+                transitions.into_iter().partition(|transition| {
+                    matches!(
+                        transition.outcome,
+                        StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
+                    )
+                });
+            transitions = continuing;
+            loop_return_transitions = returned;
+        }
     }
     let multiple_terminal_outcomes = transitions.len() > 1
         && transitions.iter().all(|transition| {
@@ -3222,7 +3254,11 @@ fn apply_switch_dispatch(
     } else {
         state = execution
             .core
-            .record_automatic_lifetime_end(&state, layout.automatic_exits(statement_index, false))
+            .record_automatic_lifetime_end(
+                &state,
+                layout.automatic_exits(statement_index, false),
+                available_pure_facts.store().assumptions(),
+            )
             .map_err(|error| {
                 ClickError::new(describe_runtime_error(
                     &error,
@@ -3568,7 +3604,7 @@ fn apply_certified_statement_successor(
     if let Some(state) = outcome.state_mut() {
         *state = execution
             .core
-            .record_automatic_lifetime_end(state, ended)
+            .record_automatic_lifetime_end(state, ended, successor_pure_facts.store().assumptions())
             .map_err(|error| {
                 ClickError::new(format!(
                     "{}{}",
@@ -3862,6 +3898,20 @@ fn apply_certified_statement_successor(
                     ProgramPointKind::Exit,
                     (*next_state).clone(),
                 );
+                // Completing the switch completes the regions it ends.
+                for &exited in proof_context
+                    .constants
+                    .source_layout
+                    .exited_branch_regions(switch)
+                {
+                    record_statement_program_state(
+                        &mut execution.presentation.recorded_states,
+                        function_block,
+                        exited,
+                        ProgramPointKind::Exit,
+                        (*next_state).clone(),
+                    );
+                }
             }
             execution.core.state = (*next_state).into();
             if matches!(

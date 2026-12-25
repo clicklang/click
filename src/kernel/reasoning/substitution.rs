@@ -386,9 +386,11 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                     &source,
                     self.operand(),
                 );
-                rewrite
-                    .shared_machine_operand(root)
-                    .expect("substitution rewrites a stored word's root")
+                let rewritten = rewrite.shared_machine_operand(root);
+                if let Err(error) = integer_substitution_refusal(rewrite.refusal()) {
+                    return refused_substitution(error, word.clone());
+                }
+                rewritten.expect("substitution rewrites a stored word's root")
             }
         };
         StoredMachineTerm::from_root(rewritten.with_machine_observation_type(format))
@@ -716,8 +718,30 @@ pub(crate) fn try_substitute_bitvector_variable_in_proposition(
     from: Variable,
     to: &KernelTerm,
 ) -> Option<Proposition> {
+    budgeted_walk(|| walk_proposition(proposition, &BitvectorSubstitution::from_operand(from, to)))
+}
+
+/// [`try_substitute_bitvector_variable_in_proposition`] on one machine word.
+pub(in crate::kernel) fn try_substitute_bitvector_variable_in_word(
+    word: &StoredMachineTerm,
+    from: Variable,
+    to: &KernelTerm,
+) -> Option<StoredMachineTerm> {
+    budgeted_walk(|| substitute_bitvector_variable_in_word(word, from, to))
+}
+
+/// [`try_substitute_bitvector_variable_in_proposition`] on one address offset.
+pub(in crate::kernel) fn try_substitute_bitvector_variable_in_pointer_offset(
+    offset: &AddressOffset,
+    from: Variable,
+    to: &KernelTerm,
+) -> Option<AddressOffset> {
+    budgeted_walk(|| substitute_bitvector_variable_in_pointer_offset(offset, from, to))
+}
+
+fn budgeted_walk<T>(walk: impl FnOnce() -> T) -> Option<T> {
     let previous = BUDGETED_WALK.with(|walk| walk.replace(Some(false)));
-    let result = walk_proposition(proposition, &BitvectorSubstitution::from_operand(from, to));
+    let result = walk();
     let exhausted = BUDGETED_WALK.with(|walk| walk.replace(previous)) == Some(true);
     (!exhausted).then_some(result)
 }
@@ -961,10 +985,15 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             instance_schema: definition.instance_schema.clone(),
             thread_confined: definition.thread_confined,
             contains_mutex_authority: definition.contains_mutex_authority,
+            has_a_view: definition.has_a_view,
+            nests_a_view: definition.nests_a_view,
             authorized: definition.authorized,
             sealed: definition.sealed,
             reaches_population: definition.reaches_population,
+            may_own_allocation: definition.may_own_allocation,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
+            footprint_reads_memory: definition.footprint_reads_memory,
+            footprint_reads_only_owned_cells: definition.footprint_reads_only_owned_cells,
             fact_source_indices: definition.fact_source_indices.clone(),
             fact_source_spellings: definition.fact_source_spellings.clone(),
             name: definition.name.clone(),
@@ -1079,6 +1108,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
                 .collect(),
         ),
         contract_interface: std::sync::Arc::new(interface),
+        shared_static_storage: function.shared_static_storage,
         global_variables: function.global_variables.clone(),
         global_arrays: function.global_arrays.clone(),
         static_variables: function.static_variables.clone(),
@@ -1255,7 +1285,7 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
     fields: &ResourceFieldValues,
     s: &S,
 ) -> ResourceFieldValues {
-    ResourceFieldValues::from_stored((0..fields.len()).map(|index| {
+    let walked = ResourceFieldValues::from_stored((0..fields.len()).map(|index| {
         match fields.stored_field(index).expect("field index") {
             StoredResourceField::Input(value) => {
                 StoredResourceField::Input(walk_algebraic_value(&value, s))
@@ -1270,7 +1300,15 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
                 StoredResourceField::Algebraic(s.stored_algebraic_root(&root))
             }
         }
-    }))
+    }));
+    match fields.moment() {
+        Some(moment) => walked.with_moment(Some(crate::kernel::primitives::ResourceMoment {
+            memory: crate::kernel::intern_memory_ref(&s.memory(moment.memory())),
+            point: moment.point.clone(),
+            while_held: moment.while_held,
+        })),
+        None => walked,
+    }
 }
 
 fn walk_execution_state<S: VariableSubstitution + ?Sized>(
@@ -1402,6 +1440,8 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
             .with_borrow_dependency_state(state.resources.borrow_dependency_state()),
         borrow_ledger: state.borrow_ledger.clone(),
         borrow_participant: state.borrow_participant,
+        opened_resource_views: state.opened_resource_views.clone(),
+        held_since: None,
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),
@@ -1421,6 +1461,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         next_local_frame: state.next_local_frame,
         next_local_lifetime: state.next_local_lifetime,
         enclosing_frame_holds_locals: state.enclosing_frame_holds_locals,
+        returns_record: state.returns_record,
         observed_population_families: state.observed_population_families.clone(),
         population_effects: std::sync::Arc::new(crate::kernel::primitives::PopulationEffects {
             creation: state.population_effects.creation.clone(),
@@ -1580,8 +1621,13 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
             access_types: *access_types,
             label: label.clone(),
         },
-        ProgramStatement::Assert { condition, label } => ProgramStatement::Assert {
+        ProgramStatement::Assert {
+            condition,
+            exact,
+            label,
+        } => ProgramStatement::Assert {
             condition: s.program_expression(condition),
+            exact: *exact,
             label: label.clone(),
         },
         ProgramStatement::StepValue {
@@ -2062,12 +2108,7 @@ fn substitute_machine_operand<S: VariableSubstitution + ?Sized>(
 ) -> SharedMachineIntegerTerm {
     let root = value.producer();
     let Some(next) = substitute_machine_root(root, substitution, &mut Default::default()) else {
-        let error = if crate::instrumentation::deadline_exceeded_with_work(0) {
-            IntegerPureSubstitutionError::WorkLimitExceeded
-        } else {
-            IntegerPureSubstitutionError::UnsupportedCarrier
-        };
-        return refused_substitution(error, value.clone());
+        return refused_substitution(unfinished_walk(), value.clone());
     };
     if next == *root {
         return value.clone();
@@ -2182,6 +2223,7 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
     )
     .expect("pointer substitution preserves resource validity")
     .with_resource_arguments(resource.resource_arguments().to_vec());
+    substituted.intact_transfer = resource.intact_transfer;
     substituted.view_iteration = resource.view_iteration.as_deref().map(|(index, lo, hi)| {
         Box::new((
             index.clone(),
@@ -3150,6 +3192,27 @@ pub fn resolve_load_variables_from_registry(proposition: &Proposition) -> Propos
     resolved
 }
 
+/// The body of an algebraic quantifier with its variable `from` replaced by
+/// `to`. A value the walk cannot enter refuses the opening: leaving the bound
+/// variable there would let it match one left by another quantifier.
+pub fn open_algebraic_variable_in_proposition(
+    body: &Proposition,
+    from: Variable,
+    to: &AlgebraicTerm,
+) -> Result<Proposition, String> {
+    let (program, integer) = Default::default();
+    let algebraic = BTreeMap::from([(from, to.clone())]);
+    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_typed_variables(
+        &program, &integer, &algebraic,
+    );
+    let opened = rewrite.substitute_proposition(body);
+    match rewrite.refusal() {
+        Some(reason) => Err(format!("datatype substitution refused: {reason:?}")),
+        None if rewrite.replaced_anything() => Ok(opened),
+        None => Ok(body.clone()),
+    }
+}
+
 /// Capture-avoiding substitution for an algebraic quantifier variable.
 ///
 /// Algebraic values can contain C and Integer fields, but only algebraic
@@ -3171,7 +3234,17 @@ pub fn substitute_algebraic_variable_in_proposition(
     }
 
     match proposition {
-        Proposition::VolatileAccess(_) | Proposition::SequenceMembership { .. } => {
+        // An index such as `p[length(xs)]` puts the variable inside a memory
+        // or resource leaf, so these are rewritten like every other leaf: a
+        // leaf kept as written would keep the opened quantifier's binder.
+        Proposition::VolatileAccess(_)
+        | Proposition::SequenceMembership { .. }
+        | Proposition::MemoryLoadable { .. }
+        | Proposition::MemoryCanStore { .. }
+        | Proposition::MemoryReadDefined { .. }
+        | Proposition::ResourceSeparate { .. }
+        | Proposition::ResourceViewable { .. }
+        | Proposition::ResourceContains { .. } => {
             let source = AlgebraicTerm {
                 algebraic_type: to.algebraic_type.clone(),
                 node: AlgebraicTermNode::Variable(from),
@@ -3496,6 +3569,9 @@ fn collect_resource_field_bound_variables(
     fields: &crate::kernel::ResourceFieldValues,
     variables: &mut BTreeSet<Variable>,
 ) {
+    if let Some(moment) = fields.moment() {
+        collect_memory_bound_variables(moment.memory(), variables);
+    }
     for field in fields.roots() {
         collect_field_bound_variables(field, variables);
     }
@@ -3911,6 +3987,9 @@ fn collect_memory_bound_variables(memory: &SymbolicMemory, variables: &mut BTree
     {
         collect_pointer_bound_variables(pointer, variables);
     }
+    for start in crate::kernel::primitives::padded_starts(&memory.heap.padded_objects) {
+        collect_pointer_bound_variables(start, variables);
+    }
     for (pointer, byte) in memory.heap.initialized.partial_map().iter() {
         collect_pointer_bound_variables(pointer, variables);
         if let Some(value) = &byte.value {
@@ -3964,6 +4043,9 @@ fn collect_memory_bound_variables_entering(
                 collect_pointer_bound_variables(pointer, variables);
             }
         }
+    }
+    for start in memory.padded_starts_entering(base) {
+        collect_pointer_bound_variables(start, variables);
     }
     let before = base.heap.initialized.partial_map();
     let after = memory.heap.initialized.partial_map();
@@ -5046,6 +5128,16 @@ fn integer_substitution_refusal(
     }
 }
 
+/// Why a walk that reports only failure stopped: the enclosing budget ran
+/// out, or it met a value it cannot carry.
+fn unfinished_walk() -> IntegerPureSubstitutionError {
+    if crate::instrumentation::deadline_exceeded_with_work(0) {
+        IntegerPureSubstitutionError::WorkLimitExceeded
+    } else {
+        IntegerPureSubstitutionError::UnsupportedCarrier
+    }
+}
+
 fn integer_work(units: usize) -> Result<(), IntegerPureSubstitutionError> {
     if crate::instrumentation::deadline_exceeded_with_work(units) {
         Err(IntegerPureSubstitutionError::WorkLimitExceeded)
@@ -5498,8 +5590,7 @@ fn rewrite_integer_memory_loadable_with_walker(
         )) else {
             unreachable!("pointer rewrite changed its carrier")
         };
-        let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),)
-        else {
+        let Some(pointer) = term_source_0.pointer_value() else {
             unreachable!("pointer rewrite changed its carrier")
         };
         integer_substitution_refusal(walker.refusal())?;
@@ -5527,7 +5618,7 @@ fn rewrite_integer_memory_loadable_with_walker(
     else {
         unreachable!("pointer rewrite changed its carrier")
     };
-    let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),) else {
+    let Some(pointer) = term_source_0.pointer_value() else {
         unreachable!("pointer rewrite changed its carrier")
     };
     if walker.work_exhausted() {
@@ -6489,6 +6580,13 @@ fn map_bit_substitution_address(
         )
         .ok_or(());
     }
+    if matches!(
+        address.atom(),
+        AddressBase::Load(_) | AddressBase::SliceData(_)
+    ) {
+        let written = address.written().map_err(|_| ())?;
+        return Ok(substitution.pointer(written).into_shared());
+    }
     let offset = address.offset();
     let [mapped, _] =
         map_common_substitution_offsets(&[offset.clone(), offset.clone()], map_machine)?;
@@ -6588,7 +6686,9 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
             } = leaf.node()
             {
                 let arguments = arguments.each_ref().map(|argument| {
-                    map_machine(argument, *format).and_then(|value| value.shared_operand().cloned())
+                    map_machine(argument, *format).map(|value| {
+                        KernelTerm::retained_machine_operand(*format, value.operand_view())
+                    })
                 });
                 let [Some(left), Some(right)] = arguments else {
                     return Err(());
@@ -6645,6 +6745,18 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                 ));
             }
             let view = crate::kernel::BooleanOperandView::Shared(leaf);
+            if matches!(leaf.node(), KernelTermNode::PointerTermEqual { .. }) {
+                let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+                    &source,
+                    replacement,
+                );
+                rewrite.enable_registered_load_resolution();
+                let result = rewrite.rewrite_conditional_pointer_equality(&view.stored_field());
+                if let Err(error) = integer_substitution_refusal(rewrite.refusal()) {
+                    return refused_substitution(error, Err(()));
+                }
+                return result.map(|field| field.kernel_operand()).ok_or(());
+            }
             if let Some(offsets) = view.pointer_offsets() {
                 let offsets = map_common_substitution_offsets(&offsets, &mut map_machine)?;
                 return Ok(if crate::kernel::proof::term_rewrite::renaming() {
@@ -6724,6 +6836,14 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
     ) {
         return Some(condition.clone());
     }
+    if matches!(condition.node(), KernelTermNode::PointerTermEqual { .. }) {
+        let mut rewrite =
+            crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to);
+        rewrite.enable_registered_load_resolution();
+        return rewrite
+            .rewrite_conditional_pointer_equality(&view.stored_field())
+            .map(|field| field.kernel_operand());
+    }
     if crate::kernel::BooleanOperandView::Shared(condition).is_bool_value_form()
         || matches!(
             condition.node(),
@@ -6750,6 +6870,12 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
                     to.clone()
                 }
                 AddressBase::ExternalObject(variable) if *variable == from => to.object_identity(),
+                AddressBase::Load(_) | AddressBase::SliceData(_) => {
+                    let written = address.written().ok()?;
+                    return Some(
+                        substitute_pointer_variable_in_pointer(written, from, to).into_shared(),
+                    );
+                }
                 _ => return Some(address.clone()),
             };
             Some(SharedAddress::new(
@@ -6815,7 +6941,16 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     substitution
         .condition_root(&condition.kernel_operand())
         .and_then(StoredConditionTerm::from_root)
-        .unwrap_or_else(|| condition.clone())
+        .unwrap_or_else(|| {
+            // The walk could not rebuild this condition. It may stay as
+            // written only when it does not mention the variable.
+            let written = Proposition::condition_is(condition.clone(), true);
+            if crate::kernel::proposition_variables(&written).contains(&from) {
+                refused_substitution(unfinished_walk(), condition.clone())
+            } else {
+                condition.clone()
+            }
+        })
 }
 
 fn substitute_through_load_variable(
@@ -7023,7 +7158,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer(
     let offset = substitute_bitvector_variable_in_pointer_offset_cow(&pointer.offset, from, to);
     if matches!(
         pointer.base,
-        AddressBase::Load(_) | AddressBase::PureFunctionApplication(_)
+        AddressBase::Load(_) | AddressBase::SliceData(_) | AddressBase::PureFunctionApplication(_)
     ) {
         // Rewrite the defining load or call independently of the displacement.
         // Substituting a literal index must fold its scale just as it does
@@ -7458,6 +7593,10 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .iter()
                 .map(|(base, bytes)| (substitution.pointer(base), *bytes))
                 .collect(),
+            padded_objects: crate::kernel::primitives::map_padded_objects(
+                &memory.heap.padded_objects,
+                |start| substitution.pointer(start),
+            ),
             uninitialized_allocations: memory
                 .heap
                 .uninitialized_allocations
@@ -7485,6 +7624,12 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .zeroed_pending_allocations
                 .iter()
                 .map(|base| substitution.pointer(base))
+                .collect(),
+            reallocating_blocks: memory
+                .heap
+                .reallocating_blocks
+                .iter()
+                .map(|(old, result)| (substitution.pointer(old), substitution.pointer(result)))
                 .collect(),
             pending_reallocations: memory
                 .heap
@@ -7717,7 +7862,10 @@ fn substitute_pointer_variable_in_pointer(
     from: Variable,
     to: &Address,
 ) -> Address {
-    if matches!(&pointer.base, AddressBase::PureFunctionApplication(_)) {
+    if matches!(
+        &pointer.base,
+        AddressBase::PureFunctionApplication(_) | AddressBase::Load(_) | AddressBase::SliceData(_)
+    ) {
         return rewrite_substitution_address(
             pointer,
             crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to),
@@ -7808,6 +7956,8 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .iter()
                 .map(|block| substitute_pointer_variable_in_block(block, from, to))
                 .collect(),
+            // Heap blocks only: no pointer variable names one.
+            retired_heap_blocks: memory.forgotten.retired_heap_blocks.clone(),
             // Carried unrewritten, for the reason given in
             // `substitute_bitvector_variable_in_memory_contents`.
             forgotten_from: memory.forgotten.forgotten_from,
@@ -7869,6 +8019,10 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     )
                 })
                 .collect(),
+            padded_objects: crate::kernel::primitives::map_padded_objects(
+                &memory.heap.padded_objects,
+                |start| substitute_pointer_variable_in_pointer(start, from, to),
+            ),
             uninitialized_allocations: memory
                 .heap
                 .uninitialized_allocations
@@ -7901,6 +8055,17 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .zeroed_pending_allocations
                 .iter()
                 .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
+                .collect(),
+            reallocating_blocks: memory
+                .heap
+                .reallocating_blocks
+                .iter()
+                .map(|(old, result)| {
+                    (
+                        substitute_pointer_variable_in_pointer(old, from, to),
+                        substitute_pointer_variable_in_pointer(result, from, to),
+                    )
+                })
                 .collect(),
             pending_reallocations: memory
                 .heap
@@ -8639,7 +8804,9 @@ fn substitute_pointer_variable_in_spec_proposition(
                     SpecPredicateArgument::ArrayRef {
                         point: memory,
                         pointer,
+                        whole_state,
                     } => SpecPredicateArgument::ArrayRef {
+                        whole_state: *whole_state,
                         point: substitute_pointer_variable_in_spec_point(memory, from, to),
                         pointer: substitute_pointer_variable_in_spec_expression(pointer, from, to),
                     },
@@ -8734,8 +8901,13 @@ fn substitute_pointer_variable_in_spec_resource(
             end: substitute_pointer_variable_in_spec_expression(end, from, to),
             element_width: *element_width,
         },
-        SpecResource::Composite { name, arguments } => SpecResource::Composite {
+        SpecResource::Composite {
+            name,
+            arguments,
+            moment,
+        } => SpecResource::Composite {
             name: name.clone(),
+            moment: moment.clone(),
             arguments: arguments
                 .iter()
                 .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))
@@ -11183,10 +11355,66 @@ mod checked_singleton_substitution_tests {
                 &source,
             )
         };
+        // Matching a quantified fact to a goal renames the fact's binder.
+        let aligned = || {
+            crate::kernel::api::substitute_quantified_body_capture_free(
+                &source,
+                variable,
+                Variable(70_135),
+                &crate::kernel::Sort::INT32,
+            )
+        };
+        // Forty-one instances spend every limit below while one is formed.
+        let index = crate::kernel::test_terms::int32_variable(70_133);
+        let less_equal = |left: KernelTerm, right: KernelTerm| {
+            Box::new(Proposition::condition_is(
+                crate::kernel::test_terms::root_condition::signed_less_equal(left, right),
+                true,
+            ))
+        };
+        let literal = crate::kernel::test_terms::int32_literal;
+        let finite = crate::kernel::reasoning::forall_int32(
+            Variable(70_133),
+            Proposition::Implies(
+                Box::new(Proposition::And(
+                    less_equal(literal(0), index.clone()),
+                    less_equal(index.clone(), literal(40)),
+                )),
+                less_equal(index, crate::kernel::test_terms::int32_variable(70_134)),
+            ),
+        );
+        let enumerated = || {
+            crate::kernel::finite_forall_goal_instances(&finite, false)?
+                .map(|(_, instance)| instance)
+                .last()?
+        };
+        // The guided search also walks a lone index word and address offset.
+        let mut index_word = crate::kernel::test_terms::int32_variable(variable.0);
+        for other in 70_140..70_240 {
+            index_word = crate::kernel::test_terms::int32_add(
+                index_word,
+                crate::kernel::test_terms::int32_variable(other),
+            );
+        }
+        let any = source.clone();
+        let stored_word = crate::kernel::test_terms::stored(index_word.clone());
+        let word = || {
+            try_substitute_bitvector_variable_in_word(&stored_word, variable, &witness)
+                .map(|_| any.clone())
+        };
+        let scaled = crate::kernel::test_terms::scaled_int32_node(index_word, 4);
+        let offset = || {
+            try_substitute_bitvector_variable_in_pointer_offset(&scaled, variable, &witness)
+                .map(|_| any.clone())
+        };
         for walk in [
             &instantiate as &dyn Fn() -> Option<Proposition>,
+            &word,
+            &offset,
             &guided,
             &close,
+            &enumerated,
+            &aligned,
         ] {
             assert!(walk().is_some());
             for limit in [0, 4, 64] {

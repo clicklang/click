@@ -15,27 +15,58 @@ mod runtime;
 pub mod schema;
 pub mod source_statements;
 pub mod standard_library;
+mod symbols;
 pub(crate) use crate_inputs::CrateConfig;
 pub use import::PreparedRustImport;
 pub(crate) use import::{UnitConfig, load_unit, prepare_unit};
+
+/// Preserve source types for ownership. A box and a borrowed pointer can
+/// have the same logical type inside an enum but different resources.
+#[derive(Clone, Debug)]
+pub struct EnumInstance {
+    pub value_type: crate::kernel::TypeParameterName,
+    pub declaration: schema::Enum,
+}
+
+pub type EnumInstances = std::collections::BTreeMap<String, EnumInstance>;
+
+/// The exact Rust instances in scope, keyed by their importer names.
+/// A primitive has a carrier but no public constructor declaration.
+#[derive(Clone, Debug, Default)]
+pub struct ValueTypes {
+    pub carriers: std::collections::BTreeMap<String, crate::kernel::TypeParameterName>,
+    pub enums: EnumInstances,
+}
 
 /// Prepare the same contract-facing execution package as the other typed frontend.
 pub(crate) fn prepare_execution(
     import: &PreparedRustImport,
 ) -> Result<std::sync::Arc<crate::languages::PreparedExecution>, String> {
-    let (mut functions, layouts) =
-        lowering::lower_with_identity(import.export(), Some(import.identity()))?;
+    let ((mut functions, layouts), rust_types) =
+        lowering::lower_with_types(import.export(), Some(import.identity()))?;
     for function in &mut functions {
         function.interface_only = import.assumes(function.source_name());
     }
     let (contracts, library_models) = standard_library::contracts(import.export());
     Ok(std::sync::Arc::new(crate::languages::PreparedExecution {
+        value_layouts: lowering::value_layouts(import.export())?,
         functions,
         layouts,
         library_contracts: enum_declarations(import.export()) + &contracts,
         library_models,
         record_spellings: Default::default(),
+        cpp_virtual_methods: Default::default(),
+        cpp_record_paths: Default::default(),
         overload_paths: Default::default(),
+        rust_types,
+        // An instance's block is written out from its generic function's.
+        rust_copy_parameters: import
+            .export()
+            .functions
+            .iter()
+            .filter(|function| function.instance_of.is_none() && function.core_method.is_none())
+            .map(|function| (function.name.clone(), function.copy_parameters.clone()))
+            .collect(),
         rust_binding_conversions: import
             .export()
             .functions

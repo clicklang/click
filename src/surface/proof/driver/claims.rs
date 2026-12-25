@@ -532,6 +532,7 @@ fn check_return_interface_step<'a>(
     goal: impl FnOnce() -> SyntaxProposition,
     step: &DeferredPostExecutionTactic,
     prefix: Option<&mut ReturnPrefix<'a>>,
+    capture: Option<&mut ExpansionCapture>,
 ) -> Result<bool, ClickError> {
     let Some(tactic) = return_arm_source_step(step) else {
         return Ok(false);
@@ -543,14 +544,28 @@ fn check_return_interface_step<'a>(
         Some(active) => active,
         None => active.insert(ReturnInterface::open(state, goal())?),
     };
-    let marker = prefix.as_ref().map(|_| active.current().checkpoint());
+    // An interface can consume a step before the ordinary post-return
+    // cursor sees it. Keep the checked delta at that source occurrence.
+    let capture = capture.filter(|c| c.selects(&c.site, step.source_index));
+    let marker = (prefix.is_some() || capture.is_some()).then(|| active.current().checkpoint());
     active.step(&tactic, step.source_index)?;
-    if let (Some(prefix), Some(marker)) = (prefix, marker) {
+    if let Some(marker) = marker {
         let checked = active.current().certificate_since(&marker)?;
-        prefix.steps.insert(
-            step.source_index,
-            super::proof_object::ReturnStepEvidence::new(active.current(), checked),
-        );
+        if let Some(capture) = capture {
+            let site = capture.site.clone();
+            record_proof_site_tactic_expansion(
+                Some(capture),
+                &site,
+                step.source_index,
+                &checked.to_proof_tactics(),
+            );
+        }
+        if let Some(prefix) = prefix {
+            prefix.steps.insert(
+                step.source_index,
+                super::proof_object::ReturnStepEvidence::new(active.current(), checked),
+            );
+        }
     }
     Ok(true)
 }
@@ -695,7 +710,7 @@ fn interpret_return_arm<'a>(
             if active.is_none() && state.facts().holds_false() {
                 return Ok(false);
             }
-            check_return_interface_step(state, active, || goal.clone(), child, Some(prefix))
+            check_return_interface_step(state, active, || goal.clone(), child, Some(prefix), None)
                 .map_err(|error| current.error(error))
         },
         |(mut state, mut prefix, finishing), active, child, paths| {
@@ -1314,6 +1329,7 @@ fn check_return_routes<'a>(
 /// State belonging to checking one selected outcome. Its caller owns the
 /// resumable sequence and all enclosing goal and continuation decisions.
 struct ReturnOperations<'r, 'p> {
+    capture: Option<&'r mut ExpansionCapture>,
     proof: &'r mut Option<Proof<'p>>,
     locals: &'r mut DeferredOutcomeLocals,
     choices: &'r mut Vec<SurfacePathChoice>,
@@ -1359,6 +1375,7 @@ impl<'a, 'p>
             || super::checked_drivers::return_interface_facts(assertions),
             step,
             None,
+            self.capture.as_deref_mut(),
         )
     }
     fn resume(&mut self, goal: Self::Goal, joining: bool) -> Result<(), ClickError> {
@@ -1447,6 +1464,7 @@ impl<'a, 'p>
             surface_tactics,
             path_index,
             routed_by_arm,
+            ..
         } = self;
         let proof = &mut **proof;
         let routed_by_arm = *routed_by_arm;
@@ -2429,13 +2447,12 @@ pub(in crate::surface) fn prove_claims_by_implicit_tail(
 /// takes, when a claim reads the entry state: `if c { unfold(R(x)); ... }
 /// else { unfold(R(x)); }`, each arm executing to the exit.
 ///
-/// A resource whose body is `if c { owns S(..); }`, as an option of a box's
-/// type resource is, holds its contents only on one side of `c`. A claim
-/// that reads those contents at entry, `old(self.slot.value)`, needs them
-/// related to the reads the program makes after it has stored to the place,
-/// and the facts that relate them are the ones the unfolded body gives at
-/// entry. Splitting there is one case analysis on the resource's own
-/// condition, written out by expansion; the closer folds at the exit.
+/// A resource whose body is `if c { owns S(..); }` holds its contents
+/// only on one side of `c`. When a claim reads those contents at entry,
+/// unfolding there supplies facts that relate those reads to the ones
+/// the program makes after a store. Splitting there is one case analysis
+/// on the resource's own condition. Expansion writes out both arms,
+/// and the closer folds at the exit.
 fn entry_type_resource_split(
     function_block: &FunctionBlock,
     claims: &[FunctionClaimRef<'_>],
@@ -2463,9 +2480,25 @@ fn entry_type_resource_split(
         let definition = resource_environment.get(name)?;
         let body = definition.composite_body()?;
         let condition = body.condition()?;
-        let [inner @ ResourceClause::Declared { .. }] = body.contains() else {
+        let [
+            inner @ ResourceClause::Declared {
+                arguments: fields, ..
+            },
+        ] = body.contains()
+        else {
             return None;
         };
+        // A Boolean split cannot bind an enum's payload. Leave its
+        // resource folded for a call that takes the whole value. A match
+        // supplies the constructor when a proof needs to open it.
+        if fields.iter().any(|field| {
+            matches!(
+                field,
+                SyntaxTerm::ProgramExpression(crate::kernel::ProgramExpression::EnumField { .. })
+            )
+        }) {
+            return None;
+        }
         if definition.parameters().len() != arguments.len() {
             return None;
         }
@@ -2945,6 +2978,7 @@ fn closing_goal_error(claim: &str, reason: crate::kernel::EnsureGoalRefusal) -> 
             | ExecutionLimit::BoolOrdered
             | ExecutionLimit::PureFunctionArity { .. }
             | ExecutionLimit::PureFunctionArgumentType(_)
+            | ExecutionLimit::IntegerConversionOutOfRange(_)
             | ExecutionLimit::MixedBoolArms
             | ExecutionLimit::LoopIterationsUnbound,
         ) => diagnostic.with_proof_refusal(ProofRefusal::Contract),
@@ -5776,6 +5810,22 @@ fn finish_ordered_proof<'a>(
                         );
                     }
 
+                    // The body threw, but the function boundary refused this
+                    // path, as it does when a live allocation is lost. No
+                    // claim is vacuous on it; report the refusal itself.
+                    if let Some(proof) = &outcome_proof
+                        && claims.iter().any(|claim| claim.is_vacuous_for(&outcome))
+                        && let Some(checked) = completed_execution.paths().get(path_index)
+                        && let Proposition::ProgramFunctionVerifies {
+                            outcome: FunctionOutcome::RuntimeError(error),
+                            ..
+                        } = implication_body(checked.theorem().proposition())
+                    {
+                        return Err(proof.contract_closing_error(
+                            crate::kernel::ContractClosingRefusal::Runtime(error.clone()),
+                        ));
+                    }
+
                     let mut closures = claims
                         .iter()
                         .map(|claim| {
@@ -5978,6 +6028,10 @@ fn finish_ordered_proof<'a>(
                         } else {
                             return_sequence.next_selected(
                                 &mut ReturnOperations {
+                                    capture: expansion_capture.as_deref_mut().filter(|c| {
+                                        direct_view.context.constants.proof_site.as_ref()
+                                            == Some(&c.site)
+                                    }),
                                     proof: &mut outcome_proof,
                                     locals: &mut deferred_locals,
                                     choices: &mut surface_post_choices,

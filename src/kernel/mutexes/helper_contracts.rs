@@ -554,7 +554,7 @@ pub(in crate::kernel) fn apply_call_effect(
             assumptions,
         )
         .ok_or("protected helper state has no checked memory footprint")?;
-        site.install(&mut next, memory);
+        site.install(&mut next, memory, &ranges, assumptions);
         // The path that installs this payload made its mint, unless the
         // opaque acquisition below mints its own instance instead.
         if !(next.preserves_mutex_protocols && effect == HelperEffect::Acquire) {
@@ -790,6 +790,7 @@ mod tests {
             &PureFactContext::new(),
             None,
         )
+        .is_ok()
     }
 
     #[test]

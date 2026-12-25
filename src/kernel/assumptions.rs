@@ -1078,6 +1078,7 @@ pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resourc
             let (right_start, right_end) = right.retained_bounds();
             left.element_width() == right.element_width()
                 && left.kind() == right.kind()
+                && left.holes() == right.holes()
                 && resource_words_equal_ignoring_memories(
                     left_start.operand_view(),
                     right_start.operand_view(),
@@ -3146,7 +3147,10 @@ impl<'a> MemoryLoadCollector<'a> {
             } => {
                 let read =
                     AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
-                self.memory_read_descriptor(read.written_read_parts(), Some(ABSTRACT_VALUE_WIDTH))
+                self.memory_read_descriptor(
+                    read.written_read_parts(),
+                    Some(TypeParameterName::of(&term.algebraic_type).cell_width()),
+                )
             }
             AlgebraicTermNode::If {
                 condition,
@@ -3966,31 +3970,54 @@ impl PureFactContext {
     /// `same_allocation(p, q)`: the two pointers were derived from one
     /// allocation, so their provenances are one class, and neither is null.
     fn adjust_same_allocation_fact(&mut self, proposition: &Proposition) {
-        let Some((left, right)) = same_allocation_pointers(proposition) else {
+        let Some((left, right)) = same_allocation_pointers(proposition)
+            .or_else(|| pointer_distance_pointers(proposition))
+        else {
             return;
         };
-        self.equality_graph.admitted.provenance_graph.insert(
-            left.provenance(),
-            right.provenance(),
-            |a, _| a.clone(),
-        );
+        self.join_provenances(left.provenance(), right.provenance());
         for pointer in [left, right] {
-            self.equality_graph.admitted.nonnull_allocations = self
-                .equality_graph
-                .admitted
-                .nonnull_allocations
-                .with_value(pointer.provenance().object_identity());
+            self.mark_allocation_nonnull(pointer.provenance());
         }
     }
 
-    /// Whether a stated `same_allocation` names this allocation, so that a
-    /// pointer derived from it is not null. One indexed lookup.
-    pub(in crate::kernel) fn allocation_known_nonnull(&self, allocation: &Address) -> bool {
-        crate::instrumentation::record_deterministic_work(1);
+    /// Joins two provenance classes. A class known to be an allocation keeps
+    /// that under its new representative.
+    fn join_provenances(&mut self, left: &Address, right: &Address) {
+        let nonnull = [left, right]
+            .into_iter()
+            .any(|provenance| self.allocation_known_nonnull(provenance));
         self.equality_graph
             .admitted
-            .nonnull_allocations
-            .contains(&allocation.object_identity())
+            .provenance_graph
+            .insert(left, right, |a, _| a.clone());
+        if nonnull {
+            self.mark_allocation_nonnull(left);
+        }
+    }
+
+    fn mark_allocation_nonnull(&mut self, provenance: &Address) {
+        let admitted = &mut self.equality_graph.admitted;
+        let class = admitted.provenance_graph.representative(provenance);
+        for address in [provenance, &class] {
+            admitted.nonnull_allocations = admitted
+                .nonnull_allocations
+                .with_value(address.object_identity());
+        }
+    }
+
+    /// Whether a stated `same_allocation` names this allocation, or one stated
+    /// to be the same, so that a pointer derived from it is not null. Two
+    /// indexed lookups.
+    pub(in crate::kernel) fn allocation_known_nonnull(&self, allocation: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let admitted = &self.equality_graph.admitted;
+        let nonnull = |address: &Address| {
+            admitted
+                .nonnull_allocations
+                .contains(&address.object_identity())
+        };
+        nonnull(allocation) || nonnull(&admitted.provenance_graph.representative(allocation))
     }
 
     /// `same_allocation(p, q)` holds: both pointers are not null and their
@@ -4014,9 +4041,8 @@ impl PureFactContext {
             Proposition::Equal(
                 term_source_0 @ Term::ProgramValue(_),
                 term_source_1 @ Term::ProgramValue(_),
-            ) if let Some(ProgramValue::Pointer(left)) = term_source_0.program_value_native()
-                && let Some(ProgramValue::Pointer(right)) =
-                    term_source_1.program_value_native() =>
+            ) if let Some(left) = term_source_0.pointer_value()
+                && let Some(right) = term_source_1.pointer_value() =>
             {
                 (left, right)
             }
@@ -4035,11 +4061,7 @@ impl PureFactContext {
             .admitted
             .pointer_equalities
             .with_value(key);
-        self.equality_graph.admitted.provenance_graph.insert(
-            left.provenance(),
-            right.provenance(),
-            |a, _| a.clone(),
-        );
+        self.join_provenances(left.provenance(), right.provenance());
         if left.bounds().is_none()
             && right.bounds().is_none()
             && !left.bounds_are_known()
@@ -4592,8 +4614,47 @@ impl PureFactContext {
         self.equality_graph.exactly_aliased_pointers()
     }
 
+    /// The pointers a constant displacement from `pointer`, itself included,
+    /// that a fact states equal to another. Visits those alone.
+    pub(in crate::kernel) fn aliased_pointers_on_line_of(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<Item = &Address> {
+        self.equality_graph.aliased_pointers_on_line_of(pointer)
+    }
+
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
         self.equality_graph.exact_pointer_aliases(pointer)
+    }
+
+    /// The addresses in other blocks of the pointers a fact states to be the
+    /// very pointer at `pointer`: the same address into the same object. A C
+    /// comparison states only equal addresses and is left out.
+    pub(in crate::kernel) fn stated_same_pointers<'a>(
+        &'a self,
+        pointer: &'a Address,
+    ) -> impl Iterator<Item = &'a Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.exact_pointer_aliases(pointer).filter(move |alias| {
+            let key = if pointer < *alias {
+                StoredConditionTerm::address_equal(pointer, alias)
+            } else {
+                StoredConditionTerm::address_equal(alias, pointer)
+            };
+            self.equality_graph
+                .admitted
+                .pointer_address_sources
+                .get(&key)
+                .is_some_and(|sources| {
+                    sources.iter().any(|source| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        matches!(
+                            source.pointer_equality(),
+                            Some(crate::kernel::PointerEquality::Pointer(_))
+                        )
+                    })
+                })
+        })
     }
 
     /// The pointers a chain of recorded cross-block equalities joins to
@@ -6423,7 +6484,7 @@ impl PureFactContext {
     /// block-pair index. A composition's same-block separations are not
     /// here: they are asked of the composition when a query needs one
     /// ([`Self::composition_separated_members`]).
-    pub(super) fn memory_separation_candidates(
+    pub(in crate::kernel) fn memory_separation_candidates(
         &self,
         left: &AddressBase,
         right: &AddressBase,
@@ -6499,6 +6560,9 @@ impl PureFactContext {
                 if let Some((a, b)) = source
                     .partition_memory_member_at(left, borrowed, &contains_left)
                     .zip(source.partition_memory_member_at(right, !borrowed, &contains_right))
+                    // A literal is shared storage: what this function only
+                    // views may be the literal it holds.
+                    && !(if borrowed { b } else { a }).is_string_literal()
                     && !self.memory_ranges_overlap_after_base_equality(a, b)
                 {
                     record_implicit_consulted_premises(
@@ -6869,7 +6933,39 @@ impl PureFactContext {
             .contains(ReasoningPolicy::ASSUME_ENTRY_CLAUSE_SPANS)
     }
 
+    /// Evaluate the address `defined(&p->f)` claims. A specification's member
+    /// selection owes nothing as a term; as this claim it owes that `p`'s
+    /// bounds cover the member, the fact an entry requirement assumes.
+    pub(crate) fn claim_member_coverage(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::CLAIM_MEMBER_COVERAGE)
+    }
+
+    pub(in crate::kernel) fn assume_clause_places(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::ASSUME_CLAUSE_PLACES)
+    }
+
+    pub(in crate::kernel) fn assumes_clause_places(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::ASSUME_CLAUSE_PLACES)
+    }
+
+    /// Check the place of a resource clause that is not already established.
+    pub(in crate::kernel) fn owe_clause_places(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::OWE_CLAUSE_PLACES)
+    }
+
+    pub(in crate::kernel) fn owes_clause_places(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::OWE_CLAUSE_PLACES)
+    }
+
+    pub(crate) fn claims_member_coverage(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::CLAIM_MEMBER_COVERAGE)
+    }
+
     /// Project a held resource's body using the domains its fold established.
+    /// They include that every cell an operand of the body reads was written.
     /// Ordinary entry requirements and new folds keep their domain obligations.
     pub fn assume_held_resource_domains(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
@@ -7381,9 +7477,8 @@ impl PureFactContext {
             Proposition::Equal(
                 term_source_0 @ Term::ProgramValue(_),
                 term_source_1 @ Term::ProgramValue(_),
-            ) if let Some(ProgramValue::Pointer(left)) = term_source_0.program_value_native()
-                && let Some(ProgramValue::Pointer(right)) =
-                    term_source_1.program_value_native() =>
+            ) if let Some(left) = term_source_0.pointer_value()
+                && let Some(right) = term_source_1.pointer_value() =>
             {
                 self.equality_graph
                     .admitted
@@ -7404,8 +7499,12 @@ impl PureFactContext {
             }
             Proposition::Predicate { .. } => {
                 self.equality_graph.knows_pointer_predicate(proposition)
+                    || self.knows_member_coverage(proposition)
                     || same_allocation_pointers(proposition)
                         .is_some_and(|(left, right)| self.knows_same_allocation(left, right))
+                    || pointer_distance_pointers(proposition).is_some_and(|(left, right)| {
+                        crate::kernel::eval::pointer_distance_follows(self, left, right)
+                    })
             }
             Proposition::ConditionIs(condition, value)
                 if condition.producer_view().constant().is_some() =>
@@ -7515,6 +7614,17 @@ impl PureFactContext {
             .knows_overflow(format, operation, operands, value)
     }
 
+    /// Whether `condition` says that a distance stated for its two pointers,
+    /// at its width, is a whole number of elements. Its shape names the pair,
+    /// so this is one indexed lookup.
+    fn states_whole_distance(&self, condition: crate::kernel::BooleanOperandView<'_>) -> bool {
+        crate::kernel::eval::whole_distance_parts(condition).is_some_and(|(left, right, width)| {
+            self.equality_graph
+                .stated_pointer_distance(&left, &right, Some(width))
+                .is_some()
+        })
+    }
+
     fn knows_condition_or_stated_separation(
         &self,
         field: &StoredConditionTerm,
@@ -7526,6 +7636,9 @@ impl PureFactContext {
         let view = field.producer_view();
         if let Some((format, operation, operands)) = view.overflow() {
             return self.knows_overflow_in_equality_graph(format, operation, operands, value);
+        }
+        if value && self.states_whole_distance(view) {
+            return true;
         }
         let sign_bit_known = |equivalents: Vec<StoredConditionTerm>| {
             equivalents.into_iter().any(|equivalent| {
@@ -9596,6 +9709,7 @@ impl PropositionDerivation {
                     && instances.iter().all(|proof| {
                         expected
                             .next()
+                            .flatten()
                             .is_some_and(|conclusion| proof.conclusion == conclusion)
                             && proof.check(available)
                     })
@@ -9764,7 +9878,7 @@ pub(in crate::kernel) fn memory_range_shallowly_contained(
 /// This is `memory_range_covers`'s structural arm, so it gates every `owns` and
 /// `views` entailment, contract-effect coverage and `free` span. It concluded
 /// containment from two affine differences of modular terms read as signed
-/// orders, and that is the same misreading `bitvector_index_outside_range_shallow`
+/// orders, and that is the same misreading `bitvector_access_outside_range_shallow_view`
 /// carried, in the direction where it is unsound: a difference of `2^32` is not
 /// "at or after", it is "the same element".
 ///
@@ -10782,31 +10896,35 @@ fn range_count_is_nonnegative(range: &MemoryRange, assumptions: Option<&PureFact
     })
 }
 
-/// Whether an affine constant difference from a range's start places the index
-/// outside a range spanning at most `count_bound` elements.
+/// Whether an affine constant difference from a range's start places the `span`
+/// elements from the index outside a range of at most `count_bound` elements.
 ///
 /// The difference is the true one modulo `2^32`; taking its residue, the index
 /// sits `residue` elements above the start or `residue - 2^32` below it. The
 /// second is negative, so below the start either way; the first is outside once
 /// it reaches the element count. A residue above any bound on that count is
 /// therefore outside the range under both readings, with no no-overflow fact
-/// needed.
-fn affine_offset_from_start_is_outside(difference: i64, count_bound: i64) -> bool {
-    difference.rem_euclid(1i64 << 32) > count_bound
+/// needed. Below the start, the whole span must also end by it.
+fn affine_offset_from_start_is_outside(difference: i64, count_bound: i64, span: i64) -> bool {
+    let residue = difference.rem_euclid(1i64 << 32);
+    residue > count_bound && residue + span <= 1i64 << 32
 }
 
-/// Whether an affine constant difference from a range's *end* places the index
-/// at or above the range, for a range spanning at most `count_bound` elements.
+/// Whether an affine constant difference from a range's *end* places the
+/// `span` elements from the index outside the range, for a range spanning at most `count_bound` elements.
 ///
 /// The index sits `residue` elements above the end, so its offset from the
 /// start is `residue + count`. That stays at or above the count — outside —
 /// unless it wraps, which it cannot while `residue + count` is below `2^32`.
-fn affine_offset_from_end_is_outside(difference: i64, count_bound: i64) -> bool {
-    difference.rem_euclid(1i64 << 32) < (1i64 << 32) - count_bound
+/// Read as below the start, the whole span ends by it under the same bound.
+fn affine_offset_from_end_is_outside(difference: i64, count_bound: i64, span: i64) -> bool {
+    difference.rem_euclid(1i64 << 32) + count_bound + span <= 1i64 << 32
 }
 
-fn bitvector_index_outside_range_shallow_view(
+/// Whether the `span` elements from `index` all lie outside `start..end`.
+fn bitvector_access_outside_range_shallow_view(
     index: MachineOperandView<'_>,
+    span: u32,
     start: RangeBound<'_>,
     end: RangeBound<'_>,
     element_width: u32,
@@ -10817,19 +10935,34 @@ fn bitvector_index_outside_range_shallow_view(
         signed_index_constant(start.view()),
         signed_index_constant(end.view()),
     ) {
-        return index < start || end <= index;
+        return index + i64::from(span) <= start || end <= index;
     }
-    if assumptions.selected_stored_comparison_value(&index_comparison(
-        CompareRelation::LessThan,
-        index,
-        start.view(),
-    )) == Some(true)
-        || assumptions.has_exact_order_path_views(index, start.view(), true)
-        || assumptions.selected_stored_comparison_value(&index_comparison(
-            CompareRelation::LessEqual,
-            end.view(),
-            index,
+    // An access below the range ends there only if its last element does. That
+    // element is named for a constant index alone: `index + span - 1` is a
+    // modular sum, which orders nothing for a symbolic one.
+    let last = if span == 1 {
+        index.try_retain(MachineIntegerType::Int32)
+    } else {
+        signed_index_constant(index)
+            .and_then(|index| i32::try_from(index + i64::from(span) - 1).ok())
+            .and_then(|last| {
+                MachineOperandView::Shared(&KernelTerm::int32_literal(last as u32))
+                    .try_retain(MachineIntegerType::Int32)
+            })
+    };
+    if last.is_some_and(|last| {
+        let last = last.operand_view();
+        assumptions.selected_stored_comparison_value(&index_comparison(
+            CompareRelation::LessThan,
+            last,
+            start.view(),
         )) == Some(true)
+            || assumptions.has_exact_order_path_views(last, start.view(), true)
+    }) || assumptions.selected_stored_comparison_value(&index_comparison(
+        CompareRelation::LessEqual,
+        end.view(),
+        index,
+    )) == Some(true)
         || assumptions.has_exact_order_path_views(end.view(), index, false)
     {
         return true;
@@ -10844,9 +10977,10 @@ fn bitvector_index_outside_range_shallow_view(
         return false;
     };
     affine_bitvector_difference_constant_views(index, start.view())
-        .is_some_and(|offset| affine_offset_from_start_is_outside(offset, count_bound))
-        || affine_bitvector_difference_constant_views(index, end.view())
-            .is_some_and(|offset| affine_offset_from_end_is_outside(offset, count_bound))
+        .is_some_and(|offset| affine_offset_from_start_is_outside(offset, count_bound, span.into()))
+        || affine_bitvector_difference_constant_views(index, end.view()).is_some_and(|offset| {
+            affine_offset_from_end_is_outside(offset, count_bound, span.into())
+        })
 }
 
 /// Whether a pointer addresses one of the cells of `base[start..end)`, from
@@ -10958,7 +11092,11 @@ impl ProofObligation {
                 };
                 return established_bound(first) && established_bound(second);
             }
-            if assumptions.states_required_goal(goal) || reflexive_guard(goal) {
+            if assumptions.states_required_goal(goal)
+                || reflexive_guard(goal)
+                || crate::kernel::proof::fact_reasoning::uintn::checks(goal, &[])
+                || crate::kernel::proof::fact_reasoning::uintn::stated_endpoint(goal, assumptions)
+            {
                 return true;
             }
             match goal {
@@ -16141,7 +16279,7 @@ pub(in crate::kernel) fn exact_affine_index_difference_views(
     .then_some(residue)
 }
 
-fn held_index_add_nonoverflow(
+pub(in crate::kernel) fn held_index_add_nonoverflow(
     a: &PureFactContext,
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
@@ -16199,18 +16337,30 @@ fn affine_bitvector_difference_atom_views(
 pub(in crate::kernel) fn same_allocation_pointers(
     proposition: &Proposition,
 ) -> Option<(&Pointer, &Pointer)> {
+    pointer_pair_of(crate::kernel::SAME_ALLOCATION_PREDICATE_NAME, proposition)
+}
+
+/// The two pointers of a retained pointer-distance fact.
+pub(in crate::kernel) fn pointer_distance_pointers(
+    proposition: &Proposition,
+) -> Option<(&Pointer, &Pointer)> {
+    pointer_pair_of(crate::kernel::POINTER_DISTANCE_PREDICATE_NAME, proposition)
+}
+
+fn pointer_pair_of<'a>(
+    predicate: &str,
+    proposition: &'a Proposition,
+) -> Option<(&'a Pointer, &'a Pointer)> {
     let Proposition::Predicate { name, arguments } = proposition else {
         return None;
     };
-    if name != crate::kernel::SAME_ALLOCATION_PREDICATE_NAME {
+    if name != predicate {
         return None;
     }
     let [_, left, right] = arguments.as_slice() else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(left)), Some(ProgramValue::Pointer(right))) =
-        (left.program_value_native(), right.program_value_native())
-    else {
+    let (Some(left), Some(right)) = (left.pointer_value(), right.pointer_value()) else {
         return None;
     };
     Some((left, right))
@@ -16219,6 +16369,11 @@ pub(in crate::kernel) fn same_allocation_pointers(
 #[cfg(test)]
 mod same_allocation_scaling_tests {
     include!("../scaling_tests/kernel/assumptions/same_allocation_tests.rs");
+}
+
+#[cfg(test)]
+mod pointer_distance_scaling_tests {
+    include!("../scaling_tests/kernel/assumptions/pointer_distance_tests.rs");
 }
 
 /// The truth-index condition and value of an algebraic equation

@@ -616,7 +616,16 @@ impl ExecutionValue {
 
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn into_native(self) -> ProgramValue {
-        self.try_into_native().expect("machine expression result")
+        // An indexed read has no native carrier until its load is registered.
+        let evaluated = self.shared().cloned();
+        self.try_into_native()
+            .or_else(|refusal| match evaluated {
+                Some(root) if root.register_evaluated_reads() => {
+                    Self::Shared(root).try_into_native()
+                }
+                _ => Err(refusal),
+            })
+            .expect("machine expression result")
     }
 
     /// [`Self::into_native`], with the export's refusal for a shared term
@@ -2702,6 +2711,20 @@ impl RetainedProgramValue {
             return None;
         };
         Some((&word.numeric, &word.pointer))
+    }
+
+    /// The numeric word of an address (`p as uint64`) or of a tag on one,
+    /// whose spelling lowers back to this complete value. A complete word that
+    /// was passed in or loaded has an identity its number does not determine.
+    pub fn computed_address_word(&self) -> Option<KernelTerm> {
+        match &self.0.value {
+            StoredProgramPayload::PointerInteger { word, .. }
+                if !matches!(word.kind, PointerIntegerKind::Word { .. }) =>
+            {
+                word.numeric.producer_root()
+            }
+            _ => None,
+        }
     }
 
     pub(in crate::kernel) fn same_producer(&self, other: &Self) -> bool {

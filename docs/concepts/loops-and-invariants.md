@@ -404,6 +404,12 @@ The same control transfers work inside proof `if` and `match` arms.
 See `mdtests/loop_body_break_in_branch_arm_leaves_join.md` and
 `mdtests/loop_body_break_in_match_arm.md`.
 
+That covers a transfer to the loop being proved. When a loop, `switch` or C++
+handler that the proof has stepped into surrounds the `branch`, its `break`,
+`continue` or caught `throw` goes there instead, and the arm must write
+`finish()` first
+(`mdtests/a_finished_arm_breaks_out_of_the_inner_loop.md`).
+
 A `return` is terminal for the whole function. It owes neither the loop's
 invariant and ranking bundle nor a join with the loop's ordinary successor.
 The returning arm proves the function's contract. The other arms can
@@ -448,6 +454,10 @@ states about its own match binders are not exported, because the proof after
 the loop cannot name them. Restate them about the loop's binders in an
 `otherwise` block, which runs at that exit
 (`mdtests/do_while_otherwise_restates_exit_facts.md`).
+A `loop ensuring` fact that only the last pass establishes needs the same block,
+and its refusal says so
+(`mdtests/loop_ensuring_after_a_do_while_needs_otherwise.md`,
+`mdtests/loop_ensuring_after_a_do_while_uses_otherwise.md`).
 
 ### Exits that reach different states
 
@@ -611,6 +621,19 @@ loop {
 The arithmetic invariants prove access bounds. The loop's owned resources
 summarize what memory the loop may write; with no clause of its own it may
 write exactly what the function owns.
+
+The body can read the function's other memory, but it cannot leave a view of
+that memory in a resource: the function could write or free it after the loop.
+Write `owns` for the memory in the resource body, or take it as a `views` input
+of the function
+(`mdtests/a_loop_body_may_not_store_a_view_the_loop_does_not_declare.md`).
+
+At the back edge, a resource the loop holds covers what its body reads there,
+not what it read at the head. With `owns d[0..*n]` in the body of `vec(n, d)`, a
+loop that stores a larger `*n` must hold the added cells to end its pass with
+`vec(n, d)`, and one that stores a smaller `*n` still holds the cells left over
+(`mdtests/a_loop_that_lengthens_a_resource_does_not_reach_its_head.md`,
+`mdtests/a_loop_may_exchange_the_lengths_of_two_resources.md`).
 
 A loop that declares a resource havocs all memory the resource owns, so the
 cells such a loop never writes keep their values only through a frame

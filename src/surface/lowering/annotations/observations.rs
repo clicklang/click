@@ -11,10 +11,13 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<ClickType>, String> {
-        let checked =
-            crate::surface::validation::validate_query(expression, self.definitions, |name| {
-                typing
-                    .binding_click_type(name)
+        let checked = crate::surface::validation::validate_query(
+            expression,
+            self.definitions,
+            |name| {
+                name.written()
+                    .and_then(|name| self.contract_result_type(name, typing))
+                    .or_else(|| typing.binding_click_type(name))
                     .or_else(|| typing.algebraic_binding_click_type(name))
                     .or_else(|| typing.program_binding_click_type(name))
                     .or_else(|| {
@@ -33,7 +36,9 @@ impl Elaborator<'_> {
                             .map(InterfaceType::from)
                             .map(ClickType::Program)
                     })
-            })?;
+            },
+            |name| self.qualified_program_type(name, typing),
+        )?;
         Ok(self.infer_value_type(expression, typing)?.or(checked))
     }
 
@@ -45,9 +50,27 @@ impl Elaborator<'_> {
         operand: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<ClickType>, String> {
+        if let SyntaxTerm::MachineContext(ty, _) = operand {
+            return Ok(Some(machine_context::rigid_type(*ty)));
+        }
         integer_inference::infer(operand, integer_inference::Context::Value, &|leaf| {
             self.observed_leaf_type(leaf, typing)
         })
+    }
+
+    /// The body of a let sees the same local type in a static query,
+    /// an evaluated package and a calculation. Infer the initializer in
+    /// its original scope, before shadowing any name.
+    pub(super) fn let_binding_type(
+        &self,
+        declared: Option<&ClickType>,
+        value: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<Option<ClickType>, String> {
+        match declared {
+            Some(ty) => Ok(Some(ty.clone())),
+            None => self.infer_value_type(value, typing),
+        }
     }
 
     fn observed_leaf_type(
@@ -64,10 +87,7 @@ impl Elaborator<'_> {
                 value,
                 body,
             } => {
-                let declared = match click_type {
-                    Some(ty) => Some(ty.clone()),
-                    None => self.infer_value_type(value, typing)?,
-                };
+                let declared = self.let_binding_type(click_type.as_ref(), value, typing)?;
                 return self.infer_value_type(body, &typing.with_local_type(name, declared));
             }
             // A proof can name an expression call directly, including
@@ -133,7 +153,7 @@ impl Elaborator<'_> {
             generics::check_packable(
                 ty,
                 self.definitions.functions.datatypes()?,
-                self.definitions.packable_parameters,
+                self.definitions.type_bounds,
             )?;
             let key = super::click_type_to_algebraic_value_type(ty)?;
             let declarations = self.definitions.functions.datatypes()?;

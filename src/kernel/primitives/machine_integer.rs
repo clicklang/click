@@ -411,6 +411,9 @@ impl MachineIntegerType {
         if let Some(destination) = value.integer_conversion_destination() {
             return destination == self;
         }
+        if value.unsigned_wide_operation(self) {
+            return true;
+        }
         matches!(value.cast(), Some((MachineCastSpelling::Generic, source, destination, operand))
             if destination == self && operand.accepts_cast_operand(source))
     }
@@ -572,7 +575,7 @@ mod tests {
             )],
         ));
         let opaque = AlgebraicType::parameter("load_tests::T".into());
-        assert!(!TypeParameterName::of(&library).has_abstract_size());
+        assert!(!TypeParameterName::of(&library).is_type_parameter());
         assert!(TypeParameterName::of(&opaque).has_abstract_size());
         let hash = |term: &WrittenMachineRead| {
             let mut state = std::collections::hash_map::DefaultHasher::new();

@@ -1444,7 +1444,7 @@ impl super::ProofSearch<PureFactContext> {
             .map(|instance| {
                 crate::kernel::search::ProofSearch::derive_proposition_using(
                     context,
-                    &instance,
+                    &instance?,
                     extended_rules,
                 )
                 .map(|proof| *proof)

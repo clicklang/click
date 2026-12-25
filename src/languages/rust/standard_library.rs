@@ -45,6 +45,7 @@ const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["Vec", "new"], CORE_LIBRARY),
     (&["Vec", "with_capacity"], CORE_LIBRARY),
     (&["Vec", "push"], CORE_LIBRARY),
+    (&["Vec", "pop"], CORE_LIBRARY),
     (&["Vec", "len"], CORE_LIBRARY),
     (&["Vec", "index"], CORE_LIBRARY),
     (&["slice", "swap"], CORE_LIBRARY),
@@ -272,6 +273,7 @@ mod tests {
             logical_source: String::new(),
             records: vec![],
             enums: vec![],
+            value_layouts: vec![],
             functions: vec![Function {
                 sites: Vec::new(),
                 name: "__rust_q_I3_u32_I11_checked_add".into(),
@@ -284,6 +286,7 @@ mod tests {
                 external: true,
                 captures: 0,
                 implements: None,
+                copy_parameters: Default::default(),
                 instance_of: None,
                 core_method: Some("click::rust::u32::checked_add".into()),
                 span,

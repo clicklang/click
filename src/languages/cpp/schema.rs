@@ -469,6 +469,11 @@ pub struct CppRecord {
     /// which no field names and nothing but dispatch reads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub polymorphic: bool,
+    /// The virtual methods a polymorphic class declares, in order, each as
+    /// its source writes it. Linked sources must agree on them. A capture
+    /// made before they were recorded has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_methods: Option<Vec<String>>,
     pub destructor: Option<CppFunctionReference>,
     pub span: CppSpan,
 }
@@ -529,6 +534,11 @@ pub struct CppProfile {
 #[serde(deny_unknown_fields)]
 pub struct CppFunction {
     pub declaration_id: String,
+    /// The linker symbol of an externally visible project function, which
+    /// `declaration_id` does not determine for a template's instance or an
+    /// ABI-tagged function.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_symbol: Option<String>,
     pub name: String,
     /// Its C++ path, `["Square", "area"]`, as a sidecar writes it, which
     /// names it in a proof (`super::names::path_name`).
@@ -557,6 +567,10 @@ pub struct CppFunction {
     /// interface is exported, and a call is checked against its contract.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub external: bool,
+    /// The function named here only by its interface may give another result
+    /// when evaluated during translation than when called at run time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub observes_constant_evaluation: bool,
     /// Present for a virtual method: a call through it is checked against
     /// its contract, which each of its overrides must refine.
     #[serde(default, rename = "virtual", skip_serializing_if = "Option::is_none")]
@@ -766,7 +780,7 @@ pub struct CppConstantReference {
 #[serde(deny_unknown_fields)]
 pub struct CppPlace {
     pub declaration_id: String,
-    /// Written spelling, empty for an unnamed standard-library parameter.
+    /// Written spelling, empty for an unnamed parameter.
     pub name: String,
     pub value_type: CppType,
     pub span: CppSpan,
@@ -1728,6 +1742,16 @@ impl CppExport {
         {
             return Err("empty C++ record tags require the typed exception profile".into());
         }
+        if let Some(record) = self
+            .records
+            .iter()
+            .find(|record| record.virtual_methods.is_some() && !record.polymorphic)
+        {
+            return Err(format!(
+                "C++ record `{}` lists virtual methods but is not polymorphic",
+                record.name
+            ));
+        }
         let records =
             validate_record_inventory(&self.records, logical_source, &declaration_sources)?;
 
@@ -1746,7 +1770,7 @@ impl CppExport {
         let mut referenced_constants = BTreeSet::new();
         for source in self.all_functions() {
             if source.is_pure_virtual() {
-                source.span.validate(logical_source)?;
+                source.span.validate_in(&declaration_sources)?;
                 source.validate_pure_virtual(&records)?;
                 if functions
                     .insert(source.declaration_id.clone(), source)
@@ -1928,6 +1952,25 @@ impl CppExport {
                 &mut visiting,
                 &mut visited,
             )?;
+        }
+        // An object's conversion to its base class brings the overrides it
+        // carries, though no call here reaches them. One more override only
+        // asks for one more proof.
+        for function in self.all_functions() {
+            if function
+                .virtual_method
+                .as_ref()
+                .is_some_and(|method| !method.overrides.is_empty())
+            {
+                validate_reachable_calls(
+                    &function.declaration_id,
+                    &functions,
+                    &records,
+                    self.exception_behavior,
+                    &mut visiting,
+                    &mut visited,
+                )?;
+            }
         }
         // A reachable override brings the methods it overrides, whose
         // contracts it refines, though no call may reach them; a generic
@@ -2935,7 +2978,6 @@ impl CppFunction {
     fn validate_external(&self, records: &RecordIndex<'_>) -> Result<(), String> {
         if !self.body.is_empty()
             || !self.declared_noexcept
-            || self.virtual_method.is_some()
             || self.generic_instance.is_some()
             || !matches!(
                 self.function_kind,
@@ -3137,6 +3179,7 @@ impl CppFunction {
                 ));
             }
             if !receiver.is_some_and(|receiver| std::ptr::eq(receiver, parameter))
+                && !parameter.name.is_empty()
                 && !places.insert_name(parameter.name.clone())
             {
                 return Err(format!("duplicate C++ parameter name `{}`", parameter.name));
@@ -4688,7 +4731,7 @@ fn observer_argument(value: &CppExpression) -> bool {
 // No pointer or reference crosses this call boundary, and no input is another
 // call. Mutable globals and external calls are not admitted by
 // this profile, so reachable code cannot acquire an alias to caller storage.
-fn scalar_only_arguments(arguments: &[CppCallArgument]) -> bool {
+pub(super) fn scalar_only_arguments(arguments: &[CppCallArgument]) -> bool {
     arguments.iter().all(|argument| {
         crate::instrumentation::record_deterministic_work(1);
         match argument {
@@ -4714,9 +4757,9 @@ pub(super) fn field_scalar_argument(expression: &CppExpression) -> bool {
     }
 }
 
-// A sibling must be total and invariant across the nested call. Scalar
-// locals and by-value parameters cannot have their address taken in this
-// profile. References, pointers, field reads and checked arithmetic do not
+// A sibling must be total and invariant across the nested call. A scalar local
+// or by-value parameter is, unless the call can reach its address, which
+// `validity` refuses once it has read the whole function. References, pointers, field reads and checked arithmetic do not
 // meet this condition, even when their expression syntax has no side effects.
 fn stable_scalar_argument(expression: &CppExpression, places: &ValidationPlaces<'_>) -> bool {
     match expression {
@@ -5518,6 +5561,9 @@ impl CppExpression {
             } => {
                 span.validate(logical_source)?;
                 require_native_pointer_element(pointee, true, "pointer arithmetic pointee")?;
+                if matches!(pointee.as_ref(), CppType::Parameter { .. }) {
+                    return Err("C++ pointer arithmetic over a template's type argument has no known step: its size differs between the instances".into());
+                }
                 left.validate(places, records, logical_source)?;
                 right.validate(places, records, logical_source)?;
                 let result_type = self.value_type();
@@ -5955,7 +6001,8 @@ fn validate_reachable_calls(
     let mut calls = Vec::new();
     collect_calls(&function.body, &mut calls);
     let mut depth = 1usize;
-    let mut observes_constant_context = false;
+    // An interface has no body to show the observation, so its export states it.
+    let mut observes_constant_context = function.observes_constant_evaluation;
     for call in calls {
         if let CollectedCall::ConstantEvaluationObservation {
             scalar_initialization,
@@ -8408,8 +8455,10 @@ mod tests {
             span: span.clone(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),
@@ -8570,8 +8619,10 @@ mod tests {
     #[test]
     fn static_helper_artifacts_require_class_identity_and_scalar_signature() {
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "static_function".into(),
@@ -8734,6 +8785,7 @@ mod tests {
             span: cleanup_span(),
             base: None,
             polymorphic: false,
+            virtual_methods: None,
             path: Vec::new(),
             fields: vec![CppField {
                 declaration_id: "field".into(),
@@ -8899,8 +8951,10 @@ mod tests {
                 .is_err()
         );
         let function = |name: &str, body, parameters| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: name.into(),
@@ -8981,8 +9035,10 @@ mod tests {
             span: cleanup_span(),
         };
         let function = |name: &str, body, parameters| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: name.into(),
@@ -9096,8 +9152,10 @@ mod tests {
     #[test]
     fn return_call_graphs_check_callee_identity_destination_arguments_and_cycles() {
         let function = |name: &str, body| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: name.into(),
@@ -9203,6 +9261,7 @@ mod tests {
             span: cleanup_span(),
             base: None,
             polymorphic: false,
+            virtual_methods: None,
             path: Vec::new(),
             fields: vec![CppField {
                 declaration_id: "field".into(),
@@ -9250,8 +9309,10 @@ mod tests {
             span: cleanup_span(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "method".into(),
@@ -9388,8 +9449,10 @@ mod tests {
     fn wide_artifact_function_boundaries_require_matching_types() {
         let sources = BTreeSet::from(["fixture.cpp".into()]);
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),
@@ -9776,8 +9839,10 @@ mod tests {
             span: cleanup_span(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),
@@ -10051,5 +10116,43 @@ mod frontend_identity_tests {
             assert!(error.contains("C++ exporter version mismatch"), "{error}");
             assert!(error.contains(&profile.clang_version), "{error}");
         }
+    }
+
+    /// A capture made before virtual methods were recorded is still valid.
+    #[test]
+    fn a_capture_may_leave_out_a_classs_virtual_methods() {
+        let capture = include_str!(
+            "../../../mdtests/cpp-imports/cpp_virtual_method_interface/.click/captures/fixture/shapes.cpp.click-cpp.json"
+        );
+        // Loading a capture puts the unit's directory here.
+        let capture = capture.replace("$unit", "/unit");
+        let mut value: serde_json::Value = serde_json::from_str(&capture).unwrap();
+        let validate = |value: &serde_json::Value| {
+            let export: CppExport = serde_json::from_value(value.clone()).unwrap();
+            export.validate(
+                "shapes.cpp",
+                &["caller".to_string()],
+                false,
+                CppExceptionBehavior::NormalOnly,
+                false,
+                &[],
+            )
+        };
+        validate(&value).unwrap();
+        for record in value["records"].as_array_mut().unwrap() {
+            assert!(
+                record
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("virtual_methods")
+                    .is_some()
+            );
+        }
+        validate(&value).unwrap();
+        // Only a polymorphic class has any.
+        let record = value["records"][0].as_object_mut().unwrap();
+        record.remove("polymorphic");
+        record.insert("virtual_methods".into(), serde_json::json!([]));
+        assert!(validate(&value).is_err());
     }
 }

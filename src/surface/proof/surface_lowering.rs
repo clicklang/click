@@ -651,8 +651,9 @@ impl<'a> Proof<'a> {
             &Default::default(),
             self.local_algebraic_values(),
         );
-        let pre_state =
-            context.old_reference_state(&execution.core.frontier, &execution.core.state);
+        let state = context.entered_state(execution);
+        let state = state.as_ref();
+        let pre_state = context.old_reference_state(&execution.core.frontier, state);
         let returned = super::proof_object::frontier_returned_value(&execution.core.frontier);
         let elaborated = self.elaborate_clause_at_frontier(
             context,
@@ -662,7 +663,7 @@ impl<'a> Proof<'a> {
             &local_values,
             returned.is_some(),
             &execution.presentation.recorded_states,
-            &execution.core.state,
+            state,
             context.spec_definitions,
         );
         lower_fixed_state_proposition_with_proof_locals_recording_introductions(
@@ -672,7 +673,7 @@ impl<'a> Proof<'a> {
             {
                 let frame = FixedStateFrame::new(
                     pre_state,
-                    &execution.core.state,
+                    state,
                     None,
                     &execution.presentation.recorded_states,
                 );
@@ -1132,6 +1133,16 @@ impl<'a> Proof<'a> {
         else {
             return Ok(resource);
         };
+        fn call_result(
+            argument: &mut SyntaxTerm,
+            recorded: &crate::surface::RecordedStates,
+        ) -> Result<(), String> {
+            if let SyntaxTerm::RegionResult(region) = argument {
+                let value = recorded.region_result_value(region)?;
+                *argument = SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.into()));
+            }
+            Ok(())
+        }
         fn resolve(
             resource: &mut ResourceClause,
             state: &ExecutionState,
@@ -1139,6 +1150,7 @@ impl<'a> Proof<'a> {
         ) -> Result<(), String> {
             if let ResourceClause::Declared {
                 arguments,
+                parameter_types,
                 resource_type_arguments,
                 ..
             } = resource
@@ -1146,13 +1158,12 @@ impl<'a> Proof<'a> {
                 for nested in resource_type_arguments {
                     resolve(nested, state, recorded)?;
                 }
-                for argument in arguments {
+                for (index, argument) in arguments.iter_mut().enumerate() {
                     // A call's result, `statement(0).call(f, 0).result`, is
                     // the value that call returned, as a fact naming it
                     // spells it.
-                    if let SyntaxTerm::RegionResult(region) = argument {
-                        let value = recorded.region_result_value(region)?.into_native_compat();
-                        *argument = SyntaxTerm::ProgramExpression(ProgramExpression::value(value));
+                    if matches!(argument, SyntaxTerm::RegionResult(_)) {
+                        call_result(argument, recorded)?;
                         continue;
                     }
                     let substitutions = contract_expression_referenced_names(argument)
@@ -1175,6 +1186,21 @@ impl<'a> Proof<'a> {
                                 &substitutions,
                             ),
                         )?;
+                    }
+                    // A derived body projects out of its program parameter.
+                    // Substitute a typed constructor for that parameter, so
+                    // opening and closing use the same expression as a move.
+                    if let SyntaxTerm::AlgebraicConstructor {
+                        arguments: fields, ..
+                    } = argument
+                        && let Some(ty) = parameter_types.get(index)
+                    {
+                        for field in fields {
+                            call_result(field, recorded)?;
+                        }
+                        let expression = crate::surface::lowering::resource_argument_to_typed_program_expression(argument, *ty)
+                            .map_err(|error| error.message().to_string())?;
+                        *argument = SyntaxTerm::ProgramExpression(expression);
                     }
                 }
             }

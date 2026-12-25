@@ -36,6 +36,38 @@ fn contract_primaries_do_not_retry_region_selectors() {
 }
 
 #[test]
+fn a_resource_quantity_lookahead_stops_at_its_own_clause() {
+    let work = [1, 16, 64, 256].map(|n| {
+        let others = "owns page(p); ".repeat(n);
+        let parser = Parser::new(&format!(
+            "authority(ticket(p)); {others}produces 2 of ticket(p);"
+        ))
+        .unwrap();
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.quantified_resource_target_follows()
+        });
+        assert!(!found);
+        work
+    });
+    assert!(
+        work[0] > 0 && work.iter().all(|w| *w == work[0]),
+        "{work:?}"
+    );
+    for target in ["page(p), 2 of ticket(p)", "of(p)", "s.of", "s->of"] {
+        assert!(
+            !Parser::new(target)
+                .unwrap()
+                .quantified_resource_target_follows()
+        );
+    }
+    assert!(
+        Parser::new("count(ticket(p)) + 1 of ticket(p);")
+            .unwrap()
+            .quantified_resource_target_follows()
+    );
+}
+
+#[test]
 fn comparison_lookahead_stops_at_its_proposition() {
     // Each `x < y` once scanned to the end of the file for a `>` followed by
     // `::`, so a file of comparisons parsed in quadratic time. A conjunction
@@ -77,6 +109,40 @@ fn explicit_generic_call_lookahead_is_linear_in_the_written_types() {
     });
     assert!(arguments[0] > 0);
     assert_linear(&arguments);
+}
+
+#[test]
+fn typed_loads_use_the_imported_application_not_a_search_by_name() {
+    use crate::kernel::{AlgebraicValueType, TypeParameterName};
+    let instance = |name: &str, argument| {
+        TypeParameterName::of(&crate::program_types::primitive_instance_type(
+            name,
+            &[AlgebraicValueType::Program(argument)],
+        ))
+    };
+    let selected = instance("Vec", ProgramType::UInt32);
+    for same_constructor in [false, true] {
+        let mut samples = Vec::new();
+        for count in [1, 16, 256] {
+            let mut layouts = ProgramLayouts::default();
+            layouts.rust_enum_types.insert("selected".into(), selected);
+            for i in 0..count {
+                let name = format!("Other{i}");
+                let argument = ProgramType::Parameter(TypeParameterName::intern(&name));
+                let ty = instance(if same_constructor { "Vec" } else { &name }, argument);
+                layouts.rust_enum_types.insert(name, ty);
+            }
+            let mut parser =
+                Parser::with_program_layouts("load<Vec<uint32>>(p)", layouts, None).unwrap();
+            parser.language = SourceLanguage::Rust;
+            let (load, work) = crate::instrumentation::measure_deterministic_work(|| {
+                parser.take_typed_load_head().unwrap().unwrap()
+            });
+            assert_eq!(load.value_type, ProgramType::Parameter(selected));
+            samples.push(work);
+        }
+        assert_eq!(samples, vec![samples[0]; 3]);
+    }
 }
 
 #[test]
@@ -447,4 +513,38 @@ fn machine_context_checks_a_pointer_difference_without_retyping_its_offsets() {
             "{costs:?}"
         );
     }
+}
+
+#[test]
+fn outer_field_uses_the_current_instance_in_a_nested_scope() {
+    let work = [16, 64, 256, 1024].map(|depth| {
+        let mut parser = Parser::new("outer.model").unwrap();
+        parser.proof_nesting = 1;
+        let instance = |i| {
+            let id = InstanceId::from_variable(Variable(i));
+            (
+                crate::kernel::ResourceBinder::Instance(id),
+                "Path".to_string(),
+            )
+        };
+        for i in 1..=depth {
+            parser.names.bind_instance(format!("other{i}"), instance(i));
+            parser
+                .names
+                .bind_instance("outer".into(), instance(depth + i));
+        }
+        let (term, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.parse_contract_expression().unwrap()
+        });
+        let SyntaxTerm::ResourceField(access) = term else {
+            panic!("expected an instance field");
+        };
+        assert_eq!(access.identity.instance(), instance(2 * depth).0.instance());
+        assert_eq!(access.field, "model");
+        work
+    });
+    assert!(
+        work[0] > 0 && work.windows(2).all(|w| w[0] == w[1]),
+        "{work:?}"
+    );
 }

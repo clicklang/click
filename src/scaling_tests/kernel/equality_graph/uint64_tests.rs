@@ -435,3 +435,31 @@ fn machine_observation_round_trip_ignores_unrelated_equalities() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn null_test_uses_the_word_class_without_walking_aliases() {
+    let _session = VerificationSession::enter();
+    let mut samples = Vec::new();
+    for size in [16_u64, 64, 256, 1024] {
+        let pointer = Address::symbolic(Variable(990_000));
+        let null = alias(&pointer, &Address::null());
+        let word = |i| uint64_var(Variable(i));
+        let mut context =
+            PureFactContext::new().assume_proposition(fact(raw_address(&pointer), word(0)));
+        for i in 0..size {
+            context = context
+                .assume_proposition(fact(word(i), word(i + 1)))
+                .assume_proposition(fact(word(2000 + i), word(4000 + i)));
+        }
+        assert!(!context.contains_known(&null));
+        let zero = context
+            .clone()
+            .assume_proposition(fact(word(size), uint64_literal(0)));
+        let (known, work) =
+            crate::instrumentation::measure_deterministic_work(|| zero.contains_known(&null));
+        assert!(known);
+        assert!(!context.contains_known(&null));
+        samples.push(work);
+    }
+    assert!(samples.windows(2).all(|p| p[1] <= p[0] * 2), "{samples:?}");
+}

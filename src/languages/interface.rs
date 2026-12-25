@@ -52,9 +52,39 @@ impl PartialEq for LocalTypes {
 
 impl Eq for LocalTypes {}
 
+impl ImportedFunction {
+    /// Whether two C functions have the same linkage name, signature and
+    /// lowered body, so that a proof about one is a proof about the other.
+    /// The declarations of the rest of their translation units, which each
+    /// function carries, take no part, nor do source positions.
+    pub fn same_c_definition(&self, other: &Self) -> bool {
+        let own = |function: &Self| {
+            Self {
+                program_entry_state: None,
+                callee_static_storage: Vec::new(),
+                globals: Default::default(),
+                global_arrays: Default::default(),
+                global_aggregates: Default::default(),
+                global_aggregate_arrays: Default::default(),
+                storage_types: Default::default(),
+                file_literals: Default::default(),
+                ..function.clone()
+            }
+            .to_kernel_function()
+        };
+        self.return_type == other.return_type
+            && self.return_pointee_constant == other.return_pointee_constant
+            && self.parameters == other.parameters
+            && own(self) == own(other)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportedFunction {
     pub(super) program_entry_state: Option<std::sync::Arc<crate::kernel::ExecutionState>>,
+    /// Another thread may use this function's static storage
+    /// (`ProgramFunction::with_shared_static_storage`).
+    pub(super) shared_static_storage: bool,
     /// The static storage of the functions this one calls directly, beyond
     /// its own, which its entry installs (`ProgramFunction::callee_static_storage`).
     /// Set once the program's functions are all imported.
@@ -94,6 +124,10 @@ pub struct ImportedFunction {
     /// The interface function a crate trait method's implementation
     /// implements, whose contract its own must refine.
     pub(super) trait_interface: Option<String>,
+    /// Whether this is a C++ pure virtual method that overrides another.
+    pub(super) pure_cpp_override: bool,
+    /// Whether this is a C++ pure virtual method.
+    pub(super) pure_virtual: bool,
     /// The generic function this declaration is an instance of, verified
     /// once for every type; the instance's contract is its contract at the
     /// declaration's types.
@@ -121,6 +155,12 @@ pub struct ImportedFunction {
     pub(super) prepared_record_layouts: std::sync::Arc<BTreeMap<String, RecordLayout>>,
     /// Source paths shared by overloaded C++ declarations.
     pub(super) cpp_overload_paths: Option<std::sync::Arc<BTreeMap<String, String>>>,
+    /// Clang's identity for the C++ function, which names the source file of
+    /// one with internal linkage.
+    pub(super) cpp_declaration: Option<std::sync::Arc<str>>,
+    /// The linker symbol of an externally visible C++ project function, which
+    /// its declaration identity does not always determine.
+    pub(super) cpp_link_symbol: Option<std::sync::Arc<str>>,
     pub(super) cpp_source_signature: Option<std::sync::Arc<str>>,
     pub(super) enums: DeclarationMap<CEnumDefinition>,
     pub(super) unions: DeclarationMap<CUnionLayout>,
@@ -266,6 +306,9 @@ pub struct CallbackInterface {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordLayout {
+    /// A Rust record whose compiler-generated destructor has its own
+    /// resource contract (for example a recursive linked list).
+    pub(super) rust_drop_glue: bool,
     /// A definition is attached to its declaration, so recursive fields
     /// and addresses of materialized copies retain the same identity.
     pub(super) record: Option<InterfaceType>,
@@ -302,17 +345,9 @@ pub struct RecordField {
     /// The field's width; 0 for a value of an abstract type, whose extent is
     /// `sizeof(T)` ([`RecordField::extent`]).
     pub(super) byte_width: u32,
-    /// A Rust box field, `Box<R>`, or an option of one, `Option<Box<R>>`,
-    /// stored as the box's address: what its type resource is.
-    pub(super) boxed: Option<BoxedField>,
-}
-
-/// A Rust field holding a box of the struct `record`, as its address, or an
-/// option of one, null for `None`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BoxedField {
-    pub optional: bool,
-    pub record: String,
+    /// Rust source type when the direct program value alone does not
+    /// determine ownership, for example a box carried as a pointer.
+    pub(super) rust_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -446,6 +481,22 @@ impl CallbackInterface {
 }
 
 impl InterfaceType {
+    /// A logical field with a nominal record pointer retains its class.
+    /// Use the same type for a program constructor and its specification.
+    pub fn pointer_object_class(self) -> Option<crate::kernel::effective_type::CAccessClass> {
+        let pointee = self.pointee()?;
+        pointee.base_type().struct_name()?;
+        pointee.access_class()
+    }
+
+    pub fn algebraic_value_type(self) -> crate::kernel::AlgebraicValueType {
+        use crate::kernel::AlgebraicValueType;
+        match self.pointer_object_class() {
+            Some(class) => AlgebraicValueType::ObjectPointer(self.to_kernel_type(), class),
+            None => AlgebraicValueType::Program(self.to_kernel_type()),
+        }
+    }
+
     /// The type as C spells it, `unsigned long *` or `char [8]`, for a
     /// diagnostic about a C or C++ declaration. `long` and `long long` keep
     /// their rank, which can be what differs. A type C has no spelling for,
@@ -718,6 +769,14 @@ impl GlobalDeclarations {
             })
     }
 
+    /// The `_Bool` objects visible under source spellings.
+    pub fn boolean_names(&self) -> impl Iterator<Item = String> + '_ {
+        (self.0.declarations.iter()).filter_map(|(name, declaration)| {
+            let boolean = matches!(declaration, StorageDeclaration::Complete(ProgramType::Bool));
+            boolean.then(|| name.named().map(str::to_owned))?
+        })
+    }
+
     /// Mirrors a scalar GlobalObject binding in the execution state.
     pub fn object_type(&self, name: &BindingName) -> Option<ProgramType> {
         match *self.0.declarations.get(name)? {
@@ -805,6 +864,12 @@ impl ImportedFunction {
         let state = crate::kernel::initialize_program_program_storage(functions)?;
         self.program_entry_state = Some(std::sync::Arc::new(state));
         Some(())
+    }
+
+    /// Mark the static storage of a program that may start threads.
+    pub fn with_shared_static_storage(mut self, shared: bool) -> Self {
+        self.shared_static_storage = shared;
+        self
     }
 
     pub fn set_callee_static_storage(&mut self, storage: Vec<crate::kernel::ProgramFunction>) {
@@ -936,6 +1001,26 @@ impl ImportedFunction {
     pub(crate) fn with_trait_interface(mut self, interface: Option<String>) -> Self {
         self.trait_interface = interface;
         self
+    }
+
+    pub(crate) fn with_pure_cpp_override(mut self, pure: bool) -> Self {
+        self.pure_cpp_override = pure;
+        self
+    }
+
+    /// Whether this is a C++ pure virtual method that overrides another.
+    pub fn is_pure_cpp_override(&self) -> bool {
+        self.pure_cpp_override
+    }
+
+    pub(crate) fn with_pure_virtual(mut self, pure: bool) -> Self {
+        self.pure_virtual = pure;
+        self
+    }
+
+    /// Whether this is a C++ pure virtual method, which has no body.
+    pub fn is_pure_virtual(&self) -> bool {
+        self.pure_virtual
     }
 
     /// The interface function this function implements, when it is a crate
@@ -1090,11 +1175,14 @@ impl ImportedFunction {
             positional_parameters: false,
             closure_captures: 0,
             trait_interface: None,
+            pure_cpp_override: false,
+            pure_virtual: false,
             generic_instance: None,
             rust_destructor: None,
             cpp_virtual: false,
             receiver_calls: Vec::new(),
             program_entry_state: None,
+            shared_static_storage: false,
             callee_static_storage: Vec::new(),
             prelowered_kernel_function: None,
             opaque_exception_constructor: None,
@@ -1105,6 +1193,8 @@ impl ImportedFunction {
             structs: DeclarationMap::new(),
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
+            cpp_declaration: None,
+            cpp_link_symbol: None,
             cpp_source_signature: None,
             enums: DeclarationMap::new(),
             unions: DeclarationMap::new(),
@@ -1201,20 +1291,43 @@ impl ImportedFunction {
     /// Whether `self` and `other` are the same definition apart from how
     /// their callers use them: whether a caller observes a call inside an
     /// expression, which requires a read-only contract.
-    pub(crate) fn same_definition_apart_from_uses(&self, other: &Self) -> bool {
+    pub fn same_definition_apart_from_uses(&self, other: &Self) -> bool {
         let mut other = other.clone();
         other.requires_read_only_contract = self.requires_read_only_contract;
         other.cpp_virtual = self.cpp_virtual;
         other.cpp_overload_paths = self.cpp_overload_paths.clone();
+        other.cpp_declaration = self.cpp_declaration.clone();
+        other.cpp_link_symbol = self.cpp_link_symbol.clone();
         other.cpp_source_signature = self.cpp_source_signature.clone();
+        // Every record of its source; the linker compares each by name.
+        other.prepared_record_layouts = self.prepared_record_layouts.clone();
         *self == other
+    }
+
+    /// Whether `self` and `other` are one C++ function of a linked program: a
+    /// function with internal linkage is its own source's, whatever another
+    /// source declares under its name.
+    pub fn declares_same_cpp_function(&self, other: &Self) -> bool {
+        self.shares_cpp_declaration(other) && self.cpp_link_symbol == other.cpp_link_symbol
+    }
+
+    /// Whether Clang identifies both by one declaration, which two functions
+    /// the linker keeps apart can share.
+    pub(crate) fn shares_cpp_declaration(&self, other: &Self) -> bool {
+        self.cpp_declaration == other.cpp_declaration
+    }
+
+    /// The linker symbol of an externally visible C++ project function, when
+    /// its capture records it.
+    pub(crate) fn cpp_link_symbol(&self) -> Option<&std::sync::Arc<str>> {
+        self.cpp_link_symbol.as_ref()
     }
 
     /// Whether `self` and `other` declare the same interface: what a call
     /// through either binds, whatever each names its parameters. Two
     /// translation units of one project may each declare a function in
     /// their own words.
-    pub(crate) fn declares_same_interface(&self, other: &Self) -> bool {
+    pub fn declares_same_interface(&self, other: &Self) -> bool {
         let unnamed = |parameters: &[ImportedParameter]| {
             parameters
                 .iter()
@@ -1335,7 +1448,7 @@ impl ImportedFunction {
     }
 
     /// Preserve a foreign adapter's by-value return identity for sidecar checks.
-    pub(crate) fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
+    pub fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
         self.return_type = InterfaceType::struct_type(&name);
         self.structs.insert(name, layout);
         self
@@ -1468,6 +1581,33 @@ impl RecordLayout {
         })
     }
 
+    /// The byte offset of each `_Bool` member, embedded structs' included. An
+    /// array's elements are left out, so there are no more offsets than the
+    /// declarations have members.
+    pub fn boolean_offsets(&self) -> impl Iterator<Item = u32> + '_ {
+        self.aggregate_fields.iter().filter_map(|field| {
+            // A flattened member of an array of structs is `name[index].member`.
+            let element = field.name.contains('[');
+            (field.interface_type == InterfaceType::Bool && !element)
+                .then(|| field.offset.bytes())?
+        })
+    }
+
+    /// The embedded struct whose bytes contain `offset`, found without
+    /// walking the fields before it.
+    pub fn embedded_struct_at(&self, offset: u32) -> Option<(&str, &RecordField)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let end = self
+            .fields_by_offset
+            .partition_point(|(at, _)| *at <= offset.into());
+        let (at, name) = self.fields_by_offset[..end].last()?;
+        let field = &self.fields[name];
+        (field.struct_name().is_some()
+            && field.array_shape().is_none()
+            && offset - at.bytes()? < field.byte_width())
+        .then_some((name.as_str(), field))
+    }
+
     pub fn embedded_struct_field(&self, offset: u32, target: &str) -> Option<&str> {
         self.fields_from_byte_offset(offset)
             .take_while(|(_, field)| field.offset().bytes() == Some(offset))
@@ -1576,7 +1716,7 @@ impl RecordLayout {
                 enum_name: None,
                 offset,
                 byte_width: extent.bytes().unwrap_or(0),
-                boxed: None,
+                rust_type: None,
             };
             if named_fields.insert(field.clone(), record_field).is_some() {
                 return Err(format!("duplicate symbolic struct field `{field}`"));
@@ -1593,6 +1733,7 @@ impl RecordLayout {
             fields: named_fields,
             aggregate_fields,
             aggregate_unions: Vec::new(),
+            rust_drop_glue: false,
             bit_field_bytes: None,
             size: crate::kernel::LayoutSize::Of(layout),
             alignment_bytes,
@@ -1674,7 +1815,7 @@ impl RecordLayout {
                 byte_width: crate::kernel::AccessExtent::of_type(interface_type.to_kernel_type())
                     .bytes()
                     .unwrap_or(0),
-                boxed: None,
+                rust_type: None,
             };
             if layout.fields.insert(field.clone(), record_field).is_some() {
                 return Err(format!("duplicate symbolic struct field `{field}`"));
@@ -1781,7 +1922,7 @@ impl RecordLayout {
                         enum_name: None,
                         offset: offset_bytes.into(),
                         byte_width,
-                        boxed: None,
+                        rust_type: None,
                     },
                 )
                 .is_some()
@@ -1822,6 +1963,7 @@ impl RecordLayout {
             fields: named_fields,
             aggregate_fields,
             aggregate_unions: Vec::new(),
+            rust_drop_glue: false,
             bit_field_bytes: None,
             size: size_bytes.into(),
             alignment_bytes,
@@ -1836,11 +1978,13 @@ impl RecordLayout {
         self.fields_from_byte_offset(0).collect()
     }
 
-    /// The layout with Rust field `field` marked as holding a box, or an
-    /// option of one ([`RecordField::boxed`]).
-    pub(crate) fn with_boxed_field(mut self, field: &str, boxed: BoxedField) -> Self {
+    pub fn has_rust_drop_glue(&self) -> bool {
+        self.rust_drop_glue
+    }
+
+    pub(crate) fn with_rust_field_type(mut self, field: &str, ty: String) -> Self {
         if let Some(record_field) = self.fields.get_mut(field) {
-            record_field.boxed = Some(boxed);
+            record_field.rust_type = Some(ty);
         }
         self
     }
@@ -1987,18 +2131,19 @@ impl RecordLayout {
     }
 
     /// Each scalar leaf of the struct with its byte offset, embedded struct
-    /// fields flattened to qualified paths such as `inner.count`.
+    /// fields flattened to qualified paths such as `inner.count`. A field of
+    /// a layout that depends on a type parameter has no byte offset and is
+    /// left out.
     pub fn leaf_field_offsets(&self) -> impl Iterator<Item = (&str, u32)> {
         self.aggregate_fields
             .iter()
-            .map(|field| (field.name.as_str(), field.offset_bytes()))
+            .filter_map(|field| Some((field.name.as_str(), field.offset.bytes()?)))
     }
 }
 
 impl RecordField {
-    /// The box this Rust field holds, or the option of one.
-    pub fn boxed(&self) -> Option<&BoxedField> {
-        self.boxed.as_ref()
+    pub fn rust_type(&self) -> Option<&str> {
+        self.rust_type.as_deref()
     }
 
     pub fn is_long_double(&self) -> bool {
@@ -2520,8 +2665,8 @@ impl RecordLayout {
         Self::from_explicit_fields_with_structs(fields, size_bytes, alignment_bytes, structs)
     }
 
-    pub fn with_test_boxed_field(self, field: &str, boxed: BoxedField) -> Self {
-        self.with_boxed_field(field, boxed)
+    pub fn with_test_rust_field_type(self, field: &str, ty: String) -> Self {
+        self.with_rust_field_type(field, ty)
     }
 }
 

@@ -144,6 +144,7 @@ pub struct ProgramTerminationInputs<'a> {
     pub plans: &'a [FunctionTerminationPlan],
     pub assumed_terminating: &'a BTreeSet<String>,
     pub cpp_virtual_terminating: &'a BTreeSet<String>,
+    pub dispatch: &'a TerminationDispatch,
     pub diverging_contracts: &'a BTreeSet<String>,
     pub has_unselected_functions: bool,
 }
@@ -295,6 +296,7 @@ impl ProgramContractProof {
             &heights,
             inputs.assumed_terminating,
             inputs.cpp_virtual_terminating,
+            inputs.dispatch,
             &self.declared_diverging,
             inputs.diverging_contracts,
             inputs.has_unselected_functions,
@@ -347,6 +349,7 @@ impl ProgramContractProof {
             &heights,
             inputs.assumed_terminating,
             inputs.cpp_virtual_terminating,
+            inputs.dispatch,
             &self.declared_diverging,
             inputs.diverging_contracts,
             inputs.has_unselected_functions,
@@ -439,6 +442,7 @@ mod tests {
             plans: &[],
             assumed_terminating: &BTreeSet::new(),
             cpp_virtual_terminating: &BTreeSet::new(),
+            dispatch: &TerminationDispatch::new(),
             diverging_contracts: &BTreeSet::new(),
             has_unselected_functions: false,
         })
@@ -583,6 +587,7 @@ mod tests {
                 plans: &[],
                 assumed_terminating: &assumptions,
                 cpp_virtual_terminating: &BTreeSet::new(),
+                dispatch: &TerminationDispatch::new(),
                 diverging_contracts: &BTreeSet::new(),
                 has_unselected_functions: false,
             })

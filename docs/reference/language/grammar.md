@@ -131,6 +131,12 @@ documentation inventory keep the following accepted words synchronized.
 | `abstract`, `resource`, `authorized` | Abstract and composite resource declarations. `authorized resource` (or `authorized abstract resource`) marks a family that takes part in population accounting, so `authority(...)` and `count(...)` may name it. In a proof, `authority(R(anchor, _, ...))` is also a resource subject of `contains`, `separate` and `*`. |
 | `type` | The specification type of [type values](index.md#type-values). Write `type(A)` for the value identifying the resolved type `A`. |
 | `type_of` | Quotes the static type of an unevaluated expression. |
+| `bound` | Declares a [bound on a logical type](#declared-bounds). |
+| `extends` | Lists the direct [parents of a bound](#declared-bounds). |
+| `law` | States a [proof required by a bound](#bound-laws) or names the theorem that proves it. |
+| `instance` | Provides a [declared bound](#declared-bounds) for one concrete logical type. |
+| `intn` | [Bound on a type parameter](#generic-calls) restricting instances to signed machine integers. |
+| `uintn` | [Bound on a type parameter](#generic-calls) restricting instances to unsigned machine integers. |
 | `pack`, `tag`, `unpack`, `Packable` | [Packages](index.md#packages) hold first-order specification values. A typed `match` on a package requires a final `_` arm. |
 | `int8`, `int16`, `int32`, `uint8`, `uint16`, `uint32`, `int64`, `uint64`, `short`, `int`, `signed int`, `long`, `long long`, `int8_t`, `int16_t`, `int32_t`, `int64_t`, `ssize_t`, `signed char`, `unsigned char`, `unsigned short`, `unsigned int`, `unsigned long`, `unsigned long long`, `uint8_t`, `uint16_t`, `uint32_t`, `uint64_t`, `size_t`, `void`, `struct` | Type words. The standard names alias the modeled Click's C types; `void` is available only where the detailed type rules allow it. |
 | `let`, `where` | Value abbreviation and existential-binding forms. |
@@ -138,7 +144,8 @@ documentation inventory keep the following accepted words synchronized.
 | `diverges` | Signature and `loop`-head marker declaring that the function or loop may not return. It follows the parameter list, after `throws` when a signature carries both, and excludes a `decreases` clause on the same function or loop. |
 | `owns`, `views`, `consumes`, `produces` | Resource transfer clauses, in a contract and in a loop header. In a resource body, `owns` and `views` state what the resource holds, memory and child resources alike. `consumes X; produces X;` for one fixed `X` is refused: it is written `owns X;`. |
 | `forall (i: int32) where lo <= i and i < hi { views R(i); }` | An external contract can [borrow a family of composite views](index.md#iterated-views-in-external-contracts). |
-| `uninitialized` | `owns uninitialized(p[a..b])`, and the same in `consumes` and `produces`: memory held with no claim that its bytes are initialized. Only a function contract's owning clauses accept it; see [Uninitialized owned memory](index.md#uninitialized-owned-memory). |
+| `moves_in`, `moves_out` | An assumed function interface takes or gives a declared owner with its memory and allocations intact. See [read and write resources](index.md#read-and-write-resources). |
+| `uninitialized` | A function contract can use `uninitialized(p[a..b])` in `owns`, `views`, `consumes` and `produces` clauses. The range carries no promise that its bytes are initialized. See [Uninitialized memory](index.md#uninitialized-memory). |
 | `constructs` | Authorizes one function to create an abstract resource token. |
 | `invariant`, `initialize`, `maintain` | Loop structural items and phase proofs; a loop header also takes `owns` and `views` clauses of its own. |
 | `contains`, `fact`, `field`, `if` | The containment proposition `contains(parent, child)`, resource facts, pure field declarations, and optional resource guard. A resource holds a child resource with `owns`, as it holds memory. `if` also forms expressions and proof splits. |
@@ -191,6 +198,7 @@ documentation inventory keep the following accepted words synchronized.
 | `normal` | Program termination proof syntax; see [termination proofs](index.md#program-termination-proofs). |
 | `check_termination_local` | Program termination proof syntax; see [termination proofs](index.md#program-termination-proofs). |
 | `check_termination_component` | Program termination proof syntax; see [termination proofs](index.md#program-termination-proofs). |
+| `check_uintn` | Checks an unsigned comparison with explicit premises. See [unsigned comparisons](../tactics/index.md#unsigned-comparisons). |
 | `check_termination_callbacks` | Program termination proof syntax; see [termination proofs](index.md#program-termination-proofs). |
 
 See [Tactics](../tactics/index.md) for tactic syntax and classification, and
@@ -210,6 +218,7 @@ item             := import-declaration
                   | verifying-declaration
                   | target-declaration
                   | algebraic-declaration
+                  | bound-declaration | bound-instance
                   | predicate-declaration
                   | function-declaration
                   | resource-declaration
@@ -225,11 +234,22 @@ algebraic-declaration := "spec" "enum" identifier type-parameters?
                          "{" variant ("," variant)* ","? "}"
 type-parameters       := "<" identifier ("," identifier)* ">"
 variant               := identifier ("(" field-type ("," field-type)* ")")?
-predicate-declaration := "predicate" identifier parameters proposition-block
-function-declaration  := "function" identifier parameters
+bound-declaration    := "bound" identifier "<" identifier ">"
+                        ("extends" parent ("," parent)*)? "{" bound-operation* bound-law* "}"
+bound-operation      := "function" identifier parameters "->" type ";"
+bound-law            := "law" identifier parameters "{" ("requires" proposition ";")* ("ensures" proposition ";")+ "}"
+parent               := identifier "<" identifier ">"
+bound-instance       := "instance" identifier "<" type ">" "{" operation-binding* law-binding* "}"
+operation-binding    := "function" identifier "=" binding-reference ";"
+law-binding          := "law" identifier "=" binding-reference ";"
+binding-reference    := identifier ("::" identifier)*
+generic-parameters   := "<" parameter ("," parameter)* ">"
+parameter            := identifier (":" identifier ("+" identifier)*)?
+predicate-declaration := "predicate" identifier generic-parameters? parameters proposition-block
+function-declaration  := "function" identifier generic-parameters? parameters
                          ("->" type)? decreases-clause? expression-block
 resource-declaration  := "resource" identifier parameters resource-body
-theorem-declaration   := "theorem" identifier parameters executes-clause? theorem-body
+theorem-declaration   := "theorem" identifier generic-parameters? parameters executes-clause? theorem-body
 executes-clause      := "executes" executed-function "(" c-parameters ")"
 executed-function    := callback-parameter-name | c-function-name
 executes-conclusion  := "ensures" proposition instance-map? proof
@@ -443,14 +463,129 @@ including an allocated object of another struct type, preserves its original
 class. This does not initialize `malloc` storage or grant additional access
 permissions.
 
-### Generic calls
+### Declared bounds
+
+`bound Labeled<T> {}` declares a requirement on one logical type.
+`instance Labeled<int32> {}` satisfies it for `int32` and its aliases.
+Write `T: Labeled + Packable` to require both capabilities. A user
+bound alone grants no permission to pack a value, use machine arithmetic
+or assume a property. Bounds apply to functions, predicates and theorems.
+
+`bound Indexed<T> extends Labeled<T>, Packable<T> {}` forwards both
+parents. Each concrete instance must already meet the parent requirements.
+Use one level of parents with the same type parameter. Cycles, repeated
+parents and missing instances are errors. Click checks unused declarations
+too. Only the module defining the bound or the concrete type may declare an
+instance. A second instance for the same logical type is a conflict,
+including across imports. Click supplies all `intn`, `uintn` and `Packable` evidence.
+
+Click checks the requirements after resolving the generic arguments.
+A proof of a type equality cannot supply a bound. See
+[`bound_forwarding.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_forwarding.md) for a
+complete example and [generic calls](#generic-calls) for argument inference.
+
+A bound can declare pure operations, for example
+`bound Label<T> { function value(x: T) -> Integer; }`.
+Write `instance Label<Direction> { function value = displacement; }`.
+Give each operation exactly one ordinary function definition with the
+signature obtained by substituting the concrete type. The implementation
+must be independent of memory. A call through an operation cannot introduce
+a recursive dependency, including through a generic helper.
+
+Write `Label::value(x)` or `Label::value<T>(x)`. A nullary operation
+also has a type argument, as in `Label::start<T>()`. Qualify inherited
+operations by the declaring bound. The operation stays opaque at a type
+parameter. At a concrete type it is the chosen definition, so `reveal`
+opens that definition. See
+[`bound_operations.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_operations.md).
+
+### Bound laws
+
+See the [checked order](https://github.com/clicklang/click/blob/master/examples/ordered-keys/order.click) for a complete declaration,
+an instance and a generic proof. [C](https://github.com/clicklang/click/blob/master/examples/ordered-keys/search.click) and
+[C++](https://github.com/clicklang/click/blob/master/examples/ordered-keys/boolean.click) use the proof on keys. Each call requires the
+callback's own result and resource guarantees.
+
+A law is a conditional theorem schema. After the operations, declare the
+required propositions with ordinary pure theorem parameters, `requires`
+and `ensures`. Use short names for the bound's own operations, including
+nullary operations. The bound supplies their type argument. Give each law
+an existing proof in each instance.
+
+```text
+bound Shared<T> {
+    function copy(x: T) -> T;
+    law preserves(x: T, y: T) {
+        requires x == y;
+        ensures copy(x) == y;
+    }
+}
+instance Shared<int32> {
+    function copy = copy32;
+    law preserves = preserve32;
+}
+```
+
+Here `preserve32` must prove `copy32(a) == b` from `a == b` for arbitrary
+`a: int32` and `b: int32`. Click compares the ordered parameter types,
+premises and conclusions after substitution and lowering. A stronger lemma
+can supply the proof through a wrapper theorem. The wrapper itself needs the
+exact statement. Click checks unused instances too. A declaration with no
+instance grants no unconditional fact. Imported interface theorems retain
+their usual [assumption status](../../concepts/library-interfaces.md).
+
+In a proof under `T: Shared`, write `apply(Shared::preserves(x, y))` or
+`apply(Shared::preserves<T>(x, y))`. Prove each premise at the call.
+Concrete applications of any theorem with this bound require the instance's
+proofs to precede the caller. An instance cannot justify a law through a
+generic theorem requiring that same instance.
+
+See [forwarding and shared concrete arguments](https://github.com/clicklang/click/blob/master/mdtests/bound_law_forwarding.md)
+and [a range proof over an arbitrary type](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md).
+
+## Generic calls
 
 Pure functions, predicates and theorems can declare type parameters after
 their name. Write the complete list in declaration order, as in
 `identity<uint32>(x)`, `same<int, int32>()`, `apply(hidden<List<T>>())`
 or `reveal(kind<T>())`. With no list, Click infers the types from the
 value arguments. A result annotation, a `type` value or a proof about an
-`any` package cannot fill in a missing parameter.
+`any` package cannot fill in a missing parameter. A calculation such as
+`x + 1` with `x: uint32` can take its
+[arithmetic domain](index.md#integer-specification-arithmetic) from
+another argument for the same parameter. If none fixes it, write the
+type list or annotate the expression. When all the direct arguments for
+a parameter are unsuffixed numerals or calculations on them alone, the
+unconstrained parameter defaults to `Integer`
+(`mdtests/generic_arithmetic_defaults.md`).
+
+The built-in bound `T: uintn` admits precisely `uint8`, `uint16`, `uint32`,
+`uint64` and `uint128`. Each is [packable](index.md#packages). Pass a
+typed operand or specify the format explicitly. Two bare numerals alone
+cannot select an unsigned format. A forwarded parameter needs its own
+`uintn` bound, including when the parameter occurs only in the type
+argument list. Equalities of type values supply no bounds. An explicit
+and an inferred call at the same type name the same instance
+(`mdtests/uintn_bound.md`).
+
+The sealed bound `T: intn` admits `int8`, `int16`, `int32`, `int64` and
+`int128`. Both native families imply `Packable` and the prelude's
+[`IntRange`](../library/index.md#clickint_range). For each family, apply
+its `width` law for the possible widths and `endpoints` for the exact
+limits. The nullary operations `intn::bits<T>()` and `uintn::bits<T>()`
+return the width as an `Integer`. Each family uses `to_integer(x)` for
+`IntRange::value(x)` at concrete types. See `mdtests/intn_endpoints.md`
+and `mdtests/uintn_endpoints.md`.
+
+With `T: intn`, an unsuffixed numeral in a T position must fit every
+signed word. The range is −128 through 127. The initializer of a typed
+`let`, an annotated expression and a literal compared to a T have the
+same check. The resulting term is `IntRange::clamp<T>(n)`. Apply
+`range::signed_byte<T>(n)` to read back its value. Ordering two
+operands of T compares their `to_integer` observations. Equality retains
+T for substitution. For an exact calculation, use an `Integer` context
+such as `let sum: Integer = x + y;`. A generic signed expression
+`(x + y : T)` has no implicit overflow policy. See `mdtests/intn_literal.md`.
 
 <!-- verified-example: mdtests/explicit_generic_calls.md -->
 ```click
@@ -497,10 +632,11 @@ predicate is_empty<T>(xs: TestList<T>) {
 
 Inference rejects both unconstrained parameters and conflicting arguments.
 Generic theorem declarations, including their proofs, are checked with rigid
-arbitrary type parameters. An unused invalid proof is rejected. A parameter
-supports typed symbolic values and equality, not arithmetic or constructor
-elimination. At `apply`, Click checks the written or inferred types and
-substitutes them through the verified theorem's statement. Distinct
+arbitrary type parameters. An unused invalid proof is rejected. An
+unbounded parameter supports typed symbolic values and equality. It supplies
+neither arithmetic nor constructor elimination. At `apply`, Click checks
+the written or inferred types and substitutes them through the verified
+theorem's statement. Distinct
 applications such as `TestList<int32>` and `TestList<int32*>` select
 distinct instances.
 
@@ -539,7 +675,9 @@ that leaves out its type arguments takes them from one of two places:
   binder of a `match` arm or of a proof `match` arm (typed from
   its scrutinee), a quantifier binder, a typed `let`, a resource field,
   another constructor whose type is known, a pure-function call's result,
-  or arithmetic with a typed operand (`mdtests/generic_arithmetic.md`).
+  or a calculation with a known domain (`mdtests/generic_arithmetic.md`).
+  For `a: uint8`, `Option::Some(a + 1)` needs a domain. The written
+  `Option<uint8>::Some(a + 1)` checks the sum at byte width.
 - The type its position expects: a pure function's result type, the
   parameter of the function, predicate or theorem it is passed to (once the
   call's written types or its other arguments fix the parameter type), the field of

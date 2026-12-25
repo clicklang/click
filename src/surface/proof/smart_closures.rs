@@ -3409,7 +3409,7 @@ impl<'a> Proof<'a> {
             None
         };
         if let Some(surface) = recorded {
-            let surface = self.anchor_shadowed_entry_slice_ranges(surface.clone(), requirement);
+            let surface = self.anchor_entry_separation_ranges(surface.clone(), requirement);
             let lowered = self
                 .lower_surface_goal(&surface, "recorded tactic requirement")
                 .map_err(|error| error.with_kind(crate::surface::ClickErrorKind::Internal))?;
@@ -3504,7 +3504,7 @@ impl<'a> Proof<'a> {
             execution_view.surface_propositions,
         );
         let admit = |candidate: SyntaxProposition| {
-            let candidate = self.anchor_shadowed_entry_slice_ranges(candidate, requirement);
+            let candidate = self.anchor_entry_separation_ranges(candidate, requirement);
             let lowered = self
                 .lower_surface_goal(&candidate, "step obligation")
                 .ok()?;
@@ -3532,6 +3532,17 @@ impl<'a> Proof<'a> {
             else {
                 return Ok(literal_requirement_spelling(requirement));
             };
+            let registry_surface = match registry_surface {
+                Ok(surface) => surface,
+                Err(UnnamedCallResource { callee, binder }) => {
+                    if let Some(literal) = literal_requirement_spelling(requirement) {
+                        return Ok(Some(literal));
+                    }
+                    return Err(self.step_error(format!(
+                        "a requirement of `{callee}` reads the unnamed resource supplied for `{binder}`. Bind the resource at the step that produces it"
+                    )).with_proof_refusal(crate::surface::ProofRefusal::ImplicitStatementSearch));
+                }
+            };
             let direct_caller =
                 source_backed_direct_caller_requirement(requirement, step, execution, context);
             let candidate = match &direct_caller {
@@ -3558,19 +3569,20 @@ impl<'a> Proof<'a> {
         let entry = spelling_view
             .as_ref()
             .map(|view| view.fixed_state.pre_state);
+        let entered = context.entered_state(execution);
         let synthesized = match entry {
             Some(entry) => {
                 super::surface_synthesis::synthesize_surface_proposition_at_entry_and_post(
                     &requirement.proposition,
                     context.parameter_binding(),
                     entry,
-                    &execution.core.state,
+                    &entered,
                 )
             }
             None => synthesize_surface_proposition(
                 &requirement.proposition,
                 context.parameter_binding(),
-                &execution.core.state,
+                &entered,
             ),
         };
         Ok(synthesized.and_then(|surface| {
@@ -3591,7 +3603,7 @@ impl<'a> Proof<'a> {
 
     /// Keep an incoming slice descriptor at function entry when a local
     /// shadows its name. Both the base and bounds belong to that scope.
-    fn anchor_shadowed_entry_slice_ranges(
+    fn anchor_entry_separation_ranges(
         &self,
         mut surface: SyntaxProposition,
         requirement: &UnresolvedRequirement,
@@ -3614,45 +3626,67 @@ impl<'a> Proof<'a> {
         else {
             return surface;
         };
-        let source_at_entry = |resource: &Resource| {
-            let Resource::Memory(range) = resource else {
-                return None;
-            };
-            let segment = entry.ranges.get(range)?;
-            // A slice parameter's range `bytes[0..bytes.len()]`, once a
-            // local hides `bytes`, is the parameter's at entry.
-            let ContractSegmentSurface::Range {
-                end: SyntaxTerm::ProgramExpression(ProgramExpression::SliceLength(slice)),
-                ..
-            } = &segment.surface
-            else {
-                return None;
-            };
-            let ProgramExpression::Variable(name @ crate::kernel::BindingName::Named(_)) =
-                slice.as_ref()
-            else {
-                return None;
-            };
-            execution
-                .core
-                .state
-                .locals()
-                .visible_local_declaration(name.source_name())
-                .is_some()
-                .then(|| ResourceSubject::At {
-                    selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                        region: CodeRegionRef::Function,
-                        kind: ProgramPointKind::Entry,
-                    }),
-                    resource: Box::new(ResourceSubject::Memory(segment.clone())),
-                })
+        let Some(initial_state) = self
+            .execution_context()
+            .and_then(|ctx| ctx.constants.function_entry_state.as_ref())
+        else {
+            return surface;
         };
-        if let Some(source) = source_at_entry(required_left) {
-            *left = source;
+        let current_state = &execution.core.state;
+        // An entry clause names the values at function entry. A later write
+        // can rebind a parameter just as a local can hide a slice parameter.
+        // Keep that provenance on each matching leaf, including mixed stars
+        // whose other resources only exist in the current state.
+        fn anchor(
+            subject: &mut ResourceSubject,
+            resource: &Resource,
+            entry: &EntrySeparationSources,
+            initial_state: &ExecutionState,
+            current_state: &ExecutionState,
+        ) {
+            match resource {
+                Resource::Star(pair) => {
+                    if let ResourceSubject::Star(left, right) = subject {
+                        anchor(left, &pair.0, entry, initial_state, current_state);
+                        anchor(right, &pair.1, entry, initial_state, current_state);
+                    }
+                }
+                Resource::Memory(range) => {
+                    if let Some(segment) = entry.ranges.get(range) {
+                        let ContractSegmentSurface::Range { base, end, .. } = &segment.surface
+                        else {
+                            return;
+                        };
+                        let changed = match base {
+                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
+                                matches!(
+                                    (initial_state.scalar_local_value(name.clone()),
+                                     current_state.scalar_local_value(name.clone())),
+                                    (Some(before), Some(after)) if before != after
+                                )
+                            }
+                            _ => false,
+                        };
+                        let shadowed = matches!(end, SyntaxTerm::ProgramExpression(ProgramExpression::SliceLength(slice))
+                            if matches!(slice.as_ref(), ProgramExpression::Variable(name)
+                                if current_state.locals().visible_local_declaration(name.source_name()).is_some()));
+                        if !changed && !shadowed {
+                            return;
+                        }
+                        *subject = ResourceSubject::At {
+                            selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                                region: CodeRegionRef::Function,
+                                kind: ProgramPointKind::Entry,
+                            }),
+                            resource: Box::new(ResourceSubject::Memory(segment.clone())),
+                        };
+                    }
+                }
+                _ => {}
+            }
         }
-        if let Some(source) = source_at_entry(required_right) {
-            *right = source;
-        }
+        anchor(left, required_left, entry, initial_state, current_state);
+        anchor(right, required_right, entry, initial_state, current_state);
         surface
     }
 }
@@ -4286,18 +4320,69 @@ fn source_call_argument_surface(argument: &ProgramExpression) -> SyntaxTerm {
     SyntaxTerm::ProgramExpression(super::surface_synthesis::source_c_argument(argument))
 }
 
+/// `argument` with a `uint8 *` view written as a proof can write it. The C
+/// call's own argument lowers whole, but written out, `&p as (uint8 *)` is
+/// refused where `p` is itself a pointer, so that view goes through `void *`,
+/// as C's conversion for `memcpy(&p, ...)` does. Others are unchanged.
+fn with_written_byte_view(argument: &ProgramExpression) -> ProgramExpression {
+    use crate::languages::interface::permits_byte_view;
+    let ProgramExpression::Cast {
+        expression: viewed,
+        target_type: ProgramType::Pointer(interned!(ProgramType::UInt8)),
+        ..
+    } = argument
+    else {
+        return argument.clone();
+    };
+    let refused = match viewed.as_ref() {
+        ProgramExpression::AddressOf(object) => match object.as_ref() {
+            ProgramExpression::Variable(name) => {
+                !name.program_type().is_some_and(permits_byte_view)
+            }
+            _ => true,
+        },
+        // A member's address has the record pointer's type, not its own.
+        ProgramExpression::PointerOffsetBytes { .. } | ProgramExpression::Subobject { .. } => true,
+        // An integer or `void *` operand has no element to refuse.
+        viewed => {
+            crate::surface::validation::infer_program_expression_type(viewed, &BinderMap::default())
+                .and_then(|ty| ty.to_kernel_type().pointee())
+                .is_some_and(|element| {
+                    !matches!(element, ProgramType::Void | ProgramType::Opaque)
+                        && !permits_byte_view(element)
+                })
+        }
+    };
+    let mut written = argument.clone();
+    if refused && let ProgramExpression::Cast { expression, .. } = &mut written {
+        **expression =
+            crate::kernel::program_expression::cast((**viewed).clone(), ProgramType::Void.ptr());
+    }
+    written
+}
+
+// An unbound result is a normal proof state. The source clause is
+// known but a field in it cannot be cited until the caller names the
+// instance. Keep this distinct from a failure to recover a source clause.
+struct UnnamedCallResource {
+    callee: String,
+    binder: String,
+}
+
 fn source_backed_call_requirement_surface(
     requirement: &UnresolvedRequirement,
     step: &ProofStep,
     execution: &ExecutionProofState,
     context: &ExecutionProofContext<'_>,
-) -> Option<SourceBackedCallSurface> {
+) -> Option<Result<SourceBackedCallSurface, UnnamedCallResource>> {
     let source = requirement.call_site.as_ref()?;
     let source_ordinal = source.source_requirement_ordinal;
     let site = source.site.as_ref();
 
-    if crate::kernel::MemoryStateIdentity::of(execution.core.state.memory())
-        != site.source_memory_state
+    let entered = context.entered_state(execution);
+    // `entered` can be the call's entry state built a second time.
+    if !crate::kernel::MemoryStateIdentity::of(entered.memory())
+        .names_same_interned_state(site.source_memory_state)
     {
         return None;
     }
@@ -4548,17 +4633,7 @@ fn source_backed_call_requirement_surface(
             // surface names it as the caller's own requirement does, with the
             // C-string bridge elaborated as its explicit byte view.
             let argument = if let ProofStep::UserTactic(application) = step {
-                let argument = application.arguments()[index].clone();
-                // The call supplies a machine type to its argument arithmetic.
-                // In a printed comparison that arithmetic defaults to Integer.
-                if let Some(ty) = *parameter_type
-                    && MachineIntegerType::from_program_type(ty).is_some()
-                    && crate::surface::parser::has_arithmetic_spine(&argument)
-                {
-                    native_machine_operand(argument, ty)
-                } else {
-                    argument
-                }
+                application.arguments()[index].clone()
             } else if source.initialization_clause.is_some()
                 && let ProgramExpression::StepResult { step, .. } = argument
                 && let Some(region) = context.constants.source_layout.step_region(*step)
@@ -4568,7 +4643,7 @@ fn source_backed_call_requirement_surface(
                 match caller_parameter_through_identity_cast(
                     argument,
                     context.parsed_function.parameters(),
-                    &execution.core.state,
+                    &entered,
                 ) {
                     Some(slot) => caller_parameter_as_argument(
                         &context.parsed_function.parameters()[slot],
@@ -4576,9 +4651,32 @@ fn source_backed_call_requirement_surface(
                     ),
                     None => {
                         caller_record_argument(argument, context.parsed_function, *parameter_type)
-                            .unwrap_or_else(|| source_call_argument_surface(argument))
+                            .unwrap_or_else(|| {
+                                source_call_argument_surface(&with_written_byte_view(argument))
+                            })
                     }
                 }
+            };
+            // The call supplies a machine type to argument arithmetic.
+            // In a printed comparison that arithmetic defaults to Integer,
+            // unless the printer already shows its type.
+            let argument = if let Some(ty) = *parameter_type
+                && MachineIntegerType::from_program_type(ty).is_some()
+                && (crate::surface::parser::has_arithmetic_spine(&argument)
+                    || matches!(
+                        argument,
+                        SyntaxTerm::ProgramExpression(
+                            ProgramExpression::Add(..)
+                                | ProgramExpression::Subtract(..)
+                                | ProgramExpression::Multiply(..)
+                                | ProgramExpression::Negate(_)
+                        )
+                    ))
+                && !crate::surface::printing::comparison_types_arithmetic(&argument)
+            {
+                native_machine_operand(argument, ty)
+            } else {
+                argument
             };
             (parameter.clone(), argument)
         })
@@ -4641,7 +4739,7 @@ fn source_backed_call_requirement_surface(
             ) {
                 return None;
             }
-            let locals = execution.core.state.locals();
+            let locals = entered.locals();
             let same_carrier = |name: &&crate::kernel::BindingName| {
                 locals
                     .get((*name).clone())
@@ -4728,7 +4826,7 @@ fn source_backed_call_requirement_surface(
                 ))
             })
             .collect::<BTreeMap<_, _>>(),
-        _ => site
+        _ => match site
             .resource_arguments
             .iter()
             // Only instance binders these reads reference are renamed.
@@ -4747,8 +4845,12 @@ fn source_backed_call_requirement_surface(
                     .presentation
                     .recorded_states
                     .scope_names()
-                    .name_of(actual)?;
-                Some((
+                    .name_of(actual)
+                    .ok_or_else(|| UnnamedCallResource {
+                        callee: site.callee.to_string(),
+                        binder: binder.clone(),
+                    })?;
+                Ok((
                     binder.clone(),
                     crate::surface::lowering::InstanceRename {
                         name: name.to_string(),
@@ -4757,7 +4859,11 @@ fn source_backed_call_requirement_surface(
                     },
                 ))
             })
-            .collect::<Option<BTreeMap<_, _>>>()?,
+            .collect::<Result<BTreeMap<_, _>, _>>()
+        {
+            Ok(renames) => renames,
+            Err(missing) => return Some(Err(missing)),
+        },
     };
 
     let proposition = crate::surface::lowering::substitute_click_proposition_in(
@@ -4768,11 +4874,11 @@ fn source_backed_call_requirement_surface(
         ),
     )
     .ok()?;
-    Some(SourceBackedCallSurface {
+    Some(Ok(SourceBackedCallSurface {
         arguments,
         source_proposition,
         proposition,
-    })
+    }))
 }
 
 /// State the byte-read check using the selected contract range, before
@@ -4890,7 +4996,8 @@ pub(in crate::surface::proof) fn source_backed_direct_caller_requirement(
     {
         return None;
     }
-    let resolved = source_backed_call_requirement_surface(requirement, step, execution, context)?;
+    let resolved =
+        source_backed_call_requirement_surface(requirement, step, execution, context)?.ok()?;
     let SyntaxProposition::PredicateCall { arguments, .. } = &resolved.source_proposition else {
         return None;
     };

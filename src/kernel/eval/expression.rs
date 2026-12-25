@@ -1187,7 +1187,8 @@ fn cast_program_value_to_type_with_integer_origin(
 }
 
 /// The undefined behavior of operating on `value` when it is a pointer into
-/// an allocation the current state has freed.
+/// an allocation the current state has freed, or to a local whose lifetime
+/// has ended.
 ///
 /// C11 6.2.4p2 makes a pointer's value indeterminate when its pointee's
 /// lifetime ends, and Annex J.2 lists using such a value as undefined. Reading
@@ -1217,15 +1218,21 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
     let address = &pointer.node().address;
-    if address.is_null()
-        || address.atom().is_function()
-        || state.memory().heap_has_no_deallocations()
-    {
+    if address.is_null() || address.atom().is_function() {
+        return None;
+    }
+    if state.memory().is_ended_local_block(address.atom()) {
+        return Some(UndefinedBehavior::EndedLocalPointerUse);
+    }
+    if state.memory().heap_has_no_stale_pointers() {
         return None;
     }
     // The freed bases are written addresses; an observation key's inline
     // call block takes its written identity here, as the pointer's export did.
     let address = address.export().expect("retained pointer address");
+    if state.memory().is_in_reallocating_block(&address) {
+        return Some(UndefinedBehavior::ReallocatedPointerUse);
+    }
     state
         .memory()
         .deallocated_heap_allocation_holding(&address, assumptions)?;
@@ -1239,7 +1246,7 @@ pub(in crate::kernel) fn refuse_freed_pointer_value_paths(
     paths: Vec<ExpressionPath>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    if state.memory().heap_has_no_deallocations() {
+    if state.memory().has_no_stale_pointers() {
         return paths;
     }
     paths
@@ -1289,7 +1296,7 @@ pub(in crate::kernel) fn evaluate_retained_condition_paths(
         let Some(pointer) = value.pointer() else {
             continue;
         };
-        if !state.memory().heap_has_no_deallocations()
+        if !state.memory().has_no_stale_pointers()
             && let Some(error) =
                 retained_expression::freed_expression_value_pointer_use(state, value, assumptions)
         {
@@ -2575,7 +2582,7 @@ pub(super) fn evaluate_program_enum_construct_paths(
     let algebraic_type = enum_type.algebraic_type();
     let declared = crate::kernel::KernelConstructor::select(&algebraic_type, variant, fields.len());
     let mut paths = Vec::new();
-    for path in crate::kernel::functions::evaluate_retained_program_arguments_paths(
+    for mut path in crate::kernel::functions::evaluate_retained_program_arguments_paths(
         state,
         fields,
         assumptions,
@@ -2591,7 +2598,18 @@ pub(super) fn evaluate_program_enum_construct_paths(
             None => match declared.clone().and_then(|mut constructor| {
                 for value in path.values {
                     let root = retained_enum_field_value(constructor.next_field()?, value)?;
-                    constructor.push(root, |_, _, _| None)?;
+                    // A nominal pointer payload has the same domain as
+                    // a written constructor. Attach the obligation to the
+                    // path that initializes this particular field.
+                    constructor.push(root, |original, class, _| {
+                        path.obligations.push(ProofObligation::evaluation_domain(
+                            crate::kernel::object_types::checked_call_type_fact(
+                                &ProgramValue::Pointer(original.clone()),
+                                class,
+                            ),
+                        ));
+                        Some(())
+                    })?;
                 }
                 constructor.finish()
             }) {
@@ -3363,7 +3381,7 @@ pub(super) fn evaluate_program_lvalue_paths_with_bounds(
                         LValueOutcome::RuntimeError(RuntimeError::TypeMismatch)
                     }
                     ExpressionOutcome::UndefinedBehavior(error) => {
-                        LValueOutcome::UndefinedBehavior(error)
+                        LValueOutcome::UndefinedBehavior(address_undefined_behavior(error))
                     }
                     ExpressionOutcome::RuntimeError(error) => LValueOutcome::RuntimeError(error),
                 };
@@ -3418,7 +3436,9 @@ pub(super) fn evaluate_program_lvalue_paths_with_bounds(
                         obligations: pointer_path.obligations,
                     },
                     ExpressionOutcome::UndefinedBehavior(undefined_behavior) => LValuePath {
-                        outcome: LValueOutcome::UndefinedBehavior(undefined_behavior),
+                        outcome: LValueOutcome::UndefinedBehavior(address_undefined_behavior(
+                            undefined_behavior,
+                        )),
                         facts: pointer_path.facts,
                         obligations: pointer_path.obligations,
                     },
@@ -3439,6 +3459,15 @@ pub(super) fn evaluate_program_lvalue_paths_with_bounds(
     };
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+/// `p[i]` offsets `p` before it accesses the object. For a pointer to an ended
+/// local, the access is what the reader wrote, so it is what is refused.
+fn address_undefined_behavior(error: UndefinedBehavior) -> UndefinedBehavior {
+    match error {
+        UndefinedBehavior::EndedLocalPointerUse => UndefinedBehavior::InvalidMemory,
+        error => error,
+    }
 }
 
 pub(in crate::kernel) fn read_program_lvalue_expression_paths(
@@ -3579,6 +3608,24 @@ enum IndexedStorage<'a> {
     },
 }
 
+/// The subscript and directly held byte range of a checked access.
+pub(super) fn byte_access<'a>(
+    state: &'a ExecutionState,
+    target: &ProgramExpression,
+    access: IndexedAccess,
+) -> Option<(&'a Pointer, &'a MemoryRange, KernelTerm)> {
+    let plan = indexed_access_plan(state, target, access)?;
+    let IndexedStorage::HeldRange {
+        base,
+        range,
+        wide: true,
+    } = plan.storage
+    else {
+        return None;
+    };
+    (plan.element_type == ProgramType::UInt8).then_some((base, range, plan.index))
+}
+
 pub(super) fn has_written_indexed_read_plan(
     state: &ExecutionState,
     target: &ProgramExpression,
@@ -3708,6 +3755,7 @@ fn indexed_access_plan<'a>(
         value,
         program_type,
         volatile: false,
+        pointee_volatile: false,
         ..
     }) = state.locals.binding(name)
     else {
@@ -3856,10 +3904,18 @@ pub(super) fn prepare_indexed_entry_value(
     let lvalue = LValue::memory_with_volatile(address.clone(), value_type, false)
         .with_bounds_of(base)
         .with_access_class(CAccessClass::of_kernel_type(value_type));
-    if state
-        .memory()
-        .may_read_uninitialized_object(&address, width)
-        || effective_type_refusal(state.memory(), &address, &lvalue).is_some()
+    if crate::kernel::functions::read_may_meet_unwritten_object(
+        state.memory(),
+        &address,
+        width,
+        false.into(),
+        assumptions,
+    ) || crate::kernel::functions::read_may_meet_unwritten_padding(
+        state.memory(),
+        &address,
+        width,
+        assumptions,
+    ) || effective_type_refusal(state.memory(), &address, &lvalue).is_some()
     {
         return Ok(None);
     }
@@ -4174,13 +4230,7 @@ fn read_retained_lvalue_paths_without_ranges(
                 }]
             }
             LValueStorage::Memory { pointer } => {
-                if state
-                    .memory()
-                    .heap
-                    .pending_reallocations
-                    .values()
-                    .any(|pending| pending.old_pointer.base == pointer.base)
-                {
+                if state.memory().is_in_reallocating_block(pointer) {
                     return Ok(vec![ExecutionValuePath {
                         outcome: ExpressionOutcome::RuntimeError(
                             RuntimeError::UnresolvedAllocationOutcome,
@@ -4232,7 +4282,7 @@ fn read_retained_lvalue_paths_without_ranges(
                     }]);
                 }
                 let is_external = is_external_memory_pointer(pointer)
-                    || state.memory().requires_explicit_scalar_ownership(pointer)
+                    || state.memory().requires_explicit_read_authority(pointer)
                     || lvalue.provenance.as_ref().is_some_and(|origin| {
                         !effective_assumptions.provenance_equal(origin, &pointer.object_identity())
                             || !lvalue.bounds_known() && lvalue.bounds_owner().is_some()
@@ -4247,25 +4297,36 @@ fn read_retained_lvalue_paths_without_ranges(
                 // A value of an abstract type is read whole: its object.
                 let abstract_object = matches!(lvalue.value_type,
                     ProgramType::Parameter(parameter) if parameter.has_abstract_size());
-                let has_read_resource = (is_external || require_owned)
-                    && (returned_aggregate
-                        || (!require_owned && assumptions.should_allow_symbolic_contract_loads())
-                        || crate::kernel::api::with_extended_dag_bridging(|| {
-                            if abstract_object {
-                                state.resources().permits_object_access(
+                let read_authority: ReadAuthority = if !(is_external || require_owned) {
+                    false.into()
+                } else if returned_aggregate {
+                    true.into()
+                } else if !require_owned && assumptions.should_allow_symbolic_contract_loads() {
+                    ReadAuthority::contract_text()
+                } else {
+                    crate::kernel::api::with_extended_dag_bridging(|| {
+                        if abstract_object {
+                            state
+                                .resources()
+                                .permits_object_access(
                                     &MemoryRange::access(pointer.clone(), lvalue.value_type),
                                     false,
                                     &effective_assumptions,
                                 )
-                            } else {
-                                state.resources().permits_designated_memory_read(
-                                    pointer,
-                                    lvalue.access_provenance(),
-                                    lvalue.value_type.byte_width(),
-                                    &effective_assumptions,
-                                )
-                            }
-                        }));
+                                .into()
+                        } else {
+                            let mut authority = state.resources().designated_memory_read(
+                                pointer,
+                                lvalue.access_provenance(),
+                                lvalue.value_type.byte_width(),
+                                &effective_assumptions,
+                            );
+                            authority.is_contract_text = SpecificationAccessScope::is_active();
+                            authority
+                        }
+                    })
+                };
+                let has_read_resource = read_authority.held;
                 if (is_external || require_owned) && !has_read_resource && abstract_object {
                     return Ok(vec![ExecutionValuePath {
                         outcome: ExpressionOutcome::RuntimeError(RuntimeError::MissingResource {
@@ -4418,7 +4479,11 @@ fn read_retained_lvalue_paths_without_ranges(
                         facts,
                         obligations,
                         assumptions,
-                        is_external && has_read_resource,
+                        if is_external {
+                            read_authority
+                        } else {
+                            false.into()
+                        },
                         lvalue.is_volatile() && !SpecificationAccessScope::is_active(),
                         source,
                         budget.program_byte_order(),
@@ -4433,6 +4498,10 @@ fn read_retained_lvalue_paths_without_ranges(
                         &path.outcome,
                         &mut path.facts,
                     );
+                }
+                if lvalue.value_type == ProgramType::Bool && !SpecificationAccessScope::is_active()
+                {
+                    super::memory_loads::owe_boolean_byte(&point, pointer, &mut paths, assumptions);
                 }
                 if let Some(mask) = bit_field_mask {
                     for path in &mut paths {
@@ -4648,7 +4717,32 @@ pub(in crate::kernel) fn resolve_local_pointer_alias(
                 || pointers_proven_equal_for_memory_resolution(pointer, slot, assumptions)
         })
         .cloned()
+        .or_else(|| resolve_outer_local_alias(state, pointer, assumptions))
         .unwrap_or_else(|| pointer.clone())
+}
+
+/// The address, in a live local object, that `pointer` is known to equal.
+/// An inlined body's frame does not list its callers' locals, so they are
+/// found through the equality graph's index of the pointer's class. Without
+/// this a store through such a pointer would leave the local without a cell,
+/// and the caller could not see a later store to it.
+fn resolve_outer_local_alias(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    if pointer.base.is_local_block() {
+        return None;
+    }
+    let graph = &assumptions.equality_graph;
+    graph
+        .local_slot_alias_blocks(pointer)
+        .into_iter()
+        .map(|block| Address::new(block, AddressOffset::constant(0)))
+        .filter(|object| {
+            state.memory().has_block(&object.base) && !state.memory().is_ended_local_address(object)
+        })
+        .find_map(|object| graph.pointer_at_base(pointer, &object))
 }
 
 pub(in crate::kernel) fn program_expression_pointee_type(
@@ -4757,7 +4851,9 @@ fn program_expression_field_type(
     let algebraic_type = name.algebraic_type();
     let declared = algebraic_type.variant(variant)?;
     match declared.fields.get(index)? {
-        AlgebraicValueType::Program(field) => Some(*field),
+        AlgebraicValueType::Program(field) | AlgebraicValueType::ObjectPointer(field, _) => {
+            Some(*field)
+        }
         _ => None,
     }
 }
@@ -4895,34 +4991,25 @@ pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
         }],
         None => {
             let condition = reading.unwrap_or(condition);
-            let mut true_facts = facts.clone();
-            add_path_fact(
-                &mut true_facts,
-                assumptions,
-                Proposition::condition_is(condition.clone(), true),
-            )
-            .expect("unknown comparison fact should be consistent");
-
-            let mut false_facts = facts;
-            add_path_fact(
-                &mut false_facts,
-                assumptions,
-                Proposition::condition_is(condition, false),
-            )
-            .expect("unknown comparison fact should be consistent");
-
-            vec![
-                ExpressionPath {
-                    outcome: ExpressionOutcome::Value(value(true)),
-                    facts: true_facts,
-                    obligations: obligations.clone(),
-                },
-                ExpressionPath {
-                    outcome: ExpressionOutcome::Value(value(false)),
-                    facts: false_facts,
-                    obligations,
-                },
-            ]
+            // `add_path_fact` refuses an outcome only when its opposite is
+            // proved, from the operands' types alone or from the held facts.
+            // That outcome is not reachable.
+            [true, false]
+                .into_iter()
+                .filter_map(|holds| {
+                    let mut facts = facts.clone();
+                    add_path_fact(
+                        &mut facts,
+                        assumptions,
+                        Proposition::condition_is(condition.clone(), holds),
+                    )?;
+                    Some(ExpressionPath {
+                        outcome: ExpressionOutcome::Value(value(holds)),
+                        facts,
+                        obligations: obligations.clone(),
+                    })
+                })
+                .collect()
         }
     }
 }
@@ -5072,22 +5159,26 @@ pub(in crate::kernel) fn program_truthiness_paths(
         // its negations, so `if (b)` for `b = x` splits on `x == 0`.
         ProgramValue::Bool(bits) => {
             let truth = bits.truth();
-            let Proposition::ConditionIs(condition, holds) =
-                crate::kernel::BooleanOperandView::Shared(&truth).truth_claim(true)
-            else {
-                unreachable!("a truth claim is a condition claim");
-            };
+            let (condition, holds) =
+                crate::kernel::BooleanOperandView::Shared(&truth).truth_test(true);
             truthiness_from_condition(condition, holds, facts, obligations, assumptions)
         }
-        ProgramValue::Int8(bits) => {
-            let is_zero = StoredConditionTerm::int32_is_zero(bits.operand_view());
+        // An 8- or 16-bit integer is tested at its own format, as in
+        // `StoredConditionTerm`'s truth of a program value.
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::UInt16(_)) => {
+            let (format, word) = value.written_integer_operand().expect("integer truthiness");
+            let zero = KernelTerm::machine_word(format, 0);
+            let is_zero = StoredConditionTerm::machine_compare_views(
+                format,
+                CompareRelation::Equal,
+                [word, MachineOperandView::Shared(&zero)],
+            );
             truthiness_from_zero(is_zero, facts, obligations, assumptions)
         }
-        value @ (ProgramValue::Int16(_)
-        | ProgramValue::Int32(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::UInt32(_)) => {
+        value @ (ProgramValue::Int32(_) | ProgramValue::UInt32(_)) => {
             let (_, word) = value.written_integer_operand().expect("integer truthiness");
             let is_zero = StoredConditionTerm::int32_is_zero(word);
             truthiness_from_zero(is_zero, facts, obligations, assumptions)

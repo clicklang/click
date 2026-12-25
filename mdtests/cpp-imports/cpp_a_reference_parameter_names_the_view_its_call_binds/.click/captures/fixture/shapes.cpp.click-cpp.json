@@ -146,6 +146,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerR6Squarei",
       "name": "caller",
       "parameter_type_spellings": [
         "Square &",
@@ -324,6 +325,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5resetR5Shapei",
       "name": "reset",
       "parameter_type_spellings": [
         "Shape &",
@@ -393,6 +395,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZN5Shape3setEi",
       "name": "Shape_set",
       "parameter_type_spellings": [
         "int"
@@ -587,6 +590,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZN6Square3setEi",
       "name": "Square_set",
       "parameter_type_spellings": [
         "int"
@@ -683,7 +687,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void set(int half) noexcept = 0 // 193235df0cf21c819af3d65f74a496752680d3cac2b62d88f596798fe3874f2a"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -741,7 +748,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 4
-      }
+      },
+      "virtual_methods": [
+        "void set(int half) noexcept override {\n    this->side = half + half;\n}\n // 8f6a4b2ea7e8cc4b6f05da8f92d2cd7d2e2cfe732df50a2770be8cd073751b45"
+      ]
     }
   ],
   "schema": 62

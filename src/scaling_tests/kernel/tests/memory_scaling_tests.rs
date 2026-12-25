@@ -1757,6 +1757,114 @@ fn symbolic_range_membership_ignores_unrelated_index_bounds() {
     );
 }
 
+/// Proving that a byte or element distance is exact asks bounded overflow
+/// questions of its own indices. It reads no bound another index has, and its work is
+/// linear in the number of indices the address adds.
+#[test]
+fn exact_distances_ignore_unrelated_bounds_and_are_linear_in_the_offset() {
+    let base = || crate::kernel::AddressBase::Concrete("data".to_string());
+    let measure = |indices: u64, unrelated: u64, bounded: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut facts = PureFactContext::new();
+        let mut offset = AddressOffset::constant(0);
+        for id in 0..indices {
+            let index = int32_var(Variable(96_000 + id));
+            if bounded {
+                facts = facts
+                    .assume_condition_field(
+                        root_condition::signed_less_equal(int32_literal(0), index.clone()),
+                        true,
+                    )
+                    .assume_condition_field(
+                        root_condition::signed_less_equal(index.clone(), int32_literal(100)),
+                        true,
+                    );
+            }
+            offset = AddressOffset::raw_add(offset, scale_int32_root(index, 8));
+        }
+        for id in 0..unrelated {
+            facts = facts.assume_condition_field(
+                root_condition::signed_less_equal(
+                    int32_var(Variable(97_000 + id)),
+                    int32_literal(100),
+                ),
+                true,
+            );
+        }
+        let start = Address::new(base(), AddressOffset::constant(0));
+        let pointer = Address::new(base(), offset);
+        let (exact, work) = crate::instrumentation::measure_deterministic_work(|| {
+            [
+                facts.exact_byte_offset_from_base(&pointer, &start),
+                facts.exact_element_index_from_base(&pointer, &start, 8),
+            ]
+            .map(|distance| distance.is_some())
+        });
+        assert_eq!(exact, [bounded; 2]);
+        work
+    };
+    for bounded in [true, false] {
+        let unrelated = [16, 64, 256].map(|size| measure(2, size, bounded));
+        assert!(
+            unrelated.windows(2).all(|pair| pair[0] == pair[1]),
+            "exactness read unrelated bounds: {unrelated:?}"
+        );
+    }
+    let depth = [4, 8, 16].map(|indices| measure(indices, 0, true));
+    assert!(
+        depth.windows(2).all(|pair| pair[1] <= pair[0] * 5 / 2),
+        "exactness is not linear in the offset: {depth:?}"
+    );
+}
+
+/// Two positions counted from one parameter differ by their own indices: the
+/// parameter's offset has no bound, and none is asked for.
+#[test]
+fn an_exact_distance_cancels_the_start_both_spellings_share() {
+    let mut samples = Vec::new();
+    for bounded in [true, false] {
+        for unrelated in [16, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let start = scale_int32_root(int32_var(Variable(98_000)), 4);
+            let indices = [98_001, 98_002].map(|id| int32_var(Variable(id)));
+            let facts = indices
+                .iter()
+                .filter(|_| bounded)
+                .cloned()
+                .chain((0..unrelated).map(|id| int32_var(Variable(98_100 + id))))
+                .fold(PureFactContext::new(), |facts, index| {
+                    facts
+                        .assume_condition_field(
+                            root_condition::signed_less_equal(int32_literal(0), index.clone()),
+                            true,
+                        )
+                        .assume_condition_field(
+                            root_condition::signed_less_equal(index, int32_literal(100)),
+                            true,
+                        )
+                });
+            let [pointer, base] = indices.map(|index| {
+                Address::new(
+                    crate::kernel::AddressBase::ExternalArgument,
+                    AddressOffset::raw_add(start.clone(), scale_int32_root(index, 4)),
+                )
+            });
+            let (exact, work) = crate::instrumentation::measure_deterministic_work(|| {
+                [
+                    facts.exact_byte_offset_from_base(&pointer, &base),
+                    facts.exact_element_index_from_base(&pointer, &base, 4),
+                ]
+                .map(|distance| distance.is_some())
+            });
+            assert_eq!(exact, [bounded; 2]);
+            samples.push((bounded, unrelated, work));
+        }
+    }
+    for pair in samples.chunks(2) {
+        assert_eq!(pair[0].2, pair[1].2, "read unrelated bounds: {samples:?}");
+    }
+}
+
 /// [`symbolic_range_membership_ignores_unrelated_index_bounds`] for a range
 /// with unsigned 64-bit bounds. The access at index `i` is placed in
 /// `base[0..end]` by deciding `i < end` and the span limit on `end`; the
@@ -1888,7 +1996,7 @@ fn an_aliased_field_inside_a_range_is_not_searched_for_a_separation() {
         let ranges = [external_range(ALIAS, 4, 5)];
         let pointer = external_field(OBJECT, 16);
         let (disjoint, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assumptions.ranges_proven_disjoint_from_pointer(&ranges, &pointer)
+            assumptions.ranges_proven_disjoint_from_access(&ranges, &pointer, 4)
         });
         assert!(
             !disjoint,
@@ -1902,6 +2010,47 @@ fn an_aliased_field_inside_a_range_is_not_searched_for_a_separation() {
         );
     }
     assert_constant_plus_log_growth("an aliased field inside a queried range", &samples, 16.0);
+}
+
+/// Placing a whole access, not its address, against a call's written bytes
+/// adds work for the access alone: whatever a one-byte query costs, a wide one
+/// costs a constant more at every number of unrelated separations.
+#[test]
+fn placing_a_wide_access_against_a_written_byte_ignores_unrelated_separations() {
+    const OBJECT: u64 = 5_000_000;
+    let byte = |offset| {
+        [crate::kernel::test_terms::int32_width_range(
+            external_field(OBJECT, offset),
+            int32_literal(0),
+            int32_literal(1),
+            1,
+        )]
+    };
+    for size in [8, 32, 128, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut assumptions = PureFactContext::new();
+        for index in 0..size as u64 {
+            assumptions = assumptions.assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(external_range(2 * index + 1, 0, 4))),
+                right: Box::new(Resource::Memory(external_range(2 * index + 2, 0, 4))),
+            });
+        }
+        let pointer = external_object(OBJECT);
+        let ask = |width| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                [3, 4].map(|offset| {
+                    assumptions.ranges_proven_disjoint_from_access(&byte(offset), &pointer, width)
+                })
+            })
+        };
+        let (narrow, narrow_work) = ask(1);
+        let (wide, wide_work) = ask(4);
+        assert_eq!((narrow, wide), ([true, true], [false, true]));
+        assert!(
+            wide_work <= narrow_work + 16,
+            "{size} separations: {wide_work} units for four bytes, {narrow_work} for one"
+        );
+    }
 }
 
 /// A fact context's stated propositions are a persistent set: a clone shares
@@ -2284,6 +2433,63 @@ fn sequential_owned_parameter_stores_ignore_earlier_cached_fields() {
         samples.iter().all(|(_, _, work)| *work <= 100),
         "a field store visited unrelated cached objects: {samples:?}"
     );
+}
+
+/// A store through an owned parameter asks each cached cell outside the
+/// parameter block, here one per symbolic pointer, once: ownership keeps the
+/// separate ones, and a cell whose pointer is stated equal to the parameter
+/// is dropped. The work is a constant per such cell.
+#[test]
+fn a_parameter_store_asks_each_cell_of_another_block_once() {
+    let mut samples = Vec::new();
+    for count in [4usize, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let written = Address::new(
+            AddressBase::ExternalArgument,
+            scale_int32_root(int32_var(Variable(985_000)), 4),
+        );
+        let pointers: Vec<_> = (0..count)
+            .map(|index| Address::symbolic(Variable(986_000 + index as u64)))
+            .collect();
+        let equal = Address::symbolic(Variable(985_001));
+        let composition = std::iter::once(&written).chain(&pointers).fold(
+            ResourceContext::new(),
+            |resources, base| {
+                resources.unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1),
+                ))
+            },
+        );
+        let assumptions = PureFactContext::new()
+            .assume_proposition(Proposition::ResourceComposition(composition))
+            .assume_condition_field(StoredConditionTerm::address_equal(&equal, &written), true);
+        let memory = std::iter::once(&equal)
+            .chain(&pointers)
+            .fold(SymbolicMemory::new(), |memory, pointer| {
+                memory.store(pointer.clone(), scaling_value(1))
+            });
+        let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+            memory.without_possible_aliasing_cells(&written, 4, &assumptions)
+        });
+        assert!(
+            !after.has_known_cell_at(&equal),
+            "the store reaches the equal pointer's cell"
+        );
+        for pointer in &pointers {
+            assert!(
+                after.has_known_cell_at(pointer),
+                "ownership separates {pointer:?} from the store"
+            );
+        }
+        samples.push((count, work));
+    }
+    eprintln!("cells of other blocks, store work: {samples:?}");
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
+        assert!(
+            large_work * small <= small_work * large * 3 / 2,
+            "store work grew faster than the cells it asks: {samples:?}"
+        );
+    }
 }
 
 /// A store through a pointer value never visits the slot of a local whose
@@ -3882,4 +4088,59 @@ fn a_read_across_a_call_is_kept_only_by_kept_ownership() {
 fn a_read_across_a_call_from_a_viewed_point_is_kept() {
     assert!(kept_call_read_equality_work_from(2, 2, true, true).0);
     assert!(!kept_call_read_equality_work_from(2, 2, false, true).0);
+}
+
+#[test]
+fn a_stored_heap_byte_is_defined_without_checking_other_allocations() {
+    let mut samples = Vec::new();
+    for size in HEAP_SIZES {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = memory_with_unrelated_allocations(size);
+        let byte = heap_cell(TARGET_HEAP, 4);
+        assert!(!memory.indexed_read_is_defined(&byte, ProgramType::UInt8));
+        let memory = memory.store(
+            byte.clone(),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(10)),
+        );
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory.indexed_read_is_defined(&byte, ProgramType::UInt8));
+            assert!(!memory.indexed_read_is_defined(&byte, ProgramType::UInt32));
+            assert!(
+                !memory.indexed_read_is_defined(&heap_cell(TARGET_HEAP, 5), ProgramType::UInt8)
+            );
+        });
+        samples.push((size, work));
+    }
+    assert_constant_plus_log_growth("heap cell definedness", &samples, 32.0);
+}
+
+#[test]
+fn a_seeded_argument_cell_stays_defined_beside_fresh_allocations() {
+    let mut samples = Vec::new();
+    for size in HEAP_SIZES {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(910_000)),
+        );
+        let mut memory = SymbolicMemory::new().with_seeded_cells(
+            base.clone(),
+            4,
+            ProgramType::UInt32,
+            0,
+            1,
+            crate::kernel::intern_memory(SymbolicMemory::new()),
+        );
+        for identity in 0..size as u64 {
+            memory = with_initialized_allocation(memory, identity, 0);
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory.indexed_read_is_defined(&base, ProgramType::UInt32));
+            assert!(!memory.indexed_read_is_defined(&base, ProgramType::UInt64));
+            assert!(!memory.indexed_read_is_defined(&base.offset_by_bytes(4), ProgramType::UInt32));
+            assert!(!memory.indexed_read_is_defined(&heap_cell(0, 4), ProgramType::UInt32));
+        });
+        samples.push((size, work));
+    }
+    assert_constant_plus_log_growth("argument cell definedness", &samples, 32.0);
 }

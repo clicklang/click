@@ -481,7 +481,6 @@ edge exists. Each decides the same abstract question as the matching arm of
 | `SymbolicMemory::with_loop_memory_havoc_preserving_borrows`, `SymbolicMemory::with_interface_memory_havoc_preserving_borrows` | disagrees | The loop head and the interface join, which both ask `borrow_preserving_havoc_keeps_cell`. The interface join also records a `BranchJoin` edge: the tracker can recover uncached reads by checking every incoming arm, independently of this eager retain rule. The loop head does not record that edge. |
 | `SymbolicMemory::forget_zeroed_allocations_written_by` | disagrees | The other half of a call's write set: it drops the zeroed reading of every allocation the declared ranges may reach, because "reads as zero where unwritten" is a claim about contents that an unseen write invalidates exactly as it invalidates a stored cell. It drops the status for the whole allocation rather than narrowing it to a prefix, since a write set bounds where a callee may store and not where it did. The rule has no arm for it: a zeroed reading is not a resource the tracker names. |
 | `SymbolicMemory::without_possible_aliasing_cells` | disagrees | A store's own eager drop, and the one site on this list that shares the rule's byte question: the address ladder is conjoined with `access_byte_overlap`, exactly as the rule's `Store` arm conjoins it, so a ladder that proves two addresses differ may stand in for byte separation only where the gap it establishes clears both accesses. Ahead of the ladder, and before `access_byte_overlap`, it asks ownership through the composition base index (`PureFactContext::access_owned_apart_from_store`, below), including the composition the store statement opens from the held folded instances whose arguments name a cached cell's base (`functions::store_opened_instance_composition`, below); a cell ownership does not place goes down the ladder unchanged. The ladder itself is `pointers_proven_distinct_for_memory_resolution`, **or** `pointers_proven_disjoint_by_explicit_range_for_memory_resolution`, **or** `pointers_directly_disjoint_by_range`, **or** `owned_composition_store_separated_evidence`. The two range rungs are the cross-base pairs offset reasoning cannot decide and the byte question answers `Unknown` for; they are a range-index scan the rule's hot `Store` arm must not pay for. The last is shared with the rule's `Store` arm and the two transport sites, and it has to be here too: a cell this function drops is lost to every later route, because the two states then differ at the read's own address. |
-| `SymbolicMemory::without_field_cells` | disagrees | Same-block equality and a constant byte interval. Across blocks it removes too little, which for a copy is the safe direction; a completeness difference only. |
 | `heap_allocation_may_contain_pointer`, `SymbolicMemory::freed_heap_allocation_may_contain` | disagrees | `base.block != pointer.block` answers "not contained", which is fail-open on a representation. The rule's `HeapFreed` arm is two separation ladders instead. Reaching it needs a freed allocation whose base block is not proven distinct from a live cell's block. The second is the same test over every deallocated allocation, and it is what the zeroed drop, the availability check below and contract certification all read, so the comparison by representation is at least in one place. |
 | loop frame assembly `src/kernel/loops.rs`, `collect_loop_effect_check_obligations`, the multi-exit join | disagrees | Each reinstates or drops cells against the loop's *stated* effect summaries rather than a recorded edge, with a hardcoded `local:` skip. |
 | `memory_diff_is_covered_by_writes`, `memory_diff_is_covered_by_ranges` `src/kernel/proof/execution.rs` | another question | The containment direction: is every observed change *inside* the declared write set. The tracker has no containment question. |
@@ -1382,8 +1381,13 @@ denote one holding.
 
 The family is exact-match (`IteratedResourceAlgebra`): two facts are the same
 when every term is equal or proved equal, holes in order. It never splits or
-joins, and it grants no access — a load or store needs an element taken out
-as ordinary memory, so no memory authority check ever reads the fact.
+joins. Its scaled indices all fit in `int32`: the element, covering and
+spanning ranges are `int32` ranges, so a wrapped index would make two indices
+name one element or shrink the covering range. Whole-clause `fold`, the only
+step that forms a fact, proves those bounds, and unfolding the declaring
+resource publishes them. The fact grants no access — a load or store needs an
+element taken out as ordinary memory, so no memory authority check ever reads
+the fact.
 
 ### The invariant
 
@@ -1441,10 +1445,15 @@ permitted stores or a transition that drops the fact:
   (`ExecutionState::set_memory_with_checked_stores`).
 - Every other memory transition goes through `ExecutionState::set_memory`, whose
   `invalidate_iterated_facts` walks the derivation steps between the two
-  states, visiting only the facts filed under each written block. An
+  states, visiting only the facts whose blocks may be each written block:
+  those filed under it, and those with a block that a pointer value names. An
   unchecked store keeps a fact only when it provably misses the guard block
   or names a hole structurally; a call's havoc that may write the guard
-  cells, a free, and an ended lifetime drop it. Dropping loses ownership,
+  cells, a free, and an ended lifetime drop it. A call return and a release
+  store that publishes a payload install their memory beside a resource
+  partition they already built, so they run the same walk on that partition.
+  They supply the ownership held before the transition, and keep a fact whose
+  guard cells it owns apart from every range written. Dropping loses ownership,
   which is sound; keeping a claim that may have changed is not. Memory states
   are interned by content with first-wins histories, so the later state
   can carry the history of an earlier, content-equal one that never passed
@@ -1732,7 +1741,7 @@ transition. Expansion prints it as written.
 
 Indexed `unfold` and `fold` select one held clause by its exact instantiated
 coordinates, then read one guard cell and the selected clause's holes. A store
-reads the facts filed under its block. Folding or unfolding the declaring
+reads the facts whose blocks may be its own. Folding or unfolding the declaring
 resource moves one fact. Deterministic regressions measure work across range
 sizes and with unrelated holdings.
 

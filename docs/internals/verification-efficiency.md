@@ -209,7 +209,11 @@ hypotheses; those hypotheses never certify an unselected body. Named calls and
 callbacks retain their established predicate premise alongside the instantiated
 interface in `EstablishedFunctionContract`. That premise grants the same
 conditional frame rule through application without inspecting a source body.
-A nominal declaration or external description receives no such capability. The source regression
+A nominal declaration or external description receives no such capability. Each
+memory output it produces is checked against the caller's frame instead. The check
+refuses an overlap the facts establish. It admits the output when its equality index
+covers every held owner and none is known to meet it, and otherwise asks for an
+explicit separation. The source regression
 `verified_outputs_retain_the_callers_frame.md` verifies, expands and replays a
 returned pointer field with no equality postcondition.
 `named_contract_outputs_retain_the_callers_frame.md` checks the corresponding
@@ -1390,7 +1394,9 @@ Generic declarations are proved at arbitrary rigid types before use. Application
 instantiates their statements without traversing proof bodies or re-running
 verification; there is no cold-instance proof cache or discovery-guard exception.
 The type-specific `separation::separate_elements` and `separation::distinct_elements`
-laws retain explicit checks for their supported index types. Generic separation
+laws retain explicit checks for their supported index types. A premise its
+operands' formats alone prove (`order_holds_at_every_value`, which reads at most
+32 operators of the premise and no facts) is not asked for. Generic separation
 laws also retain the nonzero storage-width requirement. Declaration verification
 still instantiates proofs where required. `cold_theorem_application_ignores_declaration_proof_length`
 measures first and repeated explicit applications at growing declaration-proof

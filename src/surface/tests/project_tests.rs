@@ -714,7 +714,7 @@ int32 box_pipeline(struct box* owner, int32 data[]) {
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column)
             .expect("expand deduce at the named program points");
     assert!(
-        expanded.contains("rewrite(owner->data, at(region(3).entry, owner->data));"),
+        expanded.contains("rewrite(owner->data, at(region(1).effect, owner->data));"),
         "{expanded}"
     );
     assert!(!expanded.contains("normalize("), "{expanded}");
@@ -1987,6 +1987,80 @@ int32 first(int32 x) { ensures result == x; } by close();
     assert_eq!(selection.selected_functions, ["first"]);
 }
 
+/// Pointer arithmetic in a theorem depends on the struct's size, which no
+/// function body here mentions.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_06")]
+fn incremental_selection_rebuilds_all_functions_for_struct_size_changes() {
+    let click = r#"
+verifying "p.c";
+theorem next_is_four_bytes_on(s: struct S*) {
+    ensures address(s + 1) == address(s) + 4u64 by { close(); }
+}
+int32 f() { ensures result == 1; }
+"#;
+    let source = |fields: &str| format!("struct S {{ {fields} }};\nint f(void) {{ return 1; }}\n");
+    let baseline = source("int x;");
+    verify_c_sources(click, &[("p.c", &baseline)]).unwrap();
+    let selection = |changed: &str| {
+        c_incremental_selection(click, &[("p.c", changed)], click, &[("p.c", &baseline)]).unwrap()
+    };
+
+    let grown = source("int x; int y;");
+    assert!(selection(&grown).full_rebuild);
+    assert!(verify_c_sources(click, &[("p.c", &grown)]).is_err());
+
+    // A renamed field keeps the size, so it does not force a full rebuild.
+    let renamed = selection(&source("int z;"));
+    assert!(!renamed.full_rebuild, "{renamed:?}");
+}
+
+/// A `static` body is filed under a file-qualified name, and one with no
+/// contract is in no block, yet a caller executes it either way.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_06")]
+fn incremental_selection_follows_static_bodies() {
+    let source = |helper: &str, body: &str| format!("{helper}\nint f(int x) {{ {body} }}\n");
+    let helper = |value: i32| format!("static int h(int x) {{ return {value}; }}");
+    let caller = "int32 f(int32 x) { ensures result == 1; }\n";
+    let contracted = "int32 h(int32 x) { ensures result == 1; }\n";
+    let nested = "static int g(int x) { return h(x); }";
+    let apply = "static int g(int (*q)(int), int x) { return q(x); }";
+    for (blocks, between, body, expected) in [
+        (caller, "", "return h(x);", vec!["f"]),
+        (caller, nested, "return g(x);", vec!["f"]),
+        (caller, apply, "return g(h, x);", vec!["f"]),
+        (caller, "", "int (*q)(int) = h; return q(x);", vec!["f"]),
+        (
+            &format!("{contracted}{caller}"),
+            "",
+            "return h(x);",
+            vec!["f", "h"],
+        ),
+        // A caller that reaches no changed body is still reused.
+        (caller, "", "return 1;", vec![]),
+    ] {
+        let click = format!("verifying \"p.c\";\n{blocks}");
+        let baseline = source(&format!("{}\n{between}", helper(1)), body);
+        let changed = source(&format!("{}\n{between}", helper(2)), body);
+        verify_c_sources(&click, &[("p.c", &baseline)]).unwrap();
+        let selection =
+            c_incremental_selection(&click, &[("p.c", &changed)], &click, &[("p.c", &baseline)])
+                .unwrap();
+        assert_eq!(selection.selected_functions, expected, "{body}");
+        assert!(!selection.full_rebuild, "{body}");
+        assert_eq!(
+            verify_c_sources(&click, &[("p.c", &changed)]).is_ok(),
+            expected.is_empty(),
+            "{body}"
+        );
+        let unchanged =
+            c_incremental_selection(&click, &[("p.c", &baseline)], &click, &[("p.c", &baseline)])
+                .unwrap();
+        assert!(unchanged.selected_functions.is_empty(), "{body}");
+    }
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_06")]
 fn incremental_selection_rechecks_functions_when_an_imported_header_changes() {
@@ -2521,6 +2595,8 @@ test_batches! {
         incremental_selection_rebuilds_all_functions_for_named_contract_changes,
         incremental_selection_rebuilds_all_functions_for_tactic_and_program_proof_changes,
         incremental_selection_rebuilds_when_a_refinement_theorem_loses_its_contract,
+        incremental_selection_rebuilds_all_functions_for_struct_size_changes,
+        incremental_selection_follows_static_bodies,
         incremental_selection_follows_static_functions_and_callback_tables,
         incremental_selection_rebuilds_all_functions_for_algebraic_type_changes,
         incremental_selection_rechecks_functions_when_an_imported_header_changes,

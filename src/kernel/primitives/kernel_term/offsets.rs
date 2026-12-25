@@ -766,6 +766,29 @@ mod tests {
 
     /// The written constant fold and the folding sum.
     #[test]
+    fn offset_constants_never_wrap() {
+        use crate::kernel::primitives::offset_stem_and_constant;
+        use crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant;
+        let _session = crate::kernel::VerificationSession::enter();
+        let quarter = AddressOffset::constant(1 << 62);
+        let base = AddressOffset::variable(Variable(994109));
+        for start in [AddressOffset::constant(0), base] {
+            let once = AddressOffset::add(start, quarter.clone());
+            let twice = AddressOffset::add(once.clone(), quarter.clone());
+            assert_eq!(twice, AddressOffset::raw_add(once.clone(), quarter.clone()));
+            assert_eq!(twice.as_const(), None);
+            let (atoms, shift) = offset_atoms_and_constant(&twice);
+            assert!(atoms.contains(&quarter) && shift == 1 << 62);
+            assert_eq!(offset_stem_and_constant(&twice), (Some(&once), 1 << 62));
+            // A sum that comes back into range folds again.
+            assert_eq!(
+                AddressOffset::add(twice, AddressOffset::constant(-(1 << 62))),
+                once
+            );
+        }
+    }
+
+    #[test]
     fn written_offsets_fold_constants_and_trailing_displacements() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = AddressOffset::variable(Variable(994108));

@@ -99,14 +99,14 @@ impl<'a> ReadContext<'a> {
 
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
-pub(in crate::kernel) fn evaluate_memory_load_paths(
+pub(in crate::kernel) fn evaluate_memory_load_paths<'a>(
     memory: &SymbolicMemory,
     pointer: Address,
     value_type: ProgramType,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: impl Into<ReadAuthority<'a>>,
     volatile: bool,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
@@ -118,7 +118,7 @@ pub(in crate::kernel) fn evaluate_memory_load_paths(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority,
         volatile,
         source,
         byte_order,
@@ -130,19 +130,20 @@ pub(in crate::kernel) fn evaluate_memory_load_paths(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
+pub(in crate::kernel) fn evaluate_retained_memory_load_paths<'a>(
     point: &ProgramPoint,
     pointer: Address,
     value_type: ProgramType,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: impl Into<ReadAuthority<'a>>,
     volatile: bool,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
     uses_recorded_point: bool,
 ) -> Vec<ExecutionValuePath> {
+    let read_authority = read_authority.into();
     let first_case_fact = facts.len();
     let mut compact = None;
     // Volatile reads are observations, not values: each one is a new event.
@@ -154,7 +155,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             facts,
             obligations,
             assumptions,
-            has_external_read_resource,
+            read_authority,
             volatile,
             source,
             byte_order,
@@ -173,7 +174,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
         facts,
         obligations.clone(),
         assumptions,
-        has_external_read_resource,
+        read_authority,
         volatile,
         source,
         byte_order,
@@ -189,7 +190,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             ExecutionFacts::new(),
             obligations,
             &assumptions.without_facts(),
-            has_external_read_resource,
+            read_authority,
             volatile,
             source,
             byte_order,
@@ -424,7 +425,7 @@ fn evaluate_retained_memory_load_cases(
     facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     volatile: bool,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
@@ -435,7 +436,7 @@ fn evaluate_retained_memory_load_cases(
     let memory = seen_memory.memory();
     let origin = uses_recorded_point.then_some(point);
     let _assumptions_id_scope = assumptions.enter_id_scope();
-    if has_pending_reallocation_for_pointer(memory, &pointer) {
+    if memory.is_in_reallocating_block(&pointer) {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
             facts,
@@ -470,7 +471,7 @@ fn evaluate_retained_memory_load_cases(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority,
         if volatile {
             LoadPurpose::VolatileProgram
         } else {
@@ -574,7 +575,7 @@ pub(in crate::kernel) fn evaluate_spec_memory_load_paths(
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
     let _assumptions_id_scope = assumptions.enter_id_scope();
-    if has_pending_reallocation_for_pointer(memory, &pointer) {
+    if memory.is_in_reallocating_block(&pointer) {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
             facts,
@@ -1129,7 +1130,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
             facts,
             obligations,
             assumptions,
-            assumptions.should_force_symbolic_external_loads(),
+            assumptions.should_force_symbolic_external_loads().into(),
             LoadPurpose::Logical,
             &mut MemoryLoadAliasCache::default(),
             None,
@@ -1579,14 +1580,6 @@ enum LoadPurpose {
     Validity,
 }
 
-fn has_pending_reallocation_for_pointer(memory: &SymbolicMemory, pointer: &Address) -> bool {
-    memory
-        .heap
-        .pending_reallocations
-        .values()
-        .any(|pending| pending.old_pointer.base == pointer.base)
-}
-
 /// The shared load evaluator behind both entry points above.
 ///
 /// `branches_on_unresolved_aliases` decides what an alias this load cannot
@@ -1609,14 +1602,14 @@ fn has_pending_reallocation_for_pointer(memory: &SymbolicMemory, pointer: &Addre
 /// of this loop. The cases are the ones a recursion per cell produced, in
 /// the same order, on one stack frame.
 #[allow(clippy::too_many_arguments)]
-fn evaluate_memory_load_paths_with_alias_cache(
+fn evaluate_memory_load_paths_with_alias_cache<'a>(
     memory: &SymbolicMemory,
     pointer: Address,
     value_type: ProgramType,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: impl Into<ReadAuthority<'a>>,
     purpose: LoadPurpose,
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
@@ -1630,7 +1623,7 @@ fn evaluate_memory_load_paths_with_alias_cache(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority.into(),
         purpose,
         alias_cache,
         source,
@@ -1651,7 +1644,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     purpose: LoadPurpose,
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
@@ -1676,7 +1669,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
         obligations,
         assumptions,
         fact_free.as_ref().unwrap_or(assumptions),
-        has_external_read_resource,
+        read_authority,
         purpose,
         alias_cache,
         source,
@@ -1728,7 +1721,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
             obligations,
             case_assumptions.as_ref().unwrap_or(assumptions),
             &split,
-            has_external_read_resource,
+            read_authority,
             purpose,
             alias_cache,
             source,
@@ -1812,7 +1805,11 @@ struct DistinctLoadCase {
 /// read still yields its value, and checking discharges the obligation or
 /// reports it as the uninitialized read it would be. The facts decide only
 /// whether the obligation is owed, never the value read.
+///
+/// The evaluation a `defined` question makes keeps the obligation open: to
+/// discharge it here would ask that same question again, without end.
 fn owe_initialized_read(
+    purpose: LoadPurpose,
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
     written: &SymbolicMemory,
@@ -1824,18 +1821,137 @@ fn owe_initialized_read(
         "undefined behavior: {}",
         UndefinedBehavior::UninitializedRead.description()
     );
-    let _ = add_proof_obligation_with_context(
+    let proposition = Proposition::MemoryReadDefined {
+        at: None,
+        memory: written.clone(),
+        point: read_point.clone(),
+        pointer: pointer.clone(),
+        value_type,
+    };
+    if purpose == LoadPurpose::Validity {
+        // A cell may be older than the clause whose padding it covers.
+        if !assumptions.holds_written_cell(written, pointer, value_type)
+            || crate::kernel::functions::read_may_meet_unwritten_padding(
+                written,
+                pointer,
+                value_type.byte_width(),
+                assumptions,
+            )
+        {
+            obligations.push(ProofObligation::new(proposition).with_context(&context));
+        }
+        return;
+    }
+    let _ =
+        add_proof_obligation_with_context(obligations, assumptions, proposition, Some(&context));
+}
+
+/// A C read of a `_Bool` owes that its byte is 0 or 1: any other byte is no
+/// value of the type (C23 6.2.6.1p5). A read answered by a `_Bool` store in
+/// this function owes nothing, since such a store writes 0 or 1. The facts
+/// only discharge the obligation; the value read is the same either way.
+pub(super) fn owe_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    paths: &mut [ExecutionValuePath],
+    assumptions: &PureFactContext,
+) {
+    for path in paths {
+        let ExpressionOutcome::Value(value) = &path.outcome else {
+            continue;
+        };
+        if !owe_boolean_value(point, pointer, value, &mut path.obligations, assumptions) {
+            path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
+        }
+    }
+}
+
+/// What a struct copy stores for the `_Bool` member `value` it reads at
+/// `pointer`: the byte itself, unless a `_Bool` store wrote it. A copy is
+/// defined whatever the member holds (C23 6.2.6.1p6), so it owes nothing, and
+/// a later read of the copied member owes the byte it carried.
+pub(in crate::kernel) fn copied_boolean_member(
+    point: &ProgramPoint,
+    pointer: &Address,
+    value: ExecutionValue,
+) -> ExecutionValue {
+    unchecked_boolean_byte(point, pointer, &value)
+        .and_then(|word| crate::kernel::wrap_machine_root(MachineIntegerType::UInt8, &word))
+        .map_or(value, ExecutionValue::from)
+}
+
+/// Owe that the byte behind `value`, a `_Bool` read of `pointer` at `point`,
+/// is 0 or 1. False when the facts already show it is neither.
+fn owe_boolean_value(
+    point: &ProgramPoint,
+    pointer: &Address,
+    value: &ExecutionValue,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Some(word) = unchecked_boolean_byte(point, pointer, value) else {
+        return true;
+    };
+    let byte = MachineIntegerType::UInt8;
+    let one = crate::kernel::KernelMachineLiteral::constant_term(
+        crate::kernel::MachineIntegerConstant::from_term_bits(byte, 1),
+    );
+    let valid = KernelTerm::boolean_comparison_raw(
+        byte,
+        crate::kernel::CompareRelation::LessEqual,
+        [word, one],
+    );
+    add_proof_obligation_with_context(
         obligations,
         assumptions,
-        Proposition::MemoryReadDefined {
-            at: None,
-            memory: written.clone(),
-            point: read_point.clone(),
-            pointer: pointer.clone(),
-            value_type,
-        },
-        Some(&context),
-    );
+        Proposition::condition_is(
+            StoredConditionTerm::from_root(valid).expect("byte comparison"),
+            true,
+        ),
+        Some("undefined behavior: read of a `_Bool` whose byte may not be 0 or 1"),
+    )
+    .is_some()
+}
+
+/// The byte behind `value`, a `_Bool` read of `pointer` at `point`, unless a
+/// `_Bool` store of this function wrote it.
+fn unchecked_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    value: &ExecutionValue,
+) -> Option<KernelTerm> {
+    if point
+        .indexed_typed_version(pointer, ProgramType::Bool)
+        .is_some_and(|version| version.indexed_stored_value().is_some())
+    {
+        return None;
+    }
+    let read =
+        StoredConditionTerm::boolean_cell_read(point.clone().for_exact_read(), pointer.clone());
+    if value.native().as_ref() == &ProgramValue::of_stored_bool(read) {
+        let word = ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
+        word.machine().map(|(_, word)| word.clone())
+    } else {
+        // A value kept from an earlier point is still that point's byte test.
+        value
+            .boolean()
+            .and_then(|truth| tested_boolean_byte(&truth))
+    }
+}
+
+/// The byte `word` of a truth value written `word != 0`.
+pub(in crate::kernel) fn tested_boolean_byte(truth: &KernelTerm) -> Option<KernelTerm> {
+    let [guard, no, yes] = BooleanOperandView::Shared(truth).conditional()?;
+    if no.constant() != Some(false) || yes.constant() != Some(true) {
+        return None;
+    }
+    let (MachineIntegerType::UInt8, crate::kernel::CompareRelation::Equal, [word, _]) =
+        guard.comparison()?
+    else {
+        return None;
+    };
+    let MachineOperandView::Shared(word) = word;
+    Some(word.clone())
 }
 
 /// One turn of [`evaluate_memory_load_paths_with_alias_cache`]: the paths
@@ -1855,7 +1971,7 @@ fn evaluate_retained_memory_load_case(
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     split: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
     purpose: LoadPurpose,
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
@@ -1990,16 +2106,72 @@ fn evaluate_retained_memory_load_case(
     // Construction storage remains unwritten under other possible pointer
     // spellings. Authority alone cannot enable the external-memory shortcut;
     // let ordinary alias resolution find actual writes first.
-    let allow_symbolic_external_load = has_external_read_resource
-        && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
-            || purpose == LoadPurpose::Logical
-            || written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
+    // Only the address as spelled may close this route: an object the facts
+    // alone place under it is asked about below, as an obligation.
+    let bytes_are_written = || {
+        written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
             || assumptions.has_memory_read_defined_evidence(
                 written,
                 &read_point,
                 &pointer,
                 value_type,
-            ));
+            )
+    };
+    let allow_symbolic_external_load = read_authority.held
+        && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
+            || purpose == LoadPurpose::Logical
+            || bytes_are_written());
+    // Storage only the facts place under this address owes its writes here:
+    // the route above returns before the checks below.
+    if allow_symbolic_external_load
+        && purpose != LoadPurpose::Logical
+        && crate::kernel::functions::read_may_meet_unwritten_object(
+            memory,
+            &pointer,
+            value_type.byte_width(),
+            read_authority,
+            assumptions,
+        )
+        && !bytes_are_written()
+        && !crate::kernel::functions::bytes_are_written_through_an_alias(
+            written,
+            &pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
+    {
+        owe_initialized_read(
+            purpose,
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
+    }
+    // Padding a clause's object holds is unwritten until a store in this
+    // proof meets it. Nothing older counts: the clause promises only fields.
+    if allow_symbolic_external_load
+        && purpose != LoadPurpose::Logical
+        && crate::kernel::functions::read_may_meet_unwritten_padding(
+            memory,
+            &pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
+        && !assumptions.has_memory_read_defined_evidence(written, &read_point, &pointer, value_type)
+    {
+        owe_initialized_read(
+            purpose,
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
+    }
     // An ordinary external scalar fallback names the written state even
     // when the alias-resolution case is examining a projection of it.
     let reads_written_state = allow_symbolic_external_load
@@ -2064,7 +2236,7 @@ fn evaluate_retained_memory_load_case(
                     | ProgramValue::UInt64(_)
             )))
             && value_type.is_thin_pointer()
-            && has_external_read_resource
+            && read_authority.held
             && (assumptions.should_prefer_symbolic_external_loads()
                 || matches!(
                     value_type,
@@ -2140,6 +2312,25 @@ fn evaluate_retained_memory_load_case(
         && (keeps_written_type
             || (reads_written_state
                 && matches!(value_type, ProgramType::Int64 | ProgramType::UInt64)));
+    // General equality can resolve an indexed address that the narrower
+    // memory resolver leaves open. A proven alias supplies this cell's
+    // value; merely skipping its alias branch would lose an initialized
+    // cell and eventually report an uninitialized read.
+    let known_equal = |alias_cache: &mut MemoryLoadAliasCache, stored_pointer: &Address| {
+        !split.should_defer_non_exact_condition_reasoning()
+            && alias_cache.equal(&pointer, stored_pointer, split)
+    };
+    // A case compares offsets, which says which cell is read only within one
+    // block. Whether an unknown pointer's cell is this one is a question
+    // about two blocks, so such a cell forms no case unless it is proven to
+    // be this one. A later case adds only conditions on this block's
+    // offsets, so the first case answers that for all of them.
+    let own_block = AliasCandidates::only_block(&pointer.base);
+    let candidate_blocks = AliasCandidates::for_load(&pointer.base);
+    let forms_case = |alias_cache: &mut MemoryLoadAliasCache, stored_pointer: &Address| {
+        stored_pointer.base == pointer.base
+            || !continues_split && known_equal(alias_cache, stored_pointer)
+    };
     let mut alias_selected: Option<ExecutionValue> = None;
     if let Some(value) =
         known.filter(|value| !names_version || retained_cell_holds_its_own_read(value, &pointer))
@@ -2216,7 +2407,7 @@ fn evaluate_retained_memory_load_case(
             }];
         }
         if let ProgramType::Parameter(parameter) = value_type
-            && let Some(source) = abstract_value_source(memory, &pointer)
+            && let Some(source) = abstract_value_source(memory, &pointer, value_type.byte_width())
         {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(
@@ -2277,10 +2468,8 @@ fn evaluate_retained_memory_load_case(
             // and a read with many undecided cells costs one visit per case.
             let runs_only = continues_split && {
                 let mut visited = 0;
-                let newly_equal = memory
-                    .cells
-                    .concrete()
-                    .iter()
+                let newly_equal = own_block
+                    .entries(memory.cells.concrete())
                     .find_map(|(stored_pointer, _)| {
                         visited += 1;
                         (!alias_cache.resolution_distinct(&pointer, stored_pointer, split))
@@ -2484,21 +2673,49 @@ fn evaluate_retained_memory_load_case(
     // A read that splits first splits off every written cell it may hit,
     // decided without the facts; the case past them, whose memory no longer
     // holds such a cell, is the one this asks about.
-    if purpose != LoadPurpose::Logical
-        && memory.is_uninitialized_heap_address(&pointer, value_type.byte_width(), assumptions)
-        && !written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
-        && !assumptions.has_memory_read_defined_evidence(written, &read_point, &pointer, value_type)
+    let source_memory = memory;
+    let may_read_unwritten_heap = || {
+        purpose != LoadPurpose::Logical
+            && ((source_memory.is_uninitialized_heap_address(
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            ) && !written.has_initialized_bytes_under(
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            ) && !assumptions.has_memory_read_defined_evidence(
+                written,
+                &read_point,
+                &pointer,
+                value_type,
+            )) || crate::kernel::functions::read_meets_unwritten_storage_through_an_alias(
+                source_memory,
+                written,
+                &read_point,
+                &pointer,
+                value_type,
+                assumptions,
+            ))
+    };
+    if may_read_unwritten_heap()
         && !(branches_on_unresolved_aliases
             && memory
                 .cells
-                .candidate_logical_entries(&AliasCandidates::for_load(&pointer.base))
+                .candidate_logical_entries(if continues_split {
+                    &own_block
+                } else {
+                    &candidate_blocks
+                })
                 .any(|(stored_pointer, _)| {
                     crate::instrumentation::record_deterministic_work(1);
                     stored_pointer != pointer
+                        && forms_case(alias_cache, &stored_pointer)
                         && !alias_cache.resolution_distinct(&pointer, &stored_pointer, split)
                 }))
     {
         owe_initialized_read(
+            purpose,
             &mut obligations,
             assumptions,
             written,
@@ -2685,7 +2902,8 @@ fn evaluate_retained_memory_load_case(
                     facts,
                     obligations,
                     context,
-                    has_external_read_resource,
+                    read_authority,
+                    false,
                     purpose,
                     origin,
                     &read_point,
@@ -2748,6 +2966,7 @@ fn evaluate_retained_memory_load_case(
                     let mut is_unresolved =
                         |stored_pointer: &Address, stored_value: &ExecutionValue| {
                             stored_pointer != &pointer
+                                && forms_case(alias_cache, stored_pointer)
                                 && !entry_observation_of_other_storage(
                                     &pointer,
                                     stored_pointer,
@@ -2764,15 +2983,39 @@ fn evaluate_retained_memory_load_case(
                                     split,
                                 )
                         };
-                    let mut best: Option<(Address, ExecutionValue)> =
-                        memory.cells.concrete().iter().find_map(|(stored_pointer, stored_value)| {
+                    // A cell of another block proven to be this one decides
+                    // the read, so it comes before this block's cases.
+                    let other_blocks = (!continues_split)
+                        .then(|| {
+                            memory
+                                .cells
+                                .concrete()
+                                .iter()
+                                .filter(|(stored_pointer, _)| stored_pointer.base != pointer.base)
+                        })
+                        .into_iter()
+                        .flatten();
+                    let mut best: Option<(Address, ExecutionValue)> = other_blocks
+                        .chain(own_block.entries(memory.cells.concrete()))
+                        .find_map(|(stored_pointer, stored_value)| {
                             visited += 1;
                             let value = stored_value.value();
                             is_unresolved(stored_pointer, value)
                                 .then(|| (stored_pointer.clone(), value.clone()))
                         });
-                    for run in memory.cells.runs() {
+                    let run_blocks = if continues_split {
+                        &own_block
+                    } else {
+                        &candidate_blocks
+                    };
+                    for run in memory.cells.candidate_runs(run_blocks) {
                         visited += 1;
+                        if best
+                            .as_ref()
+                            .is_some_and(|(best_pointer, _)| best_pointer.base != pointer.base)
+                        {
+                            break;
+                        }
                         if matches!(
                             crate::kernel::reasoning::memory_resolution::run_access(run, &pointer),
                             crate::kernel::reasoning::memory_resolution::RunAccess::Scaled { .. }
@@ -2803,12 +3046,7 @@ fn evaluate_retained_memory_load_case(
         .flatten();
     if let Some((stored_pointer, stored_value)) = unresolved {
         let mut paths = Vec::new();
-        // General equality can resolve an indexed address that the narrower
-        // memory resolver leaves open. A proven alias supplies this cell's
-        // value; merely skipping its alias branch would lose an initialized
-        // cell and eventually report an uninitialized read.
-        let known_equal = !split.should_defer_non_exact_condition_reasoning()
-            && alias_cache.equal(&pointer, &stored_pointer, split);
+        let known_equal = known_equal(alias_cache, &stored_pointer);
 
         let equal_facts = if known_equal {
             Some(facts.clone())
@@ -2882,19 +3120,70 @@ fn evaluate_retained_memory_load_case(
                             .assume_proposition(distinct_case_condition(&pointer, &stored_pointer)),
                     });
             } else {
+                if may_read_unwritten_heap() {
+                    owe_initialized_read(
+                        purpose,
+                        &mut obligations,
+                        assumptions,
+                        written,
+                        &read_point,
+                        &pointer,
+                        value_type,
+                    );
+                }
                 // The cell may still hold some of the loaded bytes, so the
                 // load's value is its load over this state, which keeps
-                // the cell, and no further case is split from it.
-                paths.push(symbolic_path(
+                // the cell, and no further case is split from it. The other
+                // bytes still owe their bounds and initialization. The cell
+                // may cover zeroed bytes, so none is read as zero, and no
+                // earlier version of the read is named.
+                paths.extend(finish_unresolved_load(
                     &memory,
+                    written,
+                    &pointer,
+                    value_type,
                     distinct_facts,
                     obligations,
                     assumptions,
+                    read_authority,
+                    true,
+                    purpose,
+                    None,
+                    &read_point,
+                    symbolic_path,
                 ));
             }
         }
 
         return paths;
+    }
+
+    // A cell that may be the one read but forms no case may have covered
+    // zeroed bytes. Where the facts keep every such cell apart from them, the
+    // zero enters as a side equation, as any value only the facts select does.
+    let undecided = || {
+        memory
+            .cells
+            .candidate_logical_entries(&candidate_blocks)
+            .filter(|(stored_pointer, _)| stored_pointer.base != pointer.base)
+    };
+    let zeros_undecided = branches_on_unresolved_aliases
+        && memory.is_zeroed_heap_address(&pointer, load_bytes, assumptions)
+        && undecided().next().is_some();
+    if zeros_undecided
+        && run_selected.is_none()
+        && undecided().all(|(stored_pointer, stored_value)| {
+            crate::instrumentation::record_deterministic_work(1);
+            access_byte_overlap(
+                &stored_pointer,
+                crate::kernel::assumptions::access_extent_of_value(&stored_value),
+                &pointer,
+                crate::kernel::AccessExtent::of_type(value_type),
+                assumptions,
+            ) == AccessByteOverlap::Separate
+        })
+    {
+        run_selected = zero_value(value_type).map(ExecutionValue::from);
     }
 
     let paths = finish_unresolved_load(
@@ -2905,7 +3194,8 @@ fn evaluate_retained_memory_load_case(
         facts,
         obligations,
         assumptions,
-        has_external_read_resource,
+        read_authority,
+        zeros_undecided,
         purpose,
         origin,
         &read_point,
@@ -2931,6 +3221,54 @@ fn evaluate_retained_memory_load_case(
         .collect()
 }
 
+/// The value of `value_type` whose bytes are all zero.
+fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
+    Some(match value_type {
+        ProgramType::Int8 => int8(0),
+        ProgramType::Int16 => int16(0),
+        ProgramType::Int32 => ProgramValue::int32_literal(0),
+        ProgramType::UInt8 => uint8(0),
+        ProgramType::UInt16 => uint16(0),
+        ProgramType::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
+        ProgramType::Int64 => ProgramValue::int64_literal(0),
+        ProgramType::UInt64 => ProgramValue::uint64_literal(0),
+        ProgramType::Int128 | ProgramType::UInt128 => {
+            let format = MachineIntegerType::from_program_type(value_type).expect("wide integer");
+            format
+                .constant_value(MachineIntegerConstant::from_term_bits(format, 0))
+                .expect("zero at its wide integer format")
+        }
+        ProgramType::Float32 => crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0)),
+        ProgramType::Float64 => crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0)),
+        _ if value_type.is_thin_pointer() => {
+            ProgramValue::typed_pointer(Address::null(), value_type)
+        }
+        _ => return None,
+    })
+}
+
+/// Whether each byte a scalar read takes was written on its own. Writes at an
+/// offset that is not constant are recorded apart, so a value stored byte by
+/// byte through an equal pointer has no one record covering the whole read.
+fn each_byte_is_initialized(
+    written: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    width > 1
+        && (0..width).all(|at| {
+            let byte = pointer.offset_by_bytes(at);
+            written.has_initialized_bytes_under(&byte, 1, assumptions)
+                || crate::kernel::functions::bytes_are_written_through_an_alias(
+                    written,
+                    &byte,
+                    1,
+                    assumptions,
+                )
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_unresolved_load(
     memory: &SymbolicMemory,
@@ -2940,7 +3278,8 @@ fn finish_unresolved_load(
     facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    has_external_read_resource: bool,
+    read_authority: ReadAuthority<'_>,
+    zeros_undecided: bool,
     purpose: LoadPurpose,
     origin: Option<&ProgramPoint>,
     read_point: &crate::kernel::program_point::PathLink,
@@ -2951,41 +3290,20 @@ fn finish_unresolved_load(
         &PureFactContext,
     ) -> ExecutionValuePath,
 ) -> Vec<ExecutionValuePath> {
-    if memory.is_zeroed_heap_address(pointer, value_type.byte_width(), assumptions) {
-        let value = match value_type {
-            ProgramType::Int8 => int8(0),
-            ProgramType::Int16 => int16(0),
-            ProgramType::Int32 => ProgramValue::int32_literal(0),
-            ProgramType::UInt8 => uint8(0),
-            ProgramType::UInt16 => uint16(0),
-            ProgramType::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
-            ProgramType::Int64 => ProgramValue::int64_literal(0),
-            ProgramType::UInt64 => ProgramValue::uint64_literal(0),
-            ProgramType::Int128 | ProgramType::UInt128 => {
-                let format =
-                    MachineIntegerType::from_program_type(value_type).expect("wide integer");
-                format
-                    .constant_value(MachineIntegerConstant::from_term_bits(format, 0))
-                    .expect("zero at its wide integer format")
-            }
-            ProgramType::Float32 => crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0)),
-            ProgramType::Float64 => {
-                crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
-            }
-            _ if value_type.is_thin_pointer() => {
-                ProgramValue::typed_pointer(Address::null(), value_type)
-            }
-            _ => {
-                return vec![ExpressionPath {
-                    outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
-                        pointer: pointer.clone(),
-                        value_type,
-                        stored: None,
-                    }),
-                    facts,
-                    obligations,
-                }];
-            }
+    // A write whose block is undecided may have covered the zeros.
+    if !zeros_undecided
+        && memory.is_zeroed_heap_address(pointer, value_type.byte_width(), assumptions)
+    {
+        let Some(value) = zero_value(value_type) else {
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
+                    pointer: pointer.clone(),
+                    value_type,
+                    stored: None,
+                }),
+                facts,
+                obligations,
+            }];
         };
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::Value(value.into()),
@@ -2998,11 +3316,19 @@ fn finish_unresolved_load(
         return vec![symbolic_path(memory, facts, obligations, assumptions)];
     }
 
-    if purpose != LoadPurpose::Logical && !has_external_read_resource {
-        let point = read_point.clone();
+    if purpose != LoadPurpose::Logical && !read_authority.held {
+        // Alias resolution may have discarded disjoint cells (such as
+        // another field of this record). A validity query checks liveness
+        // at the requested state, the same one it checks for initialization.
+        // The reduced cache only determines the read's value.
+        let access = if purpose == LoadPurpose::Validity {
+            written
+        } else {
+            memory
+        };
         let proposition = Proposition::memory_loadable(
-            memory,
-            point,
+            access,
+            read_point.clone(),
             pointer.clone(),
             crate::kernel::StoredMachineTerm::from(value_type.byte_width()),
             false,
@@ -3045,11 +3371,41 @@ fn finish_unresolved_load(
     // its bound first, and only a read inside it for unwritten bytes.
     if purpose != LoadPurpose::Logical
         && ((pointer.base.is_local_block() && memory.has_block(&pointer.base))
-            || memory.may_read_uninitialized_object(pointer, value_type.byte_width()))
+            || crate::kernel::functions::read_may_meet_unwritten_object(
+                memory,
+                pointer,
+                value_type.byte_width(),
+                read_authority,
+                assumptions,
+            ))
         && !written.has_initialized_bytes_under(pointer, value_type.byte_width(), assumptions)
+        && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
+        && !each_byte_is_initialized(written, pointer, value_type.byte_width(), assumptions)
+    {
+        owe_initialized_read(
+            purpose,
+            &mut obligations,
+            assumptions,
+            written,
+            read_point,
+            pointer,
+            value_type,
+        );
+    }
+
+    // Padding a clause's object holds is unwritten until a store in this
+    // proof meets it. Nothing older counts: the clause promises only fields.
+    if purpose != LoadPurpose::Logical
+        && crate::kernel::functions::read_may_meet_unwritten_padding(
+            memory,
+            pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
     {
         owe_initialized_read(
+            purpose,
             &mut obligations,
             assumptions,
             written,
@@ -3091,9 +3447,13 @@ fn finish_unresolved_load(
 pub(in crate::kernel) fn abstract_value_source(
     memory: &SymbolicMemory,
     pointer: &Address,
+    bytes: u32,
 ) -> Option<ProgramPoint> {
     let mut source: Option<ProgramPoint> = None;
-    for word in 0..ABSTRACT_VALUE_WIDTH / 4 {
+    if !bytes.is_multiple_of(4) {
+        return None;
+    }
+    for word in 0..bytes / 4 {
         let address = pointer.offset_by_bytes(word * 4);
         let ProgramValue::Int32(term) = memory.known_value(&address)? else {
             return None;
@@ -3497,7 +3857,7 @@ mod compact_index_read_tests {
             ExecutionFacts::new(),
             Vec::new(),
             &PureFactContext::new(),
-            false,
+            false.into(),
             false,
             None,
             None,
@@ -3886,7 +4246,9 @@ fn complete_registered_loaded_word(
     ))
 }
 
-fn complete_loaded_word(
+/// The value a C read of a 64-bit integer cell gives: its number, and the
+/// pointer those bytes represent if they hold one.
+pub(in crate::kernel) fn complete_loaded_word(
     value: ProgramValue,
     site: &ProgramPoint,
     address: &Address,
@@ -4579,7 +4941,7 @@ fn with_read_over_write_source<T>(
 }
 
 /// The value a comparison read is replaced by: the selected stored operand,
-/// as a machine term.
+/// as a machine term. A float is none.
 fn read_over_write_replacement(
     operand: MachineOperandView<'_>,
     kind: LoadKind,
@@ -4587,10 +4949,7 @@ fn read_over_write_replacement(
     if !matches!(kind.byte_width(), 1 | 2 | 4 | 8 | 16) {
         return None;
     }
-    Some(
-        StoredMachineTerm::from_operand(operand)
-            .expect("a selected stored operand is a machine word"),
-    )
+    StoredMachineTerm::from_operand(operand)
 }
 
 fn with_selected_read_over_write<T>(
@@ -4933,7 +5292,7 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
             let LoadKind::Algebraic(read_type) = kind else {
                 return None;
             };
-            if read_type.has_abstract_size() {
+            if read_type.is_type_parameter() {
                 return None;
             }
             let (point, address) = read.parts();
@@ -5365,7 +5724,9 @@ fn call_kept_read_source_point(
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = point.seen_memory().derivation()?;
+    let derivation = point
+        .path_link()
+        .recorded_call_havoc(&point.seen_memory())?;
     let MemoryDerivation::CallHavoc {
         base,
         kept_by_caller: Some(kept),
@@ -5465,8 +5826,9 @@ fn holds_pointer_cell(memory: &SymbolicMemory, address: &Address) -> bool {
 /// The value stored at exactly `address`, as the read at `point` sees it,
 /// when the recorded history shows it: the touch index names the step after
 /// which nothing could have changed these bytes, and that step stored this
-/// whole cell. Anything else, a havoc that kept a cell because a fact showed
-/// it separate included, gives nothing here; the read-over-write authority
+/// whole cell, or made the loop head that gave a local this value. Anything
+/// else, a havoc that kept a cell because a fact showed it separate included,
+/// gives nothing here; the read-over-write authority
 /// never stands in for a frame fact.
 pub(in crate::kernel) fn memory_shown_cell_value(
     point: &ProgramPoint,
@@ -5506,10 +5868,14 @@ pub(in crate::kernel) fn with_memory_shown_cell<T>(
             inspect_store(value).or_else(|| Some(inspect_value(value.value().clone())))
         }
         // A narrower store to the cell changed some of these bytes whatever
-        // a cached cell still says; a havoc kept a cell only where a fact
-        // showed it separate.
+        // a cached cell still says; a call havoc kept a cell only where a
+        // fact showed it separate.
         Some(MemoryDerivation::Store { pointer, .. }) if pointer == address => None,
-        Some(MemoryDerivation::CallHavoc { .. } | MemoryDerivation::LoopHavoc { .. }) => None,
+        Some(MemoryDerivation::CallHavoc { .. }) => None,
+        // A loop head keeps a local's cell by its block alone, no fact
+        // consulted, and the cell holds the value the head gave the local.
+        // Any other cell it kept answers through the frame rules.
+        Some(MemoryDerivation::LoopHavoc { .. }) if !address.base.is_local_block() => None,
         // Nothing changed these bytes after `version`, so what its own state
         // holds there, as a cell or a union's pointer view, is their value.
         _ => {
@@ -9425,6 +9791,41 @@ mod tests {
             .for_exact_read();
         let read = StoredConditionTerm::boolean_cell_read(byte, cell);
         assert!(read_over_write_boolean(read.producer_view()).is_none());
+    }
+
+    #[test]
+    fn an_enum_slot_keeps_its_validity_when_a_neighbor_is_projected_out() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let slot = Address::symbolic(Variable(982221));
+        let ty = ProgramType::Parameter(crate::kernel::TypeParameterName::of(
+            &crate::kernel::AlgebraicType::primitive(crate::kernel::TypeApplication::new(
+                "indexed_read_tests::Slot".into(),
+                vec![],
+            )),
+        ));
+        let bytes = ty.byte_width();
+        let memory = SymbolicMemory::new().store(
+            slot.offset_by_bytes(bytes),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(1)),
+        );
+        let point = crate::kernel::program_point::PathLink::lookup_key();
+        let valid = |memory: &SymbolicMemory| {
+            PureFactContext::new()
+                .assume_proposition(Proposition::memory_loadable(
+                    memory,
+                    point.clone(),
+                    slot.clone(),
+                    bytes.into(),
+                    false,
+                ))
+                .proves_memory_read_defined(memory, &point, &slot, ty)
+        };
+        // A live slot alone or a prefix of its bytes is insufficient.
+        assert!(!valid(&memory));
+        assert!(!valid(
+            &memory.clone().with_initialized_object(&slot, bytes - 1)
+        ));
+        assert!(valid(&memory.with_initialized_object(&slot, bytes)));
     }
 
     #[test]

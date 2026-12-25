@@ -172,6 +172,21 @@ pub struct BorrowBinding {
 }
 
 impl ExecutionState {
+    /// Whether the view `occurrence` reads through a borrow the contract lent
+    /// for the whole call. Any other view can end in this function: one it
+    /// lent itself, and one opened from a resource it holds, which it can
+    /// fold again and give away for the owner.
+    pub(crate) fn view_is_lent_for_the_call(&self, occurrence: ResourceOccurrenceId) -> bool {
+        let bindings = self.borrow_bindings();
+        bindings.get(&occurrence).is_some_and(|binding| {
+            binding.hold.is_none()
+                && self
+                    .borrow_ledger()
+                    .and_then(|ledger| ledger.storage.data.borrows.get(&binding.borrow))
+                    .is_some_and(|record| record.origin == BorrowOrigin::BorrowedContractInput)
+        })
+    }
+
     /// Give up one directly held view. Its hold stays live until the last
     /// occurrence that depends on it is removed.
     pub(crate) fn release_produced_view(
@@ -2015,6 +2030,31 @@ struct LocalViewBacking {
     block: AddressBase,
 }
 
+/// Whether the storage of the block `range` names holds every cell of it: the
+/// bound on a view that storage backs with no owner or held view to cover it.
+pub(in crate::kernel) fn block_storage_covers(
+    memory: &super::SymbolicMemory,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    if memory_range_is_proven_empty(range, assumptions) {
+        return true;
+    }
+    memory
+        .block_allocation_size(&range.base().base)
+        .is_some_and(|size| {
+            let entire = size
+                .local_storage_range(range.base().with_offset(super::AddressOffset::constant(0)));
+            (!range.typed_carrier
+                || assumptions.access_provenance_matches_range(
+                    range.access_provenance(),
+                    range,
+                    &entire,
+                ))
+                && memory_range_covers(&entire, range, assumptions)
+        })
+}
+
 impl LocalViewBacking {
     fn check(
         memory: &super::SymbolicMemory,
@@ -2028,18 +2068,7 @@ impl LocalViewBacking {
         {
             return None;
         }
-        let entire = memory
-            .block_allocation_size(&range.base().base)?
-            .local_storage_range(range.base().with_offset(super::AddressOffset::constant(0)));
-        if !memory_range_is_proven_empty(range, assumptions)
-            && ((range.typed_carrier
-                && !assumptions.access_provenance_matches_range(
-                    range.access_provenance(),
-                    range,
-                    &entire,
-                ))
-                || !memory_range_covers(&entire, range, assumptions))
-        {
+        if !block_storage_covers(memory, range, assumptions) {
             return None;
         }
         Some(Self {

@@ -1063,7 +1063,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                     // The terminator changes one cell; preserve the earlier bytes explicitly.
                     have ((j + 1) as int32) != 0 by { rewrite(j, 1); close(); }
                     have separate(memory((tmp as (uint8*))[j + 1]), memory((tmp as (uint8*))[0u64])) by {
-                        apply(separation::separate_elements(tmp, j + 1, 0));
+                        apply(separation::separate_elements(tmp, (j + 1 : int32), 0));
                     }
                     have separate(statement(22).statement(1).footprint, memory((tmp as (uint8*))[0u64])) by {
                         close();
@@ -1077,7 +1077,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                     }
                     have ((j + 1) as int32) != 1 by { rewrite(j, 1); close(); }
                     have separate(memory((tmp as (uint8*))[j + 1]), memory((tmp as (uint8*))[1u64])) by {
-                        apply(separation::separate_elements(tmp, j + 1, 1));
+                        apply(separation::separate_elements(tmp, (j + 1 : int32), 1));
                     }
                     have separate(statement(22).statement(1).footprint, memory((tmp as (uint8*))[1u64])) by {
                         close();
@@ -1130,7 +1130,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                     step();
                     have ((j + 1) as int32) != 0 by { rewrite(j, 2); close(); }
                     have separate(memory((tmp as (uint8*))[j + 1]), memory((tmp as (uint8*))[0u64])) by {
-                        apply(separation::separate_elements(tmp, j + 1, 0));
+                        apply(separation::separate_elements(tmp, (j + 1 : int32), 0));
                     }
                     have separate(statement(22).statement(1).footprint, memory((tmp as (uint8*))[0u64])) by {
                         close();
@@ -1144,7 +1144,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                     }
                     have ((j + 1) as int32) != 1 by { rewrite(j, 2); close(); }
                     have separate(memory((tmp as (uint8*))[j + 1]), memory((tmp as (uint8*))[1u64])) by {
-                        apply(separation::separate_elements(tmp, j + 1, 1));
+                        apply(separation::separate_elements(tmp, (j + 1 : int32), 1));
                     }
                     have separate(statement(22).statement(1).footprint, memory((tmp as (uint8*))[1u64])) by {
                         close();
@@ -1158,7 +1158,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                     }
                     have ((j + 1) as int32) != 2 by { rewrite(j, 2); close(); }
                     have separate(memory((tmp as (uint8*))[j + 1]), memory((tmp as (uint8*))[2u64])) by {
-                        apply(separation::separate_elements(tmp, j + 1, 2));
+                        apply(separation::separate_elements(tmp, (j + 1 : int32), 2));
                     }
                     have separate(statement(22).statement(1).footprint, memory((tmp as (uint8*))[2u64])) by {
                         close();

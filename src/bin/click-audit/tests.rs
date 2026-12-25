@@ -105,6 +105,11 @@ fn generic_rust_clause_proofs_stay_on_the_generic_function() {
             "ensures result == Option<T>::Some(value);",
         ),
         ("result-values/results.click", "ensures result == r;"),
+        // A method of a generic `impl` is written out for each type too.
+        (
+            "generic-structs/cells.click",
+            "ensures result == self.value;",
+        ),
     ] {
         let path = root.join("design/charon-trial").join(fixture);
         let arguments = parse_arguments([
@@ -164,6 +169,22 @@ fn generic_rust_clause_proofs_stay_on_the_generic_function() {
         error.contains("external function contracts cannot carry proof"),
         "{error}"
     );
+}
+
+/// A `Vec<u32>` behind a reference is written `*v`: a load at the type
+/// `Vec<u32>` has no written form.
+#[test]
+#[ignore = "nightly: Rust claim expansion and retained/cold audit rechecks"]
+fn a_vec_behind_a_reference_expands_as_the_dereference() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("design/charon-trial/vec-values/vecs.click");
+    let arguments = parse_arguments([
+        "--claim".to_string(),
+        claim_location(&path, "ensures *v == click::rust::vec::push(old(*v), x);"),
+        path.display().to_string(),
+    ])
+    .unwrap();
+    run_audit(arguments).unwrap_or_else(|error| panic!("{error}"));
 }
 
 /// An execution theorem's postcondition is its one claim; every expansion
@@ -1431,6 +1452,21 @@ fn cpp_theorem_expansion_uses_imported_record_layouts() {
     run_audit(arguments).unwrap();
 }
 
+/// A loop clause written into an expansion names a generic object as `*this`.
+/// `this[0..sizeof(Box<T>)]` would count objects at an instance.
+#[test]
+fn expansion_names_a_generic_object_by_its_place() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("mdtests/cpp_a_loop_lends_a_field_of_a_generic_object_on_each_pass.md");
+    let arguments = parse_arguments([
+        "--claim".to_string(),
+        claim_location(&path, "produces this->other"),
+        path.display().to_string(),
+    ])
+    .unwrap();
+    run_audit(arguments).unwrap();
+}
+
 #[test]
 fn branched_expansion_reaches_the_audit_fixed_point() {
     let directory =
@@ -1862,9 +1898,9 @@ uint32 count_live(struct cell* node) {
         have separate(tagged(child), memory(node->word)) by { close(); }
         let before_call = statement(1).region(1).entry;
         step();
-        have contains(tagged(child), statement(1).region(1).footprint) by { close(); }
+        have contains(at(before_call, tagged(child)), statement(1).region(1).footprint) by { close(); }
         apply(separation::contains_refl(memory(node->word)));
-        apply(separation::separate_restrict(tagged(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
+        apply(separation::separate_restrict(at(before_call, tagged(child)), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
         have load<Pointer>(&node->word) == at(before_call, load<Pointer>(&node->word)) by {
             close();
         }

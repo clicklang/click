@@ -465,9 +465,10 @@ An exact known precondition normally expands to `step() by { close(); }`.
 This solving is smart and may miss; for example, it can prove a callee's
 `requires a > 0` from `requires x == 5 or x == 7`.
 
-Pointer subtraction and relational pointer comparison require their operands to
-belong to the same object. A written step can prove
-`same_allocation(left, right)` at the operation even when it is already known.
+Relational pointer comparison requires its operands to belong to the same
+object, and pointer subtraction also requires their distance to fit in
+`ptrdiff_t`. A written step can prove `same_allocation(left, right)` or
+`defined(left - right)` at the operation even when it is already known.
 A bare step can discharge a decided check inline. An emitted definedness
 requirement states the defined path's condition, such as
 `s >= 0 and s < 32` for `x << s`. Unsigned divisor and float-to-integer
@@ -766,6 +767,13 @@ arms establish. `owns name: resource(...);` in it exports an instance that
 carries fields: each arm supplies the instance it has bound to `name`, the join
 gives `name` a fresh model, and the interface's `fact` entries are what the
 proof knows about it (`mdtests/branch_ensuring_named_resource.md`).
+A `views` entry must name memory a `views` clause of the contract lent for the
+whole call, memory the joined state already holds under that name, or memory an
+`owns` entry of the same interface supplies. A view of a cell the path still
+owns under another name is refused, since the path could write the cell beside
+it (`mdtests/a_branch_interface_may_not_view_a_cell_the_function_still_owns.md`).
+So is a view opened from a resource the function holds, which it could give away
+(`mdtests/a_branch_interface_may_not_view_through_a_resource_the_function_gives_away.md`).
 
 Write `finish();` in a C branch arm. In a function proof or a loop's
 `maintain` block, you can also write it inside a nested proof `if`, `cases`,
@@ -935,8 +943,8 @@ whose only exits are false guard tests.
 [A break skips the block](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise_does_not_run_on_break.md),
 and [A false-guard arm finishes separately](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise_finishes_outside_the_join.md).
 
-Inside the loop's clauses and its `initialize` and `maintain` phases,
-`iterations` is the mathematical
+Inside the loop's clauses and its `initialize`, `maintain` and `otherwise`
+phases, `iterations` is the mathematical
 `Integer` count of passes completed: `0` when `initialize` checks the
 invariants, a fresh `K` with `0 <= K` at the head, and `K + 1` where a pass's
 back edge, a `continue` included, checks them again. A `break` leaves during a
@@ -944,13 +952,16 @@ pass, which does not count. A `decreases` component may read it too: the
 measure is read at `K` where the pass starts and at `K + 1` at its back edge,
 so `decreases n - iterations` ranks a loop whose invariants bound the count
 ([`a_loop_is_ranked_by_its_pass_count.md`](https://github.com/clicklang/click/blob/master/mdtests/a_loop_is_ranked_by_its_pass_count.md),
-[`a_measure_that_counts_passes_up_is_refused.md`](https://github.com/clicklang/click/blob/master/mdtests/a_measure_that_counts_passes_up_is_refused.md)). Past the loop, `loop(i).iterations` names the count
-the exit facts state over, on each path that left loop `i`; inside a nested
-loop, `iterations` is that loop's own count, and the enclosing proof reads it
-as `loop(i).iterations` once the inner loop exits. `iterations` outside a loop,
-and `loop(i).iterations` on a path that has not left loop `i`, are refused. In a
-loop's clauses and phases bare `iterations` is always the pass count; a
-program variable of that name is [`program::iterations`](../language/index.md#program-binding-references)
+[`a_measure_that_counts_passes_up_is_refused.md`](https://github.com/clicklang/click/blob/master/mdtests/a_measure_that_counts_passes_up_is_refused.md)).
+
+At the false-guard exit of loop `i`, `otherwise` can use both `iterations`
+and `loop(i).iterations` for the count in the invariants. After `finish()`
+or past the loop, use `loop(i).iterations` on each path that left loop `i`.
+Inside a nested loop, `iterations` is that loop's own count. The enclosing
+proof reads it as `loop(i).iterations` once the inner loop exits. Click refuses
+`iterations` outside a loop and `loop(i).iterations` on a path that has yet to
+leave loop `i`. In a loop's clauses and phases bare `iterations` always means
+the pass count. Refer to a program variable of that name as [`program::iterations`](../language/index.md#program-binding-references)
 ([`a_c_local_named_iterations_is_written_program_iterations.md`](https://github.com/clicklang/click/blob/master/mdtests/a_c_local_named_iterations_is_written_program_iterations.md)).
 Like any proof `Integer`, it compares with a C value directly, `i == iterations`
 ([`a_loop_pass_count_names_the_passes_after_the_loop.md`](https://github.com/clicklang/click/blob/master/mdtests/a_loop_pass_count_names_the_passes_after_the_loop.md),
@@ -1288,6 +1299,7 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | --- | --- | --- | --- | --- |
 | `all { P => { ... } Q => { ... } }` | control | Expansion output | Prove each conjunct. | [Reference](#conjunctions) |
 | `outcomes { returned => { ... } threw => { ... } }` | control | Specialized | Prove each returned or exceptional outcome. | [Reference](#execution-outcomes) |
+| `check_uintn(P, ...)` | simple | Expansion output | Check a comparison at a rigid unsigned parameter using up to four available comparisons. | [Reference](#unsigned-comparisons) |
 | `deduce(P, ...)` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises), [Arithmetic](#arithmetic-with-selected-premises) |
 | `deduce()` | smart | Specialized | Close a goal without citing facts. | [Reference](#arithmetic-search) |
 | `check_termination_local("f")` | simple | Expansion output | Establish the generated local descent classification. | [Reference](#termination-checks) |
@@ -1684,6 +1696,30 @@ chosen operations; expansion prints its proof steps, and profiling reports
 search plus leaves.
 
 **Checked examples:** [`solve_postconditions.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_postconditions.md)
+
+### Unsigned comparisons
+
+For `T: uintn`, `deduce(P, ...)` can expand to `check_uintn(P, ...)`.
+This simple step requires each listed comparison to be available in the
+focused branch. Only those comparisons and the goal participate in the
+arithmetic. For example, `check_uintn(y <= x)` can justify
+`to_integer((x - y : T)) == to_integer(x) - to_integer(y)`. Omitting
+the premise permits a borrow.
+
+The check handles at most four citations. It uses the unsigned range,
+the uniqueness of representatives, modular polynomial identities, and
+at most one carry or borrow split. It can decline larger calculations.
+Split such proofs with `have`. For an exact conversion the expression
+itself still needs a proof of both bounds. See
+`mdtests/uintn_observations.md` and `mdtests/uintn_reject_uncited.md`.
+
+Bitwise equality can use up to six independent word inputs. For
+example, `check_uintn((a & b : T) == 0)` proves that `(a | b : T)`
+equals `(a + b : T)`. A word disequality alone cannot tell which bit
+differs. A shift requires a count below the bit width. A quotient or
+remainder law requires a positive divisor and refers to the same dividend
+and divisor in that order. [Unsigned word laws](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md)
+show the library forms.
 
 ### Simplification with selected premises
 
@@ -2260,7 +2296,10 @@ base, `&q[j] != &q[0]`, whose indices have one width and format (`int32`, or
 `have j != 0` (written from the index words, as the store search writes its
 fact: `((m - 1) as int32) != 0`, `j != 0u64`) and proves it by `close()`.
 Then `apply(click::separation::distinct_elements(q, j, 0))` adds the address
-disequality as a fact, and `close()` discharges the goal from it.
+disequality as a fact, and `close()` discharges the goal from it. The law also
+needs both elements within one 2^64-byte span: `int32` indices and one-byte
+elements always are, and for other 64-bit indices `close()` proves it from their
+bounds, or misses.
 Expansion writes the `have`, the `apply`, and the final `close()`. Where the
 indices may be equal, the nested `close()` misses and the goal's ordinary
 refusal stands
@@ -2355,8 +2394,12 @@ execution can publish `contains(R, region.footprint)` directly. `R` is the
 checked caller-side resource selected for the call input, or their separating
 conjunction in contract order. The producer retains those abstract resources
 without unfolding their bodies. Borrowed and consumed inputs both count: the
-call writes only memory they hand it, and a resource it produces is made from
-them, so a produced output does not cancel the bound. After the call a
+call writes only memory they hand it, and a named resource it produces is made
+from them, so such an output does not cancel the bound. A produced memory
+range that no consumed input covers is memory the callee held already: it is
+part of the call's footprint and does cancel the bound
+(`mdtests/a_produced_range_no_input_covers_cancels_the_footprint_bound.md`).
+After the call a
 consumed instance is no longer held; name it as it was before the call with
 `at(point, name)`
 (`mdtests/a_consumed_field_bearing_instance_bounds_the_call_footprint_at_call_entry.md`).
@@ -2549,16 +2592,28 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   as `x as int64`; and in memory-resource ranges. Native equalities preserve
   signed and unsigned comparison kinds and widths, including full-width
   64-bit order.
+- A native integer equality also rewrites predicate arguments at their
+  declared types. Given `x == (2147483667 : uint32)`, rewriting `x` in
+  `same<uint32>(x, 2147483667)` leaves two equal unsigned arguments.
+  Replacing the operand of `~x` with an unsigned literal computes its
+  complement at that word's width
+  ([`uintn_rewrite.md`](https://github.com/clicklang/click/blob/master/mdtests/uintn_rewrite.md)).
 - An `Integer` equality also rewrites a native comparison goal through its
   operands' exact observations: `to_integer(x) == to_integer(y)` and the goal
   `x < n` give `y < n`. It substitutes exact occurrences inside products,
   sums, negations, differences, truncating quotient/remainder terms and
   pure-function arguments; an exact whole-fold occurrence is replaced.
-- A mathematical equality over observations of one 32- or 64-bit width and
+- A mathematical equality over observations of one 32-, 64- or 128-bit width and
   `+`, `-`, `*`, or negation also rewrites the corresponding machine terms:
   equality implies equality modulo that width. This direction requires no
   range premise and does not turn a machine equality into an Integer one.
-  The conversion is bounded to 64 nodes in the cited equality.
+  The conversion is bounded to 64 nodes in the cited equality. At 128 bits
+  the modular operators are unsigned (`mdtests/uint128_calculations.md`).
+  For `i: uint32*`, `rewrite((i[0] - 1u32), 0u32)` rewrites
+  `i + (i[0] - 1u32)` to `i`. The same rule applies to `int64*` offsets
+  with `1i64` and `0i64`. The goal still requires proof that the signed
+  subtraction is defined
+  ([`rewrite_projected_integer_offsets.md`](https://github.com/clicklang/click/blob/master/mdtests/rewrite_projected_integer_offsets.md)).
 - A pointer equality rewrites the base of an explicit `viewable(...)` claim
   while preserving the point it is stated at and its byte span. A cited shifted view
   whose span is `(i + 4) - i` also covers the same address with a literal
@@ -2870,6 +2925,22 @@ See [the checked throwing-call example](https://github.com/clicklang/click/blob/
 Ordinary implicit `close()` proves any remaining obligations. You can
 establish a missing fact first with `have P by { ... }`. The conclusions
 are available to subsequent steps and to the implicit closer.
+
+A theorem is proved for one memory. When every array argument names the same
+earlier state, as in `apply(th(old(p)))`, the whole instance is read at that
+state: `q[0]`, `*q`, `q->v` and a pointer unpacked from a datatype value all
+read there (`mdtests/a_theorem_applied_at_entry_reads_a_dereference_there.md`).
+When the array arguments name different states, as in `apply(th(old(p), p))`,
+each indexed read `q[i]` and each `q` passed to a function or predicate uses
+its own argument's state. `apply` refuses such an application if a clause has
+any other read through an earlier array
+(`mdtests/a_theorem_over_arrays_at_two_states_refuses_a_dereference.md`).
+It also refuses one whose statement both reads two arrays and uses their
+addresses, for example `requires q == r; ensures q[0] == r[0]`, when those two
+arguments name different states: equal addresses hold equal values only in one
+memory (`mdtests/a_theorem_that_compares_two_addresses_needs_one_state.md`). A
+binder that reuses a parameter's name counts as that parameter here, so give a
+`let` in such a theorem a name of its own.
 
 **Failure, checking, and tools:**
 

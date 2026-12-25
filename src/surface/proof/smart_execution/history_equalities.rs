@@ -190,11 +190,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             )?;
             let separated = match separated {
                 Some(separated) => Some(separated),
+                // A struct copy stores several members itself. A call's several
+                // members are its whole write range, and proving each separate
+                // would cost a search per member at every recent call.
                 None if (outcome || derive_separation || Some(selector) == named.as_ref())
-                    && footprint.members.len() == 1 =>
+                    && (footprint.members.len() == 1 || footprint.writes_only_own_stores) =>
                 {
-                    let written = footprint.members.front().expect("one footprint member");
+                    // Only the indexed attempt is about one written element.
                     if !loop_exit
+                        && footprint.members.len() == 1
+                        && let Some(written) = footprint.members.front()
                         && let Some(separated) = Self::try_distinct_indexed_store_separation(
                             &proof,
                             written,
@@ -650,22 +655,42 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 right: right.clone(),
             };
         let distinct = compare(read_index, ComparisonOperator::NotEqual, &write_index);
-        let separate_elements = ProofCertificate::from_steps(vec![
-            ProofStep::ApplyPlannedTheorem {
-                application: TheoremApplication {
-                    name: "click::separation::separate_elements".into(),
-                    arguments: vec![base.clone(), write_index.clone(), read_index.clone()].into(),
-                },
-                premises: vec![distinct.clone()],
-            },
-            ProofStep::CloseByFact,
-        ])
-        .expect("ordinary indexed separation");
-        let separated = attempt::candidate_outcome(
+        let application = TheoremApplication {
+            name: "click::separation::separate_elements".into(),
+            arguments: separation_index_arguments(vec![
+                base.clone(),
+                write_index.clone(),
+                read_index.clone(),
+            ])
+            .into(),
+        };
+        // Prove the law's span premises where the index format does not
+        // already, then state the separation it gives.
+        let separate = |proof: &Proof<'a>| -> Result<Option<Proof<'a>>, ClickError> {
+            let Some(proof) =
+                attempt::candidate_outcome(proof.driver().prove_theorem_premises(&application))?
+            else {
+                return Ok(None);
+            };
+            let apply = ProofCertificate::from_steps(vec![
+                ProofStep::ApplyTheorem(application.clone()),
+                ProofStep::CloseByFact,
+            ])
+            .expect("ordinary indexed separation");
+            attempt::candidate_outcome(proof.driver().apply_have_step(&separation, &apply))
+        };
+        let certificate = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
+            .expect("ordinary fact lookup");
+        // Without the recorded disequality, an order must supply it first.
+        let recorded = attempt::candidate_outcome(
             search_input
                 .driver()
-                .apply_have_step(&separation, &separate_elements),
+                .apply_have_step(&distinct, &certificate),
         )?;
+        let separated = match recorded {
+            Some(_) => separate(search_input)?,
+            None => None,
+        };
         let proof = match separated {
             Some(proof) => Some(proof),
             None => {
@@ -682,18 +707,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 else {
                     return Ok(None);
                 };
-                attempt::candidate_outcome(
-                    proof
-                        .driver()
-                        .apply_have_step(&separation, &separate_elements),
-                )?
+                separate(&proof)?
             }
         };
         let Some(proof) = proof else {
             return Ok(None);
         };
-        let certificate = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
-            .expect("ordinary footprint separation");
         attempt::candidate_outcome(
             proof
                 .driver()
@@ -961,7 +980,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Some(ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::separation::contains_element".into(),
-                arguments: vec![base.clone(), lo.clone(), hi.clone(), index.clone()].into(),
+                arguments: separation_index_arguments(vec![
+                    base.clone(),
+                    lo.clone(),
+                    hi.clone(),
+                    index.clone(),
+                ])
+                .into(),
             },
             premises: vec![
                 SyntaxProposition::Comparison {

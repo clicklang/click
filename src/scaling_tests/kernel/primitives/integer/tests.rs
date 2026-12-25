@@ -24,11 +24,11 @@ fn machine_interner_hits_advance_one_entry_and_drain_dead_operands() {
         let mut live = (0..count)
             .map(|i| intern(&mut table, i))
             .collect::<Vec<_>>();
-        let first = table.cleanup_queue[0];
-        let second = table.cleanup_queue[1];
+        let first = table.cleanup_queue[0].1.clone();
+        let second = table.cleanup_queue[1].1.clone();
         assert_eq!(intern(&mut table, 0).id(), live[0].id());
-        assert_eq!(table.cleanup_queue[0], second);
-        assert_eq!(table.cleanup_queue.back(), Some(&first));
+        assert!(table.cleanup_queue[0].1.ptr_eq(&second));
+        assert!(table.cleanup_queue.back().unwrap().1.ptr_eq(&first));
         // The one live entry can end a sweep early once while the
         // dropped operands drain in batches of up to eight.
         live.truncate(1);
@@ -481,5 +481,31 @@ fn repeated_call_payloads_share_identity_without_accumulating_versions() {
         }
         assert_eq!(interner.buckets.values().map(Vec::len).sum::<usize>(), 1);
         assert_eq!(interner.cleanup.len(), 1);
+    }
+}
+
+#[test]
+fn wide_call_observation_uses_the_declared_result() {
+    use MachineIntegerType::{Int128, UInt128};
+    let _session = crate::kernel::VerificationSession::enter();
+    for (declared, other) in [(Int128, UInt128), (UInt128, Int128)] {
+        let mut samples = Vec::new();
+        for size in [16, 64, 256] {
+            let root = KernelTerm::fixture_call(
+                KernelType::Program(declared.program_type()),
+                format!("wide_call_{declared:?}_{size}"),
+                (0..size).map(KernelTerm::int32_literal).collect(),
+            );
+            let view = MachineOperandView::Shared(&root);
+            let exact = view.observe(declared).expect("declared call result");
+            let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
+                assert!(view.declared_call_at(declared));
+                assert!(!view.declared_call_at(other));
+                assert_eq!(view.observe(declared).as_ref(), Some(&exact));
+                assert!(view.observe(other).is_none());
+            });
+            samples.push(cost);
+        }
+        assert!(samples.windows(2).all(|p| p[0] == p[1]), "{samples:?}");
     }
 }

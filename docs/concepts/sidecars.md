@@ -134,6 +134,34 @@ verified itself; they do not add translation units to the importer. The entry
 file selects the C sources for its own verification, including implementations
 whose imported contracts it uses.
 
+What a sidecar proves holds of its own sources' declarations. An import is
+refused when a source the imported sidecar verifies, and one the importing
+sidecar verifies, declare a type of one name differently: a C struct, union,
+typedef or global object, a C++ record or a Rust struct or enum
+(`an_import_is_refused_when_its_sources_declare_a_type_differently`). It is also
+refused when that sidecar, verified by itself, has another C target or mode
+(`an_import_verified_for_another_c_target_is_refused`).
+
+A contract belongs to the definition it was proved for. An imported one applies
+to a definition in a source both sidecars verify. It applies to a definition of
+that name in another source only if Click can show that it is the same one, as
+with a function of a shared header: the same lowered body, reaching
+the same functions. Otherwise the import is refused, naming what differs
+(`imported_contracts_apply_only_to_the_definition_they_were_proved_for`). A
+`static` function copied into another file qualifies if its body does.
+
+Sources of project units are compared as captured, so the capture of the
+imported sidecar's sources must be current too. Both sidecars' sources must then
+be in units of one `click.project.json`; an import is refused when another
+project file, or none, compiles the imported sidecar's
+(`an_imported_contract_is_compared_between_two_units_of_a_project`).
+Two Rust programs must also give each value type both name the same size and
+alignment, which an enum's `repr` can change
+(`a_rust_contract_is_not_imported_for_an_enum_of_another_size`).
+
+An `extern` contract written in the sidecar is refused for a function its own
+sources define, `static` ones included.
+
 An import provides declarations, not a request to run proofs. Verifying an
 entry sidecar checks only theorem, C function, and tactic proofs owned by that
 entry. It may assume imported theorem statements and the well-formed contracts

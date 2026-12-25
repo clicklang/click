@@ -274,6 +274,22 @@ fn checked_uint64_remainder_const(left: u64, right: u64) -> Option<u64> {
 }
 
 impl MachineBinaryOp {
+    /// Unsigned 128-bit arithmetic is native. Division and remainder
+    /// continue to use exact Integer terms with a separate domain.
+    pub fn is_uint128_operator(self) -> bool {
+        matches!(
+            self,
+            Self::Add
+                | Self::Subtract
+                | Self::Multiply
+                | Self::BitwiseAnd
+                | Self::BitwiseOr
+                | Self::BitwiseXor
+                | Self::ShiftLeft
+                | Self::ShiftRight
+        )
+    }
+
     pub(in crate::kernel) fn is_shift(self) -> bool {
         matches!(self, Self::ShiftLeft | Self::ShiftRight)
     }
@@ -308,8 +324,8 @@ impl MachineBinaryOp {
         }
     }
 
-    /// Narrow ring operations reduce the result modulo the written width.
-    pub fn evaluate_narrow(
+    /// Unsigned and narrow operations reduce the result modulo the written width.
+    pub fn evaluate_modular(
         self,
         format: MachineIntegerType,
         left: u128,
@@ -323,6 +339,9 @@ impl MachineBinaryOp {
             Self::BitwiseOr => left | right,
             Self::BitwiseXor => left ^ right,
             Self::ShiftLeft if right < u128::from(format.bits()) => left << right,
+            Self::ShiftRight if !format.is_signed() && right < u128::from(format.bits()) => {
+                left >> right
+            }
             _ => return None,
         };
         Some(bits & format.mask())
@@ -1868,6 +1887,23 @@ impl ProgramType {
                 ));
                 crate::kernel::wrap_machine_root(MachineIntegerType::Int64, &cast)
             }
+            (Self::Bool, ProgramValue::UInt8(byte)) => {
+                // The read owes that the byte is 0 or 1, so its value must
+                // still show the byte, or be a byte known to be one of them.
+                let byte = byte.operand_root();
+                let view = MachineOperandView::Shared(byte);
+                let value = crate::kernel::bool_value(byte.clone());
+                let valid = view.boolean_conversion().is_some()
+                    || matches!(
+                        view.written_literal_bits(),
+                        Some((MachineIntegerType::UInt8, 0..=1))
+                    );
+                let shown = || {
+                    let truth = crate::kernel::ExecutionValue::from(value.clone()).boolean()?;
+                    crate::kernel::eval::tested_boolean_byte(&truth)
+                };
+                (valid || shown().as_ref() == Some(byte)).then_some(value)
+            }
             _ => None,
         }
     }
@@ -1949,6 +1985,7 @@ impl ProgramType {
         }
         match self {
             Self::Int128 | Self::UInt128 => 16,
+            Self::Parameter(parameter) => parameter.cell_alignment(),
             scalar => scalar.byte_width().min(C_POINTER_BYTE_WIDTH),
         }
     }
@@ -1967,7 +2004,7 @@ impl ProgramType {
             self = element.get();
         }
         count.checked_mul(match self {
-            Self::Parameter(_) => ABSTRACT_VALUE_WIDTH,
+            Self::Parameter(parameter) => parameter.cell_width(),
             Self::Void | Self::Opaque | Self::Function(_) => return None,
             Self::Bool => 1,
             Self::Number(n) => n.byte_width(),
@@ -2163,7 +2200,7 @@ impl ProgramValue {
     pub(in crate::kernel) fn byte_width(&self) -> u32 {
         match self {
             Self::PointerInteger(_) => 8,
-            Self::Parameter(_) => ABSTRACT_VALUE_WIDTH,
+            Self::Parameter(_) => self.program_type().byte_width(),
             Self::Void => 0,
             Self::Bool(_) => 1,
             Self::Int8(_) => 1,
@@ -2625,13 +2662,9 @@ impl Address {
     }
 
     /// Whether the two addresses are proven to differ because their blocks
-    /// do. Distinct blocks hold disjoint bytes, but a block that may be
-    /// empty, a Rust box of a zero-sized type, can share its address with
-    /// another: only nonempty blocks' addresses differ.
+    /// do ([`AddressBase::addresses_proven_distinct`]).
     pub(in crate::kernel) fn addresses_proven_distinct(&self, other: &Self) -> bool {
-        self.blocks_proven_distinct(other)
-            && !self.base.is_possibly_empty_heap()
-            && !other.base.is_possibly_empty_heap()
+        self.base.addresses_proven_distinct(&other.base)
     }
     #[cfg(test)]
     pub(in crate::kernel) fn offset_by_int32_elements(

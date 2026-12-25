@@ -210,7 +210,7 @@ fn check_array_initializer(program_type: ProgramType, values: &ArrayContents) {
         .flat_array_parts()
         .expect("valid fixed array bounds");
     assert!(
-        MachineIntegerType::from_program_type(element).is_some() || element.is_thin_pointer(),
+        LoadKind::of_type(element).is_some(),
         "C arrays require supported scalar or pointer elements"
     );
     assert!(count > 0, "C arrays must have positive length");
@@ -731,6 +731,7 @@ impl StringLiteral {
 impl FunctionContractInterface {
     pub(crate) fn new(return_type: ProgramType, parameters: Vec<ProgramParameter>) -> Self {
         Self {
+            representation_copy: None,
             return_type,
             return_pointee_constant: false,
             return_pointee_class: None,
@@ -768,6 +769,7 @@ impl FunctionContractInterface {
             recursion_peers: Vec::new(),
             recursion_binder: None,
             recursion_resource: None,
+            diverges: false,
         }
     }
 
@@ -797,53 +799,335 @@ impl FunctionContractInterface {
         self.fresh_result_allocation
     }
 
-    /// The condition under which the result is a new allocation, when the
-    /// contract states `allocates` under one, `if sizeof(T) != 0 {
-    /// allocates(result, sizeof(T)); }`: the guard of its produced
-    /// `allocation`. `None` for an unconditional `allocates`.
-    pub(crate) fn fresh_result_allocation_guard(&self) -> Option<&SpecProposition> {
-        if !self.fresh_result_allocation {
-            return None;
-        }
+    /// The produced `allocation` clauses that name the result. Another block's
+    /// clause says nothing about the block `allocates(result, n)` creates.
+    fn result_allocations(&self) -> impl Iterator<Item = (&ResourceSpec, &[SpecExpression])> {
         self.resource_ensures()
             .iter()
-            .find_map(|resource| match resource.term() {
-                ResourceTerm::Token { name, .. }
-                    if name == "allocation" && resource.role() == ResourceTransferRole::Produce =>
+            .filter_map(|resource| match resource.term() {
+                ResourceTerm::Token {
+                    name, arguments, ..
+                } if name == "allocation"
+                    && resource.role() == ResourceTransferRole::Produce
+                    && arguments
+                        .first()
+                        .is_some_and(crate::kernel::object_types::direct_result) =>
                 {
-                    resource.guard()
+                    Some((resource, arguments.as_slice()))
                 }
                 _ => None,
             })
     }
 
+    /// The conditions under which the result is a new allocation, when the
+    /// contract states `allocates` under one, `if sizeof(T) != 0 {
+    /// allocates(result, sizeof(T)); }`. Empty for an unconditional
+    /// `allocates`. The result is new where all of them hold, and the
+    /// function claims nothing where one is false.
+    pub(crate) fn fresh_result_allocation_guards(&self) -> impl Iterator<Item = &SpecProposition> {
+        self.result_allocations()
+            .filter(|_| self.fresh_result_allocation)
+            .filter_map(|(resource, _)| resource.guard())
+    }
+
     /// Whether the allocation an `allocates(result, n)` contract returns may
     /// be zero bytes: its size `n` is not a positive constant or a layout
-    /// size its fields make positive. `sizeof(T)` may be 0, and a Rust box
+    /// size its fields make positive, and no clause of the contract says it
+    /// is not zero. `sizeof(T)` may be 0, and a Rust box
     /// of a zero-sized type is a dangling pointer that other such boxes
     /// share, so such a result is a new block whose address is not known to
     /// differ from others' (`AddressBase::possibly_empty_heap`). Read from
     /// the contract's text, so it is fact-stable.
     pub(crate) fn fresh_result_allocation_possibly_empty(&self) -> bool {
-        if !self.fresh_result_allocation {
-            return false;
+        self.fresh_result_sizes_not_shown_positive()
+            .next()
+            .is_some()
+    }
+
+    /// The sizes `n` of `allocates(result, n)` that the contract allows to be
+    /// zero.
+    pub(crate) fn fresh_result_sizes_not_shown_positive(
+        &self,
+    ) -> impl Iterator<Item = &SpecExpression> {
+        self.result_allocations()
+            .filter(|_| self.fresh_result_allocation)
+            .filter_map(|(resource, arguments)| Some((resource, arguments.get(1)?)))
+            .filter(|(_, bytes)| Self::allocation_size_may_be_zero(bytes))
+            .filter(|(resource, bytes)| !self.states_size_nonzero(resource, bytes))
+            .map(|(_, bytes)| bytes)
+    }
+
+    /// Whether an unconditional clause of the contract says the size `bytes`
+    /// of `allocation` is not zero. An `ensures` holds after the call, so it
+    /// speaks of a size read there, `ensures n[0] == 8; allocates(result,
+    /// n[0]);`. A `requires` holds at the call, so it speaks only of a size
+    /// that reads no memory.
+    fn states_size_nonzero(&self, allocation: &ResourceSpec, bytes: &SpecExpression) -> bool {
+        let state_independent =
+            crate::kernel::functions::spec_expression_is_state_independent(bytes);
+        let ensures = (state_independent || allocation.state_source() == ResourceStateSource::Post)
+            .then(|| self.contract_ensures());
+        let requires = state_independent.then(|| self.contract_requires());
+        ensures
+            .into_iter()
+            .chain(requires)
+            .flatten()
+            .any(|clause| self.clause_makes_nonzero(clause, bytes))
+    }
+
+    fn clause_makes_nonzero(&self, clause: &SpecProposition, bytes: &SpecExpression) -> bool {
+        use crate::kernel::ComparisonOperator::{
+            Equal, GreaterEqual, GreaterThan, LessEqual, LessThan, NotEqual,
+        };
+        match clause {
+            SpecProposition::And(left, right) => {
+                self.clause_makes_nonzero(left, bytes) || self.clause_makes_nonzero(right, bytes)
+            }
+            SpecProposition::Comparison {
+                left,
+                operator,
+                right,
+            } => {
+                let (bound, operator) = if self.reads_size(left, bytes) {
+                    (right, *operator)
+                } else if self.reads_size(right, bytes) {
+                    let mirrored = match operator {
+                        LessThan => GreaterThan,
+                        LessEqual => GreaterEqual,
+                        GreaterThan => LessThan,
+                        GreaterEqual => LessEqual,
+                        Equal | NotEqual => *operator,
+                    };
+                    (left, mirrored)
+                } else {
+                    return false;
+                };
+                // Zero stays zero and a nonnegative bound keeps its value in
+                // either operand's type, so C's conversions change nothing.
+                match (operator, Self::nonnegative_literal(bound)) {
+                    (Equal | GreaterEqual, Some(bound)) => bound > 0,
+                    (GreaterThan, Some(_)) => true,
+                    (NotEqual, Some(bound)) => bound == 0,
+                    _ => false,
+                }
+            }
+            _ => false,
         }
-        let Some(bytes) =
-            self.resource_ensures()
-                .iter()
-                .find_map(|resource| match resource.term() {
-                    ResourceTerm::Token {
-                        name, arguments, ..
-                    } if name == "allocation"
-                        && resource.role() == ResourceTransferRole::Produce =>
-                    {
-                        arguments.get(1)
-                    }
-                    _ => None,
-                })
+    }
+
+    /// Whether a clause's operand is the size `bytes`. A resource writes a
+    /// parameter's element `n[0]` as an index expression, and a proposition
+    /// as a load of the element at its declared type.
+    fn reads_size(&self, operand: &SpecExpression, bytes: &SpecExpression) -> bool {
+        if operand == bytes {
+            return true;
+        }
+        let SpecExpression::ProgramExpression(ProgramExpression::Index(base, index)) = bytes else {
+            return false;
+        };
+        let (ProgramExpression::Variable(base), ProgramExpression::Value(index)) =
+            (base.as_ref(), index.as_ref())
         else {
             return false;
         };
+        let SpecExpression::MemoryLoad {
+            point: SpecPoint::Current,
+            pointer,
+            value_type,
+            ..
+        } = operand
+        else {
+            return false;
+        };
+        let SpecExpression::PointerOffset {
+            pointer, elements, ..
+        } = pointer.as_ref()
+        else {
+            return false;
+        };
+        matches!(pointer.as_ref(),
+            SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) if name == base)
+            && matches!(elements.as_ref(), SpecExpression::Value(element) if element == index)
+            && self.parameters.iter().any(|parameter| {
+                parameter.binding_name() == base
+                    && parameter.program_type().pointee_type() == Some(*value_type)
+            })
+    }
+
+    /// Compile the typed-cell consequence of a whole-range postcondition.
+    /// This is only an index into the ordinary checked contract. It cannot
+    /// be installed separately and never discharges a proof obligation.
+    fn representation_transfer(&self) -> Option<RepresentationCopyEffect> {
+        fn snapshot(
+            term: &SpecAlgebraicExpression,
+        ) -> Option<(&SpecPoint, &BindingName, &BindingName)> {
+            use SpecPureFunctionArgument::{ArrayRef, Value};
+            let SpecAlgebraicExpressionNode::PureFunctionApplication { call } = &term.node else {
+                return None;
+            };
+            if call.name() != REPRESENTATION_FUNCTION_NAME
+                || !matches!(call.function().result(), crate::kernel::KernelType::Algebraic(ty)
+                    if *ty == AlgebraicType::representation() && ty == &term.algebraic_type)
+            {
+                return None;
+            }
+            // The surface checks both bounds at uint64, retaining the
+            // argument conversion even for parameters already of that type.
+            fn bound(value: &SpecExpression) -> &SpecExpression {
+                match value {
+                    SpecExpression::Cast(argument, ProgramType::UInt64) => argument,
+                    _ => value,
+                }
+            }
+            let [
+                ArrayRef {
+                    point: Some(point),
+                    pointer: SpecExpression::ProgramExpression(ProgramExpression::Variable(base)),
+                    element_type: ProgramType::UInt8,
+                },
+                Value(start),
+                Value(end),
+            ] = call.arguments()
+            else {
+                return None;
+            };
+            let SpecExpression::ProgramExpression(ProgramExpression::Variable(end)) = bound(end)
+            else {
+                return None;
+            };
+            (FunctionContractInterface::nonnegative_literal(bound(start)) == Some(0))
+                .then_some((point, base, end))
+        }
+
+        let mut equalities = self
+            .contract_ensures
+            .iter()
+            .filter_map(|clause| {
+                crate::instrumentation::record_deterministic_work(1);
+                let SpecProposition::AlgebraicComparison {
+                    left,
+                    equal: true,
+                    right,
+                } = clause
+                else {
+                    return None;
+                };
+                match (snapshot(left)?, snapshot(right)?) {
+                    ((SpecPoint::Current, dst, n), (SpecPoint::FunctionEntry, src, m))
+                    | ((SpecPoint::FunctionEntry, src, m), (SpecPoint::Current, dst, n))
+                        if n == m && dst != src =>
+                    {
+                        Some((dst, src, n))
+                    }
+                    _ => None,
+                }
+            })
+            .peekable();
+        equalities.peek()?;
+
+        // Resolve the parameters and resource clauses once. An unrelated
+        // equality earlier in the contract must not mask a usable one.
+        let mut bindings = BTreeMap::new();
+        let mut names = BTreeMap::new();
+        for (index, parameter) in self.parameters.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            bindings.insert(parameter.binding_name(), index);
+            names
+                .entry(parameter.name())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
+        }
+        let parameter = |name: &BindingName, ty| {
+            let index = bindings
+                .get(name)
+                .copied()
+                .or_else(|| *names.get(name.unresolved_name()?)?)?;
+            (self.parameters[index].program_type() == ty).then_some(index)
+        };
+        let mut views = BTreeMap::new();
+        let mut destination = None;
+        for (index, input) in self.resource_requires.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            let segment = input.memory_segment()?;
+            if input.role() != ResourceTransferRole::Borrow
+                || input.guard().is_some()
+                || segment.guard().is_some()
+            {
+                return None;
+            }
+            let range = || {
+                let (ProgramExpression::Variable(base), start, ProgramExpression::Variable(end)) =
+                    segment.source_expressions()
+                else {
+                    return None;
+                };
+                let zero = start
+                    .machine_word(MachineIntegerType::UInt64)
+                    .and_then(|w| w.uint64_constant())
+                    == Some(0)
+                    || start
+                        .machine_word(MachineIntegerType::Int32)
+                        .and_then(|w| w.word32_constant())
+                        == Some(0);
+                if segment.element_width() != 1 || !zero {
+                    return None;
+                }
+                Some((
+                    parameter(base, ProgramType::UInt8.ptr())?,
+                    parameter(end, ProgramType::UInt64)?,
+                ))
+            };
+            if input.is_view() {
+                if let Some(key) = range() {
+                    views
+                        .entry(key)
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(Some((index, segment.is_uninitialized())));
+                }
+            } else if destination.is_none() && segment.is_uninitialized() {
+                destination = Some((range()?, index));
+            } else {
+                return None;
+            }
+        }
+        let ((dst, len), destination_input) = destination?;
+        equalities.find_map(|(to, from, count)| {
+            let src = parameter(from, ProgramType::UInt8.ptr())?;
+            if dst == src
+                || parameter(to, ProgramType::UInt8.ptr())? != dst
+                || parameter(count, ProgramType::UInt64)? != len
+            {
+                return None;
+            }
+            let (source_input, raw) = (*views.get(&(src, len))?)?;
+            Some(RepresentationCopyEffect {
+                destination_input,
+                destination_argument: dst,
+                source_argument: src,
+                bytes_argument: len,
+                raw_source_input: raw.then_some(source_input),
+            })
+        })
+    }
+
+    fn nonnegative_literal(expression: &SpecExpression) -> Option<u64> {
+        let (SpecExpression::Value(value)
+        | SpecExpression::ProgramExpression(ProgramExpression::Value(value))) = expression
+        else {
+            return None;
+        };
+        let numeric = value.retained().numeric_value();
+        let (format, word) = numeric.value().written_machine()?;
+        let word = word.written_input_view();
+        match format {
+            MachineIntegerType::Int32 => u64::try_from(word.word32_constant()? as i32).ok(),
+            MachineIntegerType::UInt64 => word.uint64_constant(),
+            _ => None,
+        }
+    }
+
+    /// Whether the size `bytes`, read by itself, is not known to be nonzero.
+    pub(crate) fn allocation_size_may_be_zero(bytes: &SpecExpression) -> bool {
         let crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Value(value)) =
             bytes
         else {
@@ -912,6 +1196,7 @@ impl FunctionContractInterface {
         let call_count = self.parameters.len().checked_sub(count)?;
         self.value_parameters = self.parameters.split_off(call_count);
         self.refresh_object_types();
+        self.representation_copy = self.representation_transfer();
         Some(self)
     }
 
@@ -922,6 +1207,7 @@ impl FunctionContractInterface {
         let call_parameters = self.parameters.split_off(count);
         self.value_parameters = std::mem::replace(&mut self.parameters, call_parameters);
         self.refresh_object_types();
+        self.representation_copy = self.representation_transfer();
         Some(self)
     }
 
@@ -967,6 +1253,11 @@ impl FunctionContractInterface {
     /// expression measure ranks calls to, sorted.
     pub fn recursion_peers(&self) -> &[String] {
         &self.recursion_peers
+    }
+
+    /// Whether the signature is marked `diverges`.
+    pub fn diverges(&self) -> bool {
+        self.diverges
     }
 
     /// The binder a call-ranked structural `decreases t` measure names.
@@ -1023,6 +1314,7 @@ impl FunctionContractInterface {
     /// population state.
     pub(crate) fn set_contract_ensures(&mut self, ensures: Vec<SpecProposition>) {
         self.contract_ensures = ensures;
+        self.representation_copy = self.representation_transfer();
         self.refresh_population_ensure_marks();
     }
 
@@ -1339,6 +1631,7 @@ impl FunctionContractInterface {
                     && self.recursion_binder == other.recursion_binder,
             )
         })
+        .or_else(|| whole(Divergence, self.diverges == other.diverges))
     }
 
     /// Compare the signature and resource vocabulary used by automatic
@@ -1361,6 +1654,8 @@ impl FunctionContractInterface {
             // A function that never throws implements a contract that may.
             && (other.exceptional_signature.is_empty()
                 || self.exceptional_signature == other.exceptional_signature)
+            // A function that returns implements a contract that may not.
+            && (self.diverges || !other.diverges)
             && self.parameters.len() == other.parameters.len()
             && self
                 .parameters
@@ -1389,6 +1684,11 @@ impl ProgramFunction {
         self
     }
 
+    pub fn with_shared_static_storage(mut self, shared: bool) -> Self {
+        self.shared_static_storage = shared;
+        self
+    }
+
     pub fn is_program_entry(&self) -> bool {
         self.program_entry
     }
@@ -1401,6 +1701,7 @@ impl ProgramFunction {
     ) -> Self {
         Self {
             program_entry: false,
+            shared_static_storage: false,
             name: name.into(),
             inline_body: false,
             source_body: body.clone(),
@@ -1507,13 +1808,20 @@ impl ProgramFunction {
             self.name.clone(),
             vec![],
             ProgramStatement::Skip,
-        );
+        )
+        .with_shared_static_storage(self.shared_static_storage);
         storage.global_variables = self.global_variables.clone();
         storage.global_arrays = self.global_arrays.clone();
         storage.static_variables = self.static_variables.clone();
         storage.static_storage = self.static_storage.clone();
         storage.string_literals = self.string_literals.clone();
         storage
+    }
+
+    /// A storage-only function that holds `string_literals`.
+    pub fn string_literal_storage(name: &str, string_literals: Vec<StringLiteral>) -> Self {
+        ProgramFunction::new(ProgramType::Void, name, vec![], ProgramStatement::Skip)
+            .with_string_literals(string_literals)
     }
 
     /// This storage-only function without the globals and literals `owner`
@@ -1622,6 +1930,7 @@ impl ProgramFunction {
     pub(in crate::kernel) fn has_same_entry_and_source(&self, other: &Self) -> bool {
         let Self {
             program_entry,
+            shared_static_storage,
             name,
             inline_body,
             body: _,
@@ -1640,6 +1949,7 @@ impl ProgramFunction {
             natural_loop_source,
         } = self;
         *program_entry == other.program_entry
+            && *shared_static_storage == other.shared_static_storage
             && name == &other.name
             && *inline_body == other.inline_body
             && natural_loop_source == &other.natural_loop_source
@@ -1658,8 +1968,10 @@ impl ProgramFunction {
         requires: Vec<ResourceSpec>,
         ensures: Vec<ResourceSpec>,
     ) -> Self {
-        Arc::make_mut(&mut self.contract_interface).resource_requires = requires;
-        Arc::make_mut(&mut self.contract_interface).resource_ensures = ensures;
+        let interface = Arc::make_mut(&mut self.contract_interface);
+        interface.resource_requires = requires;
+        interface.resource_ensures = ensures;
+        interface.representation_copy = interface.representation_transfer();
         let rule =
             super::super::functions::SummaryResourceTransferRule::compile(&self.contract_interface);
         Arc::make_mut(&mut self.contract_interface).resource_transfer_rule = Arc::new(rule);
@@ -1738,6 +2050,12 @@ impl ProgramFunction {
     /// Declares an anonymous resource requirement ranked at each recursive call.
     pub fn with_recursion_resource(mut self, requirement: Option<usize>) -> Self {
         Arc::make_mut(&mut self.contract_interface).recursion_resource = requirement;
+        self
+    }
+
+    /// Records the signature's `diverges` marker.
+    pub fn with_divergence(mut self, diverges: bool) -> Self {
+        Arc::make_mut(&mut self.contract_interface).diverges = diverges;
         self
     }
 
@@ -1884,6 +2202,25 @@ impl ProgramFunction {
         self
     }
 
+    /// A typed allocation returns a fresh object of the declared class.
+    /// A pointer declaration or a cast alone supplies no such evidence.
+    pub fn with_allocated_object_class(
+        mut self,
+        class: Option<crate::kernel::effective_type::CAccessClass>,
+    ) -> Self {
+        if let Some(class) = class
+            && self.contract_interface.fresh_result_allocation()
+            && self
+                .contract_interface
+                .fresh_result_allocation_guards()
+                .next()
+                .is_none()
+        {
+            Arc::make_mut(&mut self.contract_interface).return_object_type_guarantee = Some(class);
+        }
+        self
+    }
+
     pub fn with_return_aggregate_layout(mut self, layout: AggregateLayout) -> Self {
         Arc::make_mut(&mut self.contract_interface).return_aggregate_layout = Some(layout);
         Arc::make_mut(&mut self.contract_interface).aggregate_return_mode =
@@ -1932,7 +2269,12 @@ impl ProgramFunction {
     }
 
     pub(crate) fn pop_parameter(&mut self) -> Option<ProgramParameter> {
-        Arc::make_mut(&mut self.contract_interface).parameters.pop()
+        let interface = Arc::make_mut(&mut self.contract_interface);
+        let popped = interface.parameters.pop();
+        if interface.representation_copy.is_some() {
+            interface.representation_copy = interface.representation_transfer();
+        }
+        popped
     }
 
     /// This function with its last `count` parameters as contract value
@@ -2200,9 +2542,14 @@ impl CompositeResourceDefinition {
             facts_read_counts: false,
             thread_confined: false,
             contains_mutex_authority: false,
+            has_a_view: false,
+            nests_a_view: false,
             authorized: false,
             reaches_population: false,
+            may_own_allocation: false,
             owned_footprint_unnamed: false,
+            footprint_reads_memory: true,
+            footprint_reads_only_owned_cells: false,
             facts_claim_liveness: false,
             contains,
             children: Vec::new(),
@@ -2506,8 +2853,41 @@ impl CompositeResourceDefinition {
         self.reaches_population
     }
 
+    /// Whether an instance can own a heap allocation: see the
+    /// `may_own_allocation` field.
+    pub fn may_own_allocation(&self) -> bool {
+        self.may_own_allocation
+    }
+
     pub fn is_thread_confined(&self) -> bool {
         self.thread_confined
+    }
+
+    /// Whether what an instance covers can change with memory.
+    pub fn footprint_reads_memory(&self) -> bool {
+        self.footprint_reads_memory
+    }
+
+    /// Whether a fact about the resource `name` names a memory state: its
+    /// footprint is read from memory, or `definitions`, sorted by name, do
+    /// not define it. `Some(true)` when the resource owns every cell its
+    /// footprint is read from.
+    pub fn footprint_moment(definitions: &[Self], name: &str) -> Option<bool> {
+        let first = definitions.partition_point(|definition| {
+            crate::instrumentation::record_deterministic_work(1);
+            definition.name() < name
+        });
+        let mut named = definitions[first..]
+            .iter()
+            .take_while(|definition| definition.name() == name)
+            .peekable();
+        if named.peek().is_none() {
+            return Some(false);
+        }
+        named
+            .filter(|definition| definition.footprint_reads_memory)
+            .map(|definition| definition.footprint_reads_only_owned_cells)
+            .reduce(|left, right| left && right)
     }
 
     /// Whether this definition's owned footprint reaches memory no clause
@@ -2729,7 +3109,7 @@ impl MemorySegment {
             element_width: 4,
             guard: None,
             uninitialized: false,
-            value_runs: super::SegmentValueRuns(None),
+            value_runs: Default::default(),
         }
     }
 
@@ -2761,12 +3141,22 @@ impl MemorySegment {
     }
 
     pub fn with_value_runs(mut self, value_runs: Option<std::sync::Arc<[(u32, u32)]>>) -> Self {
-        self.value_runs = super::SegmentValueRuns(value_runs);
+        self.value_runs.runs = value_runs;
         self
     }
 
+    pub fn with_padding(mut self, padding: Option<ObjectPadding>) -> Self {
+        self.value_runs.padding = padding;
+        self
+    }
+
+    /// The gaps in each element of the range, which hold no value.
+    pub fn padding(&self) -> Option<&ObjectPadding> {
+        self.value_runs.padding.as_ref()
+    }
+
     pub fn value_runs(&self) -> Option<&[(u32, u32)]> {
-        self.value_runs.0.as_deref()
+        self.value_runs.runs.as_deref()
     }
 }
 
@@ -2965,6 +3355,15 @@ impl MemoryRange {
             return None;
         }
         super::TypeParameterName::of_size_operand(end)
+    }
+
+    /// A complete symbolic field that can be named as `memory(p.field)`.
+    /// The field's span alone cannot express a partially opened resource.
+    pub fn whole_symbolic_field(&self) -> Option<(Address, super::SymbolicLayoutName, u32)> {
+        if self.has_holes() {
+            return None;
+        }
+        self.symbolic_field()
     }
 
     /// The object and field this range is exactly, when it is all the bytes
@@ -3222,14 +3621,17 @@ impl MemoryRange {
         }
     }
 
-    /// The address of the range's first element, in its own index kind.
-    pub fn start_pointer(&self) -> Address {
+    pub(in crate::kernel) fn starts_at_base(&self) -> bool {
         let start = self.start_bound.operand_view().written_input_view();
-        let zero = match self.kind {
+        match self.kind {
             RangeIndexKind::Int32 => start.written_word32() == Some(0),
             RangeIndexKind::UInt64 => start.uint64_constant() == Some(0),
-        };
-        if zero {
+        }
+    }
+
+    /// The address of the range's first element, in its own index kind.
+    pub fn start_pointer(&self) -> Address {
+        if self.starts_at_base() {
             return self.base.clone();
         }
         self.pointer_at_bound(&self.start_bound)
@@ -3418,6 +3820,17 @@ impl MemoryRange {
             base,
             ..self.clone()
         }
+    }
+
+    /// Whether both name the same bytes by the same terms, whatever pointer
+    /// each was formed from.
+    pub(in crate::kernel) fn names_same_bytes(&self, other: &Self) -> bool {
+        self.base == other.base
+            && self.element_width == other.element_width
+            && self.kind == other.kind
+            && self.start_bound == other.start_bound
+            && self.end_bound == other.end_bound
+            && self.holes == other.holes
     }
 
     /// The machine format both bounds are stored at.
@@ -3936,7 +4349,7 @@ fn stated_span_element_width(bytes: MachineOperandView<'_>) -> Option<u32> {
 /// The byte-count guards a stated range-loadable proposition carries.
 ///
 /// A surface `loadable(p[a..b])` means two things at once: that `a..b` is a
-/// valid 32-bit byte span, and that those bytes are loadable. The kernel
+/// valid byte span, and that those bytes are loadable. The kernel
 /// proposition holds only the second, as the byte count `(b - a) * w`, so the
 /// first has to travel beside it. Recovering it from the lowered proposition
 /// keeps one definition for both directions of that meaning: wherever such a
@@ -3989,14 +4402,12 @@ fn collect_stated_loadable_span_guards(
             collect_stated_loadable_span_guards(right, guards, every_spelling);
         }
         // A wide range's object-size guard, in the element form its contract
-        // states. Only a citation asks for it: a 32-bit-free count has no
-        // further guard a proof owes.
+        // states. Past one-byte elements the count is a product modulo 2^64,
+        // so the guard is what makes it exact, and a proof owes it. A byte
+        // count is exact as written, and only a citation asks for its guard.
         Proposition::MemoryLoadable {
             bytes, wide: true, ..
         } => {
-            if !every_spelling {
-                return;
-            }
             let bytes = bytes.operand_view();
             let (elements, width) = match bytes.binary() {
                 Some((
@@ -4013,10 +4424,13 @@ fn collect_stated_loadable_span_guards(
                 }
                 _ => (bytes, 1),
             };
-            let limit = KernelTerm::machine_word(
-                MachineIntegerType::UInt64,
-                (i64::MAX as u64 / u64::from(width)).into(),
-            );
+            let limit = i64::MAX as u64 / u64::from(width);
+            let fits = crate::kernel::written_uint64_constant(elements)
+                .is_some_and(|elements| elements <= limit);
+            if !every_spelling && (width == 1 || fits) {
+                return;
+            }
+            let limit = KernelTerm::machine_word(MachineIntegerType::UInt64, limit.into());
             let guard = Proposition::condition_is(
                 StoredConditionTerm::written_unsigned_word64_order_views(
                     CompareRelation::LessEqual,
@@ -4251,10 +4665,6 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
         return None;
     }
     let (start, end) = range.retained_bounds();
-    let limit = KernelTerm::machine_word(
-        MachineIntegerType::UInt64,
-        (i64::MAX as u64 / u64::from(range.element_width())).into(),
-    );
     Some(vec![
         Proposition::condition_is(
             StoredConditionTerm::unsigned_word64_order_views(
@@ -4264,15 +4674,24 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
             ),
             true,
         ),
-        Proposition::condition_is(
-            StoredConditionTerm::unsigned_word64_order_views(
-                CompareRelation::LessEqual,
-                end.operand_view(),
-                MachineOperandView::Shared(&limit),
-            ),
-            true,
-        ),
+        Proposition::condition_is(wide_memory_range_end_is_in_an_object(range), true),
     ])
+}
+
+/// The second guard of a wide range: its end lies within the largest object
+/// there can be, counted in the range's elements.
+pub(in crate::kernel) fn wide_memory_range_end_is_in_an_object(
+    range: &MemoryRange,
+) -> StoredConditionTerm {
+    let limit = KernelTerm::machine_word(
+        MachineIntegerType::UInt64,
+        (i64::MAX as u64 / u64::from(range.element_width())).into(),
+    );
+    StoredConditionTerm::unsigned_word64_order_views(
+        CompareRelation::LessEqual,
+        range.retained_bounds().1.operand_view(),
+        MachineOperandView::Shared(&limit),
+    )
 }
 
 /// Equivalent forms retained with an actual held range. The original endpoint
@@ -4844,6 +5263,12 @@ impl ExecutionEnvironment {
     ) -> Self {
         let binders = crate::kernel::functions::function_instance_binders(function);
         self.function_binders = Some(std::sync::Arc::new(binders));
+        // A helper without a contract runs under the promise of its caller.
+        self.proved_function.get_or_insert_with(|| ProvedFunction {
+            name: function.name().into(),
+            diverges: function.contract_interface().diverges(),
+            raw_outputs: Default::default(),
+        });
         self.variable_index = ExecutionEnvironmentVariableIndex::default();
         self
     }
@@ -4852,6 +5277,27 @@ impl ExecutionEnvironment {
         &self,
     ) -> Option<&super::FunctionInstanceBinders> {
         self.function_binders.as_deref()
+    }
+
+    /// Why a call through `object` under `contract` cannot be made here: the
+    /// contract admits a call that never returns, and the function being
+    /// proved promises to return.
+    pub(in crate::kernel) fn diverging_contract_refusal(
+        &self,
+        object: &str,
+        contract: &FunctionContract,
+    ) -> Option<String> {
+        let caller = match &self.proved_function {
+            Some(function) if function.diverges => return None,
+            Some(function) => format!("`{}`", function.name),
+            None => "the calling function".to_string(),
+        };
+        contract.interface().diverges().then(|| {
+            format!(
+                "the named contract `{}` is declared `diverges`, so the call through `{object}` may not return; declare {caller} `diverges` too, or require a contract without the marker",
+                contract.name()
+            )
+        })
     }
 
     /// Enables proof-only case splitting at verified conditional-resource
@@ -5533,7 +5979,7 @@ mod retained_loadable_count_tests {
     }
 
     #[test]
-    fn a_wide_loadable_cites_the_element_limit_without_exporting_the_product() {
+    fn a_wide_loadable_owes_the_element_limit_without_exporting_the_product() {
         let _session = VerificationSession::enter();
         let count = t::uint64_var(Variable(10993703));
         let range = t::uint64_range(
@@ -5550,8 +5996,10 @@ mod retained_loadable_count_tests {
             panic!("wide loadable fact");
         };
         let exports = KernelTermExport::machine_export_count();
-        assert!(stated_loadable_span_guards(&fact).is_empty());
+        // `count * 8` wraps at 2^61, so a proof owes the limit it cites.
+        let owed = stated_loadable_span_guards(&fact);
         let spellings = stated_loadable_span_guard_spellings(&fact);
+        assert_eq!(owed, spellings);
         assert!(!bytes.has_written_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let limit = t::uint64_literal(i64::MAX as u64 / 8);
@@ -5696,6 +6144,7 @@ pub enum InterfacePart {
     MutableFrame,
     ResourceDefinitions,
     Recursion,
+    Divergence,
 }
 
 /// Where two contract interfaces first differ: the part, and for a list of

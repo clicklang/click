@@ -603,3 +603,131 @@ fn a_folded_widening_reaches_a_congruent_term() {
     graph.add_int32_equality(&c, &int32_literal(0));
     assert!(graph.are_uint64_equal(&bit(&a), &uint64_literal(0)));
 }
+
+/// A class that holds an operation on its own unsigned reading, as `x` does
+/// after `x == int64(uint64(x) - q)`, closes: the reading of the reading is
+/// the reading (R-comp), so once the closure delays R-dist it meets one
+/// operator, not a new one per firing. The equality still carries to the
+/// reading.
+#[test]
+fn an_operation_on_a_class_s_own_reading_closes() {
+    let _session = VerificationSession::enter();
+    use crate::kernel::MachineBinaryOp as Op;
+    for (index, op) in [Op::Add, Op::Subtract, Op::Multiply, Op::BitwiseXor]
+        .into_iter()
+        .enumerate()
+    {
+        let id = 197_200 + 2 * index as u64;
+        let (x, q) = (var(Ty::Int64, id), var(Ty::UInt64, id + 1));
+        let reading = legacy(E::UInt64FromInt64, &x);
+        let result = binary(Ty::UInt64, op, &reading, &q);
+        let (graph, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let mut graph = EqualityGraph::default();
+            graph.add_uint64_equality(&x, &result);
+            graph
+        });
+        assert!(work < 100_000, "{op:?}: {work}");
+        assert!(
+            graph.are_uint64_equal(&reading, &legacy(E::UInt64FromInt64, &result)),
+            "{op:?}"
+        );
+        assert!(!graph.are_uint64_equal(&reading, &q), "{op:?}");
+    }
+}
+
+/// Facts that make each class hold an operation on a conversion of a class
+/// in the same cycle, at every pair of formats and every sign-free operator,
+/// close in bounded work: R-comp folds a conversion of a conversion before
+/// R-dist converts again.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: over 30s in a debug build"]
+fn cyclic_conversions_close_in_bounded_work() {
+    let _session = VerificationSession::enter();
+    use crate::kernel::MachineBinaryOp as Op;
+    let formats = [
+        Ty::Int8,
+        Ty::UInt8,
+        Ty::Int16,
+        Ty::UInt16,
+        Ty::Int32,
+        Ty::UInt32,
+        Ty::Int64,
+        Ty::UInt64,
+    ];
+    let ops = [
+        Op::Add,
+        Op::Subtract,
+        Op::Multiply,
+        Op::BitwiseAnd,
+        Op::BitwiseOr,
+        Op::BitwiseXor,
+    ];
+    let mut id = 198_000;
+    for (first, &outer) in formats.iter().enumerate() {
+        for (second, &inner) in formats.iter().enumerate() {
+            for length in 1..=5_usize {
+                let cycle: Vec<Ty> = (0..length)
+                    .map(|step| {
+                        if step == 0 {
+                            outer
+                        } else {
+                            formats[(first + 3 * step + second) % 8]
+                        }
+                    })
+                    .collect();
+                let variables: Vec<KernelTerm> = cycle
+                    .iter()
+                    .map(|format| {
+                        id += 1;
+                        var(*format, id)
+                    })
+                    .collect();
+                let facts: Vec<(Ty, KernelTerm, KernelTerm)> = (0..length)
+                    .map(|step| {
+                        let next = (step + 1) % length;
+                        id += 1;
+                        let read = cast(cycle[next], inner, variables[next].clone());
+                        let sum = binary(
+                            inner,
+                            ops[(first + second + step) % ops.len()],
+                            &read,
+                            &var(inner, id),
+                        );
+                        (
+                            cycle[step],
+                            variables[step].clone(),
+                            cast(inner, cycle[step], sum),
+                        )
+                    })
+                    .collect();
+                let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                    let mut terms = terms::TermClasses::default();
+                    for (format, variable, value) in &facts {
+                        add_typed_equality(
+                            &mut terms,
+                            crate::kernel::CarrierWidth::native(*format),
+                            variable,
+                            value,
+                        );
+                    }
+                    for (index, variable) in variables.iter().enumerate() {
+                        for destination in formats {
+                            let read = cast(cycle[index], destination, variable.clone());
+                            are_typed_equal(
+                                &mut terms,
+                                crate::kernel::CarrierWidth::native(destination),
+                                &read,
+                                &read,
+                            );
+                        }
+                    }
+                });
+                assert!(
+                    work < 60_000 * length,
+                    "{outer:?} {inner:?} {length}: {work}"
+                );
+            }
+        }
+    }
+}

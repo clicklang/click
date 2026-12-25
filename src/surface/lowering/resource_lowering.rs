@@ -729,7 +729,7 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
                         if let ProgramType::Parameter(_) = element_type {
                             return memory.with_seeded_cells_at(
                                 pointer,
-                                crate::kernel::ABSTRACT_VALUE_WIDTH,
+                                element_type.byte_width(),
                                 element_type,
                                 0,
                                 1,
@@ -766,7 +766,8 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
 
 /// Visits each cell of one struct object at `element_pointer` with its
 /// type: every scalar leaf at its own offset, the fields of an embedded
-/// struct flattened to its scalar leaves, and each union field whole.
+/// struct flattened to its scalar leaves. A union field has no cell: which
+/// member its bytes hold, and so their type, is chosen by each read.
 pub(in crate::surface) fn visit_struct_object_cells(
     layout: &crate::languages::interface::RecordLayout,
     element_pointer: &Address,
@@ -781,23 +782,12 @@ pub(in crate::surface) fn visit_struct_object_cells(
             &mut visit,
         );
     }
-    for field in layout
-        .fields()
-        .values()
-        .filter(|field| field.interface_type().union_name().is_some())
-    {
-        memory = visit_typed_cells(
-            element_pointer.offset_by_bytes(field.offset_bytes()),
-            field.interface_type().to_kernel_type(),
-            memory,
-            &mut visit,
-        );
-    }
     memory
 }
 
 /// Visits the cells of one value of `field_type` at `field_pointer`: the
-/// value itself, or each element of an array.
+/// value itself, or the cells of each element of an array, whose elements
+/// can be arrays too.
 fn visit_typed_cells(
     field_pointer: Address,
     field_type: ProgramType,
@@ -808,14 +798,15 @@ fn visit_typed_cells(
         return visit(memory, field_pointer, field_type);
     };
     for index in 0..length {
-        memory = visit(
-            memory,
+        memory = visit_typed_cells(
             field_pointer.offset_by_bytes(
                 index
                     .checked_mul(element_type.byte_width())
                     .expect("validated array field stride must fit in the pointer offset"),
             ),
             element_type,
+            memory,
+            visit,
         );
     }
     memory
@@ -824,9 +815,10 @@ fn visit_typed_cells(
 /// Whether a field cell of `element_type` has a symbolic seeded value. A
 /// `void *` cell has none: its pointee has no width to scale the loaded
 /// value by, and the kernel's symbolic loads do not model one, so the cell
-/// stays unseeded, as static-storage seeding leaves it.
+/// stays unseeded, as static-storage seeding leaves it. A slice is a data
+/// pointer and a count, not one scalar cell, so it stays unseeded too.
 fn seeds_symbolic_field_cell(element_type: ProgramType) -> bool {
-    element_type != ProgramType::Void.ptr()
+    element_type != ProgramType::Void.ptr() && !element_type.is_slice_pointer()
 }
 
 fn materialize_symbolic_access_resource_cells(
@@ -878,7 +870,7 @@ fn materialize_symbolic_access_resource_cells(
     Ok(memory)
 }
 
-/// `owns uninitialized(p[a..b])` holds bytes the caller makes no claim to have
+/// An uninitialized ownership clause or view holds bytes the caller makes no claim to have
 /// initialized, so the proof starts with them unwritten: a read needs a store
 /// or `defined` evidence first, as for a fresh local.
 fn mark_uninitialized_resource_memory(
@@ -894,11 +886,34 @@ fn mark_uninitialized_resource_memory(
             continue;
         };
         let segments = match resource {
-            ResourceClause::OwnMemory(segment) => std::slice::from_ref(segment),
+            ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
+                std::slice::from_ref(segment)
+            }
             ResourceClause::MemoryAggregate { segments, .. } => segments,
             _ => continue,
         };
-        for segment in segments.iter().filter(|segment| segment.is_uninitialized()) {
+        for segment in segments {
+            if !segment.is_uninitialized() {
+                let Some(padding) = contract_segment_padding(segment) else {
+                    continue;
+                };
+                let state = entry_frame
+                    .clone()
+                    .with_function_entry_memory(memory.clone());
+                memory = match evaluate_requirement_segment(parameter_binding, &state, segment) {
+                    Ok(evaluated) => memory.with_range_padding(&evaluated.range, &padding),
+                    // Wide bounds: every object from the base on. A clause
+                    // whose base has no value here is refused below.
+                    Err(_) => {
+                        match evaluate_requirement_segment_base(parameter_binding, &state, segment)
+                        {
+                            Ok(base) => memory.with_object_padding(&base, None, &padding),
+                            Err(_) => continue,
+                        }
+                    }
+                };
+                continue;
+            }
             let state = entry_frame
                 .clone()
                 .with_function_entry_memory(memory.clone());
@@ -912,12 +927,18 @@ fn mark_uninitialized_resource_memory(
                             end.operand_view().written_input_view().written_word32(),
                         ) {
                             (Some(start), Some(end)) => {
+                                // Bounds are signed: `p[-2..0]` holds two cells.
+                                let (start, end) = (start as i32, end as i32);
                                 if end <= start {
                                     continue;
                                 }
-                                (end - start).checked_mul(element_width).ok_or_else(|| {
-                                    ClickError::new("`uninitialized` segment overflows byte count")
-                                })?
+                                end.abs_diff(start)
+                                    .checked_mul(element_width)
+                                    .ok_or_else(|| {
+                                        ClickError::new(
+                                            "`uninitialized` segment overflows byte count",
+                                        )
+                                    })?
                             }
                             _ => SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
                         };
@@ -2558,6 +2579,33 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
             parameter_type.to_kernel_type(),
         ));
     }
+    if let SyntaxTerm::AlgebraicConstructor {
+        algebraic_type,
+        variant,
+        arguments,
+    } = argument
+        && let InterfaceType::Parameter(enum_type) = parameter_type
+        && enum_type.is_enum()
+    {
+        // The parameter supplies the program enum's instance. Its
+        // constructor checks the variant, arity and field types as it
+        // does for the same expression in the imported program.
+        if crate::surface::AlgebraicTypeApplication::of_enum_interface_type(parameter_type).as_ref()
+            != Some(algebraic_type)
+        {
+            return Err(ClickError::new(
+                "constructor does not match the resource's enum type",
+            ));
+        }
+        return Ok(ProgramExpression::EnumConstruct {
+            enum_type,
+            variant: variant.clone(),
+            fields: arguments
+                .iter()
+                .map(resource_argument_to_program_expression)
+                .collect::<Result<_, _>>()?,
+        });
+    }
     resource_argument_to_program_expression(argument)
 }
 
@@ -2755,6 +2803,26 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
     }
 }
 
+/// Whether the segment's base is `q + n` or `q - n` for a struct pointer `q`,
+/// or a place inside the struct there. Clause bases are evaluated without
+/// struct sizes, so such a step has no width.
+fn steps_a_record_pointer(segment: &ContractSegment) -> bool {
+    let mut base = &segment.base;
+    let mut in_record = !matches!(segment.surface, ContractSegmentSurface::Range { .. });
+    loop {
+        base = match base {
+            ProgramExpression::PointerOffsetBytes { pointer, .. } => {
+                in_record = true;
+                pointer
+            }
+            ProgramExpression::AddressOf(place) => place,
+            ProgramExpression::TypedLoad { pointer, .. } => pointer,
+            ProgramExpression::Add(..) | ProgramExpression::Subtract(..) => return in_record,
+            _ => return false,
+        };
+    }
+}
+
 fn lower_resource_segment_with_values(
     resource_name: &str,
     segment: &ContractSegment,
@@ -2815,6 +2883,13 @@ fn lower_resource_segment_with_values(
                 "could not lower `{resource_name}` resource: `{name}` alone names the variable itself, which a contract cannot own; write `*{name}` for the object it points at"
             ))
             .with_proof_refusal(crate::surface::ProofRefusal::Contract);
+        }
+        if steps_a_record_pointer(segment) {
+            return ClickError::new(format!(
+                "`{}` steps a struct pointer by `+` or `-`, which a resource clause does not support; write the element as a range, as in `q[1..2]` for `*(q + 1)`",
+                super::super::diagnostics::describe_contract_segment(segment)
+            ))
+            .with_kind(crate::surface::ClickErrorKind::Type);
         }
         ClickError::new(format!(
             "could not lower `{resource_name}` resource: {} (segment {})",
@@ -3310,18 +3385,13 @@ pub(in crate::surface) fn contract_segment_value_runs(
     }
     let (layout, count) = match &segment.surface {
         ContractSegmentSurface::RecordRange { layout, .. } => {
-            let start = segment
-                .start
-                .machine_word(crate::kernel::MachineIntegerType::Int32)?
-                .word32_constant()?;
-            let end = segment
-                .end
-                .machine_word(crate::kernel::MachineIntegerType::Int32)?
-                .word32_constant()?;
-            (&layout.layout, end.checked_sub(start)?)
+            (&layout.layout, constant_segment_length(segment)?)
         }
         _ => (object_segment_layout(segment)?, 1),
     };
+    if layout.symbolic_layout().is_some() {
+        return None;
+    }
     if count > OBJECT_LIMIT {
         return None;
     }
@@ -3336,6 +3406,38 @@ pub(in crate::surface) fn contract_segment_value_runs(
             })
             .collect(),
     )
+}
+
+/// The number of cells a segment with literal bounds covers.
+fn constant_segment_length(segment: &ContractSegment) -> Option<u32> {
+    let bound = |bound: &ProgramExpression| {
+        bound
+            .machine_word(crate::kernel::MachineIntegerType::Int32)?
+            .word32_constant()
+    };
+    bound(&segment.end)?.checked_sub(bound(&segment.start)?)
+}
+
+/// The gaps in each element of a memory clause that hold no value, whatever
+/// the number of elements: the padding of a struct, or of a scalar field's
+/// slot.
+pub(in crate::surface) fn contract_segment_padding(
+    segment: &ContractSegment,
+) -> Option<crate::kernel::ObjectPadding> {
+    if let Some(width) = segment.scalar_field_value_bytes() {
+        let slot = constant_segment_length(segment)?.checked_mul(segment.cell_width()?)?;
+        return crate::kernel::ObjectPadding::outside_runs(slot, [(0, width)]);
+    }
+    let layout = match &segment.surface {
+        ContractSegmentSurface::RecordRange { layout, .. } => &layout.layout,
+        _ => object_segment_layout(segment)?,
+    };
+    // An object of a symbolic layout has no numbered bytes to call a gap: a
+    // byte is known to hold a value only through the field that covers it.
+    if layout.symbolic_layout().is_some() {
+        return None;
+    }
+    crate::kernel::ObjectPadding::outside_runs(layout.size_bytes(), layout.value_byte_runs())
 }
 
 pub(in crate::surface) fn object_segment_layout(
@@ -3386,6 +3488,13 @@ fn untyped_segment(segment: &ContractSegment) -> ClickError {
 /// Why a range whose base points to no scalar or pointer cell names no
 /// cells, and what to write instead.
 pub(in crate::surface) fn untyped_range_message(segment: &ContractSegment) -> String {
+    if let Some(ProgramType::Parameter(parameter)) = segment.cell_type() {
+        return format!(
+            "`{}` steps over the type parameter `{}`, whose size differs between its instances",
+            crate::surface::diagnostics::describe_contract_segment(segment),
+            parameter.name()
+        );
+    }
     format!(
         "`{}` has no element type: its base does not point to an integer, float or pointer, \
          so the range names no cells (a function pointer points to code); name the pointer's \
@@ -3404,7 +3513,7 @@ pub(in crate::surface) fn set_resource_record_layout(
         .typed_leaf_fields()
         .map(|(_, offset, ty)| {
             let ty = ty.to_kernel_type();
-            let (ty, count) = ty.array_parts().unwrap_or((ty, 1));
+            let (ty, count) = ty.flat_array_parts().unwrap_or((ty, 1));
             (offset, ty, count)
         })
         .collect();
@@ -3445,6 +3554,7 @@ pub(in crate::surface) fn resource_cell_layout(
                 ProgramExpression::Variable(_) | ProgramExpression::Value(_)
             )
             && element_type == ProgramType::Int32,
+        padding: contract_segment_padding(segment),
     };
     if let Some(record) = object_segment_layout(segment)
         && record.symbolic_layout().is_none()

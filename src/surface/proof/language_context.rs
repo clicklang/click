@@ -303,6 +303,28 @@ impl<'a> ExecutionProofContext<'a> {
         self.constants.function_source_registry.clone()
     }
 
+    /// The state the next statement runs from, which is where its requirements
+    /// and the goals stated before it are read. Until the first statement
+    /// runs, the execution holds its caller's state, in which a parameter has
+    /// no storage and `&parameter` names nothing. Only a function that stores
+    /// a parameter needs the difference.
+    pub(in crate::surface::proof) fn entered_state<'s>(
+        &self,
+        execution: &'s ExecutionProofState,
+    ) -> std::borrow::Cow<'s, ExecutionState> {
+        let state = &execution.core.state;
+        let frontier = &execution.core.frontier;
+        if frontier.is_at_function_entry()
+            && !frontier.entry_member_prefix
+            && self.function.stores_a_scalar_parameter()
+            && let Some(entered) =
+                program_function_entry_state(state, self.function, self.arguments)
+        {
+            return std::borrow::Cow::Owned(entered);
+        }
+        std::borrow::Cow::Borrowed(state)
+    }
+
     /// The state that `old(...)` and `at(function.entry, ...)` resolve to when
     /// a contract clause is lowered at `frontier`.
     pub(in crate::surface::proof) fn old_reference_state<'s>(

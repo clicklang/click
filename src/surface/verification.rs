@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 mod c_frontend;
+mod imported_contracts;
 use c_frontend::file_scope_object_names;
 
 /// Fixed-size identity attached to a checked C proof artifact.
@@ -23,7 +24,6 @@ use c_frontend::file_scope_object_names;
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ProofArtifactIdentity {
     digest: [u8; 32],
-    pub resource_semantics_version: u32,
 }
 
 impl ProofArtifactIdentity {
@@ -32,18 +32,13 @@ impl ProofArtifactIdentity {
     }
 
     fn for_components(input_digest: [u8; 32], click_digest: [u8; 32], target: &str) -> Self {
-        let version = crate::kernel::RESOURCE_SEMANTICS_VERSION.to_be_bytes();
         let digest = digest_framed_parts([
             b"click-c-proof-artifact-v3".as_slice(),
             &input_digest,
             &click_digest,
             target.as_bytes(),
-            &version,
         ]);
-        Self {
-            digest,
-            resource_semantics_version: crate::kernel::RESOURCE_SEMANTICS_VERSION,
-        }
+        Self { digest }
     }
 }
 
@@ -108,9 +103,21 @@ pub(in crate::surface) struct ProgramSourceContext<'a> {
     /// Bundle sources extracted from a larger file, from the Click project.
     /// Their locations are reported as lines of that file.
     c_source_containers: BTreeMap<String, crate::source::SourceContainer>,
+    /// The C sources the imported modules verify, from the Click project.
+    imported_c_sources: Arc<BTreeMap<String, String>>,
+    /// The project file whose units compile each module's sources.
+    unit_projects: Arc<BTreeMap<String, String>>,
+    /// The captures of the sources each imported module verifies in units.
+    imported_captures: crate::surface::modules::ImportedCaptures,
+    /// Units parsed to compare definitions, by input text and the file each is
+    /// parsed as.
+    comparable_units: RefCell<BTreeMap<imported_contracts::UnitKey, Arc<syntax::CTranslationUnit>>>,
     /// Keeps a prepared program's model accessors bound for printing while
     /// this context lives.
     _model_accessors: Option<super::diagnostics::ModelAccessorScope>,
+    /// Keeps a prepared program's datatype sizes bound while this context
+    /// lives.
+    _value_layouts: Option<crate::kernel::ValueLayoutScope>,
     #[cfg(test)]
     prepared_parse_count: Cell<usize>,
 }
@@ -168,7 +175,12 @@ impl<'a> ProgramSourceContext<'a> {
             interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
+            imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
+            imported_captures: Default::default(),
+            comparable_units: Default::default(),
             _model_accessors: None,
+            _value_layouts: None,
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
         }
@@ -230,7 +242,12 @@ impl<'a> ProgramSourceContext<'a> {
             interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
+            imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
+            imported_captures: Default::default(),
+            comparable_units: Default::default(),
             _model_accessors: None,
+            _value_layouts: None,
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
         }
@@ -260,6 +277,7 @@ impl<'a> ProgramSourceContext<'a> {
         let program_execution = program.prepare_execution().map_err(ClickError::new)?;
         let model_accessors =
             super::diagnostics::ModelAccessorScope::enter(&program_execution.layouts);
+        let value_layouts = program_execution.value_layouts.clone().enter();
         let input_digest = digest_framed_parts([
             b"click-typed-prepared-project-v1".as_slice(),
             program.language().name().as_bytes(),
@@ -276,7 +294,12 @@ impl<'a> ProgramSourceContext<'a> {
             interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
+            imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
+            imported_captures: Default::default(),
+            comparable_units: Default::default(),
             _model_accessors: model_accessors,
+            _value_layouts: Some(value_layouts),
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
         })
@@ -340,6 +363,9 @@ impl<'a> ProgramSourceContext<'a> {
     pub(in crate::surface) fn with_click_project(mut self, project: &ClickProject) -> Self {
         self.interface_candidates = project.interface_candidates();
         self.c_source_containers = project.c_source_containers().clone();
+        self.imported_c_sources = Arc::clone(&project.imported_c_sources);
+        self.unit_projects = Arc::clone(&project.unit_projects);
+        self.imported_captures = project.imported_captures.clone();
         let mut modules = project.modules().iter().collect::<Vec<_>>();
         modules.sort_by_key(|module| module.identity());
         let mut hasher = Sha256::new();
@@ -360,6 +386,15 @@ impl<'a> ProgramSourceContext<'a> {
             for imported in imports {
                 hasher.update((imported.len() as u64).to_be_bytes());
                 hasher.update(imported.as_bytes());
+            }
+        }
+        let texts = (project.imported_c_sources.iter())
+            .chain(project.unit_projects.iter())
+            .map(|(path, text)| (path.as_str(), text.as_str()));
+        for (path, source) in texts.chain(project.imported_captures.identities()) {
+            for part in [path.as_bytes(), source.as_bytes()] {
+                hasher.update((part.len() as u64).to_be_bytes());
+                hasher.update(part);
             }
         }
         if let Some(profile) = project.c_profile() {
@@ -421,64 +456,85 @@ impl<'a> ProgramSourceContext<'a> {
     }
 }
 
-fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String>) {
+/// The theorems and user tactics a proof script names, each an earlier proof
+/// this one rests on.
+#[derive(Default)]
+pub(in crate::surface) struct AppliedProofs {
+    pub(in crate::surface) theorems: BTreeSet<String>,
+    pub(in crate::surface) tactics: BTreeSet<String>,
+}
+
+fn collect_applied_theorems(tactics: &[ProofTactic], applied: &mut AppliedProofs) {
     for tactic in tactics {
         match tactic {
             ProofTactic::ApplyTheorem(application) => {
-                names.insert(application.name.clone());
+                applied.theorems.insert(application.name.clone());
+            }
+            ProofTactic::UserTactic(application) => {
+                applied.tactics.insert(application.callee().to_string());
+            }
+            ProofTactic::Synthetic(tactic) => {
+                collect_applied_theorems(std::slice::from_ref(tactic), applied);
+            }
+            ProofTactic::CallOutcomes(outcomes) => {
+                collect_applied_theorems(&outcomes.returned_tactics, applied);
+                collect_applied_theorems(&outcomes.threw_tactics, applied);
             }
             ProofTactic::Have(proof_have) => {
                 if let SourceProof::Script(tactics) = &proof_have.proof {
-                    collect_applied_theorems(tactics, names);
+                    collect_applied_theorems(tactics, applied);
                 }
             }
             ProofTactic::Open(proof_open) => {
-                collect_applied_theorems(&proof_open.tactics, names);
+                collect_applied_theorems(&proof_open.tactics, applied);
             }
             ProofTactic::If(proof_if) => {
-                collect_applied_theorems(&proof_if.then_tactics, names);
-                collect_applied_theorems(&proof_if.else_tactics, names);
+                collect_applied_theorems(&proof_if.then_tactics, applied);
+                collect_applied_theorems(&proof_if.else_tactics, applied);
             }
             ProofTactic::IntroBlock { body, .. } | ProofTactic::CloseInvariantsBy(body) => {
-                collect_applied_theorems(body, names);
+                collect_applied_theorems(body, applied);
             }
-            ProofTactic::StepProved { proof, .. } => match proof {
-                StepProof::By(body) => collect_applied_theorems(body, names),
-                StepProof::Requires(entries) => {
-                    for entry in entries {
-                        if let SourceProof::Script(tactics) = &entry.have.proof {
-                            collect_applied_theorems(tactics, names);
+            ProofTactic::StepProved { step, proof } => {
+                collect_applied_theorems(std::slice::from_ref(step), applied);
+                match proof {
+                    StepProof::By(body) => collect_applied_theorems(body, applied),
+                    StepProof::Requires(entries) => {
+                        for entry in entries {
+                            if let SourceProof::Script(tactics) = &entry.have.proof {
+                                collect_applied_theorems(tactics, applied);
+                            }
                         }
                     }
                 }
-            },
+            }
             ProofTactic::All(all) => {
                 for arm in &all.arms {
-                    collect_applied_theorems(&arm.tactics, names);
+                    collect_applied_theorems(&arm.tactics, applied);
                 }
             }
             ProofTactic::Both(both) => {
-                collect_applied_theorems(&both.left_tactics, names);
-                collect_applied_theorems(&both.right_tactics, names);
+                collect_applied_theorems(&both.left_tactics, applied);
+                collect_applied_theorems(&both.right_tactics, applied);
             }
             ProofTactic::Cases(proof_cases) => {
                 for arm in proof_cases.arms() {
-                    collect_applied_theorems(arm.tactics(), names);
+                    collect_applied_theorems(arm.tactics(), applied);
                 }
             }
             ProofTactic::Match(proof_match) => {
                 for arm in &proof_match.arms {
-                    collect_applied_theorems(&arm.tactics, names);
+                    collect_applied_theorems(&arm.tactics, applied);
                 }
             }
             ProofTactic::SwitchBranch(branch) => {
                 for arm in &branch.arms {
-                    collect_applied_theorems(&arm.tactics, names);
+                    collect_applied_theorems(&arm.tactics, applied);
                 }
             }
             ProofTactic::Branch(proof_branch) => {
-                collect_applied_theorems(&proof_branch.then_tactics, names);
-                collect_applied_theorems(&proof_branch.else_tactics, names);
+                collect_applied_theorems(&proof_branch.then_tactics, applied);
+                collect_applied_theorems(&proof_branch.else_tactics, applied);
             }
             ProofTactic::Loop(clause) => {
                 for proof in [
@@ -490,7 +546,7 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
                 .flatten()
                 {
                     if let SourceProof::Script(tactics) = proof {
-                        collect_applied_theorems(tactics, names);
+                        collect_applied_theorems(tactics, applied);
                     }
                 }
             }
@@ -501,19 +557,22 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
 
 pub(in crate::surface) fn collect_applied_theorems_from_proof(
     proof: &SourceProof,
-    names: &mut BTreeSet<String>,
+    applied: &mut AppliedProofs,
 ) {
     if let SourceProof::Script(tactics) = proof {
-        collect_applied_theorems(tactics, names);
+        collect_applied_theorems(tactics, applied);
     }
 }
 
-fn collect_function_theorem_dependencies(function: &FunctionBlock, names: &mut BTreeSet<String>) {
+pub(in crate::surface) fn collect_function_applied_proofs(
+    function: &FunctionBlock,
+    applied: &mut AppliedProofs,
+) {
     if let Some(proof) = function.grouped_proof() {
-        collect_applied_theorems_from_proof(proof, names);
+        collect_applied_theorems_from_proof(proof, applied);
     }
     for clause in function.ensures() {
-        collect_applied_theorems_from_proof(&clause.proof, names);
+        collect_applied_theorems_from_proof(&clause.proof, applied);
     }
 }
 
@@ -587,7 +646,8 @@ fn verify_click_file_theorems_with_environment(
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(file)?,
-    );
+    )
+    .with_bounds(file);
     let function_source_registry = Arc::new(
         FunctionSourceRegistry::from_function_blocks(&combined_external_function_blocks(file)?)?
             .with_reference_bindings(&file.binding_contracts.written),
@@ -615,6 +675,17 @@ fn verify_click_file_theorems_with_environment(
 /// function's contract. This is the entry point that proves them, against the
 /// standard library alone, and the gate runs it.
 pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError> {
+    let theorems = standard_library_theorem_definitions()?;
+    verify_standard_library_range(0..theorems.len())
+}
+
+/// Proves the standard-library theorems at these declaration positions, given
+/// the ones declared before them. Ranges that cover the library prove what
+/// [`verify_standard_library`] does: no proof can cite a later theorem.
+pub(in crate::surface) fn verify_standard_library_range(
+    range: std::ops::Range<usize>,
+) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
+    let theorems = standard_library_theorem_definitions()?;
     let mut empty = parse("")?;
     empty.library_imports = CLICK_LIBRARY_MODULES
         .iter()
@@ -626,13 +697,37 @@ pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError>
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&empty)?,
-    );
+    )
+    .with_bounds(&validation::full_library()?.file);
+    let library = &validation::full_library()?.file;
+    let functions = click_function_definitions
+        .iter()
+        .map(|f| (f.name(), f))
+        .collect();
+    let independent =
+        memory_independent_click_functions(&click_function_definitions, MemoryScan::Reads);
+    bounds::check_parents(
+        library,
+        library,
+        click_function_environment
+            .datatypes()
+            .map_err(ClickError::new)?,
+    )?;
+    bounds::validate_functions(library, library, &functions, &independent)?;
+    bounds::check_implementation_cycles(&library.bounds, &functions)?;
+    bounds::validate_laws(
+        library,
+        library,
+        SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
+        &independent,
+        library.theorem_definitions().iter(),
+    )?;
     let function_source_registry = Arc::new(FunctionSourceRegistry::from_function_blocks(
         &combined_external_function_blocks(&empty)?,
     )?);
     verify_theorem_definitions(
-        TheoremEnvironment::new(&[]),
-        standard_library_theorem_definitions()?,
+        TheoremEnvironment::new(&theorems[..range.start]),
+        &theorems[range],
         SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
         None,
         &ResourceEnvironment::new(&combined_resource_definitions(&empty)?),
@@ -668,6 +763,7 @@ pub(in crate::surface) fn verify_click_project_theorem_context(
         .iter()
         .find(|theorem| theorem.name() == theorem_name)
         && !theorem.is_interface_export()
+        && !theorem.is_bound_law()
         && !file.theorem_is_selected(theorem)
     {
         return Err(ClickError::new(format!(
@@ -695,6 +791,11 @@ fn verify_click_file_theorem_context(
         .iter()
         .find(|definition| definition.name() == theorem_name)
         .ok_or_else(|| ClickError::new(format!("unknown theorem `{theorem_name}`")))?;
+    if theorem.is_bound_law() {
+        return Err(ClickError::new(format!(
+            "law `{theorem_name}` is proved by each instance"
+        )));
+    }
     if theorem.is_interface_export() {
         return Err(ClickError::new(format!(
             "theorem `{theorem_name}` is a library interface assumption and has no proof to verify"
@@ -708,7 +809,8 @@ fn verify_click_file_theorem_context(
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&file)?,
-    );
+    )
+    .with_bounds(&file);
     let resource_environment =
         ResourceEnvironment::with_struct_layouts(&resource_definitions, struct_layouts);
     let spec_definitions = SpecDefinitions::of_file(
@@ -1014,6 +1116,28 @@ pub(in crate::surface) fn proof_unit_erased_click_file(
     file
 }
 
+/// Whether the addresses two versions of a sidecar write leave different
+/// locals unaddressed. Every proof in the file relies on that set, whichever
+/// proof writes the address. An array or a record is never in it.
+fn protected_locals_changed(
+    baseline: &ClickFile,
+    rewritten: &ClickFile,
+    sources: &ProgramSourceContext<'_>,
+) -> Result<bool, ClickError> {
+    if baseline.addressed_names == rewritten.addressed_names {
+        return Ok(false);
+    }
+    let parsed = parse_verified_sources_context(rewritten, sources)?;
+    let protected = |names| {
+        let mut summary = crate::languages::c::address_taken::summarize_address_taken(
+            parsed.values().map(|(_, function)| function),
+        );
+        summary.take_written(names);
+        summary.never_taken()
+    };
+    Ok(protected(&baseline.addressed_names) != protected(&rewritten.addressed_names))
+}
+
 /// Whether `rewritten` differs from `baseline` outside the proof of
 /// `target`. Expansion also adds the `import click::...;` lines its written
 /// citations need; a library import only lets a proof cite that module's
@@ -1024,6 +1148,10 @@ fn changed_outside_proof_unit(
     target: &VerificationTarget,
 ) -> bool {
     let mut rewritten = proof_unit_erased_click_file(rewritten, target);
+    // Compared by the locals they leave protected, `protected_locals_changed`.
+    rewritten
+        .addressed_names
+        .clone_from(&baseline.addressed_names);
     // Import locations are diagnostic metadata. Expansion may prepend a
     // library import, moving an unchanged file import to another line.
     // Preserve the ordered paths as part of the semantic boundary.
@@ -1451,6 +1579,7 @@ fn c_imported_headers(
                     &path,
                     source,
                     file.selected_c_target(),
+                    &|_| false,
                 )
                 .map_err(|error| {
                     ClickError::new(format!(
@@ -1501,59 +1630,120 @@ pub fn c_incremental_selection(
     // function block that names one is byte-identical when only the
     // declaration changes, so nothing else would pull it back in: a weakened
     // `contract` would leave every caller reused and the run green while a
-    // full verification of the same tree fails.
-    let shared_environment_changed = current_file.predicate_definitions()
-        != baseline_file.predicate_definitions()
-        || current_file.click_function_definitions() != baseline_file.click_function_definitions()
-        || current_file.resource_definitions() != baseline_file.resource_definitions()
-        || current_file.theorem_definitions() != baseline_file.theorem_definitions()
-        || current_file.contract_definitions() != baseline_file.contract_definitions()
-        || current_file.override_contracts != baseline_file.override_contracts
-        || current_file.tactic_definitions() != baseline_file.tactic_definitions()
-        || current_file.termination_proof != baseline_file.termination_proof
-        || current_file.selected_thread_runtime() != baseline_file.selected_thread_runtime()
-        || current_file.library_imports != baseline_file.library_imports
-        || current_file.algebraic_type_definitions() != baseline_file.algebraic_type_definitions();
+    // full verification of the same tree fails. The pattern names every
+    // field, so a new one does not compile until it is compared or ignored
+    // here.
+    let ClickFile {
+        // `s + 1` in a theorem steps by the size the C sources give the
+        // struct. Its parsed text does not change with that size.
+        record_sizes,
+        program_function_names,
+        library_imports,
+        verify_interfaces,
+        c_library_values,
+        c_target,
+        thread_runtime,
+        bounds,
+        algebraic_type_definitions,
+        predicate_definitions,
+        click_function_definitions,
+        resource_definitions,
+        theorem_definitions,
+        contract_definitions,
+        cpp_virtual_interfaces,
+        override_contracts,
+        binding_contracts,
+        termination_proof,
+        tactic_definitions,
+        imported_sidecars,
+        addressed_names,
+        // Compared by function below, with the parsed C bodies.
+        function_blocks: _,
+        verifying_sources: _,
+        // Resolved into the declarations above.
+        imports: _,
+        declaration_owners: _,
+        entry_module: _,
+        // Positions only.
+        termination_span: _,
+        source_spans: _,
+    } = &current_file;
+    let renamed_function = program_function_names.iter().any(|(name, executing)| {
+        baseline_file
+            .program_function_names
+            .get(name)
+            .is_some_and(|baseline| baseline != executing)
+    });
+    let shared_environment_changed = renamed_function
+        || *record_sizes != baseline_file.record_sizes
+        || *library_imports != baseline_file.library_imports
+        || *verify_interfaces != baseline_file.verify_interfaces
+        || *c_library_values != baseline_file.c_library_values
+        || *c_target != baseline_file.c_target
+        || *bounds != baseline_file.bounds
+        || *thread_runtime != baseline_file.thread_runtime
+        || *algebraic_type_definitions != baseline_file.algebraic_type_definitions
+        || *predicate_definitions != baseline_file.predicate_definitions
+        || *click_function_definitions != baseline_file.click_function_definitions
+        || *resource_definitions != baseline_file.resource_definitions
+        || *theorem_definitions != baseline_file.theorem_definitions
+        || *contract_definitions != baseline_file.contract_definitions
+        || *cpp_virtual_interfaces != baseline_file.cpp_virtual_interfaces
+        || *override_contracts != baseline_file.override_contracts
+        || *binding_contracts != baseline_file.binding_contracts
+        || *termination_proof != baseline_file.termination_proof
+        || *tactic_definitions != baseline_file.tactic_definitions
+        || *imported_sidecars != baseline_file.imported_sidecars
+        || *addressed_names != baseline_file.addressed_names;
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the thread runtime, or library imports changed"
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, imported files' sources, struct sizes, or the locals whose address a proof writes changed"
                     .to_string(),
             ],
             full_rebuild: true,
         });
     }
 
-    let all_names = current_blocks
-        .keys()
-        .chain(baseline_blocks.keys())
-        .cloned()
-        .collect::<BTreeSet<_>>();
     // The call graph and the parsed bodies name a `static` function by its
     // file-qualified name, and a sidecar contract by the name it writes.
     // `changed` and the dependencies below hold the executing names.
     let current_executing = executing_function_names(&current_parsed, &current_file)?;
     let baseline_executing = executing_function_names(&baseline_parsed, &baseline_file)?;
+    let mut click_changed = BTreeSet::new();
+    for name in current_blocks
+        .keys()
+        .chain(baseline_blocks.keys())
+        .collect::<BTreeSet<_>>()
+    {
+        if current_blocks.get(name) != baseline_blocks.get(name) {
+            click_changed.insert(executing_function_name(&current_executing, name));
+            click_changed.insert(executing_function_name(&baseline_executing, name));
+        }
+    }
+    // Compare every parsed body, not only those with a contract: a caller
+    // executes a `static` function that has none inline.
+    let c_changed = current_parsed
+        .keys()
+        .chain(baseline_parsed.keys())
+        .filter(|name| current_parsed.get(*name) != baseline_parsed.get(*name))
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let mut changed = BTreeSet::new();
     let mut reasons = Vec::new();
-    for name in all_names {
-        let click_changed = current_blocks.get(&name) != baseline_blocks.get(&name);
-        let c_changed = current_parsed.get(&name) != baseline_parsed.get(&name);
-        if click_changed || c_changed {
-            changed.insert(executing_function_name(&current_executing, &name));
-            changed.insert(executing_function_name(&baseline_executing, &name));
-            reasons.push(format!(
-                "`{name}` {} changed",
-                match (click_changed, c_changed) {
-                    (true, true) => "C body/signature and Click contract/proof",
-                    (true, false) => "Click contract/proof",
-                    (false, true) => "C body/signature or imported layout",
-                    (false, false) => unreachable!(),
-                }
-            ));
-        }
+    for name in click_changed.union(&c_changed) {
+        reasons.push(format!(
+            "`{name}` {} changed",
+            match (click_changed.contains(name), c_changed.contains(name)) {
+                (true, true) => "C body/signature and Click contract/proof",
+                (true, false) => "Click contract/proof",
+                (false, true) => "C body/signature or imported layout",
+                (false, false) => unreachable!(),
+            }
+        ));
+        changed.insert(name.clone());
     }
 
     let current_imports = c_imported_headers(&current_file, current_source_map.bundle_sources()?)?;
@@ -1693,7 +1883,7 @@ fn ensure_environment_identity(
         return Ok(());
     }
     Err(ClickError::new(format!(
-        "verification session identity mismatch: inputs, view semantics, or resource semantics version changed (expected {:?}, got {:?})",
+        "verification session identity mismatch: the inputs, target or runtime changed (expected {:?}, got {:?})",
         expected, actual
     )))
 }
@@ -1989,7 +2179,9 @@ impl ProgramVerificationSession {
                 "rewritten source location resolves to a proof unit absent from the baseline",
             ));
         }
-        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target) {
+        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target)
+            || protected_locals_changed(&self.baseline_file, &rewritten_file, sources)?
+        {
             return Err(ClickError::new(
                 "rewritten sidecar changed source outside the selected proof unit",
             ));
@@ -2179,7 +2371,7 @@ fn verify_program_in_context(
         super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
         let (file, parsed_sources) =
             with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
-        record_never_address_taken_locals(&parsed_sources, session_is_fresh);
+        record_never_address_taken_locals(&parsed_sources, &file.addressed_names, session_is_fresh);
         if session_is_fresh {
             super::lowering::reset_input_identities();
         }
@@ -2262,6 +2454,8 @@ fn verify_program_in_context(
             .with_execution_names(&termination_kernel_names)
             .with_reference_bindings(&file.binding_contracts.written),
     );
+    refuse_diverging_cpp_functions(&file)?;
+    let cpp = file.source_language() == crate::languages::SourceLanguage::Cpp;
     let (termination_plans, requested_termination) = program_function_termination_plans(
         &file,
         selected_functions.as_ref(),
@@ -2340,7 +2534,8 @@ fn verify_program_in_context(
         let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
             &click_function_definitions,
             &combined_algebraic_type_definitions(&file)?,
-        );
+        )
+        .with_bounds(&file);
         let resource_environment = ResourceEnvironment::with_struct_layouts(
             &resource_definitions,
             &resource_struct_layouts,
@@ -2543,9 +2738,12 @@ fn verify_program_in_context(
         .filter(|theorem| file.theorem_is_selected(theorem))
         .map(|theorem| theorem.name().to_string())
         .collect::<Vec<_>>();
+    // A bound law is conditional on the selected witnesses. Their
+    // ordinary theorem names carry any assumptions in a partial check.
     let all_theorem_names = file
         .theorem_definitions()
         .iter()
+        .filter(|theorem| !theorem.is_bound_law())
         .map(|theorem| theorem.name().to_string())
         .collect::<Vec<_>>();
     let all_function_names = file
@@ -2563,6 +2761,29 @@ fn verify_program_in_context(
         .filter(|contract| contract.function_block().signature().diverges())
         .map(|contract| contract.name().to_string())
         .collect::<BTreeSet<_>>();
+    // This run assumes that an external function returns, and also one whose
+    // proof it does not select, such as an imported function. Neither has a
+    // checked body here, so what a call to one can reach is read off its
+    // declaration.
+    let assumed_functions = external_and_user_function_blocks
+        .iter()
+        .filter(|block| {
+            block.is_external()
+                || selected_functions
+                    .as_ref()
+                    .is_some_and(|selected| !selected.contains(block.signature().name()))
+        })
+        .collect::<Vec<_>>();
+    let calls_back = functions_that_call_back(
+        assumed_functions.iter().copied(),
+        file.contract_definitions(),
+        // The library's definitions name no project contract.
+        file.predicate_definitions(),
+        file.resource_definitions(),
+    )
+    .iter()
+    .map(|name| executing_function_name(&termination_kernel_names, name))
+    .collect::<Vec<_>>();
 
     let tactic_names = file
         .tactic_definitions()
@@ -2681,6 +2902,7 @@ fn verify_program_in_context(
                         plans: &termination_plans,
                         assumed_terminating: &assumed_terminating,
                         cpp_virtual_terminating: &BTreeSet::new(),
+                        dispatch: &crate::kernel::TerminationDispatch::new(),
                         diverging_contracts: &diverging_contracts,
                         has_unselected_functions: false,
                     })
@@ -2898,8 +3120,8 @@ fn verify_program_in_context(
         }
         // Discharge the proof's imported theorem dependencies before closing
         // its parent root. Registration receives no pending dependency checks.
-        let mut dependencies = BTreeSet::new();
-        collect_function_theorem_dependencies(&function_block, &mut dependencies);
+        let mut dependencies = AppliedProofs::default();
+        collect_function_applied_proofs(&function_block, &mut dependencies);
         let mut read_proof_texts = BTreeSet::new();
         for theorem in &function_verified {
             if let Some(tactics) = &theorem.proof_tactics
@@ -2908,7 +3130,7 @@ fn verify_program_in_context(
                 collect_applied_theorems(tactics, &mut dependencies);
             }
         }
-        for name in dependencies {
+        for name in dependencies.theorems {
             if checked_standard_library_theorems.insert(name.clone())
                 && let Some(index) = standard_library_theorem_index(&name)
                 && theorem_has_certification_binders(&standard_library_theorems[index])
@@ -2998,6 +3220,18 @@ fn verify_program_in_context(
             executing_function_name(&termination_kernel_names, interface.signature().name())
         })
         .collect();
+    let mut dispatch = termination_dispatch(&parsed_sources);
+    for assumed in calls_back {
+        dispatch
+            .entry(assumed)
+            .or_default()
+            .insert(crate::kernel::CALLBACKS_DISPATCH.to_string());
+    }
+    let externals = external_and_user_function_blocks
+        .iter()
+        .filter(|block| block.is_external())
+        .map(|block| executing_function_name(&termination_kernel_names, block.signature().name()));
+    dispatch_through_cpp_objects(externals, &parsed_sources, &mut dispatch);
     let generated_program = program_contracts
         .generate_termination(crate::kernel::ProgramTerminationInputs {
             independent: crate::kernel::IndependentTerminationInputs {
@@ -3007,10 +3241,13 @@ fn verify_program_in_context(
             plans: &termination_plans,
             assumed_terminating: &assumed_terminating,
             cpp_virtual_terminating: &cpp_virtual_terminating,
+            dispatch: &dispatch,
             diverging_contracts: &diverging_contracts,
             has_unselected_functions: !unselected_executing_names.is_empty(),
         })
-        .map_err(|failure| program_contract_failure(failure, &declared_diverging, &tactic_names))?;
+        .map_err(|failure| {
+            program_contract_failure(failure, &declared_diverging, &tactic_names, cpp)
+        })?;
     let termination_source_names = Arc::new(
         super::proof::program_termination::TerminationSourceNames::new(
             parsed_sources.values().map(|(_, function)| function),
@@ -3282,6 +3519,9 @@ struct AssumptionWalk<'a> {
     /// Every `extern` function, by name.
     externals: &'a BTreeMap<String, ModelFamily>,
     virtual_methods: &'a mut BTreeSet<String>,
+    /// The C++ overrides no verified source defines, by the method each
+    /// overrides: a call of that method may run them.
+    assumed_overrides: &'a BTreeMap<&'a str, Vec<&'a str>>,
 }
 
 /// A contract whose function no verified source defines. A body-less
@@ -3381,6 +3621,11 @@ fn required_functions(
             continue;
         };
         pending.extend(c_statement_calls_recording(parsed, report.operations));
+        let assumed_overrides = |method: &str| {
+            let overrides = report.assumed_overrides.get(method).into_iter().flatten();
+            overrides.map(|name| name.to_string()).collect::<Vec<_>>()
+        };
+        pending.extend(assumed_overrides(&name));
         if let Some(constructor) = parsed.opaque_exception_constructor() {
             report.operations.insert((ModelFamily::CppStd, constructor));
         }
@@ -3395,6 +3640,7 @@ fn required_functions(
                         }
                     }
                     crate::kernel::CallDependency::CppVirtual(method) => {
+                        pending.extend(assumed_overrides(&method));
                         report
                             .virtual_methods
                             .insert(parsed.cpp_call_path(&method).unwrap_or(method));
@@ -3848,6 +4094,20 @@ fn program_assumptions_parsed(
             (name.to_string(), family)
         })
         .collect::<BTreeMap<_, _>>();
+    let mut assumed_overrides = BTreeMap::<_, Vec<_>>::new();
+    if file.source_language() == crate::languages::SourceLanguage::Cpp {
+        for (name, (_, function)) in parsed_sources {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(interface) = function.trait_interface()
+                && external_families.contains_key(function.source_name())
+            {
+                assumed_overrides
+                    .entry(interface)
+                    .or_default()
+                    .push(name.as_str());
+            }
+        }
+    }
     let mut assumptions = BTreeMap::new();
     for function in file
         .function_blocks()
@@ -3865,6 +4125,7 @@ fn program_assumptions_parsed(
                 operations: &mut operations,
                 externals: &external_families,
                 virtual_methods: &mut virtual_methods,
+                assumed_overrides: &assumed_overrides,
             }),
         )?;
         let mut assumed = required
@@ -4051,12 +4312,14 @@ impl parser::FunctionLocals {
             types: types
                 .into_iter()
                 .filter_map(|(name, ty)| Some((name, ty?)))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             references: function
                 .local_references()
                 .iter()
                 .filter_map(|name| name.source_spelling().map(str::to_owned))
-                .collect(),
+                .collect::<BTreeSet<_>>()
+                .into(),
             loop_iterators: function.loop_iterators().to_vec(),
         }
     }
@@ -4073,6 +4336,132 @@ impl parser::FunctionLocals {
 }
 
 /// [`c_statement_calls`], with built-in operations recorded beside call dependencies.
+/// The functions whose address `expression` takes.
+fn collect_function_addresses(expression: &syntax::CExpression, names: &mut BTreeSet<String>) {
+    match expression {
+        syntax::CExpression::ScalarUpdate { .. } => {}
+        syntax::CExpression::Call { arguments, .. } => {
+            for argument in arguments {
+                collect_function_addresses(argument, names);
+            }
+        }
+        syntax::CExpression::VariableArguments(_, arguments) => {
+            for (_, argument) in arguments {
+                collect_function_addresses(argument, names);
+            }
+        }
+        syntax::CExpression::IndirectCall {
+            function,
+            arguments,
+            ..
+        } => {
+            collect_function_addresses(function, names);
+            for argument in arguments {
+                collect_function_addresses(argument, names);
+            }
+        }
+        syntax::CExpression::StatementExpression { value, .. } => {
+            collect_function_addresses(value, names);
+        }
+        syntax::CExpression::Assignment { target, value, .. } => {
+            if let Some(pointer) = target.pointer() {
+                collect_function_addresses(pointer, names);
+            }
+            collect_function_addresses(value, names);
+        }
+        syntax::CExpression::FunctionAddress(name) => {
+            names.insert(name.clone());
+        }
+        syntax::CExpression::Cast { expression, .. }
+        | syntax::CExpression::FloatNegate(expression)
+        | syntax::CExpression::FloatClassification { expression, .. }
+        | syntax::CExpression::AddressOf(expression)
+        | syntax::CExpression::AggregateAddress {
+            pointer: expression,
+            ..
+        }
+        | syntax::CExpression::UnionAddress {
+            pointer: expression,
+            ..
+        }
+        | syntax::CExpression::PointerOffsetBytes {
+            pointer: expression,
+            ..
+        }
+        | syntax::CExpression::Subobject {
+            pointer: expression,
+            ..
+        }
+        | syntax::CExpression::CheckedArrayIndex {
+            index: expression, ..
+        }
+        | syntax::CExpression::Not(expression)
+        | syntax::CExpression::BitwiseNot(expression)
+        | syntax::CExpression::Load(expression, _)
+        | syntax::CExpression::SequentialRead {
+            target: expression, ..
+        } => {
+            collect_function_addresses(expression, names);
+        }
+        syntax::CExpression::SequentialWrite { target, value, .. } => {
+            collect_function_addresses(target, names);
+            collect_function_addresses(value, names);
+        }
+        syntax::CExpression::Ternary {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            collect_function_addresses(condition, names);
+            collect_function_addresses(then_branch, names);
+            collect_function_addresses(else_branch, names);
+        }
+        syntax::CExpression::LessThan(left, right)
+        | syntax::CExpression::LessEqual(left, right)
+        | syntax::CExpression::GreaterThan(left, right)
+        | syntax::CExpression::GreaterEqual(left, right)
+        | syntax::CExpression::Equal(left, right)
+        | syntax::CExpression::NotEqual(left, right)
+        | syntax::CExpression::And(left, right)
+        | syntax::CExpression::Or(left, right)
+        | syntax::CExpression::Add(left, right)
+        | syntax::CExpression::Subtract(left, right)
+        | syntax::CExpression::Multiply(left, right)
+        | syntax::CExpression::Divide(left, right)
+        | syntax::CExpression::Remainder(left, right)
+        | syntax::CExpression::ShiftLeft(left, right)
+        | syntax::CExpression::ShiftRight(left, right)
+        | syntax::CExpression::BitwiseAnd(left, right)
+        | syntax::CExpression::BitwiseOr(left, right)
+        | syntax::CExpression::BitwiseXor(left, right)
+        | syntax::CExpression::Index(left, right, _) => {
+            collect_function_addresses(left, names);
+            collect_function_addresses(right, names);
+        }
+        syntax::CExpression::Field { pointer, .. } => {
+            collect_function_addresses(pointer, names);
+        }
+        syntax::CExpression::UnionField { pointer, .. } => {
+            collect_function_addresses(pointer, names);
+        }
+        syntax::CExpression::StringLiteral(_)
+        | CExpression::Void
+        | syntax::CExpression::Variable(_)
+        | syntax::CExpression::StepResult { .. }
+        | syntax::CExpression::BuiltinConstantP { .. }
+        | syntax::CExpression::Int32Literal(_)
+        | syntax::CExpression::UInt8Literal(_)
+        | syntax::CExpression::UInt32Literal(_)
+        | syntax::CExpression::Int64Literal(..)
+        | syntax::CExpression::UInt64Literal(..)
+        | syntax::CExpression::Float32Literal(_)
+        | syntax::CExpression::Float64Literal(_)
+        | syntax::CExpression::SizeOfStruct { .. }
+        | syntax::CExpression::SizeOfUnion { .. }
+        | syntax::CExpression::SizeOfType { .. } => {}
+    }
+}
+
 fn c_statement_calls_recording(
     function: &crate::languages::interface::ImportedFunction,
     operations: &mut BTreeSet<(ModelFamily, &'static str)>,
@@ -4157,131 +4546,6 @@ fn c_statement_calls_recording(
             | syntax::CStatement::BuiltinConstantP { .. }
             | syntax::CStatement::StepValue { .. }
             | syntax::CStatement::LoopTest { .. } => {}
-        }
-    }
-
-    fn collect_function_addresses(expression: &syntax::CExpression, names: &mut BTreeSet<String>) {
-        match expression {
-            syntax::CExpression::ScalarUpdate { .. } => {}
-            syntax::CExpression::Call { arguments, .. } => {
-                for argument in arguments {
-                    collect_function_addresses(argument, names);
-                }
-            }
-            syntax::CExpression::VariableArguments(_, arguments) => {
-                for (_, argument) in arguments {
-                    collect_function_addresses(argument, names);
-                }
-            }
-            syntax::CExpression::IndirectCall {
-                function,
-                arguments,
-                ..
-            } => {
-                collect_function_addresses(function, names);
-                for argument in arguments {
-                    collect_function_addresses(argument, names);
-                }
-            }
-            syntax::CExpression::StatementExpression { value, .. } => {
-                collect_function_addresses(value, names);
-            }
-            syntax::CExpression::Assignment { target, value, .. } => {
-                if let Some(pointer) = target.pointer() {
-                    collect_function_addresses(pointer, names);
-                }
-                collect_function_addresses(value, names);
-            }
-            syntax::CExpression::FunctionAddress(name) => {
-                names.insert(name.clone());
-            }
-            syntax::CExpression::Cast { expression, .. }
-            | syntax::CExpression::FloatNegate(expression)
-            | syntax::CExpression::FloatClassification { expression, .. }
-            | syntax::CExpression::AddressOf(expression)
-            | syntax::CExpression::AggregateAddress {
-                pointer: expression,
-                ..
-            }
-            | syntax::CExpression::UnionAddress {
-                pointer: expression,
-                ..
-            }
-            | syntax::CExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | syntax::CExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | syntax::CExpression::CheckedArrayIndex {
-                index: expression, ..
-            }
-            | syntax::CExpression::Not(expression)
-            | syntax::CExpression::BitwiseNot(expression)
-            | syntax::CExpression::Load(expression, _)
-            | syntax::CExpression::SequentialRead {
-                target: expression, ..
-            } => {
-                collect_function_addresses(expression, names);
-            }
-            syntax::CExpression::SequentialWrite { target, value, .. } => {
-                collect_function_addresses(target, names);
-                collect_function_addresses(value, names);
-            }
-            syntax::CExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                collect_function_addresses(condition, names);
-                collect_function_addresses(then_branch, names);
-                collect_function_addresses(else_branch, names);
-            }
-            syntax::CExpression::LessThan(left, right)
-            | syntax::CExpression::LessEqual(left, right)
-            | syntax::CExpression::GreaterThan(left, right)
-            | syntax::CExpression::GreaterEqual(left, right)
-            | syntax::CExpression::Equal(left, right)
-            | syntax::CExpression::NotEqual(left, right)
-            | syntax::CExpression::And(left, right)
-            | syntax::CExpression::Or(left, right)
-            | syntax::CExpression::Add(left, right)
-            | syntax::CExpression::Subtract(left, right)
-            | syntax::CExpression::Multiply(left, right)
-            | syntax::CExpression::Divide(left, right)
-            | syntax::CExpression::Remainder(left, right)
-            | syntax::CExpression::ShiftLeft(left, right)
-            | syntax::CExpression::ShiftRight(left, right)
-            | syntax::CExpression::BitwiseAnd(left, right)
-            | syntax::CExpression::BitwiseOr(left, right)
-            | syntax::CExpression::BitwiseXor(left, right)
-            | syntax::CExpression::Index(left, right, _) => {
-                collect_function_addresses(left, names);
-                collect_function_addresses(right, names);
-            }
-            syntax::CExpression::Field { pointer, .. } => {
-                collect_function_addresses(pointer, names);
-            }
-            syntax::CExpression::UnionField { pointer, .. } => {
-                collect_function_addresses(pointer, names);
-            }
-            syntax::CExpression::StringLiteral(_)
-            | CExpression::Void
-            | syntax::CExpression::Variable(_)
-            | syntax::CExpression::StepResult { .. }
-            | syntax::CExpression::BuiltinConstantP { .. }
-            | syntax::CExpression::Int32Literal(_)
-            | syntax::CExpression::UInt8Literal(_)
-            | syntax::CExpression::UInt32Literal(_)
-            | syntax::CExpression::Int64Literal(..)
-            | syntax::CExpression::UInt64Literal(..)
-            | syntax::CExpression::Float32Literal(_)
-            | syntax::CExpression::Float64Literal(_)
-            | syntax::CExpression::SizeOfStruct { .. }
-            | syntax::CExpression::SizeOfUnion { .. }
-            | syntax::CExpression::SizeOfType { .. } => {}
         }
     }
 
@@ -4559,6 +4823,7 @@ fn termination_refusal_report(
     declared_diverging: &BTreeSet<String>,
     unsuitable_callback: Option<&UnsuitableCallback>,
     tactics: &BTreeSet<String>,
+    cpp: bool,
 ) -> (String, TerminationRefusalKind) {
     use TerminationRefusalKind as Kind;
 
@@ -4583,6 +4848,10 @@ fn termination_refusal_report(
                         "{shown}; rank tactic `{owner}` with an expression `decreases` over its \
                          parameters or its binders' models, since a tactic may not diverge"
                     ));
+                } else if cpp {
+                    report.push_str(&format!(
+                        "{shown}; rank it with function-level `decreases` clauses"
+                    ));
                 } else {
                     report.push_str(&format!(
                         "{shown}; rank it with function-level `decreases` clauses, or declare `{owner}` `diverges`"
@@ -4591,15 +4860,34 @@ fn termination_refusal_report(
                 return (report, Kind::IncompleteProof);
             }
             TerminationRefusal::UnrankedLoop { .. } => {
-                report.push_str(&format!(
-                    "{current}; give it one, or mark it `loop diverges` and declare `{owner}` `diverges`"
-                ));
+                report.push_str(&if cpp {
+                    format!("{current}; give it one")
+                } else {
+                    format!(
+                        "{current}; give it one, or mark it `loop diverges` and declare `{owner}` `diverges`"
+                    )
+                });
+                return (report, Kind::IncompleteProof);
+            }
+            TerminationRefusal::RecursiveDispatch { callee } => {
+                let shown = TerminationRefusal::RecursiveDispatch {
+                    callee: spelling(callee),
+                };
+                report.push_str(&if cpp {
+                    format!("{shown}; `{owner}` must return, so it cannot make this call")
+                } else {
+                    format!("{shown}; declare `{owner}` `diverges`")
+                });
                 return (report, Kind::IncompleteProof);
             }
             TerminationRefusal::DivergingContract { .. } => {
-                report.push_str(&format!(
-                    "{current}; declare `{owner}` `diverges` too, or require a contract without the marker"
-                ));
+                report.push_str(&if cpp {
+                    format!("{current}; require a contract without the marker")
+                } else {
+                    format!(
+                        "{current}; declare `{owner}` `diverges` too, or require a contract without the marker"
+                    )
+                });
                 return (report, Kind::Contract);
             }
             TerminationRefusal::IndirectCall { .. } => {
@@ -4623,9 +4911,11 @@ fn termination_refusal_report(
         };
         report.push_str(&shown.to_string());
         if declared_diverging.contains(callee) {
-            report.push_str(&format!(
-                ": it is declared `diverges`; declare `{owner}` `diverges` too"
-            ));
+            report.push_str(&if cpp {
+                ": it is declared `diverges`, so no verified C++ function may call it".to_string()
+            } else {
+                format!(": it is declared `diverges`; declare `{owner}` `diverges` too")
+            });
             return (report, Kind::Contract);
         }
         let Some(next) = refusals.get(callee).filter(|_| visited.insert(callee)) else {
@@ -4856,6 +5146,34 @@ pub(in crate::surface) fn function_recursion_resource_requirement(
     Ok(Some(index))
 }
 
+/// Refuses a verified C++ function declared `diverges`.
+///
+/// C++ lets a compiler assume that an execution makes progress, so an endless
+/// loop or recursion without I/O, volatile access or synchronization is
+/// undefined behavior, and an optimizing build may return from it. What
+/// partial correctness proves about the return state is then false. An
+/// `extern` contract keeps the marker: its body is not verified here.
+fn refuse_diverging_cpp_functions(file: &ClickFile) -> Result<(), ClickError> {
+    if file.source_language() != crate::languages::SourceLanguage::Cpp {
+        return Ok(());
+    }
+    match file
+        .function_blocks()
+        .iter()
+        .find(|function| !function.is_external() && function.signature().diverges())
+    {
+        Some(function) => {
+            let name = function.signature().name();
+            Err(ClickError::new(format!(
+                "C++ function `{name}` requires a terminating contract: C++ makes an endless loop or recursion undefined behavior, and an optimizing compiler may return from one, so remove `diverges` and rank its loops with `decreases`"
+            ))
+            .at_declaration(name)
+            .with_proof_refusal(crate::surface::ProofRefusal::Contract))
+        }
+        None => Ok(()),
+    }
+}
+
 pub(in crate::surface) fn program_function_termination_plans(
     file: &ClickFile,
     selected_functions: Option<&BTreeSet<String>>,
@@ -5080,6 +5398,7 @@ pub(in crate::surface) fn parse_c_layouts_for_target(
                 import.language()
             )));
         }
+        crate::languages::cpp::names::print_records_of(&execution.cpp_record_paths);
         let mut layouts = parser::ProgramLayouts::of_execution(
             execution,
             import.language() == crate::languages::SourceLanguage::Cpp,
@@ -5087,6 +5406,7 @@ pub(in crate::surface) fn parse_c_layouts_for_target(
         layouts.language = Some(import.language());
         return Ok(layouts);
     }
+    crate::languages::cpp::names::print_records_of(&Default::default());
     c_frontend::c_layouts(verifying_paths, c_sources, target)
 }
 
@@ -5112,6 +5432,9 @@ impl parser::ProgramLayouts {
     fn of_execution(execution: &crate::languages::PreparedExecution, cpp: bool) -> Self {
         let mut tables = parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
+            rust_enum_types: execution.rust_types.carriers.clone(),
+            rust_enums: execution.rust_types.enums.clone(),
+            rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
                 execution.rust_binding_conversions.clone(),
@@ -5162,6 +5485,13 @@ impl parser::ProgramLayouts {
                 function.source_name().to_string(),
                 locals.struct_values().collect(),
             );
+            if function.prelowered_kernel_function().is_some()
+                && crate::languages::rust::names::is_rust_name(function.name())
+            {
+                tables
+                    .rust_bodies
+                    .insert(function.source_name().to_string());
+            }
             if let Some(interface) = function.trait_interface()
                 && let Some(interface) = source_names.get(interface)
             {
@@ -5188,22 +5518,6 @@ impl parser::ProgramLayouts {
                         })
                         .collect(),
                 );
-            }
-            for interface_type in function
-                .parameters()
-                .iter()
-                .map(|parameter| parameter.interface_type())
-                .chain([function.return_type()])
-            {
-                // An enum or a `Vec` a parameter or result holds or refers to.
-                if let InterfaceType::Parameter(enum_type) =
-                    interface_type.pointee().unwrap_or(interface_type)
-                    && (enum_type.is_enum() || enum_type.primitive_instance().is_some())
-                {
-                    tables
-                        .rust_enum_types
-                        .insert(rust_enum_type_name(enum_type), enum_type);
-                }
             }
             if let Some(generic) = function.generic_instance() {
                 if let Some(target) = function.rust_destructor() {
@@ -5302,6 +5616,11 @@ pub(in crate::surface) fn parse_verified_sources(
 /// So a name that survives the pass cannot be addressed by anything that runs
 /// here.
 ///
+/// A proof is not limited to the pointers the program computes: it can
+/// instantiate a quantified pointer at `&i`, so what is proved of every
+/// pointer must allow for `i`. A name whose address the proofs write counts
+/// as one the program addresses.
+///
 /// A verification that joins an enclosing session (it continues from an
 /// earlier one's environment) must not raise the answer, because the memo
 /// tables may already hold one. It can only lower it, by withdrawing a name
@@ -5310,11 +5629,13 @@ pub(in crate::surface) fn parse_verified_sources(
 /// joins a session today, so this is a lock rather than a code path in use.
 fn record_never_address_taken_locals(
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    addressed_names: &BTreeSet<crate::kernel::BindingName>,
     session_is_fresh: bool,
 ) {
-    let summary = crate::languages::c::address_taken::summarize_address_taken(
+    let mut summary = crate::languages::c::address_taken::summarize_address_taken(
         parsed_sources.values().map(|(_, function)| function),
     );
+    summary.take_written(addressed_names);
     if session_is_fresh {
         crate::kernel::set_never_address_taken_locals(summary.never_taken());
         return;
@@ -5386,6 +5707,7 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
     entry_storage: ProgramEntryStorage,
 ) -> Result<BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>, ClickError> {
     let mut functions = import_verified_sources(file, c_sources, entry_storage)?;
+    imported_contracts::check(file, c_sources, &functions)?;
     let mut interfaces = BTreeSet::new();
     for block in file
         .function_blocks()
@@ -5431,20 +5753,53 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
         }
     }
     if entry_storage == ProgramEntryStorage::Build {
-        attach_callee_static_storage(&mut functions);
+        attach_callee_static_storage(file, &mut functions);
     }
     Ok(functions)
 }
 
 /// Gives each imported function the static storage of the functions its body
 /// calls directly, beyond its own: its entry installs that storage with its
-/// own in one region, so none of its calls has storage to install.
+/// own in one region, so none of its calls has storage to install. A callee's
+/// contract can name another function's string literal, which the caller then
+/// reads, so that literal is installed too.
 fn attach_callee_static_storage(
+    file: &ClickFile,
     functions: &mut BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
 ) {
     let storage = functions
         .iter()
         .map(|(name, (_, function))| (name.clone(), function.kernel_static_storage()))
+        .collect::<BTreeMap<_, _>>();
+    let blocks = file
+        .function_blocks()
+        .iter()
+        .filter(|block| !block.named_string_literals().is_empty())
+        .map(|block| (block.signature().name(), block.named_string_literals()))
+        .collect::<BTreeMap<_, _>>();
+    let literals = if blocks.is_empty() {
+        BTreeMap::new()
+    } else {
+        storage
+            .values()
+            .flat_map(|function| function.string_literals())
+            .map(|literal| (literal.identity(), literal))
+            .collect::<BTreeMap<_, _>>()
+    };
+    // The literals a function's contract names beyond its own, by the
+    // function's name.
+    let named = functions
+        .iter()
+        .filter_map(|(name, (_, function))| {
+            let named = blocks
+                .get(function.source_name())?
+                .iter()
+                .filter_map(|identity| literals.get(identity).copied())
+                .cloned()
+                .collect::<Vec<_>>();
+            let named = crate::kernel::ProgramFunction::string_literal_storage(name, named);
+            Some((name.clone(), named.static_storage_beyond(&storage[name])?))
+        })
         .collect::<BTreeMap<_, _>>();
     for (name, (_, function)) in functions.iter_mut() {
         let callees = match function.prelowered_kernel_function() {
@@ -5455,7 +5810,8 @@ fn attach_callee_static_storage(
         let additional = callees
             .iter()
             .filter(|callee| *callee != name)
-            .filter_map(|callee| storage.get(callee)?.static_storage_beyond(own))
+            .flat_map(|callee| [storage.get(callee), named.get(callee)])
+            .filter_map(|callee| callee?.static_storage_beyond(own))
             .collect();
         function.set_callee_static_storage(additional);
     }
@@ -5692,15 +6048,16 @@ pub(in crate::surface) fn external_c_function(
     external_c_function_with_layouts(function_block, &BTreeMap::new())
 }
 
-/// The C interface of a bodiless function block. A struct passed by value
-/// carries its layout, as a parsed C declaration's parameter does: the
-/// call copies the argument into an object of that layout.
+/// The C interface of a bodiless function block. A struct passed or returned
+/// by value carries its layout, as a parsed C declaration's does: the call
+/// copies the argument, and its result, into an object of that layout.
 pub(in crate::surface) fn external_c_function_with_layouts(
     function_block: &FunctionBlock,
     struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> crate::languages::interface::ImportedFunction {
-    crate::languages::interface::ImportedFunction::external(
-        function_block.signature().return_type(),
+    let return_type = function_block.signature().return_type();
+    let function = crate::languages::interface::ImportedFunction::external(
+        return_type,
         function_block.signature().name().to_string(),
         function_block
             .signature()
@@ -5746,7 +6103,14 @@ pub(in crate::surface) fn external_c_function_with_layouts(
     // A struct pointer's declared pointee is its element: `p[a..b]` counts
     // whole structs in the contract's clauses, and raising reads the same
     // layout back.
-    .with_parameter_pointee_layouts(struct_layouts)
+    .with_parameter_pointee_layouts(struct_layouts);
+    match return_type
+        .struct_name()
+        .and_then(|name| struct_layouts.get_key_value(name))
+    {
+        Some((name, layout)) => function.with_struct_return(name.clone(), layout.clone()),
+        None => function,
+    }
 }
 
 /// An instance block's head for the generic interface `name`'s trait, at
@@ -6000,6 +6364,9 @@ pub(in crate::surface) fn build_function_environment(
                         contract_claims,
                         opaque_supported,
                     )
+                    .with_allocated_object_class(
+                        function_block.signature().allocated_object_class(),
+                    )
                     .with_contract_requirement_sources(contract_requirement_sources);
                 // The peers travel with the measure: they are what the anchor
                 // ranks calls to, and a function without an expression measure ranks
@@ -6017,6 +6384,7 @@ pub(in crate::surface) fn build_function_environment(
                         function.with_recursion_peers(function_block.recursion_peers().to_vec());
                 }
                 function = function
+                    .with_divergence(function_block.signature().diverges())
                     .with_recursion_binder(recursion_binder)
                     .with_recursion_resource(recursion_resource);
                 function = function.with_recursion_measure(recursion_measure);
@@ -6119,7 +6487,7 @@ pub(in crate::surface) fn build_function_environment(
             spec_definitions,
             resource_environment,
         )?;
-        let mut rule =
+        let rule =
             crate::kernel::program_external_function_rule(function.clone()).ok_or_else(|| {
                 crate::surface::lowering::opaque_contract_refusal(
                     name,
@@ -6141,16 +6509,6 @@ pub(in crate::surface) fn build_function_environment(
                 )
             })?;
             environment = environment.with_function_contract(contract);
-        }
-        // Bind the representation-copy effect to the exact standard-library
-        // declaration, never to the spelling. A user function that shadows the
-        // name with a different declaration keeps the plain external contract.
-        if is_recognized_representation_copy_block(function_block)? {
-            rule = rule.with_representation_copy(crate::kernel::RepresentationCopyEffect {
-                destination_argument: 0,
-                source_argument: 1,
-                bytes_argument: 2,
-            });
         }
         environment = environment
             .with_function(function)
@@ -6320,6 +6678,241 @@ mod override_contract_scaling_tests {
     include!("../scaling_tests/surface/verification/override_contracts.rs");
 }
 
+/// The bodies a call to each dispatching declaration may execute beyond its
+/// own: a trait method's interface runs any implementation of it, a virtual
+/// method any override, and a generic function's instance the generic
+/// function. The C++ importer refuses recursion within one translation unit;
+/// these edges find a cycle that crosses two.
+fn termination_dispatch(
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+) -> crate::kernel::TerminationDispatch {
+    use crate::languages::rust::names::{generic_interface_method, is_rust_name};
+
+    let mut dispatch = crate::kernel::TerminationDispatch::new();
+    let mut generic_interfaces = BTreeMap::<_, BTreeSet<String>>::new();
+    for (_, function) in parsed_sources.values() {
+        if let Some(generic) = function.generic_instance() {
+            dispatch
+                .entry(function.name().to_string())
+                .or_default()
+                .insert(generic.to_string());
+        }
+        if let Some(interface) = function.trait_interface() {
+            dispatch
+                .entry(interface.to_string())
+                .or_default()
+                .insert(function.name().to_string());
+            if is_rust_name(function.name())
+                && let Some((method, true)) = generic_interface_method(interface)
+            {
+                generic_interfaces
+                    .entry(method)
+                    .or_default()
+                    .insert(interface.to_string());
+            }
+        }
+    }
+    // A generic implementation, `impl<T> Scale<T> for S`, implements every
+    // instance `Scale<i32>` a call names, through its interface at `T`.
+    if !generic_interfaces.is_empty() {
+        for (_, function) in parsed_sources.values() {
+            if let Some((method, false)) = generic_interface_method(function.name())
+                && let Some(interfaces) = generic_interfaces.get(&method)
+            {
+                dispatch
+                    .entry(function.name().to_string())
+                    .or_default()
+                    .extend(interfaces.iter().cloned());
+            }
+        }
+    }
+    dispatch
+}
+
+/// An external C++ function may call the virtual methods of the objects its
+/// parameters reach. One node stands for the objects of a class: it leads to
+/// the class's virtual methods and to the classes of its base and fields.
+fn dispatch_through_cpp_objects(
+    externals: impl Iterator<Item = String>,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    dispatch: &mut crate::kernel::TerminationDispatch,
+) {
+    let objects = |class: &str| format!("#objects {class}");
+    let functions = parsed_sources
+        .values()
+        .map(|(_, function)| (function.name(), function))
+        .collect::<BTreeMap<_, _>>();
+    let interfaces = functions
+        .values()
+        .filter(|function| !crate::languages::rust::names::is_rust_name(function.name()))
+        .filter_map(|function| functions.get(function.trait_interface()?).copied())
+        .map(|interface| (interface.name(), interface))
+        .collect::<BTreeMap<_, _>>();
+    if interfaces.is_empty() {
+        return;
+    }
+    let mut layouts = BTreeMap::new();
+    for interface in interfaces.values() {
+        layouts.insert(
+            std::sync::Arc::as_ptr(interface.prepared_record_layouts()),
+            interface.prepared_record_layouts(),
+        );
+        if let Some(class) = interface
+            .parameters()
+            .first()
+            .and_then(|this| this.struct_name())
+        {
+            dispatch
+                .entry(objects(class))
+                .or_default()
+                .insert(interface.name().to_string());
+        }
+    }
+    for (class, layout) in layouts.into_values().flat_map(|layouts| layouts.iter()) {
+        let reached = layout
+            .fields()
+            .values()
+            .filter_map(|field| field.struct_name());
+        dispatch
+            .entry(objects(class))
+            .or_default()
+            .extend(reached.map(objects));
+    }
+    let externals = externals.collect::<BTreeSet<_>>();
+    for name in &externals {
+        let Some(function) = functions.get(name.as_str()) else {
+            continue;
+        };
+        let generic = function
+            .generic_instance()
+            .and_then(|generic| functions.get(generic).copied())
+            .unwrap_or(function);
+        // A call to a pure virtual method runs an override, which `dispatch`
+        // names: the exporter refuses the qualified call that would run a
+        // definition of the method's own. A class template's method at one
+        // type runs the template's, which may be proved here.
+        if !generic.is_pure_virtual() && externals.contains(generic.name()) {
+            let reached = function
+                .parameters()
+                .iter()
+                .filter_map(|parameter| parameter.struct_name());
+            let reached = reached.map(objects).collect::<Vec<_>>();
+            dispatch.entry(name.clone()).or_default().extend(reached);
+        }
+    }
+}
+
+/// The assumed functions that may call a function pointer the caller
+/// supplies: those whose requirements state a named contract, directly or
+/// through a predicate or resource they name.
+fn functions_that_call_back<'a>(
+    assumed: impl Iterator<Item = &'a FunctionBlock>,
+    contracts: &[ContractDefinition],
+    predicates: &[PredicateDefinition],
+    resources: &[ResourceDefinition],
+) -> BTreeSet<String> {
+    use crate::surface::validation::collect_called_predicates;
+
+    fn clause(resource: &ResourceClause, names: &mut BTreeSet<String>) {
+        match resource {
+            ResourceClause::Conditional {
+                condition,
+                resource,
+            } => {
+                collect_called_predicates(condition, names);
+                clause(resource, names);
+            }
+            ResourceClause::Named { resource, .. }
+            | ResourceClause::Quantified { resource, .. } => clause(resource, names),
+            ResourceClause::Declared {
+                name,
+                resource_type_arguments,
+                ..
+            } => {
+                names.insert(name.clone());
+                resource_type_arguments
+                    .iter()
+                    .for_each(|argument| clause(argument, names));
+            }
+            ResourceClause::ViewMemory(_)
+            | ResourceClause::OwnMemory(_)
+            | ResourceClause::MemoryAggregate { .. }
+            | ResourceClause::Iterated(_) => {}
+        }
+    }
+    fn body(composite: &CompositeResourceBody, names: &mut BTreeSet<String>) {
+        names.extend(
+            composite
+                .children
+                .iter()
+                .map(|child| child.resource.clone()),
+        );
+        for fact in composite.condition.iter().chain(&composite.facts) {
+            collect_called_predicates(fact, names);
+        }
+        composite
+            .contains
+            .iter()
+            .for_each(|contained| clause(contained, names));
+        for arm in composite.matched.iter().flat_map(|matched| &matched.arms) {
+            body(&arm.body, names);
+        }
+    }
+
+    let mut carrying = contracts
+        .iter()
+        .map(|contract| contract.name().to_string())
+        .collect::<BTreeSet<_>>();
+    if carrying.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut named_by = BTreeMap::<String, Vec<&str>>::new();
+    let mut record = |owner, names: BTreeSet<String>| {
+        for name in names {
+            named_by.entry(name).or_default().push(owner);
+        }
+    };
+    for predicate in predicates {
+        let mut names = BTreeSet::new();
+        collect_called_predicates(predicate.body(), &mut names);
+        record(predicate.name(), names);
+    }
+    for resource in resources {
+        let mut names = BTreeSet::new();
+        if let Some(composite) = &resource.composite_body {
+            body(composite, &mut names);
+        }
+        record(resource.name(), names);
+    }
+    let mut pending = carrying.iter().cloned().collect::<Vec<_>>();
+    while let Some(name) = pending.pop() {
+        for owner in named_by.remove(&name).unwrap_or_default() {
+            if carrying.insert(owner.to_string()) {
+                pending.push(owner.to_string());
+            }
+        }
+    }
+    assumed
+        .filter(|block| {
+            let mut names = BTreeSet::new();
+            for requirement in block.requires() {
+                match requirement {
+                    Requirement::Proposition(proposition) => {
+                        collect_called_predicates(proposition, &mut names);
+                    }
+                    Requirement::Resource(resource) => clause(resource, &mut names),
+                    Requirement::LoadableSegment { .. } => {}
+                }
+            }
+            for views in &block.iterated_views {
+                clause(&views.element, &mut names);
+            }
+            !names.is_disjoint(&carrying)
+        })
+        .map(|block| block.signature().name().to_string())
+        .collect()
+}
+
 /// Checks that each Rust implementation or C++ override refines its interface.
 fn check_trait_method_implementations(
     environment: &ExecutionEnvironment,
@@ -6328,6 +6921,20 @@ fn check_trait_method_implementations(
     override_contracts: &BTreeMap<OverrideImplementation, FunctionContract>,
 ) -> Result<(), ClickError> {
     for (_, function) in parsed_sources.values() {
+        // An override answers to the method a class declares again as pure,
+        // so a contract here would bind no override.
+        if function.is_pure_cpp_override()
+            && function_blocks
+                .iter()
+                .any(|block| block.signature().name() == function.source_name())
+        {
+            return Err(ClickError::new(format!(
+                "`{}` declares again, as pure, a virtual method it overrides; its contract is \
+                 that method's",
+                function.source_name()
+            ))
+            .at_declaration(function.name()));
+        }
         let Some(interface) = function.trait_interface() else {
             continue;
         };
@@ -6376,10 +6983,13 @@ fn check_trait_method_implementations(
         };
         // An implementation without its own contract is never verified, so
         // no interface may stand for it.
-        if !function_blocks
-            .iter()
-            .any(|block| !block.is_external() && block.signature().name() == function.source_name())
-        {
+        // A C++ override another source defines, which no source here
+        // verifies, is assumed by its `extern` contract as any function is.
+        let declared_only = !rust && function.prelowered_kernel_function().is_none();
+        if !function_blocks.iter().any(|block| {
+            (declared_only || !block.is_external())
+                && block.signature().name() == function.source_name()
+        }) {
             return Err(ClickError::new(if rust {
                 format!(
                     "`{}` implements the trait method interface `{interface}` but has no \
@@ -6393,6 +7003,7 @@ fn check_trait_method_implementations(
                     function.source_name()
                 )
             })
+            .with_kind(ClickErrorKind::Type)
             .at_declaration(function.name()));
         }
         let Some(implementation) = environment.get_function(function.name()) else {
@@ -6452,6 +7063,10 @@ fn check_trait_method_implementations(
                         ),
                     }
                 }
+                crate::kernel::OverrideRefusal::Diverges => {
+                    "\n  it is declared `diverges`, and the interface promises that a call returns"
+                        .to_string()
+                }
                 crate::kernel::OverrideRefusal::Incompatible => String::new(),
             };
             return Err(ClickError::new(format!(
@@ -6465,19 +7080,6 @@ fn check_trait_method_implementations(
         }
     }
     Ok(())
-}
-
-/// Whether `function_block` is the standard-library declaration that carries
-/// the checked byte-copy effect. Its argument positions are fixed by that
-/// declaration's parameter order.
-fn is_recognized_representation_copy_block(
-    function_block: &FunctionBlock,
-) -> Result<bool, ClickError> {
-    let name = function_block.signature().name();
-    if name != "memcpy" {
-        return Ok(false);
-    }
-    Ok(standard_library_function_block(name)?.as_ref() == Some(function_block))
 }
 
 /// An exact lowered range names one input clause, or records that multiple
@@ -6536,6 +7138,20 @@ pub(super) fn function_resource_summary_with_entry_ranges(
     _resource_environment: &ResourceEnvironment,
     mut entry_ranges: Option<&mut BTreeMap<usize, ContractSegment>>,
 ) -> Result<(Vec<ResourceSpec>, Vec<ResourceSpec>), ClickError> {
+    // An interface imported as an assumption can also be selected for
+    // verification. Its body must never inherit an unchecked move promise.
+    let move_spec = |spec: ResourceSpec| {
+        if !function_block.is_external() {
+            return Err(ClickError::new(
+                "moves_in and moves_out require an assumed function interface",
+            )
+            .with_kind(ClickErrorKind::Type));
+        }
+        spec.with_intact_transfer().ok_or_else(|| {
+            ClickError::new("moves_in and moves_out require an owned declared resource")
+                .with_kind(ClickErrorKind::Type)
+        })
+    };
     let borrowed_resources = function_block
         .ensures()
         .iter()
@@ -6669,6 +7285,13 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                 .with_role(role)
                 .with_state_source(ResourceStateSource::Entry)
                 .with_clause_position(clause_index, clause_count);
+            if function_block
+                .requirement_source_clauses
+                .get(index)
+                .is_some_and(|source| function_block.moves_in.contains(source))
+            {
+                *spec = move_spec(spec.clone())?;
+            }
         }
         resource_clause_index += 1;
     }
@@ -6692,7 +7315,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
         .count();
     let ensure_positions = function_block.resource_ensure_positions();
     let mut ensure_clause_index = 0;
-    for ensure in function_block.ensures() {
+    for (index, ensure) in function_block.ensures().iter().enumerate() {
         let Ensure::Resource(resource) = ensure.ensure() else {
             continue;
         };
@@ -6746,6 +7369,13 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             })
             .transpose()?;
         for mut spec in specs {
+            if function_block
+                .ensure_source_clauses
+                .get(index)
+                .is_some_and(|source| function_block.moves_out.contains(source))
+            {
+                spec = move_spec(spec)?;
+            }
             // Instance ownership is identity-borrowed but field-produced: its
             // selected identity comes from entry while its declared fields are
             // checked against the post-call instance.  Keep that exceptional
@@ -7228,7 +7858,7 @@ pub(in crate::surface) fn composite_resource_definitions(
             sources.insert(definition.name().to_owned(), source);
         }
     }
-    crate::kernel::propagate_population_reach(&mut definitions);
+    crate::kernel::propagate_body_reach(&mut definitions);
     if let Some(sources) = fold_sources {
         let _ = resource_environment.fold_sources.set(sources);
     }
@@ -7504,35 +8134,28 @@ fn resource_clause_to_resource_spec_with_metadata(
             )
             .map_err(|error| ClickError::new(error.to_string()))
         }
-        ResourceClause::ViewMemory(segment) => Ok(ResourceSpec::memory(
-            MemorySegment::new(
-                segment.base.clone(),
-                segment.start.clone(),
-                segment.end.clone(),
-            )
-            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
-            .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
-                parameters, segment,
-            )),
-            KernelResourceAccessMode::View,
-            role,
-            retained_state,
-        )),
-        ResourceClause::OwnMemory(segment) => Ok(ResourceSpec::memory(
-            MemorySegment::new(
-                segment.base.clone(),
-                segment.start.clone(),
-                segment.end.clone(),
-            )
-            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
-            .with_uninitialized(segment.is_uninitialized())
-            .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
-                parameters, segment,
-            )),
-            KernelResourceAccessMode::Own,
-            role,
-            retained_state,
-        )),
+        ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {
+            Ok(ResourceSpec::memory(
+                MemorySegment::new(
+                    segment.base.clone(),
+                    segment.start.clone(),
+                    segment.end.clone(),
+                )
+                .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
+                .with_uninitialized(segment.is_uninitialized())
+                .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
+                    parameters, segment,
+                ))
+                .with_padding(crate::surface::lowering::contract_segment_padding(segment)),
+                if matches!(resource, ResourceClause::ViewMemory(_)) {
+                    KernelResourceAccessMode::View
+                } else {
+                    KernelResourceAccessMode::Own
+                },
+                role,
+                retained_state,
+            ))
+        }
         ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
             "aggregate resource clauses must be expanded before one resource spec is required",
         )),
@@ -8051,10 +8674,12 @@ pub(in crate::surface) fn check_signature(
         .zip(parsed_function.parameters())
         .enumerate()
     {
+        // An unnamed source parameter has only a position. The sidecar
+        // supplies its binding name; named source parameters still match.
         if expected.interface_type() != actual.interface_type()
             || expected.pointee_is_constant() != actual.pointee_is_constant()
             || expected.is_reference() != actual.is_reference()
-            || expected.name() != actual.name()
+            || (!actual.name().is_empty() && expected.name() != actual.name())
         {
             return Err(ClickError::new(format!(
                 "signature mismatch for `{}` parameter {} in `{source_path}`: .click has `{}`, C has `{}`",
@@ -8522,13 +9147,7 @@ int32 answer() {
             verify_c_sources_at(CLICK, &sources, line, column).expect("targeted verification");
         assert_eq!(direct.len(), targeted.len());
         assert_eq!(direct[0].artifact_identity, targeted[0].artifact_identity);
-        assert_eq!(
-            direct[0]
-                .artifact_identity
-                .unwrap()
-                .resource_semantics_version,
-            crate::kernel::RESOURCE_SEMANTICS_VERSION
-        );
+        assert!(direct[0].artifact_identity.is_some());
         assert!(
             std::mem::size_of::<ProofArtifactIdentity>() <= 64,
             "artifact identity must remain a fixed-size comparison token"
@@ -9289,30 +9908,6 @@ int32 f(int32 n) {
         }
     }
 
-    #[test]
-    fn a_surface_proof_carries_the_current_resource_semantics_version() {
-        let click = r#"
-verifying "reader.c";
-
-int32 reader(int32 p[]) {
-    owns p[0..1];
-    ensures result == p[0];
-}
-"#;
-        let source = "int reader(int *p) { return p[0]; }";
-        let sources = ProgramSourceContext::bundle(&[("reader.c", source)]);
-        let verified = verify_program_with_context(click, &sources, None, None, None, None)
-            .expect("the surface route should use the kernel's stable view semantics");
-        assert!(!verified.0.is_empty());
-        assert_eq!(
-            verified.0[0]
-                .artifact_identity
-                .unwrap()
-                .resource_semantics_version,
-            crate::kernel::RESOURCE_SEMANTICS_VERSION
-        );
-    }
-
     /// A one-call execution theorem whose conclusion is `goal`, proved from
     /// `Exact` by one step.  Only the target contract varies between the
     /// positive and negative cases.
@@ -9429,104 +10024,6 @@ mod retained_caller_tests {
 #[cfg(test)]
 mod construction_return_tests;
 
-/// The name a sidecar's Rust type resolves to for enum type `enum_type`: a
-/// crate enum's own name, or an `Option` or `Result` instance's importer
-/// name.
-fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
-    let algebraic_type = enum_type.algebraic_type();
-    let spelling = |argument: &crate::kernel::AlgebraicValueType| -> String {
-        match argument {
-            // A value of a Rust type parameter is a C value of that type.
-            crate::kernel::AlgebraicValueType::Program(crate::kernel::ProgramType::Parameter(
-                name,
-            )) => name.name().to_string(),
-            crate::kernel::AlgebraicValueType::Program(crate::kernel::ProgramType::Pointer(
-                interned!(crate::kernel::ProgramType::Str),
-            )) => "&str".into(),
-            // A shared slice, one wide pointer: the chunk of
-            // `Option<&[u8]>`.
-            crate::kernel::AlgebraicValueType::Program(
-                slice @ crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Slice(_)),
-                ),
-            ) => {
-                let element = match slice
-                    .slice_element()
-                    .unwrap_or(crate::kernel::ProgramType::Void)
-                {
-                    crate::kernel::ProgramType::Int8 => "i8",
-                    crate::kernel::ProgramType::Int16 => "i16",
-                    crate::kernel::ProgramType::Int32 => "i32",
-                    crate::kernel::ProgramType::Int64 => "i64",
-                    crate::kernel::ProgramType::UInt8 => "u8",
-                    crate::kernel::ProgramType::UInt16 => "u16",
-                    crate::kernel::ProgramType::UInt32 => "u32",
-                    crate::kernel::ProgramType::UInt64 => "usize",
-                    _ => "?",
-                };
-                format!("&[{element}]")
-            }
-            // A crate enum payload is spelled by its name.
-            crate::kernel::AlgebraicValueType::Application(app) => app.name().to_owned(),
-            crate::kernel::AlgebraicValueType::Program(interface_type) => match *interface_type {
-                crate::kernel::ProgramType::Int8 => "i8",
-                crate::kernel::ProgramType::Int16 => "i16",
-                crate::kernel::ProgramType::Int32 => "i32",
-                crate::kernel::ProgramType::Int64 => "i64",
-                crate::kernel::ProgramType::UInt8 => "u8",
-                crate::kernel::ProgramType::UInt16 => "u16",
-                crate::kernel::ProgramType::UInt32 => "u32",
-                crate::kernel::ProgramType::UInt64 => "usize",
-                crate::kernel::ProgramType::Bool => "bool",
-                // A shared reference to a scalar, the item of a slice
-                // iterator: `Option<&u8>`.
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int8),
-                ) => "&i8",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int16),
-                ) => "&i16",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int32),
-                ) => "&i32",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int64),
-                ) => "&i64",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt8),
-                ) => "&u8",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt16),
-                ) => "&u16",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt32),
-                ) => "&u32",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt64),
-                ) => "&usize",
-                _ => "?",
-            }
-            .into(),
-            _ => "?".into(),
-        }
-    };
-    if let Some(instance) = algebraic_type.primitive_instance()
-        && instance.name() == "Vec"
-        && let [element] = instance.arguments()
-    {
-        return crate::languages::rust::names::vec_type_name(&spelling(element));
-    }
-    match algebraic_type.arguments() {
-        [argument] if algebraic_type.name() == "Option" => {
-            crate::languages::rust::names::option_type_name(&spelling(argument))
-        }
-        [ok, err] if algebraic_type.name() == "Result" => {
-            crate::languages::rust::names::result_type_name(&spelling(ok), &spelling(err))
-        }
-        _ => algebraic_type.name().to_owned(),
-    }
-}
-
 pub(in crate::surface) fn termination_analysis_error(
     error: &crate::kernel::TerminationError,
     message: String,
@@ -9554,6 +10051,7 @@ pub(in crate::surface) fn program_contract_failure(
     failure: crate::kernel::ProgramContractFailure,
     declared_diverging: &BTreeSet<String>,
     tactic_names: &BTreeSet<String>,
+    cpp: bool,
 ) -> ClickError {
     use crate::kernel::{ProgramContractFailure, ProgramContractGoal};
     use crate::surface::ProofRefusal;
@@ -9599,6 +10097,7 @@ pub(in crate::surface) fn program_contract_failure(
                                 declared_diverging,
                                 None,
                                 tactic_names,
+                                cpp,
                             )
                         },
                     );
@@ -9626,6 +10125,7 @@ pub(in crate::surface) fn program_contract_failure(
                         declared_diverging,
                         verdicts.unsuitable_callbacks.first(),
                         tactic_names,
+                        cpp,
                     );
                     cause.classify(
                         ClickError::new(format!(
@@ -9669,12 +10169,15 @@ mod induction_dependency_tests {
             (source.replace("apply(ih());", ""), vec!["helper"]),
         ] {
             let file = crate::surface::parse(&text).unwrap();
-            let mut names = BTreeSet::new();
+            let mut applied = AppliedProofs::default();
             collect_applied_theorems_from_proof(
                 file.theorem_definitions()[0].ensures()[0].proof(),
-                &mut names,
+                &mut applied,
             );
-            assert_eq!(names, expected.into_iter().map(String::from).collect());
+            assert_eq!(
+                applied.theorems,
+                expected.into_iter().map(String::from).collect()
+            );
         }
     }
 }

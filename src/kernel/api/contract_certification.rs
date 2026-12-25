@@ -1029,6 +1029,9 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         RuntimeError::IndeterminatePointeeType => {
             "a pointer operation has no known pointee type".to_string()
         }
+        RuntimeError::ElementAddressDefinedness => {
+            RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
+        }
         RuntimeError::ThinPointerRequired { operation } => {
             RuntimeError::thin_pointer_required_message(operation)
         }
@@ -1049,6 +1052,9 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
             format!("wrong argument count: expected {expected}, got {actual}")
         }
         RuntimeError::MissingReturn => "missing return".to_string(),
+        RuntimeError::AutomaticStorageOwnerMissing { local } => {
+            format!("the lifetime of local `{local}` ends while its complete storage is not owned here; unfold the resource that holds it before its scope ends")
+        }
         RuntimeError::MutexStorageScopeEnd { local, .. } => format!("initialized mutex storage must outlive local `{local}`"),
         RuntimeError::MutexStorageInUse { .. } => "allocation storage still contains an initialized mutex".into(),
         RuntimeError::MutexStorageSeparationRequired { .. } => "requires separation between retired allocation and initialized mutex storage".into(),
@@ -1094,6 +1100,10 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         },
         RuntimeError::UnresolvedAllocationOutcome => {
             "an unresolved allocation outcome".to_string()
+        }
+        RuntimeError::UnopenedAllocationHolder { .. } => {
+            "a folded resource that may own an allocation is neither returned nor unfolded"
+                .to_string()
         }
         RuntimeError::LiveAllocationLeak { .. } => {
             "a live allocation is neither returned nor freed".to_string()
@@ -1408,6 +1418,7 @@ impl ContractEntryRefusal {
             | BoolArithmetic
             | PureFunctionArity { .. }
             | PureFunctionArgumentType(_)
+            | IntegerConversionOutOfRange(_)
             | MixedBoolArms
             | AuthorityCountNeedsOwnership => Self::InvalidResource(message),
             _ => Self::Internal(message),
@@ -1431,6 +1442,19 @@ pub(crate) fn program_function_contract_entry_with_refusal(
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
 ) -> Result<ContractEntry, ContractEntryRefusal> {
+    // A proof of consumption alone does not prove that the transferred
+    // allocations and their contents survived. Only an assumed interface
+    // can make that additional promise.
+    if function
+        .resource_requires()
+        .iter()
+        .chain(function.resource_ensures())
+        .any(|resource| resource.intact_transfer)
+    {
+        return Err(ContractEntryRefusal::Unsupported(
+            "moves_in and moves_out require an assumed function interface".into(),
+        ));
+    }
     let (assumptions, facts, resources) =
         program_function_contract_entry_facts(caller_state, function, arguments)?;
     let predicate_bodies = (0..function.contract_requires().len())
@@ -2739,6 +2763,7 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
                                     fact,
                                     composite_resource_definitions,
                                     point,
+                                    &crate::kernel::StateDescription::at_point(point),
                                     assumptions,
                                 )
                             })
@@ -2799,6 +2824,24 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
     ) {
         return true;
     }
+    // Only a checked `create` makes an authorized member. Its body never
+    // stands for it: an empty one is found in any context at all. Two
+    // contexts are equal only if both hold the same members.
+    let definition_of = |fact: &ResourceFact| match fact {
+        ResourceFact::Own(Resource::Composite { name, .. }, _) => composite_resource_definitions
+            .binary_search_by(|definition| definition.name().cmp(name))
+            .ok()
+            .map(|index| &composite_resource_definitions[index]),
+        _ => None,
+    };
+    let is_member = |fact: &ResourceFact| {
+        definition_of(fact).is_some_and(CompositeResourceDefinition::is_authorized)
+    };
+    let holds_members = [left, right].into_iter().any(|resources| {
+        resources.facts().iter().any(|fact| {
+            definition_of(fact).is_some_and(CompositeResourceDefinition::reaches_population)
+        })
+    });
     if left_memory == right_memory
         && crate::instrumentation::measure_operation(
             "kernel",
@@ -2809,14 +2852,18 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
                 // every combination of exposed composites. In particular an
                 // unfolded child cannot expose its folded parent: consumption
                 // checks that direction by the parent's definition directly.
-                resource_contexts_definitionally_equivalent_by_consumption(
-                    left,
-                    right,
-                    composite_resource_definitions,
-                    left_point,
-                    assumptions,
-                ) || (definitionally_covers(left, right, left_point)
-                    && definitionally_covers(right, left, left_point))
+                // It would assemble a member from its body, so contexts that
+                // hold members are compared by the other routes.
+                (!holds_members
+                    && resource_contexts_definitionally_equivalent_by_consumption(
+                        left,
+                        right,
+                        composite_resource_definitions,
+                        left_point,
+                        assumptions,
+                    ))
+                    || (definitionally_covers(left, right, left_point)
+                        && definitionally_covers(right, left, left_point))
             },
         )
     {
@@ -2869,13 +2916,14 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
         composites.iter().all(|composite| {
             other_composites.contains(composite)
                 || other.satisfies_fact(composite, assumptions)
-                || crate::kernel::functions::assembled_composite_body_facts_hold(
-                    composite,
-                    composite_resource_definitions,
-                    other_point,
-                    other_expanded,
-                    assumptions,
-                )
+                || !is_member(composite)
+                    && crate::kernel::functions::assembled_composite_body_facts_hold(
+                        composite,
+                        composite_resource_definitions,
+                        other_point,
+                        other_expanded,
+                        assumptions,
+                    )
         })
     };
     crate::instrumentation::measure_operation(
@@ -2971,6 +3019,8 @@ pub(crate) fn propositions_alpha_equivalent_under_binders(
 /// Aligns a quantified fact with a goal binder only when that target name is
 /// not a free variable of the fact body. Reusing the goal binder otherwise
 /// would capture an unrelated free variable; callers must reject that match.
+/// Search runs this per candidate fact, so a body whose walk exhausts the
+/// tactic's budget is no match either: the exhaustion is already recorded.
 pub(crate) fn substitute_quantified_body_capture_free(
     body: &Proposition,
     binder: Variable,
@@ -2986,17 +3036,19 @@ pub(crate) fn substitute_quantified_body_capture_free(
     {
         return None;
     }
-    Some(if let Sort::Pointer(domain) = sort {
+    if let Sort::Pointer(domain) = sort {
         let pointer = domain.symbolic_address(target);
         let body = crate::kernel::quantifiers::rename_slice_count(body, binder, target, sort);
-        substitute_pointer_variable_in_proposition(&body, binder, &pointer)
+        Some(substitute_pointer_variable_in_proposition(
+            &body, binder, &pointer,
+        ))
     } else {
-        substitute_bitvector_variable_in_proposition(
+        try_substitute_bitvector_variable_in_proposition(
             body,
             binder,
             &crate::kernel::proof::term_rewrite::machine_variable_root(target),
         )
-    })
+    }
 }
 
 pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposition) -> bool {
@@ -3135,8 +3187,11 @@ fn pointer_offsets_equal_with_resolved_atoms(
             if let OffsetView::Int32Scaled { index, byte_width } = atom.view()
                 && let Some(known) =
                     assumptions.known_signed_constant_after_normalization_view(index.operand_view())
+                && let Some(sum) = known
+                    .checked_mul(byte_width)
+                    .and_then(|bytes| constant.checked_add(bytes))
             {
-                constant += known * byte_width;
+                constant = sum;
                 continue;
             }
             unresolved.push(atom);

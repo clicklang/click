@@ -36,12 +36,12 @@ pub(super) fn lower(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
-    let refused_before = internal_refusal(budget);
+    let unevaluated_before = budget.unevaluated_spec_paths;
     let paths = paths(scope, expression, assumptions, budget)?;
-    // An operation the kernel refused for its own reasons is neither defined
-    // nor undefined C. Lower no proposition, so lowering reports the internal
-    // error instead of a definedness claim that is false.
-    if !refused_before && internal_refusal(budget) {
+    // An operation the kernel could not evaluate is neither defined nor
+    // undefined C. Lower no proposition, so lowering reports the error
+    // instead of a definedness claim that is false.
+    if budget.unevaluated_spec_paths != unevaluated_before {
         return Ok(Vec::new());
     }
     Ok(paths
@@ -56,13 +56,6 @@ pub(super) fn lower(
         .collect())
 }
 
-fn internal_refusal(budget: &SpecEvaluation<'_>) -> bool {
-    matches!(
-        budget.budget.dropped_runtime_error,
-        Some(RuntimeError::InternalRefusal { .. })
-    )
-}
-
 fn paths(
     scope: SpecScope<'_>,
     expression: &SpecExpression,
@@ -71,6 +64,12 @@ fn paths(
 ) -> ExecutionResult<Vec<DefinedPath>> {
     crate::instrumentation::record_deterministic_work(1);
     match expression {
+        // An array member's decay retypes the member's address.
+        SpecExpression::PointerCoercion(operand, _)
+            if matches!(operand.as_ref(), SpecExpression::Subobject { .. }) =>
+        {
+            paths(scope, operand, assumptions, budget)
+        }
         SpecExpression::Cast(operand, target)
         | SpecExpression::PointerCoercion(operand, target) => {
             conversion(scope, expression, operand, *target, assumptions, budget)
@@ -823,6 +822,8 @@ fn replace_operands(
 /// the facts and obligations their evaluation produced.
 #[derive(Clone)]
 struct Operands {
+    /// What the places among the operands claim ([`place_operand`]).
+    claims: Vec<Proposition>,
     state: ExecutionState,
     values: crate::persistent::PersistentMap<BindingName, KernelTerm>,
     algebraic: BTreeMap<BindingName, AlgebraicTerm>,
@@ -941,6 +942,158 @@ fn operand_paths(
     Ok(result)
 }
 
+/// Whether the root is an element's address, `&p[i]`. C defines it only inside
+/// the pointer's object, or one past its end. Execution lets it through where
+/// the state does not know that object, since the access through it is refused,
+/// so what evaluation owes is not the claim: one source would be true in a
+/// state that knows less and false in one that knows more. The form alone
+/// refuses it, whatever the state knows.
+fn claims_element_address(expression: &SpecExpression) -> bool {
+    use ProgramExpression as P;
+    matches!(
+        expression,
+        SpecExpression::ProgramExpression(
+            P::AddressOf(place) | P::CheckedObjectAddress(_, place),
+        ) if matches!(place.as_ref(), P::Index(..))
+    )
+}
+
+/// Whether the root is an address: `&p->f`, which claims that `p`'s bounds
+/// cover the member.
+fn claims_address(expression: &SpecExpression) -> bool {
+    matches!(
+        expression,
+        SpecExpression::ObjectAddress(_)
+            | SpecExpression::ProgramExpression(
+                ProgramExpression::AddressOf(_)
+                    | ProgramExpression::CheckedObjectAddress(..)
+                    | ProgramExpression::Subobject { .. }
+            )
+    )
+}
+
+/// Whether `operand` is a place already selected from an object, such as the
+/// `p->f` of `&p->f.g` or `&p->f[i].g`. C forms the whole place at once, so
+/// the address claims its selections too. As an ordinary term the place would
+/// name an address and owe nothing.
+fn selects_member(operand: &SpecExpression) -> bool {
+    fn fragment(place: &ProgramExpression) -> bool {
+        match place {
+            ProgramExpression::Subobject { .. } => true,
+            ProgramExpression::PointerOffsetBytes { pointer, .. } => fragment(pointer),
+            ProgramExpression::Cast { expression, .. } => fragment(expression),
+            ProgramExpression::Add(left, right) => fragment(left) || fragment(right),
+            ProgramExpression::Subtract(left, _) => fragment(left),
+            _ => false,
+        }
+    }
+    match operand {
+        SpecExpression::Subobject { .. } | SpecExpression::ObjectAddress(_) => true,
+        SpecExpression::PointerOffset { pointer, .. }
+        | SpecExpression::PointerCoercion(pointer, _)
+        | SpecExpression::Cast(pointer, _) => selects_member(pointer),
+        SpecExpression::ProgramExpression(place) => fragment(place),
+        _ => false,
+    }
+}
+
+/// Whether `operand` forms an address, `&p->f` or `p + i`, under any
+/// conversions. The caller has checked that its value is a pointer.
+fn forms_address(operand: &SpecExpression) -> bool {
+    match operand {
+        SpecExpression::PointerOffset { .. } => true,
+        SpecExpression::PointerCoercion(pointer, _) | SpecExpression::Cast(pointer, _) => {
+            forms_address(pointer)
+        }
+        SpecExpression::ProgramExpression(
+            ProgramExpression::PointerOffsetBytes { .. }
+            | ProgramExpression::Add(..)
+            | ProgramExpression::Subtract(..),
+        ) => true,
+        _ => claims_address(operand) || selects_member(operand),
+    }
+}
+
+/// A selected place an address-forming root displaces or narrows, evaluated
+/// as `defined` of it: its value is the operand and its claim is the root's.
+fn place_operand<'a>(
+    root: &SpecExpression,
+    operand: &Operand<'a>,
+) -> Option<std::borrow::Cow<'a, SpecExpression>> {
+    let forms_address = claims_address(root)
+        || matches!(
+            root,
+            SpecExpression::Subobject { .. } | SpecExpression::PointerOffset { .. }
+        )
+        || matches!(
+            root,
+            SpecExpression::ProgramExpression(
+                ProgramExpression::PointerOffsetBytes { .. }
+                    | ProgramExpression::Add(..)
+                    | ProgramExpression::Subtract(..)
+            )
+        );
+    let place = match operand {
+        _ if !forms_address => return None,
+        Operand::Value(value) => std::borrow::Cow::Borrowed(*value),
+        Operand::Fragment(fragment) => {
+            std::borrow::Cow::Owned(SpecExpression::ProgramExpression((*fragment).clone()))
+        }
+        Operand::Integer(_) | Operand::Algebraic(_) => return None,
+    };
+    selects_member(&place).then_some(place)
+}
+
+/// The evaluated pointer `p + i` and `p - i` displace, and the element width.
+fn displaced_pointer(expression: &SpecExpression) -> Option<(&Pointer, u32)> {
+    fn object(value: &crate::kernel::StoredProgramValue) -> Option<(&Pointer, u32)> {
+        let pointer = value.pointer()?;
+        let element = pointer.program_type().pointee_type()?;
+        pointer
+            .program_type()
+            .is_object_pointer()
+            .then(|| (pointer, element.byte_width().max(1)))
+    }
+    match expression {
+        SpecExpression::PointerOffset {
+            pointer: operand,
+            byte_width,
+            ..
+        } => match operand.as_ref() {
+            SpecExpression::Value(value) => value.pointer().map(|pointer| (pointer, *byte_width)),
+            _ => None,
+        },
+        SpecExpression::ProgramExpression(
+            ProgramExpression::Add(left, right) | ProgramExpression::Subtract(left, right),
+        ) => match (left.as_ref(), right.as_ref()) {
+            (ProgramExpression::Value(left), _) if object(left).is_some() => object(left),
+            (_, ProgramExpression::Value(right)) => object(right),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A specification's narrowing to a member, over its evaluated pointer, as
+/// C's own member selection, whose domain is the claim. As a term the
+/// narrowing names an address and owes nothing.
+fn member_selection(expression: &SpecExpression) -> Option<SpecExpression> {
+    let SpecExpression::Subobject { pointer, width } = expression else {
+        return None;
+    };
+    let pointer = match pointer.as_ref() {
+        SpecExpression::Value(value) => ProgramExpression::value(value.clone()),
+        SpecExpression::ProgramExpression(pointer) => pointer.clone(),
+        _ => return None,
+    };
+    Some(SpecExpression::ProgramExpression(
+        ProgramExpression::Subobject {
+            pointer: Box::new(pointer),
+            width: *width,
+        },
+    ))
+}
+
 fn operation(
     scope: SpecScope<'_>,
     expression: &SpecExpression,
@@ -968,6 +1121,7 @@ fn operation(
         )?]);
     }
     let mut prefixes = vec![Operands {
+        claims: Vec::new(),
         state: scope.state.clone(),
         values: scope.values.cloned().unwrap_or_default(),
         algebraic: scope.algebraic_bindings.clone(),
@@ -980,7 +1134,11 @@ fn operation(
     for operand in operand_expressions {
         let mut extended = Vec::new();
         for mut prefix in prefixes {
-            for (mut next, path) in operand_paths(scope, operand, &mut prefix, budget)? {
+            let evaluated = match place_operand(expression, &operand) {
+                Some(place) => place_paths(scope, &place, &operand, &prefix, budget)?,
+                None => operand_paths(scope, operand, &mut prefix, budget)?,
+            };
+            for (mut next, path) in evaluated {
                 let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
                     &prefix.facts,
                     &prefix.obligations,
@@ -1009,7 +1167,7 @@ fn operation(
             algebraic_bindings: &prefix.algebraic,
             ..scope
         };
-        result.push(root(
+        let mut path = root(
             root_scope,
             &root_expression,
             &prefix.integers,
@@ -1017,7 +1175,51 @@ fn operation(
             prefix.obligations,
             assumptions,
             budget,
-        )?);
+        )?;
+        if !prefix.claims.is_empty() {
+            path.claim = proposition_and_all(
+                prefix
+                    .claims
+                    .into_iter()
+                    .chain(std::iter::once(path.claim))
+                    .filter(|claim| !is_true(claim))
+                    .collect(),
+            );
+        }
+        result.push(path);
+    }
+    Ok(result)
+}
+
+/// Evaluate a selected place, keeping its claim beside its value.
+fn place_paths(
+    scope: SpecScope<'_>,
+    place: &SpecExpression,
+    operand: &Operand<'_>,
+    prefix: &Operands,
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Vec<(Operands, OperandPath)>> {
+    let mut result = Vec::new();
+    for path in paths(scope, place, &prefix.context, budget)? {
+        let Some(value) = path.value else {
+            // A place with several values has no single claim to state.
+            budget.drop_unevaluated_spec_path(RuntimeError::ElementAddressDefinedness);
+            continue;
+        };
+        let mut next = prefix.clone();
+        next.claims.push(path.claim);
+        let reference = match operand {
+            Operand::Fragment(_) => Reference::Fragment(ProgramExpression::value(value)),
+            _ => Reference::Value(operand_reference(value, &mut next.state, &mut next.values)),
+        };
+        result.push((
+            next,
+            OperandPath {
+                reference,
+                facts: path.facts,
+                obligations: path.obligations,
+            },
+        ));
     }
     Ok(result)
 }
@@ -1059,24 +1261,64 @@ fn root(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<DefinedPath> {
+    if claims_element_address(expression) {
+        budget.drop_unevaluated_spec_path(RuntimeError::ElementAddressDefinedness);
+    }
     // The root reads the caller's Integer binders and its own operands'.
     let mut bindings = budget.integer_bindings.clone();
     bindings.extend(integers.iter().cloned());
     let mut checked = SpecEvaluation::checked(budget);
     checked.program_definedness = true;
     checked.integer_bindings = bindings;
+    let selection = member_selection(expression);
+    let expression = selection.as_ref().unwrap_or(expression);
+    let mut context = definedness_context(assumptions);
+    if claims_address(expression) {
+        context = context.claim_member_coverage();
+    }
     let paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
         scope,
         expression,
-        &definedness_context(assumptions),
+        &context,
         &mut checked,
     )?;
     let value = match paths.as_slice() {
         [path] => Some(path.value.clone()),
         _ => None,
     };
+    let mut claim = definedness_claim(paths);
+    if let Some((pointer, byte_width)) = displaced_pointer(expression)
+        && let Some(result) = value
+            .as_ref()
+            .and_then(|value| match value.clone().into_native() {
+                ProgramValue::Pointer(result) => Some(result),
+                _ => None,
+            })
+    {
+        let claims = crate::kernel::eval::pointer_position_claims(
+            scope.state,
+            pointer,
+            result.address(),
+            byte_width,
+            &definedness_context(assumptions),
+        )
+        .unwrap_or_else(|| {
+            vec![Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(false),
+                true,
+            )]
+        });
+        claim = proposition_and_all(
+            (!is_true(&claim))
+                .then_some(claim)
+                .into_iter()
+                .chain(claims)
+                .filter(|claim| claim.literal_condition() != Some((true, true)))
+                .collect(),
+        );
+    }
     Ok(DefinedPath {
-        claim: definedness_claim(paths),
+        claim,
         value,
         facts,
         obligations,
@@ -1106,14 +1348,18 @@ fn conversion(
             continue;
         }
         let mut obligations = inner.obligations;
-        if !is_true(&inner.claim) {
+        // Converting an address is no operation of its own: the converted
+        // address still claims what the address does.
+        let place = value.pointer().is_some() && forms_address(operand);
+        let claim = place.then(|| inner.claim.clone());
+        if !place && !is_true(&inner.claim) {
             obligations.push(ProofObligation::evaluation_domain(inner.claim));
         }
         let mut state = scope.state.clone();
         let mut values = scope.values.cloned().unwrap_or_default();
         let reference = operand_reference(value, &mut state, &mut values);
         let root_expression = replace_conversion_operand(expression, reference);
-        result.push(root(
+        let mut path = root(
             SpecScope {
                 state: &state,
                 values: Some(&values),
@@ -1125,7 +1371,15 @@ fn conversion(
             obligations,
             assumptions,
             budget,
-        )?);
+        )?;
+        if let Some(claim) = claim.filter(|claim| !is_true(claim)) {
+            path.claim = if is_true(&path.claim) {
+                claim
+            } else {
+                proposition_and_all(vec![claim, path.claim])
+            };
+        }
+        result.push(path);
     }
     Ok(result)
 }

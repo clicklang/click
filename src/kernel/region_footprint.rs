@@ -65,11 +65,15 @@ pub struct RegionFootprint {
     pub before_point: ProgramPoint,
     pub after_point: ProgramPoint,
     pub before_resources: ResourceContext,
+    pub(crate) before_held: crate::kernel::HeldRecord,
     pub after_resources: ResourceContext,
     pub members: imbl::Vector<Resource>,
     pub complete: bool,
     pub(crate) resource_bound: Option<Resource>,
     pub preserves_separate_viewability: bool,
+    /// Every recorded write is one of the region's own stores: no call and no
+    /// summarized loop contributed a write.
+    pub writes_only_own_stores: bool,
     is_sequence: bool,
     ends_with_return: bool,
 }
@@ -101,6 +105,11 @@ impl std::hash::Hash for RegionFootprint {
 }
 
 impl RegionFootprint {
+    /// The state the region starts in, as descriptions of resources name it.
+    pub(crate) fn entry_description(&self) -> crate::kernel::StateDescription {
+        crate::kernel::StateDescription::with_record(&self.before_point, Some(&self.before_held))
+    }
+
     pub(crate) fn transition(
         source: String,
         before: &ExecutionState,
@@ -321,10 +330,12 @@ impl RegionFootprint {
             before_point: before.program_point(),
             after_point: after.program_point(),
             before_resources: before.resources().clone(),
+            before_held: before.held_record(),
             after_resources: after.resources().clone(),
             members,
             complete,
             preserves_separate_viewability,
+            writes_only_own_stores: recorded && effect_count == 0,
             is_sequence: false,
             ends_with_return,
         })
@@ -344,12 +355,15 @@ impl RegionFootprint {
             before_point: statement.before_point.clone(),
             after_point: cleanup.after_point.clone(),
             before_resources: statement.before_resources.clone(),
+            before_held: statement.before_held.clone(),
             after_resources: cleanup.after_resources.clone(),
             members,
             complete: statement.complete && cleanup.complete,
             resource_bound: None,
             preserves_separate_viewability: statement.preserves_separate_viewability
                 && cleanup.preserves_separate_viewability,
+            writes_only_own_stores: statement.writes_only_own_stores
+                && cleanup.writes_only_own_stores,
             is_sequence: false,
             ends_with_return: statement.ends_with_return,
         })
@@ -402,10 +416,12 @@ impl RegionFootprint {
             before_point: before.program_point(),
             after_point: after.program_point(),
             before_resources: before.resources().clone(),
+            before_held: before.held_record(),
             after_resources: after.resources().clone(),
             members,
             complete,
             preserves_separate_viewability: false,
+            writes_only_own_stores: false,
             is_sequence: true,
             ends_with_return: false,
         })
@@ -485,6 +501,7 @@ pub(crate) fn separate_members(
         return false;
     }
     let mut pending = vec![(left, right)];
+    let mut entry: Option<&Arc<RegionFootprint>> = None;
     while let Some((left, right)) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
         let empty = |resource: &Resource| {
@@ -502,6 +519,7 @@ pub(crate) fn separate_members(
                     return false;
                 }
                 pending.extend(fp.members.iter().map(|member| (member, other)));
+                entry = Some(fp);
             }
             // Primitive tokens contain no bytes. Releasing an allocation
             // still records its memory range separately above.
@@ -522,7 +540,31 @@ pub(crate) fn separate_members(
                     left: Box::new(right.clone()),
                     right: Box::new(left.clone()),
                 };
-                if !available(&forward) && !available(&reverse) {
+                if available(&forward) || available(&reverse) {
+                    continue;
+                }
+                // A member read from memory is what it covered at the region's
+                // entry; facts about such a resource always name a state, and
+                // which kind its definition is, so each is asked for.
+                let Some(entry) = entry.map(|fp| fp.entry_description()) else {
+                    return false;
+                };
+                let lefts = left.descriptions_in(&entry);
+                let rights = right.descriptions_in(&entry);
+                if lefts[..] == [left.clone()] && rights[..] == [right.clone()] {
+                    return false;
+                }
+                let stated = |left: &Resource, right: &Resource| {
+                    available(&Proposition::ResourceSeparate {
+                        left: Box::new(left.clone()),
+                        right: Box::new(right.clone()),
+                    })
+                };
+                if !lefts.iter().any(|left| {
+                    rights
+                        .iter()
+                        .any(|right| stated(left, right) || stated(right, left))
+                }) {
                     return false;
                 }
             }

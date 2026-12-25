@@ -300,6 +300,10 @@ its signature says `diverges`. See [C termination](#c-termination). Checked
 undefined behavior, resource authority, and declared write footprints remain
 safety properties of every finite execution prefix, including prefixes of an
 execution that never returns, which is what a `diverges` contract keeps.
+A verified C++ function cannot be declared `diverges`: C++ makes an endless
+loop or recursion without I/O, volatile access or synchronization undefined
+behavior, and Clang and GCC delete such loops at `-O2`. An `extern` contract in
+a C++ project may carry the marker, but no verified C++ function can call it.
 
 ### Exceptional results
 
@@ -434,7 +438,9 @@ by {
 That frontier may be one a `branch` arm or a proof-level `if` arm reached, so a
 loop guarded by a C `if` declares its measure inside that arm. Termination is
 judged from the rule the arm constructed, and an arm that omits `decreases` is
-refused like any other unranked loop (`mdtests/loop_inside_a_branch_arm.md`).
+refused like any other unranked loop (`mdtests/loop_inside_a_branch_arm.md`). So is an
+arm whose loop never exits, although nothing after that loop is left to prove
+(`mdtests/unranked_loop_on_a_refuted_path_is_refused.md`).
 
 Recursive traversal of an inductive resource may instead use its hidden
 structural rank:
@@ -823,8 +829,14 @@ call-graph heights, which are never written in source. A call through a
 function pointer returns when every function whose address the project takes
 returns without calling through a function pointer itself, directly or in
 anything it calls. A comparator, visitor, or augment callback can meet that
-rule. Click reports `unsupported` at the address-taking declaration when a
-callback can reach an indirect call.
+rule. An external function whose requirements state a named contract, directly
+or through a predicate or resource, may call any function whose address the
+project takes, so a callback may not reach a call to it that could reach that
+callback again
+(`mdtests/termination_external_calls_back_into_callback_rejected.md`). The same
+holds for a function whose proof belongs to an imported sidecar. Click
+reports `unsupported` at the address-taking declaration when a callback can
+reach an indirect call.
 
 To support nested callbacks, a named callback contract would carry a
 termination measure. An indirect call that can close a cycle would owe a
@@ -892,6 +904,13 @@ refusal names the contract and offers the two repairs, which are that marker
 or a contract without one. Such a call is itself what justifies the caller's
 marker, so the unjustified-marker refusal does not then ask for it back; see
 `mdtests/diverges_named_contract_requires_marked_caller.md`.
+
+A contract that returns refines a `diverges` one, and never the reverse: a
+function, trait method or override marked `diverges` cannot stand behind an
+interface without the marker, whether the refinement is automatic or an
+`executes` theorem. See
+`mdtests/a_returning_named_contract_refines_a_diverging_one.md` and
+`mdtests/diverges_named_contract_does_not_refine_a_returning_one.md`.
 
 <!-- verified-example: mdtests/diverges_named_contract_in_marked_caller.md -->
 ```click
@@ -1045,8 +1064,9 @@ test as a match on `unpack<T>(a)`, whose result is `Option<T>`. Only
 `Option::Some(value)` binds a payload.
 
 Use the built-in bound `T: Packable` when forming or matching a package at
-an arbitrary type parameter. Machine numbers, mathematical integers,
-booleans, modeled data pointers, `type`, `any` and first-order
+an arbitrary type parameter. The [unsigned bound](grammar.md#generic-calls)
+`T: uintn` also suffices. Machine numbers, mathematical integers,
+booleans, modeled data pointers, `type`, `any`, `Representation` and first-order
 specification data are eligible. A list stores its element type, so even packing
 `List<T>::Nil` requires the bound on `T`. A parameter unused by any
 stored field contributes only to identity. Quoting a type needs no bound.
@@ -1150,11 +1170,16 @@ the conversion to write, such as `x as uint8`
 (`mdtests/a_narrow_typed_let_of_mixed_operands_is_refused.md`); the operand
 of a cast such as `(a + b) as uint8` has no expected type and keeps C's
 promoted `int` operation. Unsuffixed literals are Integer unless their context gives
-them a machine type;
+them a machine type, so a comparison of literals alone is exact at any size
+(`mdtests/a_comparison_of_wide_literals_is_exact.md`);
 compared with a 64- or 128-bit value, a literal is converted to that
 value's format as C converts it, so `0 < v` on an `int128` reads
 `0 < to_integer(v)`
 (`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`).
+A literal above the `int64` maximum, negated or not, does not convert a value
+that cannot hold it: `x > -9223372036854775808` on an `int64` reads
+`to_integer(x) > -9223372036854775808`
+(`mdtests/a_signed_value_is_above_the_int64_minimum.md`).
 
 Use a parenthesized type context to choose the operations in a
 subexpression. For `x: uint32` at its maximum, the machine addition
@@ -1197,13 +1222,94 @@ See `mdtests/machine_context_boundaries.md`,
 `mdtests/machine_context_scoped_binding.md`, `mdtests/machine_context_parameter.md`,
 `mdtests/machine_context_states.md` and `mdtests/machine_context_contracts.md`.
 
+For a [bounded parameter](grammar.md#generic-calls) `T: uintn`, a return
+type, typed binding, call argument or `(e : T)` annotation selects
+wrapping addition, subtraction, multiplication and negation. Each
+intermediate result has type `T`. A literal used there must fit every
+instance, so `255` works and `256` fails. A concrete call such as
+`plus<uint16>(256, 1)` checks at the written format. An untyped
+`let y = x + 1;` remains ambiguous. Write `let y: T = x + 1;` for the
+word or `let y: Integer = x + 1;` for the exact sum
+(`mdtests/uintn_calculations.md`, `mdtests/uintn_literal_outside.md`,
+`mdtests/uintn_no_context.md`).
+
+Compare two words of that same type directly. Their order agrees with
+the order of their `to_integer` observations. As with a concrete word,
+`x + 1 > x` compares the exact sum, while `(x + 1 : T) > x` compares
+the wrapping result (`mdtests/uintn_comparisons.md`). A second
+parameter `U: uintn` supplies no evidence that it equals `T`
+(`mdtests/uintn_independent.md`).
+
+Import `click::integer` for the format queries and conversions. For one
+fixed but arbitrary `T: uintn`, `integer::bits<T>()` is its width W,
+`integer::modulus<T>()` is the mathematical integer M = 2^W and
+`integer::max<T>()` is M − 1. The queries need their type argument even
+when the result is used in a typed binding. `to_integer(x)` is in
+`[0, M)`, and equal observations of two words at `T` imply equal words.
+`integer::from_integer<T>(n)` needs both `0 <= n` and `n < M`.
+The upper bound can also be written `n <= integer::max<T>()`.
+`integer::wrapping_from<T>(n)` takes any mathematical integer to its
+least nonnegative residue. In particular `-1` maps to the maximum.
+A `type_of` query alone does not incur conversion obligations. Evaluating
+a conversion in a reflexive comparison does. See
+`mdtests/uintn_conversion.md`, `mdtests/uintn_reject_out_of_range.md` and
+`mdtests/uintn_reject_upper_bound.md`.
+
+The verifier checks the generic proof once, with an arbitrary unsigned
+parameter. `close()` can prove polynomial identities modulo M. For an
+exact observation of a modular expression, cite the range or carry
+premise with `deduce`. A sum of two words has at most one carry. When
+their exact sum reaches M, its word result is smaller than either addend.
+Subtraction has a corresponding borrow. A product has its exact reading
+if it lies below M. A nonzero coefficient cannot in general be cancelled
+from a word equality. See `mdtests/uintn_proofs.md`,
+`mdtests/uintn_observations.md` and `mdtests/uintn_reject_double.md`.
+
+At `T: uintn`, `&`, `|`, `^` and `~` act on exactly W bits. A shift
+`x << k` or `x >> k` uses a word count of the same type. A bare count
+can take that type. Prove `to_integer(k) < integer::bits<T>()` before
+evaluating either operation. Left shift retains the low W bits of the
+product with 2^k. Right shift rounds the quotient down. The word
+quotient and remainder agree with Euclidean division for a positive
+divisor and stay opaque at zero. These are Click specification rules.
+Source expressions keep their target language's promotions and domains.
+See `mdtests/uintn_word_operations.md`, `mdtests/uintn_reject_shift.md`
+and `mdtests/uintn_reject_division.md`.
+
+In proofs, use `integer::or_disjoint` to read a bitwise OR as a word
+sum when the AND is zero. `integer::shift_left_mul` gives the modular
+product. `integer::shift_left_exact` also needs a bound on the product
+and gives the exact observation. `integer::shift_right_div`,
+`integer::shift_right_le` and `integer::quotient_remainder` preserve the
+domain premises through substitution. For more applications, see
+`mdtests/uintn_word_laws.md`.
+
+The ordinary functions `integer::wrapping_add`, `integer::wrapping_sub`
+and `integer::wrapping_mul` take any two words of the same unsigned type.
+`integer::wrapping_add(x, 1)` takes its type from `x`. Use an explicit
+argument when the operands provide no width, as in
+`integer::wrapping_add<uint8>(255, 1)`. The original `uint32_wrapping_*`
+and `uint64_wrapping_*` names still open with one `reveal`.
+
+Use `apply(integer::add_sub_cancel(x, y))` for either order of
+cancellation. `integer::add_to_integer` and `integer::add_with_carry`
+give the two possible values of a sum, and `integer::carry_of_add_lt`
+recovers the carry condition from the wrapping comparison. See
+`mdtests/uintn_library.md` and `mdtests/uintn_legacy.md`.
+
 `type_of((x + 1 : int32))` for `x: int32` checks the expression without
 requiring that the sum fit. Evaluating the sum, including with `pack`,
 requires its range condition. Even if the result would fit,
 `((x + 1) - 1 : int32)` fails at the signed maximum
-(`mdtests/machine_context_signed.md`). A 128-bit annotation can name a
-value or literal. Click refuses the four arithmetic operations above at
-that width (`mdtests/machine_context_unsupported.md`).
+(`mdtests/machine_context_signed.md`). At `uint128`, addition,
+subtraction, multiplication and negation wrap at 128 bits, including at
+intermediate nodes (`mdtests/uint128_calculations.md`). In a comparison
+with a `uint128`, a bare nonnegative numeral takes that width, even if it
+would fit in `int64` or `uint64`. A suffix keeps its own type
+(`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`
+and `mdtests/uintn_reject_wide_suffix.md`). An `int128` annotation can
+name a value or literal. It still refuses those four
+operations (`mdtests/machine_context_unsupported.md`).
 
 Specification `/` and `%`, which always have a machine type, are total. A
 zero divisor leaves the kernel's opaque quotient or remainder: a fixed value
@@ -1229,12 +1335,12 @@ divisor.
 | --- | --- |
 | `(e : Integer)` or `(e : uint32)` | the indicated integer type within the parentheses |
 | an operand of a comparison that does `+`, `-`, `*` or negation, compares an Integer with a machine value, or has a `count(...)` operand | Integer |
-| an argument for an `Integer` parameter of a pure function or theorem, including a library theorem and `truncating_quotient` / `truncating_remainder` | Integer |
+| an argument for an `Integer` parameter of a pure function, predicate or theorem, including a library theorem and `truncating_quotient` / `truncating_remainder` | Integer |
 | the value of `let s: Integer = ...`, an `Integer` constructor field, an `Integer` resource field's value in a `fold` map, the body of a `-> Integer` function | Integer |
-| an arm of a `match` or a branch of an `if` in an Integer position (the `if`'s condition is a proposition) | Integer |
+| an arm of a `match`, a branch of an `if` or the body of a `let` in an Integer position (the `if`'s condition is a proposition) | Integer |
 | a machine-typed parameter, constructor or resource field; `let s: int32 = ...`, whose unsuffixed literal value is an `int32` in the type's range; an index or memory range; a cast; the argument of `to_integer(...)` or `defined(...)`; an operand of `/ % << >> & \| ^`; a machine fold accumulator or body | that machine type |
 | a `decreases` measure, and each component of a lexicographic one | Integer |
-| an untyped `let s = ...` | none: arithmetic on a machine value in its value is refused; the binding has its value's type, so one whose value is an Integer is an Integer |
+| an untyped `let s = ...`, `type_of(...)`, `pack(...)` or a direct generic argument with no independent type | `Integer` for unsuffixed literals and calculations on them alone. Choose a domain when both exact and machine arithmetic are possible. |
 
 A [generic call](grammar.md#generic-calls) can supply all its types explicitly.
 For `identity<T>(x: T)`, `identity<uint8>(255 + 1)` computes at byte width
@@ -1244,25 +1350,89 @@ type. An independently typed argument must agree with it, so a `uint32`
 variable cannot supply `identity<uint64>` without a written conversion.
 See `mdtests/explicit_generic_arithmetic.md`.
 
-For `type_of(e)`, `pack(e)` and an argument `e` that determines an inferred
-parameter `T`, use the type of the expression on its own. An explicit
-`(e : Integer)` or `to_integer(e)` supplies `Integer`. A machine annotation
-such as `(e : uint8)` supplies that machine type. Ordinary machine
-arithmetic uses its usual promotions, so for `x: uint32` and `a: uint8`,
-`x + 1` gives `uint32` and `a + a` gives `int32`. An enclosing comparison
-cannot change arithmetic inside a call. A bare unsuffixed numeral for `T`
-takes the integer type determined by another argument in either order,
-and must fit it. With no other evidence, `1` and `1 + 2` still give `int32`.
-A suffixed literal supplies its own type. A sum of literals already
-supplies a type too. For `first<T>(x: T, y: T)` and `a: uint8`, both
-`first(1, a)` and `first(a, 1)` choose `uint8`. In `first(1 + 2, a)`,
-the sum supplies `int32` and conflicts with `uint8`. An untyped binding
-`let k = 1 + 2;` makes the sum exact, so `type_of(k)` gives `type(Integer)`.
-Write `let k: int32 = 1 + 2;` to preserve the type of the standalone sum.
-See `mdtests/generic_arithmetic.md`, `mdtests/generic_arithmetic_defaults.md`,
-`mdtests/generic_arithmetic_literal_range.md`,
-`mdtests/generic_arithmetic_conflict.md` and
-`mdtests/generic_arithmetic_sum_conflict.md`.
+Without a written type list, Click first collects types from independent
+arguments. A variable, suffixed literal, cast, resolved call or annotated
+expression supplies a type. A bare numeral or a calculation waiting for a
+domain can use the type fixed by another argument, in either order.
+An enclosing comparison, result type or proof fact cannot select that domain.
+
+A proof variable supplies its declared type like any other variable. In an
+`executes` proof, use the parameter names in the written call. Inside
+`step() by { intro() { ... } }`, a quantified variable gets its type from
+the obligation being introduced. A range supplies its item type from the
+endpoints. When either `intro(n)` or an implicit `intro()` binds a name
+`n` that shadows a parameter, `outer.n` retains the previous type.
+`program::n` always selects the source variable. For example, given
+a C++ parameter `int32& v`, bare `v` reads an `int32`. Inside an
+introduction of `v: uint8`, `first(v + 1, v)` uses byte arithmetic.
+See `mdtests/generic_arithmetic_execution.md`,
+`mdtests/generic_arithmetic_step.md`,
+`mdtests/generic_arithmetic_step_names.md`,
+`mdtests/generic_arithmetic_binders.md` and
+`mdtests/cpp_a_binder_shadows_a_reference_parameter.md`.
+
+A fold can have an `int32` index `k` and an `Integer` accumulator `a`.
+In its body, `first(k + 1, k)` uses `int32` arithmetic and
+`first(k + 1, a)` computes the sum in `Integer`. The second argument
+fixes the type in both calls. Even a declared `Integer` fold result
+leaves `first(k + 1, k + 2)` ambiguous. See
+`mdtests/generic_arithmetic_folds.md` and
+`mdtests/generic_arithmetic_fold_ambiguous.md`.
+
+The following calls use `first<T>(left: T, right: T)`, `a: uint8`, `x: uint32` and `n: Integer`.
+
+| Call | Meaning |
+| --- | --- |
+| `first(1 + 2, a)` or `first(a, 1 + 2)` | Check the sum at `uint8`. Each literal must fit. |
+| `first(x + 1, x)` | Add at `uint32`, wrapping at the upper bound. |
+| `first(x + 1, n)` | Observe `x` before adding one in `Integer`. |
+| `first(x + 1, a)` | Refuse the `uint32` operand in a `uint8` calculation. |
+| `first(x + 1, x + 2)` or `first(x + 1, 1)` | Request a domain. Neither argument fixes one. |
+
+The same ambiguity arises in `identity(x + 1)`, `type_of(x + 1)`,
+`pack(x + 1)` and `let k = x + 1;`. Choose `(x + 1 : Integer)` or
+`(x + 1 : uint32)`. To preserve a promoted sum of two bytes, convert
+each byte before adding, as in `((a as int32) + (a as int32) : int32)`.
+An `Integer` operand already fixes exact arithmetic in `n + x`.
+A typed branch can also fix the type of a flexible literal or literal sum.
+For example, `if flag == 0 { a } else { 1 + 2 }` has type `uint8` for
+`a: uint8`, in a binding, a generic argument, a query or a package.
+A static `type_of` checks the type. Evaluating `pack` also requires the
+calculation to be defined.
+
+With no independent type, an unsuffixed numeral or a calculation of
+unsuffixed numerals using `+`, `-`, `*` or unary minus defaults to `Integer`.
+This includes the result positions of `if`, `match`, `let`, `old` and `at`.
+The magnitude never chooses a machine type. For example, `let k = 1;`
+binds an `Integer`, `type_of(identity(1)) == type(Integer)`, and
+`unpack<Integer>(pack(2147483647 + 1))` yields `Option<Integer>::Some(2147483648)`.
+Use `pack((1 : int32))` to select a `pack<int32>` match arm.
+
+A default applies only after checking for independent constraints. For
+`x: uint32`, `first(1, x)` takes `uint32`. In `first(1, x + 1)` neither
+argument independently selects a domain for the sum. In
+`first(identity(1), x + 1)` the inner call has already returned an
+`Integer`, so the addition is exact. The same holds for `first(k, x + 1)`
+after `let k = 1;`. Write `let k: uint32 = 1;` when extracting the first
+argument of `first(1, x)` to keep the original instance.
+
+An omitted datatype application still needs a known field type or an
+expected result type (see [constructor inference](grammar.md#constructor-type-arguments)). Write
+`Option<Integer>::Some(1)` for a standalone value. In
+`with_option<T>(value: T, other: Option<T>)`, the call
+`with_option(1, Option::None)` gets `T = Integer` from the first argument
+after constraint collection. With `a: uint8`, the second argument of
+`with_option(1, Option::Some(a))` fixes `T = uint8` before defaulting.
+
+See `mdtests/generic_arithmetic_inferred.md`,
+`mdtests/generic_arithmetic_program_names.md`,
+`mdtests/generic_arithmetic_two_sums.md`,
+`mdtests/generic_arithmetic_inferred_overflow.md`,
+`mdtests/generic_arithmetic_defaults.md`,
+`mdtests/generic_arithmetic_literal_values.md`,
+`mdtests/generic_arithmetic_literal_package_mismatch.md`,
+`mdtests/generic_arithmetic_literal_binding_conflict.md` and
+`mdtests/generic_arithmetic_literal_ambiguity.md`.
 
 <!-- verified-example: mdtests/a_typed_let_gives_machine_arithmetic_its_meaning.md -->
 ```click
@@ -1312,13 +1482,17 @@ outside the range is refused with
 (`mdtests/contract_let_type_mismatch.md`). An `Integer`
 resource field's `fold` value is exact
 (`mdtests/an_integer_resource_field_reads_fold_arithmetic_exactly.md`).
-Predicates' `Integer` parameters and `Integer` resource parameters are not
-supported yet, so neither is an Integer position. A contract `let` of a
+An `Integer` predicate parameter also supplies an exact context, including
+when a generic predicate is instantiated at `Integer`
+(`mdtests/generic_arithmetic_literal_predicates.md`). `Integer` resource
+parameters remain unsupported. A contract `let` of a
 machine value is a machine operand where it is used
 (`mdtests/a_c_valued_contract_let_in_integer_arithmetic.md`). Integer
 parameters, fields and results:
 `mdtests/integer_parameters_fields_and_results_read_machine_arithmetic_exactly.md`;
-match arms: `mdtests/a_match_arm_in_an_integer_comparison_is_exact.md`.
+match arms: `mdtests/a_match_arm_in_an_integer_comparison_is_exact.md`;
+`let` bodies: `mdtests/a_let_body_in_a_comparison_is_exact.md`;
+fields of generic type: `mdtests/a_generic_field_in_a_comparison_is_exact.md`.
 
 A comparison with a pointer (a parameter of a C function or a theorem, a
 local, a struct field, a pointer `result`, or an `address(p)`) or a
@@ -1348,13 +1522,17 @@ arithmetic the same way; a library statement that means the C operation
 observes its result exactly, as `integer::int32_add_one_le_of_lt`'s
 `ensures to_integer(value + 1) <= to_integer(upper);` does, which is the
 native comparison its kernel axiom states. The former migration directive
-`arithmetic "integer";` is refused. A
-specification that means C's wrapping unsigned result names it with the
-[`integer` wrapping functions](../library/index.md#unsigned-wrapping-arithmetic),
-such as `integer::uint64_wrapping_mul(state, k)`
-(`mdtests/wrapping_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md`);
-written with `*` and `+` the same claim says the C step never wraps
-(`mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md`).
+`arithmetic "integer";` is refused.
+
+To specify a wrapping unsigned result, give the calculation a machine
+type or use an [unsigned wrapping function](../library/index.md#unsigned-wrapping-arithmetic).
+For example, `integer::wrapping_mul(state, k)` takes its width from
+the operands. At `uint64` the original `integer::uint64_wrapping_mul`
+has the same result. The fixture
+`mdtests/wrapping_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md`
+uses the original names. Writing the same comparison with bare `*` and
+`+` asserts that the C step never wraps, as shown by
+`mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md`.
 
 A comparison's kind follows the declared types of its operands, never the
 value a name or read holds. `x < n` over two `uint32` values is the `uint32`
@@ -1513,6 +1691,21 @@ struct-by-value logical parameter `x: T`. Instantiation supplies the declared
 stride, not original-object provenance or permission to access memory.
 See [`separation::contains_subrange`](../library/index.md#separationcontains_subrange).
 
+A generic theorem is proved once, with each `T*` stepping by 8 bytes, so it
+applies to a pointer whose elements are 8 bytes
+([`a_generic_theorem_is_proved_for_eight_byte_elements.md`](https://github.com/clicklang/click/blob/master/mdtests/a_generic_theorem_is_proved_for_eight_byte_elements.md)).
+At any other size, `apply` accepts it only when its statement does not depend
+on that size: it compares `T*` values with `==` or `!=`, or relates by
+`contains` and `separate` the ranges of one pointer, whose bounds are `int32`
+parameters or literals
+([`a_generic_theorem_about_any_element_size.md`](https://github.com/clicklang/click/blob/master/mdtests/a_generic_theorem_about_any_element_size.md)).
+State any other theorem for the concrete element type. The laws of
+`click::separation` apply at every size. In a C++ template or a generic Rust function
+a `T*` has no step, in its contract or in C++ code
+([`cpp_a_template_contract_cannot_step_over_its_type_argument.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_template_contract_cannot_step_over_its_type_argument.md)).
+A pointer to a library type, such as Rust's `Option<u8>` or `Vec<u8>`, never has
+a step, because Click does not know the type's size.
+
 `Resource` is a theorem-parameter type for resource descriptors. For example,
 `theorem transport(A: Resource, B: Resource) { requires separate(A, B);
 ensures separate(A, B); }` accepts `memory(...)`, a declared resource
@@ -1550,6 +1743,11 @@ theorem cell_of_a_viewed_range(v: int32[], lo: int32, hi: int32, k: int32) {
     ensures to_integer(v[k]) == to_integer(v[k]) by close();
 }
 ```
+
+An application owes the range where the array argument stands: for `at(early, p)`
+the range must be viewable at `early`, whatever holds now. State it there, with
+`observe(p[lo..hi]);` or a `have`, before stepping past that point; later steps
+keep it (`mdtests/a_view_stated_at_a_point_serves_a_later_apply.md`).
 
 Nothing is lent by writing it and nothing is returned. Like every stated range
 it carries its valid-span facts, which the theorem's proof assumes and an
@@ -2068,15 +2266,55 @@ nothing of their own, owing their right side's domain only where the left
 does not decide the result. A form with no operand expressions, such as a
 variable or a literal, is defined.
 
+`defined(...)` cannot claim an element's address: `defined(&p[i])` is refused,
+even where the object is known. C defines such an address only inside the
+object, or one past its end, and a state that does not know the object could
+not tell. State the bounds of `i`, or `defined(p[i])` for
+the element's read
+(`mdtests/defined_of_an_address_is_not_a_theorem_about_every_pointer_rejected.md`).
+
+`defined(&q->c)` and `defined(p + i)` claim that the pointer they form stays
+in the object the operand designates: all of member `c`, or the position
+`p + i`, which may be one past the end. Converting the address, as in
+`defined((p + i) as (int32 *))`, does not change the claim
+(`mdtests/defined_of_a_converted_address_claims_the_address.md`). The claim is
+the same in every position. A requirement tells the body the bounds, so the C may form the
+pointer, and each call shows them; a postcondition is proved before the caller
+learns it. A pointer parameter alone does not show the claim. A held range of
+the same pointer does, such as `views q[0..1]`, `owns q->c` or `views p[0..n]`
+with `0 <= i and i <= n`, and so does a pointer to an object the state knows
+(`mdtests/defined_of_a_pointer_sum_claims_the_position.md`,
+`mdtests/a_member_address_requirement_is_shown_at_the_call_rejected.md`).
+Memory held only through a cast to another type does not bound the original
+pointer; state the requirement.
+
+A memory clause whose place selects a member, such as `views q->a[0..n]`, also
+tells whoever holds it that the member lies in `q`'s object, even where the
+range is empty. So a call, a fold and a contract refinement show that when they
+supply the clause, and so does a function that produces it, or a call or an exit
+that assembles a resource from its pieces with no written `fold`
+(`mdtests/an_empty_range_of_a_member_is_shown_at_the_call_rejected.md`,
+`mdtests/a_function_producing_an_empty_member_range_shows_the_member_rejected.md`,
+`mdtests/a_fold_shows_the_member_its_empty_range_names_rejected.md`,
+`mdtests/an_implicit_fold_shows_the_member_its_empty_range_names_rejected.md`). Any
+other clause that mentions `&q->c`, such as `&q->c != 0`, claims nothing about
+bounds
+(`mdtests/a_clause_that_mentions_a_member_does_not_bound_it_rejected.md`).
+
 For two object pointers, `defined(right - left)` is C's precondition for
 pointer subtraction (C11 6.5.6p9): both point into the same array object, or
-one past its end, and their element distance fits in `ptrdiff_t`,
-which is `int64` on this target. The model's pointer coordinates are signed 32-bit,
-so on this target shared provenance implies the distance fits
-(`mdtests/c_pointer_distance_widens_coordinates.md`). It implies
-`same_allocation(right, left)`. A modular pointer-distance helper can use that
-single requirement; a concrete same-array caller, including one using its
-one-past endpoint, discharges it from the pointer objects and their offsets.
+one past its end, their distance in bytes fits in `ptrdiff_t`,
+which is `int64` on this target, and that distance is a whole number of
+elements
+(`mdtests/a_defined_pointer_distance_is_a_whole_number_of_elements.md`).
+It implies `same_allocation(right, left)`,
+but shared provenance does not imply it: a function that subtracts two
+independently supplied pointers requires `defined(right - left)`
+(`mdtests/c_pointer_distance_widens_coordinates.md`). The claim has a
+direction, since the opposite of a distance of -2^63 does not fit. A concrete
+same-array caller, including one using its one-past endpoint, discharges it
+from the pointer objects and their offsets. A pointer displaced from one of a
+stated pair needs bounds that keep the new distance in range.
 
 `same_allocation(left, right)` states that two object pointers were derived
 from the same allocation: the same variable instance, heap allocation, or
@@ -2103,7 +2341,9 @@ size, so `aligned(p, alignof(T))` is `(address(p) & (alignof(T) - 1)) == 0`
 and holds at an instance that has `aligned(p, 4)` for `T = u32`
 (`design/abstract-types.md`). Click
 decides it from how the pointer was formed, never from its pointee type: a
-successful heap allocation is 16-byte aligned; a declared local's block is
+block that `malloc`, `calloc`, `realloc` or C++ `new` returns is 16-byte
+aligned, and a block that a contract `allocates` has only the alignment the
+contract states; a declared local's block is
 aligned for its type from its declaration, a struct local's for its
 layout; a file-scope or static object's block is aligned for its type from
 its creation; and a pointer reached through a parameter
@@ -2131,6 +2371,28 @@ allocated for the borrow; `owns`, `consumes`, and
 `produces` supply write access with the transfer behavior described below.
 These are resource facts, not classical predicates, and are carried in the
 verifier's resource context rather than copied as pure facts.
+
+Memory a call `produces` holds what the callee left there. The caller keeps no
+earlier value of it, so a contract states each value a caller needs
+(`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). A function may
+write memory a call handed it, provided its own contract hands that memory back
+(`mdtests/a_function_may_write_memory_it_produces.md`).
+
+An assumed function interface can promise an intact transfer of a
+declared resource. `moves_in R(x);` spends one owner, as `consumes` does.
+The call leaves the covered memory unchanged and its allocations live.
+The caller loses access. `moves_out R(result);` returns one owner, as
+`produces` does, with the existing contents preserved across the call.
+It grants no access before return. These are separate promises. A call
+can move a resource into a sealed container and a later call can move it
+out. Neither clause protects memory against intervening writes.
+
+The clauses apply to unconditional, unit, owned resources. They cannot
+be used in a body proof, even when selecting a previously assumed
+interface for verification. The [Rust vector contracts](../library/index.md#vect-methods)
+apply the promises to the element. The vector slot remains writable.
+In the [C++ example](https://github.com/clicklang/click/blob/master/mdtests/cpp_move_a_generic_owner_through_an_opaque_handle.md),
+two external functions transfer a generic cell through an opaque handle.
 
 <!-- verified-example: mdtests/resource_context_write.md -->
 ```click
@@ -2199,7 +2461,7 @@ Top-level verification gets its resource context from the function's resource
 verbs, while function calls apply the callee's verified contract as one opaque
 execution step.
 
-### Uninitialized owned memory
+### Uninitialized memory
 
 A plain memory clause holds initialized bytes. `owns p[a..b]`, `views
 p[a..b]`, and `consumes p[a..b]` let the callee read the range, so its proof
@@ -2211,10 +2473,21 @@ initialized by its own contract. A byte counts when a store wrote it or a fact
 such as a callee's `ensures defined(p[k])` covers it. Padding holds no value:
 a field's clause needs only the field's bytes, and a whole object `*s` only
 its fields' (`mdtests/a_struct_viewed_whole_needs_only_its_fields_initialized.md`).
+So the callee may not read the padding of such a clause until it writes it or
+holds `defined` evidence
+(`mdtests/a_viewed_structs_padding_is_unwritten.md`,
+`mdtests/an_owned_structs_padding_reads_what_was_written.md`), and may not pass
+the object on as initialized bytes
+(`mdtests/a_viewed_struct_is_not_passed_on_as_bytes.md`). The same holds after
+unfolding a resource whose body names the object, and for the caller after a
+call that borrowed it with `owns`
+(`mdtests/a_callee_may_leave_a_lent_structs_padding_unwritten.md`). To let a
+callee read every byte, name them as bytes: `views (s as (uint8*))[0..8]`.
 A range whose length is known only at the call needs every byte from its start
 to the end of a constant-size object written. A constructor's clauses on the
-object it constructs are exempt, since it runs on raw storage, and so is the
-source of `memcpy`, which carries each byte's initialization across.
+object it constructs are exempt, since it runs on raw storage. A callee
+that can accept unwritten bytes declares that explicitly with
+`uninitialized(...)`.
 
 `produces p[a..b]` hands the caller initialized bytes, so the function's proof
 is refused at a return that leaves a byte of it unwritten
@@ -2236,6 +2509,26 @@ fresh local's are, so a read needs a store before it or `defined` evidence
 A callee states the bytes it initialized with `ensures defined(...)`, and the
 caller may read those after the call; owning a range never says by itself
 that the callee wrote it.
+Naming a byte is not writing it either: folding and unfolding a resource
+through an equal pointer leaves its unwritten bytes unwritten
+(`mdtests/unfolding_through_an_equal_pointer_does_not_write_its_bytes.md`).
+
+Lending a range with `owns uninitialized` takes no initialization away unless
+the callee also borrows a [raw view](#uninitialized-memory), as `memcpy` does:
+what the caller wrote before the call it may still read after it. Consuming the
+range and producing it `uninitialized` does take it away. The caller then needs
+a store after the call
+(`mdtests/memory_returned_unwritten_forgets_an_earlier_store.md`). When the call
+consumes a named resource, this takes away every write to memory the resource
+owns, through stored pointers and nested resources too
+(`mdtests/a_call_forgets_writes_behind_a_stored_pointer.md`). No range names the
+memory of a recursive resource such as a list. Consuming one takes away every
+earlier write that may lie in it, except where the caller still knows the value
+(`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Whichever
+way the bytes are lost, they are lost under every pointer equal to theirs
+(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). A function
+that lends out memory it holds as `owns` and gets it back unwritten must store
+to it before returning.
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
 ```click
@@ -2253,11 +2546,22 @@ unwritten, as it holds fresh `malloc` storage
 `consumes uninitialized(p[a..b])` takes a range whatever its bytes hold, such
 as a destination a loop fills before anything reads it
 (`mdtests/uninitialized_destination_beside_a_viewed_source.md`).
-A viewed range is only read, so `views uninitialized(...)` is refused
-(`mdtests/views_uninitialized_is_refused.md`), and only a function contract's
-`owns`, `consumes`, and `produces` clauses accept the form. The generated
+`views uninitialized(p[a..b])` admits a read-only range without promising
+that its bytes are initialized. The callee may observe its
+[representation](#object-representations) or pass it to another raw view.
+An ordinary load still needs evidence of initialization
+(`mdtests/views_uninitialized_read_is_refused.md`). Only a function contract's
+`views`, `owns`, `consumes` and `produces` clauses accept the form. The generated
 `snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, own
 their destination as `uninitialized(...)`.
+
+When a function borrows both a raw view and a raw writable range, it
+can copy unwritten bytes over initialized ones. A representation equality
+lets the caller track exactly which bytes were initialized. Without that
+guarantee a caller must treat the raw output as possibly unwritten, even
+if it had a value before the call
+(`mdtests/representation_weakened_output.md`). A function that only
+borrows a raw output still has to preserve prior initialization.
 
 A range with a symbolic length, or 64-bit bounds, is marked from its first
 byte onward. Another array parameter's memory is not in it: a read belongs to
@@ -2289,7 +2593,8 @@ return, Click can automatically construct a missing token directly owed by
 Write `create(open_fd(result));` to create an intermediate token, for
 example before folding it into a composite resource.
 
-An abstract resource may declare fields, and nothing else:
+An abstract resource may declare fields, and after them the memory its
+instances own:
 `abstract resource obj(p: int32*) { field size: int32; }`. Its instances are
 named and carry their fields, as a declared resource's do, but it has no body:
 no proof folds, unfolds, or observes one. Only a contract produces or consumes
@@ -2310,6 +2615,12 @@ extern void pack(int32* p) {
     ensures o.size == old(p[0]);
 }
 ```
+
+`owns p[0..1];` after the fields makes each instance own that memory. A
+holder of the instance cannot write it, and cannot own it separately, so
+fields that describe it stay true
+(`mdtests/abstract_resource_owned_memory_is_not_writable.md`). Any other
+clause, `views`, `fact`, another resource, or a guard, is refused.
 
 Repeated owned clauses denote a quantity rather than a duplicate-ownership
 error. Omitting a coefficient transfers one unit. An owned user-declared
@@ -2380,6 +2691,14 @@ A contract's net transfer of members is checked against the same facts:
 a one-member release, so these clauses cannot mint or drop a member without
 the corresponding counter update.
 
+A loop reads the counts and members of its head on every pass, so a back edge
+must return each population to the head's count with the same members held.
+A body may create a member and destroy it again
+(`mdtests/a_loop_body_may_create_and_destroy_a_member.md`), but may not keep
+one (`mdtests/a_loop_body_cannot_keep_a_member_it_created.md`) or spend the
+one the head holds
+(`mdtests/a_loop_cannot_spend_one_member_on_every_pass.md`).
+
 `create(authority(object_ref(obj)))` establishes an empty population and
 `destroy(authority(object_ref(obj)))` retires one whose count is zero
 (`mdtests/authority_count_after_cleanup.md`; the lifecycle of a heap
@@ -2399,6 +2718,13 @@ population is empty and no member custody remains outstanding. See
 member these operations preserve membership, require no population
 authority, and must restore the same member. An ordinary composite can
 also be folded directly from its body.
+While the body is open, the member itself cannot be lent, given to a worker,
+published, or put inside another resource, under any equal name: whoever took
+it could open the body a second time
+(`mdtests/an_open_member_cannot_be_folded_into_another_resource.md`,
+`mdtests/an_open_member_cannot_be_lent_under_an_equal_name.md`). Pass the
+exposed pieces, or `fold` the member first
+(`mdtests/a_closed_member_may_be_lent_under_an_equal_name.md`).
 `docs/concepts/resources.md` describes populations, controls, and worker and
 mutex custody in more detail.
 
@@ -3018,6 +3344,30 @@ needs a covering owned or viewed resource. The fixtures
 `resource_fact_still_rejects_recursive_getters.md`, and
 `resource_fact_nested_getter_argument_requires_authority.md` cover these rules.
 
+A body's clauses follow the same rule. A clause's base pointer, a range bound,
+an index, a nested resource's argument or a quantity may read only cells that
+the body owns or views, because another owner could change any other cell while the resource is
+folded. `owns *n; owns buf[0..*n];` is accepted and `owns buf[0..*n];` alone is
+refused (`resource_clauses_read_the_cells_they_own.md`,
+`resource_bound_reads_a_cell_it_does_not_own_rejected.md`). A cell that a nested
+`owns` resource holds in a plain memory clause also counts, up to four resources
+deep (`resource_clauses_read_cells_a_nested_resource_owns.md`). If the nested
+resource has a guard, the body must state that guard, as a fact or as its own
+guard (`resource_clauses_read_cells_a_guarded_nested_resource_owns.md`); it is
+matched as written, not proved. A cell held under a `match`, `forall` or
+`views`, or by a resource with fields or witnesses, does not count, and the body
+must then own the cell itself.
+
+The rule covers every pointer loaded on the way to the memory. `owns **q;`
+alone is refused, because storing another pointer in `*q` would change which
+cell the folded resource owns
+(`resource_base_reads_a_pointer_it_does_not_own_rejected.md`). Either own the
+pointer too, as in `owns *q; owns **q;`, or, when another resource owns it,
+name the pointer in a field and state in each contract that the two agree:
+`field data: int32*; owns data[0..n];` with
+`requires r.data == s->region->data;`
+(`resource_field_names_a_pointer_another_resource_owns.md`).
+
 There is no `else`: when the guard is false, the body is empty. The guard must
 be load-free, because it decides which memory resource facts exist and therefore
 cannot depend on reading that same memory. A guarded body may directly contain
@@ -3086,6 +3436,15 @@ view has the same lowered range. See
 A newly produced composite that contains a view names its source with
 `produces cursor(...) from source;`. The source can be a `views ... as source;`
 requirement or an existing borrowing composite named by `consumes ... as source;`.
+The `views` must be in the produced resource's own body: a call refuses to
+return a resource that owns another one with a `views`, however deep, because
+`from` could not say what that borrow keeps lent
+(`mdtests/a_returned_resource_may_not_hide_a_borrow.md`). When the `views` is
+under an `if` in the body, the caller must have proved that condition true or
+false before the call
+(`mdtests/a_returned_guarded_borrow_needs_its_condition_decided.md`). A counted
+resource cannot return a borrow: write one `produces ... from ...` for each unit
+(`mdtests/a_counted_resource_may_not_return_a_borrow.md`).
 `requires` and `ensures` accept pure propositions
 only.
 
@@ -3191,6 +3550,9 @@ written separately with `*base`. Allocation authority cannot be
 `views`-ed or duplicated, and a verified function may not silently drop it:
 the authority must be returned (possibly inside a composite resource) or
 consumed by an actual `free`.
+A join of proof or C arms cannot drop it either: an arm that still owns an
+allocation must hand it to the joined state, through the `ensuring` interface
+or by leaving it unchanged in every arm.
 
 A callee can consume `allocation(p, bytes)` and produce
 `allocation(result, bytes)` with `ensures result == p`. This returns the same
@@ -3346,7 +3708,9 @@ base[lo..hi]` and lowers to it.
 Once the resource is open, `unfold(arena_cells(data, occupied, capacity)[i]);`
 exposes just the element at `i`. The iterated clause supplies its memory
 range. `fold(arena_cells(data, occupied, capacity)[i]);` restores that element.
-Both require its guard to hold. The resource arguments select the exact
+Both require its guard to hold. An element that may be longer than one range can
+be is refused
+(`mdtests/iterated_ownership_rejects_an_element_past_one_ranges_span.md`). The resource arguments select the exact
 held clause. If C has reassigned an argument, an explicit point can select
 the old arguments, as in
 `fold(at(opened, arena_cells(data, occupied, capacity))[i]);`.
@@ -3358,10 +3722,22 @@ The `[..]` selector converts the whole iterated clause.
 
 - `fold(arena_cells(data, occupied, capacity)[..]);` forms the clause from
   its covering range when every guard is true, or from no element memory when
-  every guard is false.
+  every guard is false. The scaled indices `s * k + a` and `s * k + b` must be
+  known to fit in `int32`, which bounds `lo` and `hi`; a one-cell element
+  `base[k..k + 1]` always fits
+  (`mdtests/iterated_ownership_rejects_a_stride_that_leaves_int32.md`,
+  `mdtests/iterated_ownership_folds_a_bounded_stride.md`). Unfolding the
+  declaring resource supplies those bounds again.
 - `unfold(arena_cells(data, occupied, capacity)[..]);` consumes the clause
   with all slots restored and returns the covering range when every guard
-  is true.
+  is true. That range must be known to fit one `int32` range, at most
+  `2^32 - 1` bytes. The guards bound the clause by the limit for their own
+  cells, which is not enough for wider elements or a stride above 1
+  (`mdtests/iterated_ownership_rejects_a_whole_unfold_past_one_ranges_span.md`).
+
+An element base that points into a member, such as `p->a`, must designate
+every cell the clause's elements span, as a plain range's base must
+(`mdtests/iterated_ownership_rejects_strided_elements_past_a_member.md`).
 
 In a proof resource expression, `arena_cells(data, occupied, capacity)[..]`
 denotes the complete guarded clause with no elements taken out. For example,
@@ -3384,7 +3760,19 @@ the declaring resource requires the fact with nothing taken out, so it
 holds exactly the elements whose guard is true
 (`mdtests/iterated_ownership_rejects_fold_with_element_out.md`). A write
 to guard cells that does not pass through a C store, such as a call's
-effect, drops the fact instead.
+effect, drops the fact instead
+(`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards.md`).
+A call keeps the fact when the caller owns the guard cells apart from
+everything the call writes
+(`mdtests/iterated_ownership_survives_a_call_beside_its_guards.md`), or when
+the call writes one guard cell whose slot is open
+(`mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md`).
+The rules follow the cells, not their spelling. A write to a global or another
+object that a guard pointer may point into counts as a write to the guards
+(`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards_as_a_global.md`,
+`mdtests/iterated_ownership_rejects_a_store_to_its_guards_as_a_global.md`),
+unless the context owns the written cells beside them
+(`mdtests/iterated_ownership_survives_writes_to_a_separate_global.md`).
 
 The fact itself grants no access: a store to `data[j]` needs the element
 taken out first (`mdtests/iterated_ownership_rejects_store_with_closed_slot.md`).
@@ -3823,6 +4211,28 @@ does not establish increment safety: the count can still be `2147483647`.
 **Verified use:** [`authority_count_defined_through_control.md`](https://github.com/clicklang/click/blob/master/mdtests/authority_count_defined_through_control.md)
 and [`authority_count_defined_at_max_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/authority_count_defined_at_max_rejected.md).
 
+### Object representations
+
+**Declaration:** `type Representation;`
+
+**Declaration:** `function representation(data: uint8[], lo: uint64, hi: uint64) -> Representation;`
+
+`representation(p[lo..hi])` abbreviates `representation(p, lo, hi)`.
+The result is an opaque logical value that records the byte range in the
+array's selected memory state, including initialization and pointer
+fragments. Taking a snapshot performs no C loads. Use
+`old(representation(p[0..n]))` for the snapshot at function entry.
+
+Snapshots can be theorem parameters and fields of a `spec enum`.
+An equality between snapshots is an ordinary proposition. Use it in a
+postcondition, an invariant or a `have` step. A whole-range copy can
+preserve a complete pointer. Equal numbers alone cannot establish equal
+representations. Neither equality gives permission to access storage.
+See [byte representations](../../internals/byte-representation.md).
+
+**Verified use:** [Facts after a call](https://github.com/clicklang/click/blob/master/mdtests/representation_facts.md)
+and [a copying loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md).
+
 ### Allocation authority
 
 #### `allocation`
@@ -3944,7 +4354,9 @@ convert to pointers (`mdtests/user_tactic_accepts_null_pointer_arguments.md`).
 A tactic may not take the name of a built-in tactic
 or a C function, may not declare `diverges`, `throws`, or `constructs`, and
 applies only itself and tactics declared before it, in the module that
-declares it. An application runs at an execution frontier before the function
+declares it. A theorem may not rest on itself through a tactic
+(`mdtests/theorem_resting_on_itself_through_a_tactic_is_refused.md`). An
+application runs at an execution frontier before the function
 exits. See [User-defined tactics (design)](../../internals/user-defined-tactics.md)
 for the kernel rule.
 
@@ -4511,7 +4923,7 @@ function eq_as_int(x: int32, y: int32) -> int32 {
 }
 
 function count3(p: int32[], x: int32) -> int32 {
-    let initial = 0;
+    let initial = (0 : int32);
     (0..3).fold(initial, |acc, k| {
         acc + if p[k] == x { 1 } else { 0 }
     })
@@ -4615,7 +5027,8 @@ int32 bounded_increment(int32 x) {
 Contract-level lets are immutable lexical abbreviations. They are visible to
 later clauses in the same function block, including `requires`, `ensures`,
 `owns`, `views`, and region proof blocks. A contract-level let cannot reuse a C
-parameter name or an earlier contract-level let name. Explicit type annotations
+parameter name or an earlier contract-level let name, and cannot be named
+`result`, which the contract already binds. Explicit type annotations
 are checked when the binding is evaluated, and a value that does arithmetic on
 a machine value requires one
 ([Integer specification arithmetic](#integer-specification-arithmetic)).
@@ -4640,9 +5053,9 @@ so `ensures 0 <= shorter` is the goal `0 <= shorter`, and `rewrite(shorter,
 `close()` uses the definition like any other fact, `deduce(...)` cites it, and
 a `let` whose definition names another is unfolded by rewriting with that
 definition (`examples/modeled-binary-tree`, `heap_member_check_order`). A
-`Prop`, function or algebraic `let`, and an untyped literal such as
-`let k = 8;`, whose type is the type of each place that reads it, is bound by
-name and unfolded where it is read, as a predicate is. The theorem's
+`Prop`, function or algebraic `let` is bound by name and unfolded where
+it is read, as a predicate is. A literal binding such as `let k = 8;`
+introduces an `Integer` with the defining fact `k == 8`. The theorem's
 statement is unchanged: the kernel discharges each definition from the
 checked proof and generalizes its value, and applying the theorem reads each
 `let` expanded, so an application never sees the proof's values
@@ -4893,6 +5306,9 @@ predicate sorted_range(p: int32[], lo: int32, hi: int32) {
 }
 ```
 
+A predicate body may apply other predicates, but not its own, directly or
+through them. A recursive property is a `Bool` function with `decreases`.
+
 Predicate calls are opaque by default. Requirements and loop invariants can
 reuse predicate facts with exact non-pointer arguments and pointer arguments
 matched through checked equality closure at compatible types. State arguments
@@ -4902,10 +5318,23 @@ and its body at the written arguments.
 Pass a resource count to a predicate as an explicit `int32` argument.
 In `one(count(ticket(p)))` the caller reads the count and supplies its value.
 The same rule applies in `requires`, `ensures`, and `have`. A predicate body
-cannot read a resource count, even inside another call. Resource definitions
-can still use counts in their invariants
+cannot read a resource count, even inside another call
 (`mdtests/count_argument_to_a_contract_predicate.md`,
 `mdtests/predicate_rejects_implicit_population_count.md`).
+
+A pure function's body cannot read a resource count either
+(`mdtests/function_rejects_implicit_population_count.md`). Its value depends
+only on its arguments, and the size of a population changes at each `create`
+and `destroy`. Give the function an `int32` parameter and write
+`population(count(ticket(p)))` at the call.
+
+A resource `fact` may count a population only if the same body has an
+`owns authority(...)` clause for it, with the same family and the same first
+argument. The count then cannot change while the resource is folded. The
+condition of an `if` body cannot read a count
+(`mdtests/resource_field_records_a_count_it_owns.md`,
+`mdtests/resource_fact_counts_a_population_it_does_not_own_rejected.md`,
+`mdtests/resource_condition_reads_a_count_rejected.md`).
 
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click
@@ -5018,9 +5447,13 @@ A declared resource must be one the enclosing function already holds; a loop
 cannot own what its function does not. The loop then has the shape of a callee:
 its body executes owning exactly what the loop declared, with everything else
 the function owns viewed rather than owned, so a body store outside the loop's
-owned memory is rejected at the store. The loop's write footprint is the memory
-it owns, so the function's other owned memory keeps its pre-loop value with no
-invariant naming it. A loop that declares only `views` owns nothing and so
+owned memory is rejected at the store. As at a call, a `views` clause must be
+supplied by something the loop does not itself own: `views *p; owns *q;` is
+refused when one owned cell would have to supply both
+(`mdtests/a_loop_may_not_view_a_cell_it_owns_under_another_name.md`). The loop's
+write footprint is the memory it owns, so the function's other owned memory
+keeps its pre-loop value with no invariant naming it. A loop that declares only
+`views` owns nothing and so
 writes nothing. With no declaration, a loop inherits everything the function
 owns, which is the default footprint an omitted clause already means.
 

@@ -111,6 +111,12 @@ impl LoopBoundary {
         (self.may_exit() && !self.head_compatible).then_some(self.state())
     }
 
+    /// Whether this pass may leave at a false guard that only the loop
+    /// rule's own guard-false exit at the head describes.
+    pub(super) fn exits_at_head(&self) -> bool {
+        self.may_exit() && self.explicit_exit_state().is_none()
+    }
+
     /// The state this boundary returns to the loop head from, when the
     /// guard may let another iteration start.
     pub(super) fn back_edge_state(&self) -> Option<&ExecutionState> {
@@ -592,8 +598,9 @@ struct MaintenanceResourceScope {
 #[derive(Clone)]
 pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// Number of enclosing C arm boundaries privately crossed and still
-    /// awaiting their certificate. A nested split starts at zero and its
-    /// certificate accounts for exactly its own boundary.
+    /// awaiting their certificate. A nested split starts at zero. Its
+    /// certificate accounts for its own boundary only when the arm is
+    /// written as the shared suffix, not with `finish()`.
     private_arm_depth: usize,
     maintenance_scope: Option<Arc<MaintenanceResourceScope>>,
     pub(in crate::surface::proof) departures: PersistentMap<usize, Arc<OutcomeEvidence>>,
@@ -4807,6 +4814,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CheckTerminationComponent { .. } => "check_termination_component",
         ProofStep::CheckTerminationCallbacks => "check_termination_callbacks",
         ProofStep::CloseByFact => "close()",
+        ProofStep::CheckUintn(_) => "check_uintn",
         ProofStep::ArithmeticUsing(_) => "deduce",
 
         ProofStep::Intro

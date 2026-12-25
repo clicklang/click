@@ -66,6 +66,7 @@ fn wide_struct_array_count(range: &MemoryRange) -> Option<(MachineOperandView<'_
 /// Over-stating a width can only shrink the set an exclusion rule calls
 /// separate, so this is the safe direction. A caller that holds the read
 /// asks with its width ([`PureFactContext::ranges_directly_disjoint_from_access`]).
+#[cfg(test)]
 fn access_byte_width_for_separation(_pointer: &Address) -> u32 {
     crate::kernel::resource_tracker::widest_scalar_access_bytes()
 }
@@ -316,6 +317,11 @@ pub(in crate::kernel) fn signed_byte_sum_is_nonwrapping_views(
 }
 
 impl PureFactContext {
+    /// Whether any `defined` fact about a memory read is held.
+    pub(in crate::kernel) fn has_memory_read_defined_facts(&self) -> bool {
+        !self.memory_read_defined_facts.is_empty()
+    }
+
     /// A validity premise frames only across a lifetime-preserving, value-
     /// preserving memory edge. Value equalities alone are never authority.
     pub(crate) fn has_memory_read_defined_evidence(
@@ -434,6 +440,21 @@ impl PureFactContext {
                 .is_some_and(|(source, kind)| *kind == value_type && evidence_at(source))
     }
 
+    /// Whether a live cell cached at `pointer` holds a value of `value_type`.
+    pub(in crate::kernel) fn holds_written_cell(
+        &self,
+        memory: &SymbolicMemory,
+        pointer: &Address,
+        value_type: ProgramType,
+    ) -> bool {
+        memory
+            .known_value(pointer)
+            .is_some_and(|value| value_type.read_cell(&value).is_some())
+            && !memory.is_ended_local_address(pointer)
+            && !memory.is_deallocated_heap_address(pointer, self)
+            && !memory.is_uninitialized_heap_address(pointer, value_type.byte_width(), self)
+    }
+
     /// Typed read validity requires initialization as well as a live range.
     /// Specification evaluation and value equalities alone cannot initialize bytes.
     pub(crate) fn proves_memory_read_defined(
@@ -446,15 +467,17 @@ impl PureFactContext {
         if self.has_memory_read_defined_evidence(memory, point, pointer, value_type) {
             return true;
         }
-        let initialized_cell = |address: &Address| {
-            memory
-                .known_value(address)
-                .is_some_and(|value| value_type.read_cell(&value).is_some())
-                && !memory.is_ended_local_address(address)
-                && !memory.is_deallocated_heap_address(address, self)
-                && !memory.is_uninitialized_heap_address(address, value_type.byte_width(), self)
-        };
-        if initialized_cell(pointer) {
+        // A cell or an initialization record may be older than the clause
+        // whose padding it covers.
+        if crate::kernel::functions::read_may_meet_unwritten_padding(
+            memory,
+            pointer,
+            value_type.byte_width(),
+            self,
+        ) {
+            return false;
+        }
+        if self.holds_written_cell(memory, pointer, value_type) {
             return true;
         }
         // The equality index selects one concrete storage anchor, including
@@ -534,9 +557,12 @@ impl PureFactContext {
                 && path.facts.iter().all(|fact| fact.is_logical_read_equation()
                     || self.proves_exact(fact.proposition())
                     || crate::kernel::is_load_variable_defining_fact(fact.proposition()))
+                // The evaluation owing that the bytes are written is this
+                // question left open, so nothing answers it.
                 && path.obligations.iter().all(|obligation|
-                    self.proves_exact(obligation.proposition())
-                    || self.proves_atomic_memory_or_resource(obligation.proposition())))
+                    !matches!(obligation.proposition(), Proposition::MemoryReadDefined { .. })
+                    && (self.proves_exact(obligation.proposition())
+                    || self.proves_atomic_memory_or_resource(obligation.proposition()))))
     }
 
     #[cfg(test)]
@@ -1088,12 +1114,14 @@ impl PureFactContext {
                     &base,
                     self,
                 )
-                || shared_pointer_byte_offset_from_base(prefix_base, &base).is_some_and(|offset| {
-                    self.byte_operands_equal(
-                        offset.operand_view(),
-                        MachineOperandView::Shared(&int32_literal_root(0)),
-                    )
-                });
+                || self
+                    .exact_byte_offset_from_base(prefix_base, &base)
+                    .is_some_and(|offset| {
+                        self.byte_operands_equal(
+                            offset.operand_view(),
+                            MachineOperandView::Shared(&int32_literal_root(0)),
+                        )
+                    });
             if !prefix_starts_at_goal {
                 continue;
             }
@@ -1164,14 +1192,13 @@ impl PureFactContext {
                             self,
                         )
                 } else {
-                    shared_pointer_byte_offset_from_base(suffix_base, &base).is_some_and(
-                        |suffix_start| {
+                    self.exact_byte_offset_from_base(suffix_base, &base)
+                        .is_some_and(|suffix_start| {
                             self.byte_operands_equal(
                                 suffix_start.operand_view(),
                                 prefix_bytes.operand_view(),
                             )
-                        },
-                    )
+                        })
                 };
                 let byte_concatenation = byte_adjacent
                     && equal(
@@ -1429,11 +1456,11 @@ impl PureFactContext {
             // this 32-bit count it is read as one where it is proved to fit.
             && let Some(index) = base
                 .shared_element_index_from_base_with_width(range_base, byte_width)
+                .filter(|_| self.element_distance_has_exact_ends(base, range_base, byte_width))
                 .or_else(|| {
-                    crate::kernel::reasoning::shared_element_index_from_offset_with_facts(
+                    self.exact_element_index_from_offset(
                         &base.offset_from_base(range_base)?,
                         byte_width,
-                        self,
                     )
                 })
             && let Some(element_count) = element_count_from_byte_operand(range_bytes, byte_width)
@@ -1458,13 +1485,18 @@ impl PureFactContext {
                 index.operand_view(),
                 element_count,
             );
-            if self.selected_stored_comparison_value(&lower) == Some(true)
+            // A difference of two indices can still wrap. The last rule below
+            // orders those indices itself.
+            let exact = self.rebuilt_distance_is_exact(base, range_base, byte_width, false);
+            if exact
+                && self.selected_stored_comparison_value(&lower) == Some(true)
                 && self.selected_stored_comparison_value(&upper) == Some(true)
             {
                 return true;
             }
-            if let Some(index_constant) =
-                super::exact_signed_constant_view(index.operand_view(), self)
+            if exact
+                && let Some(index_constant) =
+                    super::exact_signed_constant_view(index.operand_view(), self)
             {
                 if let Some(element_count) = signed_index_constant(element_count) {
                     return 0 <= index_constant && index_constant < element_count;
@@ -1499,7 +1531,7 @@ impl PureFactContext {
         {
             return true;
         }
-        let Some(byte_offset) = shared_pointer_byte_offset_from_base(base, range_base) else {
+        let Some(byte_offset) = self.exact_byte_offset_from_base(base, range_base) else {
             return false;
         };
         let Some(access_end) =
@@ -1608,7 +1640,10 @@ impl PureFactContext {
         ) else {
             return false;
         };
-        let Some(index) = base.shared_element_index_from_base_with_width(range_base, element_width)
+        let Some(index) = base
+            .shared_element_index_from_base_with_width(range_base, element_width)
+            // The order facts below bound the difference of the two indices.
+            .filter(|_| self.element_distance_has_exact_ends(base, range_base, element_width))
         else {
             return false;
         };
@@ -1866,7 +1901,7 @@ impl PureFactContext {
             return true;
         }
 
-        if let Some(byte_offset) = shared_pointer_byte_offset_from_base(base, range_base) {
+        if let Some(byte_offset) = self.exact_byte_offset_from_base(base, range_base) {
             let Some(access_end) =
                 self.nonwrapping_signed_byte_sum_end(byte_offset.operand_view(), bytes)
             else {
@@ -2085,7 +2120,7 @@ impl PureFactContext {
             return true;
         }
 
-        if let Some(byte_offset) = shared_pointer_byte_offset_from_base(pointer, base) {
+        if let Some(byte_offset) = self.exact_byte_offset_from_base(pointer, base) {
             let byte_width = int32_literal_root(byte_width);
             let Some(access_end) = self.nonwrapping_signed_byte_sum_end(
                 byte_offset.operand_view(),
@@ -2829,14 +2864,14 @@ impl PureFactContext {
         let offset_matches = |left: &AddressOffset, right: &AddressOffset| {
             pointer_offsets_match_by_shallow_fact_graph(left, right, self)
         };
-        let index = pointer
-            .shared_element_index_from_base_with_width(range.base(), range.element_width())
+        let index = self
+            .exact_element_index_from_base(pointer, range.base(), range.element_width())
             .or_else(|| match pointer.offset.view() {
                 OffsetView::Add(left, right) if offset_matches(left, &range.base().offset) => {
-                    shared_element_index_from_offset(right, range.element_width())
+                    self.exact_element_index_from_offset(right, range.element_width())
                 }
                 OffsetView::Add(left, right) if offset_matches(right, &range.base().offset) => {
-                    shared_element_index_from_offset(left, range.element_width())
+                    self.exact_element_index_from_offset(left, range.element_width())
                 }
                 _ if offset_matches(&pointer.offset, &range.base().offset) => Some(
                     MachineOperandView::Shared(&int32_literal_root(0))
@@ -3243,6 +3278,8 @@ impl PureFactContext {
         indexed
     }
 
+    /// The exact element index of `pointer` from `base`; its callers conclude
+    /// membership, which a residue modulo `2^32` does not settle.
     fn pointer_element_index_from_base_with_width(
         &self,
         pointer: &Address,
@@ -3255,7 +3292,7 @@ impl PureFactContext {
         // range endpoints commonly retain a literal base plus an index, and
         // sending that shape through memory resolution first recursively
         // compares every nested load in the base expression.
-        if let Some(index) = pointer.shared_element_index_from_base_with_width(base, byte_width)
+        if let Some(index) = self.exact_element_index_from_base(pointer, base, byte_width)
             && index.operand_view().word32_constant().is_some()
         {
             return Some(index);
@@ -3303,7 +3340,7 @@ impl PureFactContext {
         // the exact element index. Preserve that symbolic index so the
         // ordinary endpoint checks can certify an in-bounds access directly.
         if matches!(base.offset.view(), OffsetView::Constant(0)) {
-            return shared_element_index_from_offset_with_facts(&pointer.offset, byte_width, self);
+            return self.exact_element_index_from_offset(&pointer.offset, byte_width);
         }
         let offsets_match_for_resolution = |left: &AddressOffset, right: &AddressOffset| {
             left == right
@@ -3332,10 +3369,10 @@ impl PureFactContext {
     ) -> Option<SharedMachineIntegerTerm> {
         if let OffsetView::Add(left, right) = pointer.offset.view() {
             if equal(left, &base.offset) {
-                return shared_element_index_from_offset_with_facts(right, byte_width, self);
+                return self.exact_element_index_from_offset(right, byte_width);
             }
             if equal(right, &base.offset) {
-                return shared_element_index_from_offset_with_facts(left, byte_width, self);
+                return self.exact_element_index_from_offset(left, byte_width);
             }
         }
         if let OffsetView::Add(left, right) = base.offset.view() {
@@ -3346,12 +3383,15 @@ impl PureFactContext {
             } else {
                 return unmatched();
             };
-            let index = shared_element_index_from_offset_with_facts(offset, byte_width, self)?;
-            return Some(index_binary(
-                MachineBinaryOp::Subtract,
-                MachineOperandView::Shared(&int32_literal_root(0)),
-                index.operand_view(),
-            ));
+            let index = self.exact_element_index_from_offset(offset, byte_width)?;
+            let zero = int32_literal_root(0);
+            let negated = [MachineOperandView::Shared(&zero), index.operand_view()];
+            return self
+                .rebuilt_offset_operation_is_exact(
+                    crate::kernel::machine_integer::Operation::Subtract,
+                    negated,
+                )
+                .then(|| index_binary(MachineBinaryOp::Subtract, negated[0], negated[1]));
         }
         unmatched()
     }
@@ -3818,8 +3858,10 @@ impl PureFactContext {
 
     /// Project one selected separation from the live ownership partition.
     /// Each operand must be a different exact owned member, or a memory
-    /// range fully contained in a different owned member; views and two
-    /// slices of the same member provide no such evidence.
+    /// range fully contained in a different owned member; two slices of the
+    /// same member provide no such evidence, and neither do views, except of a
+    /// string literal beside an owned member. Two string literals may share
+    /// storage.
     /// Member lookup uses exact resources or the queried bases and aliases,
     /// without publishing or scanning the whole frame.
     pub(crate) fn proves_held_resources_separate(
@@ -3828,7 +3870,10 @@ impl PureFactContext {
         left: &Resource,
         right: &Resource,
     ) -> bool {
-        if left == right || self.resource_separation_conflicts_with_equalities(left, right) {
+        if left == right
+            || left.is_string_literal() && right.is_string_literal()
+            || self.resource_separation_conflicts_with_equalities(left, right)
+        {
             return false;
         }
         // Two different resources the state owns exactly are separate,
@@ -3845,21 +3890,66 @@ impl PureFactContext {
         {
             return true;
         }
+        // A folded resource the state owns exactly is separate from a range
+        // inside a memory member it also owns: they are two members. The
+        // folded one can hide a string literal, which may share its storage
+        // with another.
+        if let (folded @ Resource::Composite { .. }, Resource::Memory(range))
+        | (Resource::Memory(range), folded @ Resource::Composite { .. }) = (left, right)
+        {
+            return resources
+                .exact_resource_facts(folded)
+                .iter()
+                .any(ResourceFact::is_own)
+                && self
+                    .held_member_covering_range(resources, range)
+                    .is_some_and(|(_, owner)| !owner.is_string_literal());
+        }
         // Finding an operand inside a larger owned member is a memory rule.
         let (Resource::Memory(left_range), Resource::Memory(right_range)) = (left, right) else {
             return false;
         };
+        // Nothing owns a string literal's bytes, so what the state owns is
+        // separate from every part of a literal.
+        for (literal, owned) in [(left, right_range), (right, left_range)] {
+            if self.is_within_string_literal(resources, literal) {
+                return resources
+                    .exact_resource_facts(&Resource::Memory(owned.clone()))
+                    .iter()
+                    .any(ResourceFact::is_own)
+                    || self.held_member_covering_range(resources, owned).is_some();
+            }
+        }
         let (Some((left_entry, left_owner)), Some((right_entry, right_owner))) = (
             self.held_member_covering_range(resources, left_range),
             self.held_member_covering_range(resources, right_range),
         ) else {
             return false;
         };
+        let left_owner = Resource::Memory(left_owner.clone());
+        let right_owner = Resource::Memory(right_owner.clone());
         left_entry != right_entry
-            && !self.resource_separation_conflicts_with_equalities(
-                &Resource::Memory(left_owner.clone()),
-                &Resource::Memory(right_owner.clone()),
-            )
+            && !(left_owner.is_string_literal() && right_owner.is_string_literal())
+            && !self.resource_separation_conflicts_with_equalities(&left_owner, &right_owner)
+    }
+
+    /// Whether `resource` is memory inside a string literal: at the literal,
+    /// or at a pointer that equals one the state views.
+    fn is_within_string_literal(&self, resources: &ResourceContext, resource: &Resource) -> bool {
+        if let Resource::Memory(range) = resource
+            && let AddressBase::StringLiteral { bytes, .. } = &range.base().base
+        {
+            let literal = MemoryRange::object(
+                range.base().with_offset(AddressOffset::constant(0)),
+                crate::kernel::LayoutSize::Bytes(bytes.len() as u32),
+            );
+            return crate::kernel::memory_range_covers(&literal, range, self);
+        }
+        resources
+            .view_occurrences_for_fact(&ResourceFact::View(resource.clone()), self)
+            .into_iter()
+            .filter_map(|view| resources.view_fact_for_occurrence(view))
+            .any(|view| view.resource().is_string_literal())
     }
 
     fn held_member_covering_range<'a>(
@@ -4456,8 +4546,8 @@ impl PureFactContext {
             return false;
         };
         let (Some(left), Some(right)) = (
-            shared_element_index_from_offset(&left.offset, element_width),
-            shared_element_index_from_offset(&right.offset, element_width),
+            self.exact_element_index_from_offset(&left.offset, element_width),
+            self.exact_element_index_from_offset(&right.offset, element_width),
         ) else {
             return false;
         };
@@ -5121,6 +5211,31 @@ impl PureFactContext {
         self.opaque_domain_covers(origin, value.address(), position, bytes)
     }
 
+    /// A member's coverage claim, `defined(&p->f)`, from the coverage the
+    /// state already has of the same bounds: a held range publishes its own.
+    /// C's member selection reads the same evidence (`subobject_paths`).
+    pub(in crate::kernel) fn knows_member_coverage(&self, claim: &Proposition) -> bool {
+        let Proposition::Predicate { arguments, .. } = claim else {
+            return false;
+        };
+        let Some(origin) = arguments
+            .first()
+            .and_then(|argument| argument.pointer_value())
+        else {
+            return false;
+        };
+        if let Some([from, to]) = SubobjectBounds::claimed_position(claim) {
+            return self.opaque_domain_covers(origin.address(), from, to, 0);
+        }
+        let Some((start, count, 1)) = SubobjectBounds::covered_range(claim) else {
+            return false;
+        };
+        let Some(bytes) = count.operand_view().word32_constant() else {
+            return false;
+        };
+        self.opaque_domain_covers(origin.address(), &start, &start, bytes)
+    }
+
     /// Coverage evidence that the opaque domain `origin` contains the
     /// `bytes` at `position`, for a pointer at `address` in that domain.
     pub(in crate::kernel) fn opaque_domain_covers(
@@ -5140,15 +5255,15 @@ impl PureFactContext {
                 let Some(term_source_0 @ Term::ProgramValue(_)) = arguments.first() else {
                     return false;
                 };
-                let (Some(ProgramValue::Pointer(source)),) =
-                    (term_source_0.program_value_native(),)
-                else {
+                let Some(source) = term_source_0.pointer_value() else {
                     return false;
                 };
                 if !self.bounds_owners_equal(origin, source.address()) {
                     return false;
                 }
-                let covered = if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
+                let covered = if let Some([_, to]) = SubobjectBounds::claimed_position(fact) {
+                    bytes == 0 && (position == to || self.pointers_known_equal(position, to))
+                } else if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
                     // A field of the symbolic object these bounds cover is
                     // inside it, by the layout's rule.
                     if crate::kernel::primitives::symbolic_object_covers_field(
@@ -5209,12 +5324,16 @@ impl PureFactContext {
         end: RangeBound<'_>,
         element_width: u32,
     ) -> bool {
-        // An owned range keeps its own base spelling. Once the trusted graph
-        // proves the access names that base, use that spelling for the range
-        // check; a late or transitive equality needs no alias walk. This
-        // changes address matching only: the range still supplies authority
-        // and its bounds still decide whether the access is covered.
-        let resolved = if pointer == base || self.pointers_known_equal(pointer, base) {
+        // An address already in the owner's native base needs no graph
+        // spelling. A retained additive alias can introduce a symbolic zero
+        // displacement that obscures concrete bounds of this same range.
+        // Other bases still use the graph's checked coordinate conversion.
+        let resolved = if pointer.base == base.base
+            && pointer.offset.as_const().is_some()
+            && base.offset.as_const().is_some()
+        {
+            pointer.clone()
+        } else if pointer == base || self.pointers_known_equal(pointer, base) {
             base.clone()
         } else {
             self.equality_graph
@@ -5289,8 +5408,7 @@ impl PureFactContext {
         // smaller elements when the range uses another stride.
         if element_width > 0
             && byte_width.is_multiple_of(element_width)
-            && let Some(index) =
-                pointer.shared_element_index_from_base_with_width(base, element_width)
+            && let Some(index) = self.exact_element_index_from_base(pointer, base, element_width)
         {
             let logical_access_length = byte_width / element_width;
             let exact_within_range = match (
@@ -5352,31 +5470,38 @@ impl PureFactContext {
                 MachineOperandView::Shared(&KernelTerm::int32_literal(element_width)),
             ],
         );
-        if let Some(byte_offset) = shared_pointer_byte_offset_from_base(pointer, &range_base) {
-            let access_end = index_binary(
-                MachineBinaryOp::Add,
+        // `range_bytes` is a residue too. In a range whose ends are in order
+        // it never exceeds the bytes the range really holds; a reversed range
+        // holds none, and its residue can still be positive.
+        let ends_in_order = || {
+            let ends = [end.view(), start.view()];
+            let count = KernelTerm::machine_subtract_folded32(MachineIntegerType::Int32, ends);
+            proves_order(start.view(), end.view(), false)
+                || self.rebuilt_offset_operation_is_exact(
+                    crate::kernel::machine_integer::Operation::Subtract,
+                    ends,
+                ) && proves_order(
+                    MachineOperandView::Shared(&int32_literal_root(0)),
+                    MachineOperandView::Shared(&count),
+                    false,
+                )
+        };
+        if let Some(byte_offset) = self.exact_byte_offset_from_base(pointer, &range_base)
+            && let Some(access_end) = self.nonwrapping_signed_byte_sum_end(
                 byte_offset.operand_view(),
                 MachineOperandView::Shared(&int32_literal_root(byte_width)),
-            );
-            if self.decide_boolean_operand(
+            )
+            && ends_in_order()
+            && self.decide_boolean_operand(
                 index_comparison(
-                    CompareRelation::GreaterEqual,
-                    byte_offset.operand_view(),
-                    MachineOperandView::Shared(&int32_literal_root(0)),
+                    CompareRelation::LessEqual,
+                    access_end.operand_view(),
+                    MachineOperandView::Shared(&range_bytes),
                 )
                 .producer_view(),
             ) == Some(true)
-                && self.decide_boolean_operand(
-                    index_comparison(
-                        CompareRelation::LessEqual,
-                        access_end.operand_view(),
-                        MachineOperandView::Shared(&range_bytes),
-                    )
-                    .producer_view(),
-                ) == Some(true)
-            {
-                return true;
-            }
+        {
+            return true;
         }
         // The same footprint holding a struct-array element's field: the
         // element index and the field are bounded separately.
@@ -5438,7 +5563,7 @@ impl PureFactContext {
         }
 
         if byte_width == 1 && element_width == 1 {
-            let Some(index) = shared_pointer_byte_offset_from_base(pointer, base) else {
+            let Some(index) = self.exact_byte_offset_from_base(pointer, base) else {
                 return false;
             };
             return self.decide_boolean_operand(
@@ -5458,10 +5583,12 @@ impl PureFactContext {
         false
     }
 
-    pub(in crate::kernel) fn ranges_proven_disjoint_from_pointer(
+    /// Whether the `bytes` bytes at `pointer` miss every range.
+    pub(in crate::kernel) fn ranges_proven_disjoint_from_access(
         &self,
         ranges: &[MemoryRange],
         pointer: &Address,
+        bytes: u32,
     ) -> bool {
         // A range the pointer is decided to lie in is never separate from
         // it; find one before any range's separation search runs, since
@@ -5469,7 +5596,31 @@ impl PureFactContext {
         !self.pointer_overlaps_one_of_ranges(ranges, pointer)
             && ranges
                 .iter()
-                .all(|range| self.range_proven_disjoint_from_pointer(range, pointer))
+                .all(|range| self.range_proven_disjoint_from_access(range, pointer, bytes))
+    }
+
+    /// Whether `range` holds the whole access of `bytes` bytes at `pointer`,
+    /// where `contains` places one address on an element of a range: the
+    /// access's first element, and its last when it is wider than one.
+    fn range_holds_access(
+        pointer: &Address,
+        bytes: u32,
+        range: &MemoryRange,
+        contains: impl Fn(&Address, &MemoryRange) -> bool,
+    ) -> bool {
+        if !contains(pointer, range) {
+            return false;
+        }
+        let width = range.element_width().max(1);
+        let elements = bytes.max(1).div_ceil(width);
+        elements == 1
+            || contains(
+                &pointer.offset_by_elements(
+                    MachineOperandView::Shared(&int32_literal_root(elements - 1)),
+                    width,
+                ),
+                range,
+            )
     }
 
     /// Whether the pointer is decided to lie inside one of `ranges` by the
@@ -5505,6 +5656,16 @@ impl PureFactContext {
         pointer: &Address,
         byte_width: u32,
     ) -> bool {
+        let shallowly_holds = |available: &MemoryRange| {
+            Self::range_holds_access(pointer, byte_width, available, |pointer, available| {
+                pointer_in_memory_range_shallow_with_facts(pointer, available, self)
+            })
+        };
+        let directly_holds = |available: &MemoryRange| {
+            Self::range_holds_access(pointer, byte_width, available, |pointer, available| {
+                self.pointer_directly_in_memory_range(pointer, available)
+            })
+        };
         ranges.iter().all(|range| {
             if range.base.blocks_proven_distinct(pointer) {
                 return true;
@@ -5528,15 +5689,22 @@ impl PureFactContext {
                         pointer,
                         self,
                         |pointer, available| {
-                            (!available.has_wide_bounds()
-                                && self.pointer_in_range_by_shallow_fact_graph_with_width(
-                                    pointer,
-                                    available.base(),
-                                    RangeBound::start_of(available),
-                                    RangeBound::end_of(available),
-                                    available.element_width(),
-                                ))
-                                || self.pointer_directly_in_memory_range(pointer, available)
+                            Self::range_holds_access(
+                                pointer,
+                                byte_width,
+                                available,
+                                |pointer, available| {
+                                    (!available.has_wide_bounds()
+                                        && self.pointer_in_range_by_shallow_fact_graph_with_width(
+                                            pointer,
+                                            available.base(),
+                                            RangeBound::start_of(available),
+                                            RangeBound::end_of(available),
+                                            available.element_width(),
+                                        ))
+                                        || self.pointer_directly_in_memory_range(pointer, available)
+                                },
+                            )
                         },
                     )
                 })
@@ -5576,29 +5744,26 @@ impl PureFactContext {
             {
                 Some((left_range, right_range)) => {
                     (memory_range_shallowly_contained_with_facts(range, left_range, self)
-                        && (pointer_in_memory_range_shallow_with_facts(pointer, right_range, self)
-                            || self.pointer_directly_in_memory_range(pointer, right_range))
+                        && (shallowly_holds(right_range) || directly_holds(right_range))
                         || memory_range_shallowly_contained_with_facts(range, right_range, self)
-                            && (pointer_in_memory_range_shallow_with_facts(
-                                pointer, left_range, self,
-                            ) || self.pointer_directly_in_memory_range(pointer, left_range))
-                        || pointer_in_memory_range_shallow_with_facts(pointer, left_range, self)
+                            && (shallowly_holds(left_range) || directly_holds(left_range))
+                        || shallowly_holds(left_range)
                             && memory_range_contained_for_memory_resolution(
                                 range,
                                 right_range,
                                 self,
                             )
-                        || pointer_in_memory_range_shallow_with_facts(pointer, right_range, self)
+                        || shallowly_holds(right_range)
                             && memory_range_contained_for_memory_resolution(
                                 range, left_range, self,
                             )
-                        || self.pointer_directly_in_memory_range(pointer, left_range)
+                        || directly_holds(left_range)
                             && memory_range_contained_for_memory_resolution(
                                 range,
                                 right_range,
                                 self,
                             )
-                        || self.pointer_directly_in_memory_range(pointer, right_range)
+                        || directly_holds(right_range)
                             && memory_range_contained_for_memory_resolution(
                                 range, left_range, self,
                             ))
@@ -5613,8 +5778,9 @@ impl PureFactContext {
             let Some(index) = direct_index else {
                 return false;
             };
-            bitvector_index_outside_range_shallow_view(
+            bitvector_access_outside_range_shallow_view(
                 index.operand_view(),
+                byte_width.max(1).div_ceil(range.element_width().max(1)),
                 RangeBound::start_of(range),
                 RangeBound::end_of(range),
                 range.element_width(),
@@ -5755,16 +5921,29 @@ impl PureFactContext {
     /// segments this answers for are the ones whose addresses do not depend
     /// on field values, and a body that needs a live state simply does
     /// not expand here.
-    fn range_proven_disjoint_from_pointer(&self, range: &MemoryRange, pointer: &Address) -> bool {
+    /// A range is separate from an access only when it misses every byte of
+    /// it, so each rule places the access's `bytes` bytes, not its address.
+    fn range_proven_disjoint_from_access(
+        &self,
+        range: &MemoryRange,
+        pointer: &Address,
+        bytes: u32,
+    ) -> bool {
+        let directly_holds = |available: &MemoryRange| {
+            Self::range_holds_access(pointer, bytes, available, |pointer, available| {
+                self.pointer_directly_in_memory_range(pointer, available)
+            })
+        };
+        let shallowly_holds = |available: &MemoryRange| {
+            Self::range_holds_access(pointer, bytes, available, |pointer, available| {
+                pointer_in_memory_range_shallow_with_facts(pointer, available, self)
+            })
+        };
         if range.base.blocks_proven_distinct(pointer) {
             return true;
         }
         if range.has_wide_bounds() {
-            return self.pointer_access_outside_wide_range(
-                pointer,
-                access_byte_width_for_separation(pointer),
-                range,
-            );
+            return self.pointer_access_outside_wide_range(pointer, bytes, range);
         }
         if self.pointer_overlaps_range_after_path_equality(pointer, range) {
             return false;
@@ -5774,7 +5953,7 @@ impl PureFactContext {
                 range.base(),
                 pointer,
                 |available| memory_range_shallowly_contained_with_facts(range, available, self),
-                |available| self.pointer_directly_in_memory_range(pointer, available),
+                directly_holds,
             )
             .is_some()
         {
@@ -5786,15 +5965,17 @@ impl PureFactContext {
                 pointer,
                 self,
                 |pointer, available| {
-                    (!available.has_wide_bounds()
-                        && self.pointer_in_range_by_shallow_fact_graph_with_width(
-                            pointer,
-                            available.base(),
-                            RangeBound::start_of(available),
-                            RangeBound::end_of(available),
-                            available.element_width(),
-                        ))
-                        || self.pointer_directly_in_memory_range(pointer, available)
+                    Self::range_holds_access(pointer, bytes, available, |pointer, available| {
+                        (!available.has_wide_bounds()
+                            && self.pointer_in_range_by_shallow_fact_graph_with_width(
+                                pointer,
+                                available.base(),
+                                RangeBound::start_of(available),
+                                RangeBound::end_of(available),
+                                available.element_width(),
+                            ))
+                            || self.pointer_directly_in_memory_range(pointer, available)
+                    })
                 },
             )
         };
@@ -5816,18 +5997,12 @@ impl PureFactContext {
                 .find(|proposition| match proposition.memory_separation() {
                     Some((left_range, right_range)) => {
                         (memory_range_shallowly_contained_with_facts(range, left_range, self)
-                            && pointer_in_memory_range_shallow_with_facts(
-                                pointer,
-                                right_range,
-                                self,
-                            )
+                            && shallowly_holds(right_range)
                             || memory_range_shallowly_contained_with_facts(
                                 range,
                                 right_range,
                                 self,
-                            ) && pointer_in_memory_range_shallow_with_facts(
-                                pointer, left_range, self,
-                            ))
+                            ) && shallowly_holds(left_range))
                             && !self
                                 .memory_ranges_overlap_after_base_equality(left_range, right_range)
                     }
@@ -5850,7 +6025,6 @@ impl PureFactContext {
                 signed_index_constant(term)
                     .or_else(|| self.known_signed_constant_after_normalization_view(term))
             };
-            let byte_width = access_byte_width_for_separation(pointer);
             if let (Some(index), Some(start), Some(end)) = (
                 resolve(index.operand_view()),
                 resolve(range.start_operand()),
@@ -5859,7 +6033,7 @@ impl PureFactContext {
                 index,
                 start,
                 end,
-                byte_width,
+                bytes,
                 range.element_width(),
             ) == Some(true)
             {
@@ -5872,10 +6046,9 @@ impl PureFactContext {
             // `ad1a0050`/`b92ab3c0` are what reading a wrapped sum as an order
             // costs. The range's upper side needs no length, because an access
             // at or above `end` extends away from the range.
-            let single_element = crate::kernel::memory_history::access_element_span(
-                byte_width,
-                range.element_width(),
-            ) == Some(1);
+            let single_element =
+                crate::kernel::memory_history::access_element_span(bytes, range.element_width())
+                    == Some(1);
             if single_element
                 && self.decide_boolean_operand(
                     index_comparison(
@@ -5901,7 +6074,7 @@ impl PureFactContext {
             pointer.clone(),
             0u32.into(),
             1u32.into(),
-            4,
+            bytes.max(4),
             RangeIndexKind::Int32,
         );
         if self.memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
@@ -5912,8 +6085,12 @@ impl PureFactContext {
         }
         // Direct address arithmetic on the range's base offset, last: it
         // decides only what the layers above could not name, and each
-        // attempt costs two decisions.
-        if let OffsetView::Add(left, right) = range.base.offset.view() {
+        // attempt costs two decisions. It shows that the range begins after
+        // this address, a gap of one element, so it clears an access only as
+        // wide as an element: byte 3 of an `int` is after its address.
+        if bytes <= range.element_width()
+            && let OffsetView::Add(left, right) = range.base.offset.view()
+        {
             let forward_offset = if self.decide_boolean_operand(
                 StoredConditionTerm::address_offset_equal(&pointer.offset, left).producer_view(),
             ) == Some(true)
@@ -5927,23 +6104,18 @@ impl PureFactContext {
             } else {
                 None
             };
-            if let Some(forward_offset) = forward_offset {
-                let range_start = index_binary(
-                    MachineBinaryOp::Add,
-                    forward_offset.operand_view(),
-                    range.start_operand(),
-                );
-                if self.decide_boolean_operand(
-                    index_comparison(
-                        CompareRelation::LessThan,
-                        MachineOperandView::Shared(&int32_literal_root(0)),
-                        range_start.operand_view(),
-                    )
-                    .producer_view(),
-                ) == Some(true)
-                {
-                    return true;
-                }
+            if let Some(range_start) = forward_offset.and_then(|offset| {
+                crate::kernel::memory_history::forward_range_start(range, &offset, self)
+            }) && self.decide_boolean_operand(
+                index_comparison(
+                    CompareRelation::LessThan,
+                    MachineOperandView::Shared(&int32_literal_root(0)),
+                    range_start.operand_view(),
+                )
+                .producer_view(),
+            ) == Some(true)
+            {
+                return true;
             }
         }
         false
@@ -5966,6 +6138,37 @@ impl PureFactContext {
             );
             return crate::kernel::primitives::wide_memory_range_covers(&available, range, self);
         }
+        // `end - start` and `offset + length` are 32-bit words. A word that is
+        // not negative is the exact number, or the range is reversed and holds
+        // nothing. A negative one can stand for `2^31` elements or more, which
+        // would compare as fitting inside any other range.
+        let is_count =
+            |operation, operands: [MachineOperandView<'_>; 2], word: MachineOperandView<'_>| {
+                self.decide_boolean_operand(
+                    index_comparison(
+                        CompareRelation::LessEqual,
+                        MachineOperandView::Shared(&int32_literal_root(0)),
+                        word,
+                    )
+                    .producer_view(),
+                ) == Some(true)
+                    || self.rebuilt_offset_operation_is_exact(operation, operands)
+            };
+        let length_is_count = |length: &KernelTerm| {
+            is_count(
+                crate::kernel::machine_integer::Operation::Subtract,
+                [range.end_operand(), range.start_operand()],
+                MachineOperandView::Shared(length),
+            )
+        };
+        let sum_is_count =
+            |offset: MachineOperandView<'_>, length: &KernelTerm, sum: MachineOperandView<'_>| {
+                is_count(
+                    crate::kernel::machine_integer::Operation::Add,
+                    [offset, MachineOperandView::Shared(length)],
+                    sum,
+                )
+            };
         if &range.base == base {
             let same_base_timing = crate::instrumentation::OperationTiming::new(
                 "kernel",
@@ -6007,6 +6210,11 @@ impl PureFactContext {
                         )
                         .producer_view(),
                     ) == Some(true)
+                        && sum_is_count(
+                            base_delta.operand_view(),
+                            &range_length,
+                            range_end.operand_view(),
+                        )
                 };
             if self.decide_boolean_operand(
                 index_comparison(
@@ -6017,6 +6225,7 @@ impl PureFactContext {
                 .producer_view(),
             ) == Some(true)
                 && end_is_covered
+                && length_is_count(&range_length)
             {
                 return true;
             }
@@ -6082,6 +6291,12 @@ impl PureFactContext {
                             )
                             .producer_view(),
                         ) == Some(true)
+                        && length_is_count(&range_length)
+                        && sum_is_count(
+                            base_delta.operand_view(),
+                            &range_length,
+                            range_end.operand_view(),
+                        )
                 },
             ) {
                 return true;
@@ -6705,7 +6920,7 @@ mod shallow_composition_separation_tests {
     /// hold them. The shallow checks read the separations filed under the
     /// range's block and the pointer's class (`memory_separations_near`);
     /// they once scanned every stated separation. Only the access check's
-    /// miss is measured: `range_proven_disjoint_from_pointer` goes on to
+    /// miss is measured: `range_proven_disjoint_from_access` goes on to
     /// the memory-resolution range separation, which still scans.
     #[test]
     fn pointer_separation_ignores_unrelated_separations() {
@@ -6725,7 +6940,7 @@ mod shallow_composition_separation_tests {
             });
             assert!(!missed);
             let held = facts.assume_proposition(separate(9_000, 9_001));
-            assert!(held.range_proven_disjoint_from_pointer(&range, &pointer));
+            assert!(held.range_proven_disjoint_from_access(&range, &pointer, 4));
             assert!(held.ranges_directly_disjoint_from_access(
                 std::slice::from_ref(&range),
                 &pointer,

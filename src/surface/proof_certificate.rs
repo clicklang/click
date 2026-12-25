@@ -135,6 +135,7 @@ pub enum ProofStep {
     },
     CheckTerminationCallbacks,
     CloseByFact,
+    CheckUintn(Vec<SyntaxProposition>),
     ArithmeticUsing(Vec<SyntaxProposition>),
 
     Intro,
@@ -387,6 +388,9 @@ impl ProofCertificate {
             } = step
                 && remaining.len() == 0
                 && else_proof.execution_arm == Some(ExecutionArm::Continuation)
+                // A written finish transfers control inside the arm. Moving
+                // its proof after the branch would lose the split it names.
+                && !else_proof.steps().iter().any(|step| matches!(step, ProofStep::Finish))
             {
                 tactics.push(ProofTactic::Branch(ProofBranch {
                     ensuring: None,
@@ -452,17 +456,9 @@ impl ProofCertificate {
                     if matches!(proof.steps(), [ProofStep::CloseByFact]) {
                         continue;
                     }
-                    // A member the planner guarded by earlier members, `have
-                    // g implies m by { intro() { ... } }`, is written as `have
-                    // m`: its guards are established here, and later proofs
-                    // at the back edge, such as the ranking measure's, cite
-                    // the member itself, as the bundle closure publishes it.
-                    let (mut proposition, mut proof) = (proposition, &**proof);
-                    while let SyntaxProposition::Implies(_, consequent) = proposition
-                        && let [ProofStep::IntroBlock { binder: None, body }] = proof.steps()
-                    {
-                        (proposition, proof) = (consequent, body);
-                    }
+                    // A `have` states its declared clause whole: the planner
+                    // introduced any earlier members' guards before it, so a
+                    // guard left here is the invariant's own antecedent.
                     members.push(ProofTactic::Have(ProofHave {
                         name: None,
                         proposition: proposition.clone(),
@@ -918,6 +914,7 @@ impl ProofStep {
             },
             ProofTactic::CloseByFact => Self::CloseByFact,
             ProofTactic::CloseUnreachable => Self::CloseUnreachable,
+            ProofTactic::CheckUintn(premises) => Self::CheckUintn(premises.clone()),
             ProofTactic::ArithmeticUsing(premises) => Self::ArithmeticUsing(premises.clone()),
 
             ProofTactic::Intro => Self::Intro,
@@ -1004,7 +1001,7 @@ impl ProofStep {
             Self::StepProved { step, proof } => ProofTactic::StepProved {
                 step: Box::new(step.to_proof_tactic()),
                 proof: match proof {
-                    StepProofCertificate::By(body) => StepProof::By(body.to_proof_tactics()),
+                    StepProofCertificate::By(body) => StepProof::By(body.to_proof_tactics().into()),
                     StepProofCertificate::Requires(entries) => StepProof::Requires(
                         entries
                             .iter()
@@ -1093,6 +1090,7 @@ impl ProofStep {
             },
             Self::CloseByFact => ProofTactic::CloseByFact,
             Self::CloseUnreachable => ProofTactic::CloseUnreachable,
+            Self::CheckUintn(premises) => ProofTactic::CheckUintn(premises.clone()),
             Self::ArithmeticUsing(premises) => ProofTactic::ArithmeticUsing(premises.clone()),
 
             Self::IntroBlock { binder, body } => ProofTactic::IntroBlock {
@@ -1257,6 +1255,7 @@ impl ProofStep {
                     .as_ref()
                     .map(|proof| proof.to_source_proof()),
                 scope: BinderMap::new(),
+                algebraic_scope: Default::default(),
             })),
         }
     }
@@ -1381,6 +1380,7 @@ pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
         ProofStep::CloseByFact | ProofStep::CloseUnreachable => {
             TacticClass::Simple(SimpleTactic::CloseByFact)
         }
+        ProofStep::CheckUintn(_) => TacticClass::Simple(SimpleTactic::CheckUintn),
         ProofStep::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
         ProofStep::Intro | ProofStep::IntroAs(_) | ProofStep::IntroBinder(_) => {

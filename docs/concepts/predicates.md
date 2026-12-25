@@ -97,6 +97,16 @@ predicate counter_is(c: int32, v: int32) {
 }
 ```
 
+## Predicates are not recursive
+
+A predicate body may not apply its own predicate, directly or through other
+predicates, in any position. `reveal` equates an application with its body,
+so a body such as `not p(x)` for `p(x)` would state a contradiction
+(`mdtests/a_predicate_may_not_apply_itself.md`,
+`mdtests/predicates_may_not_apply_each_other_in_a_cycle.md`). State a
+recursive property with a `Bool` [pure function](pure-functions.md#well-founded-recursion)
+that declares `decreases`.
+
 ## When to define A predicate
 
 Use a predicate when:

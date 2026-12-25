@@ -47,9 +47,12 @@ impl TermClasses {
         id
     }
 
+    /// The operand of a read: the pointer, not its integer address. A freed
+    /// block's address can be a later block's, and frames keep the two
+    /// blocks' cells apart, so equal integer addresses read equal bytes only
+    /// when the pointers are equal.
     pub(super) fn cell_address(&mut self, cell: &Address) -> u64 {
-        let address = self.address(cell.base.clone(), cell.offset.clone()).0;
-        self.read_address(address)
+        self.address(cell.base.clone(), cell.offset.clone()).0
     }
 
     pub(super) fn intern_read(
@@ -60,6 +63,36 @@ impl TermClasses {
     ) -> u64 {
         let head = self.intern_node(Node::Read(version, result));
         self.apply(head, address)
+    }
+
+    /// Substituting a pointer witness into a quantified read leaves the
+    /// read at its written point. Relate it to the ordinary read without
+    /// changing either term. The point's touch index covers the entire
+    /// object of an unknown-size T, including bytes past the model width.
+    pub(super) fn intern_algebraic_read(
+        &mut self,
+        point: &ProgramPoint,
+        pointer: &Address,
+        ty: crate::kernel::AlgebraicType,
+    ) -> u64 {
+        let address = self.cell_address(pointer);
+        let key = point.congruence_read_key();
+        let id = self.intern_read(key, ReadResult::Algebraic(ty.clone()), address);
+        if ty.is_parameter()
+            && point.is_exact_read()
+            && point.has_certified_read_view()
+            && let Some(version) = point
+                .unchanged_since_extent(pointer, crate::kernel::AccessExtent::of_algebraic(&ty))
+            && version.congruence_read_key() != key
+        {
+            let source = self.intern_read(
+                version.congruence_read_key(),
+                ReadResult::Algebraic(ty),
+                address,
+            );
+            self.pending_parameter_reads.push((id, source));
+        }
+        id
     }
 
     /// A pointer's metadata is selected from the cell that supplied the

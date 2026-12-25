@@ -1,8 +1,18 @@
 //! Structural hypotheses follow the checked declaration and ordinary match scopes.
 use super::*;
 use crate::surface::proof::pure_theorems::{
-    PureStructuralInductionApplication, structural_induction_hypothesis_substitution,
+    PureInductionSetup, PureStructuralInductionApplication,
+    structural_induction_hypothesis_substitution,
 };
+
+/// What the induction theorem's parameters stand for in one instance of its
+/// statement.
+struct TheoremStatementAt {
+    values: ProgramValueBindings,
+    array_refs: ClickArrayRefs,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
+    integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+}
 
 impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn uses_structural_induction(&self) -> bool {
@@ -83,11 +93,62 @@ impl<'a> Proof<'a> {
             hypothesis,
             arguments,
         )?;
-        // The hypothesis is the theorem's own statement at these arguments:
-        // its clauses are lowered with the substituted parameters bound to
-        // the arguments' values here, every other parameter to its own.
-        let arguments = parameters
+        // The hypothesis is the theorem's own statement at these arguments.
+        let statement = self.theorem_statement_at(setup, &substitution, &case.algebraic_values)?;
+        let lower = |proposition: &SyntaxProposition, description: &str| {
+            self.lower_theorem_clause_at(&statement, proposition, description)
+        };
+        // The written instance spells each premise for diagnostics only.
+        let mut kernel_premises = Vec::new();
+        let mut surface_premises = Vec::new();
+        for requirement in &setup.surface_requires {
+            let premise = lower(requirement, "structural induction premise")?;
+            if !kernel_premises.contains(&premise) {
+                kernel_premises.push(premise);
+                surface_premises.push(
+                    substitute_click_proposition(requirement, &substitution)
+                        .map_err(ClickError::new)?,
+                );
+            }
+        }
+        let conclusion = lower(&setup.surface_goal, "structural induction conclusion")?;
+        let implication = kernel_premises
             .iter()
+            .rev()
+            .fold(conclusion.clone(), |body, premise| {
+                let body = crate::kernel::stated_loadable_span_guards(premise)
+                    .into_iter()
+                    .rev()
+                    .fold(body, |body, guard| {
+                        Proposition::Implies(Box::new(guard), Box::new(body))
+                    });
+                Proposition::Implies(Box::new(premise.clone()), Box::new(body))
+            });
+        Ok(PureStructuralInductionApplication {
+            kernel_premises,
+            surface_premises,
+            implication,
+            conclusion,
+        })
+    }
+
+    /// The arguments of the induction theorem's statement: a parameter
+    /// `substitution` names takes its argument's value here, and every other
+    /// parameter keeps its own. The clauses are lowered with these values, not
+    /// rewritten, so no name in an argument falls under a clause's binder.
+    fn theorem_statement_at(
+        &self,
+        setup: &PureInductionSetup,
+        substitution: &BTreeMap<String, SyntaxTerm>,
+        fields: &PersistentBinderMap<SpecAlgebraicExpression>,
+    ) -> Result<TheoremStatementAt, ClickError> {
+        let ProofContext::Pure(context) = self.context.as_ref() else {
+            return Err(self.step_error("induction application requires a pure theorem proof"));
+        };
+        let arguments = setup
+            .structural_parameters
+            .iter()
+            .flatten()
             .filter_map(|parameter| {
                 substitution
                     .get(parameter.name())
@@ -111,7 +172,7 @@ impl<'a> Proof<'a> {
             .iter()
             .filter_map(|name| {
                 self.known_algebraic_value(name)
-                    .or_else(|| case.algebraic_values.get(name))
+                    .or_else(|| fields.get(name))
                     .cloned()
                     .map(|value| (name.clone(), value))
             })
@@ -156,54 +217,38 @@ impl<'a> Proof<'a> {
         for (name, value) in bound_integers.iter() {
             integer_values = integer_values.with_inserted(name.clone(), value.clone());
         }
-        let lower = |proposition: &SyntaxProposition, description: &str| {
-            super::super::pure_theorems::lower_pure_theorem_proposition_recording_introductions(
-                context.claim_label.printed(),
-                proposition,
-                self.facts().assumptions(),
-                ContractEnvironment::new(&values, &array_refs)
-                    .with_click_parameter_types(&theorem.native_parameter_types),
-                &algebraic_values,
-                &integer_values,
-                &PersistentBinderMap::default(),
-                &theorem.point,
-                context.spec_definitions,
-            )
-            .map(|(proposition, _)| proposition)
-            .map_err(|message| self.step_error(format!("could not lower {description}: {message}")))
-        };
-        // The written instance spells each premise for diagnostics only.
-        let mut kernel_premises = Vec::new();
-        let mut surface_premises = Vec::new();
-        for requirement in &setup.surface_requires {
-            let premise = lower(requirement, "structural induction premise")?;
-            if !kernel_premises.contains(&premise) {
-                kernel_premises.push(premise);
-                surface_premises.push(
-                    substitute_click_proposition(requirement, &substitution)
-                        .map_err(ClickError::new)?,
-                );
-            }
-        }
-        let conclusion = lower(&setup.surface_goal, "structural induction conclusion")?;
-        let implication = kernel_premises
-            .iter()
-            .rev()
-            .fold(conclusion.clone(), |body, premise| {
-                let body = crate::kernel::stated_loadable_span_guards(premise)
-                    .into_iter()
-                    .rev()
-                    .fold(body, |body, guard| {
-                        Proposition::Implies(Box::new(guard), Box::new(body))
-                    });
-                Proposition::Implies(Box::new(premise.clone()), Box::new(body))
-            });
-        Ok(PureStructuralInductionApplication {
-            kernel_premises,
-            surface_premises,
-            implication,
-            conclusion,
+        Ok(TheoremStatementAt {
+            values,
+            array_refs,
+            algebraic_values,
+            integer_values,
         })
+    }
+
+    fn lower_theorem_clause_at(
+        &self,
+        statement: &TheoremStatementAt,
+        clause: &SyntaxProposition,
+        description: &str,
+    ) -> Result<Proposition, ClickError> {
+        let ProofContext::Pure(context) = self.context.as_ref() else {
+            return Err(self.step_error("induction application requires a pure theorem proof"));
+        };
+        let theorem = &context.theorem_context;
+        super::super::pure_theorems::lower_pure_theorem_proposition_recording_introductions(
+            context.claim_label.printed(),
+            clause,
+            self.facts().assumptions(),
+            ContractEnvironment::new(&statement.values, &statement.array_refs)
+                .with_click_parameter_types(&theorem.native_parameter_types),
+            &statement.algebraic_values,
+            &statement.integer_values,
+            &PersistentBinderMap::default(),
+            &theorem.point,
+            context.spec_definitions,
+        )
+        .map(|(proposition, _)| proposition)
+        .map_err(|message| self.step_error(format!("could not lower {description}: {message}")))
     }
 
     /// The ordinary match's checked constructor equation specializes the
@@ -328,13 +373,33 @@ impl<'a> Proof<'a> {
         let entered = self.with_kernel_state(self.state.with_locals(locals));
         let mut facts = entered.facts().clone();
         let mut added = Vec::new();
-        let equality = entered.structural_case_equality(source, arm);
-        for requirement in &setup.surface_requires {
-            if let Some(specialized) =
-                rewrite_click_proposition_by_surface_equality(requirement, &equality)
-            {
-                let premise = entered
-                    .lower_surface_proposition(&specialized, "constructor theorem requirement")?;
+        let mentions_parameter = |requirement: &&SyntaxProposition| {
+            let mut names = BTreeSet::new();
+            collect_click_proposition_referenced_names(requirement, &mut names);
+            names.contains(&setup.parameter)
+        };
+        let specialized = setup
+            .surface_requires
+            .iter()
+            .filter(mentions_parameter)
+            .collect::<Vec<_>>();
+        if !specialized.is_empty() {
+            let SyntaxProposition::Comparison { right, .. } =
+                entered.structural_case_equality(source, arm)
+            else {
+                unreachable!("a constructor case is an equality")
+            };
+            let statement = entered.theorem_statement_at(
+                setup,
+                &BTreeMap::from([(setup.parameter.clone(), right)]),
+                &PersistentBinderMap::default(),
+            )?;
+            for requirement in specialized {
+                let premise = entered.lower_theorem_clause_at(
+                    &statement,
+                    requirement,
+                    "constructor theorem requirement",
+                )?;
                 facts = facts.with_kernel_checked_fact(premise.clone());
                 added.push(premise);
             }

@@ -121,12 +121,13 @@ applies those contracts as explicit assumptions, so the callee implementation
 is not checked by Click and its preconditions remain caller obligations. The
 standard library includes narrow byte-oriented contracts for `memcpy`,
 `memcmp`, `memset`, `strcmp`, and `strlen`. `click verify` reports the transitive external
-assumptions used by each verified function. The standard-library `memcpy`
-declaration additionally carries a checked representation-copy effect: a copy
-that covers the complete representation of an initialized source cell
-establishes that cell's value at the mapped destination offset. The effect is
-bound to that exact declaration, so a user function named `memcpy` does not
-acquire it, and a partial, unaligned, or untyped copy establishes no typed
+assumptions used by each verified function. A direct contract can promise
+[representation equality](../../internals/byte-representation.md#the-representation-copy-effect)
+between the final destination and entry source. The C `memcpy` interface
+uses this guarantee. A wrapper can use an ordinary call postcondition to
+establish it. A byte loop can prove it for an initialized source by joining
+the copied prefix or suffix to one more byte.
+A partial, unaligned or untyped copy establishes no typed
 value. These contracts describe only
 supported C types; `void *` dereference or ownership and unbounded string
 viewability remain outside the model. `memcpy` and `memcmp` read under
@@ -257,7 +258,11 @@ needs no `separate(...)` for them
 (`mdtests/a_views_clause_is_separate_from_an_owns_clause.md`). Two `views`
 clauses, or `viewable(...)` facts, may name overlapping memory: add
 `separate(memory(...), memory(...))` when a proof depends on their
-non-overlap.
+non-overlap. The pieces one resource owns are separate from one another in a
+`views` clause too. A call that names one object for two of them is refused
+(`mdtests/one_cell_does_not_back_a_view_of_a_pair.md`); give each its own
+`views` clause where the arguments may be one object
+(`mdtests/a_view_of_a_pair_is_lent_from_separate_pieces.md`).
 
 ## Requirements cannot freely read memory
 

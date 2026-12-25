@@ -39,7 +39,7 @@ void subtract_assign(struct FeeFrac* self, struct FeeFrac* other) {
     ensures self->fee == 0i64;
     ensures self->size == 0;
 } by {
-    apply(click::separation::separate_adjacent_ranges(self as (int32 *), 0, 2, 4));
+    apply(click::separation::separate_adjacent_ranges(self as (int32 *), (0 : int32), 2, 4));
     have contains(memory(self->size), memory((&self->size)[0..1])) by { close(); }
     apply(click::separation::contains_refl(memory(self->fee)));
     apply(click::separation::separate_restrict(memory(self->fee), memory(self->size),
@@ -70,7 +70,7 @@ void add_assign(struct FeeFrac* self, struct FeeFrac* other) {
     ensures to_integer(self->fee) == to_integer(old(self->fee) + old(self->fee));
     ensures to_integer(self->size) == to_integer(old(self->size) + old(self->size));
 } by {
-    apply(click::separation::separate_adjacent_ranges(self as (int32 *), 0, 2, 4));
+    apply(click::separation::separate_adjacent_ranges(self as (int32 *), (0 : int32), 2, 4));
     have contains(memory(self->size), memory((&self->size)[0..1])) by { close(); }
     apply(click::separation::contains_refl(memory(self->fee)));
     apply(click::separation::separate_restrict(memory(self->fee), memory(self->size),

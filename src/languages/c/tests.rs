@@ -579,7 +579,7 @@ fn c_linux_sequential_access_primitives_lower_to_ordered_kernel_accesses() {
 #define WRITE_ONCE(x, value) ({ typeof(x) __value = (value); (*(volatile typeof(x) *)&(x)) = __value; __value; })
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
-#define rcu_assign_pointer(p, v) ({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })
+#define rcu_assign_pointer(p, v) ({ typeof(p) __new = (v); WRITE_ONCE(p, __new); })
 int32 run(int32 value) {
     value = WRITE_ONCE(value, likely(value) + 1);
     rcu_assign_pointer(value, value);
@@ -3814,14 +3814,33 @@ fn c_typeof_preserves_pointer_tags_and_const_qualification() {
 }
 
 #[test]
-fn c_builtin_expect_is_an_identity_and_unknown_builtins_fail() {
+fn c_builtin_expect_returns_its_value_as_long_and_unknown_builtins_fail() {
     let functions =
-        syntax::parse_functions("int32 run(int32 value) { return __builtin_expect(value, 1); }")
-            .expect("__builtin_expect should preserve the first operand");
+        syntax::parse_functions("long run(int32 value) { return __builtin_expect(value, 1); }")
+            .expect("__builtin_expect should convert the first operand");
     assert!(matches!(
         functions[0].body(),
-        syntax::CStatement::Return(syntax::CExpression::Variable(name), _) if name.source_name() == "value"
+        syntax::CStatement::Return(
+            syntax::CExpression::Cast {
+                expression,
+                interface_type: crate::languages::interface::InterfaceType::Int64(
+                    super::target::LongRank::Long
+                ),
+                ..
+            },
+            _
+        ) if matches!(&**expression, syntax::CExpression::Variable(name) if name.source_name() == "value")
     ));
+
+    let error = syntax::parse_functions(
+        "int32 run(int32 *value) { if (__builtin_expect(value, 1)) return 1; return 0; }",
+    )
+    .expect_err("a pointer does not convert to long");
+    assert!(
+        error.message().contains("a pointer does not convert"),
+        "{}",
+        error.message()
+    );
 
     let error = syntax::parse_functions(
         "int32 helper() { return 1; } int32 run(int32 value) { return __builtin_expect(value, helper()); }",
@@ -4769,6 +4788,39 @@ fn c_syntax_accepts_a_local_declaration_list() {
         "#,
     )
     .expect("a local declaration may contain multiple initialized declarators");
+}
+
+/// C writes a pointer `*` with its declarator, so a later declarator never
+/// takes the first one's.
+#[test]
+fn c_syntax_refuses_a_later_declarator_of_another_pointer_depth() {
+    for (declaration, accepted) in [
+        ("int x, y; int *p = &x, *q = &y;", true),
+        ("static int *p, *q;", true),
+        ("static int *p, q;", false),
+        ("static int p, *q;", false),
+        ("for (int *p = 0, *q = 0; p; ) { p = q; }", true),
+        ("for (int *p = 0, q = 0; p; ) { q = 1; }", false),
+    ] {
+        let source = format!("int f(void) {{ {declaration} return 0; }}");
+        let parsed = syntax::parse_function(&source);
+        assert_eq!(parsed.is_ok(), accepted, "{declaration}: {parsed:?}");
+    }
+    for (declaration, accepted) in [
+        ("int *p, *q;", true),
+        ("int *p, q;", false),
+        ("int p, *q;", false),
+        ("int x; int *const p = &x, *q = &x;", false),
+        ("struct s { int *a, *b; int c; };", true),
+        ("struct s { int *a, b; int c; };", false),
+        ("struct s { int *a[2], b; };", false),
+        ("union u { int *a, *b; };", true),
+        ("union u { int *a, b; };", false),
+    ] {
+        let source = format!("{declaration} int f(void) {{ return 0; }}");
+        let parsed = syntax::parse_function(&source);
+        assert_eq!(parsed.is_ok(), accepted, "{declaration}: {parsed:?}");
+    }
 }
 
 #[test]
@@ -10275,24 +10327,21 @@ fn c_synthesized_aggregate_copy_fields_have_no_source_ids() {
         "#,
     )
     .expect("aggregate copy should parse");
-    fn assert_synthesized_fields_are_unidentified(statement: &syntax::CStatement) -> usize {
+    // The copy is one statement. It synthesizes no field read that could
+    // carry the source id of an expression the program never wrote.
+    fn count_copies(statement: &syntax::CStatement) -> usize {
         match statement {
-            syntax::CStatement::Store { value, .. } => {
-                assert!(value.field_source().is_none());
+            syntax::CStatement::AggregateCopy { target, source, .. } => {
+                assert!(target.field_source().is_none());
+                assert!(source.field_source().is_none());
                 1
             }
-            syntax::CStatement::Seq(first, second) => {
-                assert_synthesized_fields_are_unidentified(first)
-                    + assert_synthesized_fields_are_unidentified(second)
-            }
+            syntax::CStatement::Store { .. } => panic!("a field was copied on its own"),
+            syntax::CStatement::Seq(first, second) => count_copies(first) + count_copies(second),
             _ => 0,
         }
     }
-    assert_eq!(
-        assert_synthesized_fields_are_unidentified(function.body()),
-        2,
-        "each scalar aggregate-copy store should carry an explicitly absent source"
-    );
+    assert_eq!(count_copies(function.body()), 1);
 }
 
 #[test]
@@ -13433,7 +13482,7 @@ fn struct_constant_array_lengths_reject_invalid_values() {
 }
 
 #[test]
-fn c_nothrow_leaf_and_const_attributes_accept_aliases_lists_and_repeated_groups() {
+fn c_nothrow_and_leaf_attributes_accept_aliases_lists_and_repeated_groups() {
     for attributes in [
         "__attribute__((leaf))",
         "__attribute__((__leaf__))",
@@ -13444,9 +13493,6 @@ fn c_nothrow_leaf_and_const_attributes_accept_aliases_lists_and_repeated_groups(
         "__attribute__((__nothrow__))",
         "__attribute__((nothrow, __nothrow__))",
         "__attribute__((nothrow)) __attribute__((__nothrow__))",
-        "__attribute__((const))",
-        "__attribute__((__const__))",
-        "__attribute__((__nothrow__, __leaf__)) __attribute__((__const__))",
     ] {
         for (prefix, suffix) in [(attributes, ""), ("", attributes)] {
             let definition =
@@ -13472,6 +13518,117 @@ fn c_nothrow_leaf_and_const_attributes_accept_aliases_lists_and_repeated_groups(
         syntax::validate_header(&source, &source::ExpandedLineMap::empty()).unwrap();
         syntax::parse_functions(&source).unwrap();
     }
+}
+
+/// Compilers act on these promises and Click does not check them, so a file
+/// may declare such a function but not define, call or name it, whichever
+/// declaration carries the attribute.
+#[test]
+fn c_unchecked_promises_are_refused_on_defined_and_used_functions() {
+    for (attributes, name) in [
+        ("__attribute__((const))", "const"),
+        ("__attribute__((__const__))", "const"),
+        (
+            "__attribute__((__nothrow__, __leaf__)) __attribute__((__const__))",
+            "const",
+        ),
+        ("__attribute__((nonnull))", "nonnull"),
+        ("__attribute__((__nonnull__ (1)))", "nonnull"),
+        ("__attribute__((noreturn))", "noreturn"),
+        ("__attribute__((cold, __noreturn__))", "noreturn"),
+    ] {
+        let plain = "extern int f(int *p);";
+        let keep = "int keep(int x) { return x; }";
+        let call = "int caller(int *p) { return f(p); }";
+        let address =
+            "typedef int fn(int *); int take(fn *g); int caller(void) { return take(f); }";
+        let definition = "int f(int *p) { return 1; }";
+        for prototype in [
+            format!("extern {attributes} int f(int *p);"),
+            format!("extern int f(int *p) {attributes};"),
+        ] {
+            syntax::validate_header(&prototype, &source::ExpandedLineMap::empty()).unwrap();
+            for accepted in [
+                format!("{prototype} {keep}"),
+                format!("{prototype} int other(int *p); int caller(int *p) {{ return other(p); }}"),
+            ] {
+                syntax::parse_functions(&accepted)
+                    .unwrap_or_else(|error| panic!("{accepted}: {error}"));
+            }
+            for refused in [
+                format!("{prototype} {definition}"),
+                format!("{prototype} {call}"),
+                format!("{prototype} {address}"),
+                format!("{definition} {prototype}"),
+                format!("{plain} {call} {prototype}"),
+                format!("{plain} {address} {prototype}"),
+            ] {
+                let error = syntax::parse_functions(&refused)
+                    .expect_err(&refused)
+                    .to_string();
+                assert!(
+                    error.contains(&format!(
+                        "function `f` is declared with the GNU attribute `{name}`, and this file defines or uses it"
+                    )),
+                    "{refused}: {error}"
+                );
+            }
+        }
+        for definition in [
+            format!("{attributes} int f(int *p) {{ return 1; }}"),
+            format!("static {attributes} int f(int *p) {{ return 1; }}"),
+            format!("static inline {attributes} int f(int *p) {{ return 1; }}"),
+            format!("int f(int *p) {attributes} {{ return 1; }}"),
+        ] {
+            let error = syntax::parse_functions(&definition)
+                .expect_err(&definition)
+                .to_string();
+            assert!(error.contains("does not check the promise"), "{error}");
+        }
+    }
+    for accepted in [
+        "int f(int *restrict p); int f(int *p) { return 1; }",
+        "int f(int *restrict p); int g(int *p) { return f(p); }",
+    ] {
+        syntax::parse_functions(accepted).unwrap_or_else(|error| panic!("{accepted}: {error}"));
+    }
+    for refused in [
+        "int f(int *restrict p) { return 1; }",
+        "int f(int *p) { int *restrict q = p; return 1; }",
+        "int f(int x) { return *(int *restrict)&x; }",
+        "struct s { int *__restrict p; }; int f(int x) { return x; }",
+        "int *__restrict__ shared; int f(int x) { return x; }",
+        "typedef int *restrict alias; int f(alias p) { return 1; }",
+    ] {
+        let error = syntax::parse_functions(refused)
+            .expect_err(refused)
+            .to_string();
+        assert!(
+            error.contains("`restrict` is supported only in a prototype"),
+            "{refused}: {error}"
+        );
+    }
+}
+
+/// A library function's declaration may carry a promise that its Click
+/// contract implies, and no other.
+#[test]
+fn c_library_functions_may_carry_only_the_promises_their_contracts_imply() {
+    let memset = "void *memset(void *s, int c, unsigned long n)";
+    let call = "void f(char *p) { memset(p, 0, 1); }";
+    syntax::parse_functions(&format!("{memset} __attribute__((nonnull(1))); {call}")).unwrap();
+    for attribute in ["const", "noreturn"] {
+        syntax::parse_functions(&format!("{memset} __attribute__(({attribute})); {call}"))
+            .expect_err(attribute);
+    }
+    let fabs = "double fabs(double x)";
+    let call = "double f(double x) { return fabs(x); }";
+    syntax::parse_functions(&format!("{fabs} __attribute__((const)); {call}")).unwrap();
+    syntax::parse_functions(&format!("{fabs} __attribute__((noreturn)); {call}")).unwrap_err();
+    syntax::parse_functions(
+        "void free(void *p) __attribute__((nonnull)); void f(void *p) { free(p); }",
+    )
+    .unwrap_err();
 }
 
 #[test]
@@ -13654,7 +13811,7 @@ fn parse_import_with(source: &str, promises: syntax::PromiseAttributes) -> Resul
 
 /// Under an optimizing option profile, the attributes and qualifiers GCC's
 /// optimizer trusts as unchecked promises are refused with their location;
-/// without one they are accepted as before.
+/// without one they are accepted on declarations the file does not use.
 #[test]
 fn optimizing_imports_refuse_optimizer_promises() {
     use syntax::PromiseAttributes::{Accept, Refuse};
@@ -13677,7 +13834,7 @@ fn optimizing_imports_refuse_optimizer_promises() {
         ),
         (
             "noreturn",
-            "extern void die(void) __attribute__((noreturn));\nint32 keep(int32 x) { if (x) die(); return x; }\n",
+            "extern void die(void) __attribute__((noreturn));\nint32 keep(int32 x) { return x; }\n",
         ),
         (
             "returns_twice",
@@ -13685,7 +13842,7 @@ fn optimizing_imports_refuse_optimizer_promises() {
         ),
         (
             "__noreturn__",
-            "int32 keep(int32 x) {\n    __attribute__((__noreturn__)) extern void die(void);\n    if (x) die();\n    return x;\n}\n",
+            "int32 keep(int32 x) {\n    __attribute__((__noreturn__)) extern void die(void);\n    return x;\n}\n",
         ),
     ] {
         let error = parse_import_with(source, Refuse).expect_err(attribute);
@@ -13699,22 +13856,33 @@ fn optimizing_imports_refuse_optimizer_promises() {
             .unwrap_or_else(|error| panic!("{attribute} without optimization: {error}"));
     }
 
-    // A `noreturn` definition is refused too.
-    let error = parse_import_with(
+    // A definition or a call is refused at every level.
+    for source in [
         "__attribute__((noreturn)) void stop(void) { stop(); }\n",
-        Refuse,
-    )
-    .unwrap_err();
-    assert!(error.contains("`noreturn` is refused"), "{error}");
+        "extern void die(void) __attribute__((noreturn));\nint32 keep(int32 x) { if (x) die(); return x; }\n",
+        "int32 keep(int32 x) {\n    __attribute__((__noreturn__)) extern void die(void);\n    if (x) die();\n    return x;\n}\n",
+    ] {
+        let error = parse_import_with(source, Refuse).unwrap_err();
+        assert!(
+            error.contains("noreturn__` is refused") || error.contains("`noreturn` is refused"),
+            "{error}"
+        );
+        let error = parse_import_with(source, Accept).unwrap_err();
+        assert!(
+            error.contains("with the GNU attribute `noreturn`"),
+            "{error}"
+        );
+    }
 
     // `restrict` is a promise about aliasing.
-    let restrict = "int32 first(int32 *restrict p) { return p[0]; }\n";
+    let restrict = "extern int32 first(int32 *restrict p);\nint32 keep(int32 x) { return x; }\n";
     let error = parse_import_with(restrict, Refuse).unwrap_err();
     assert!(
         error.contains("`restrict` is refused under an optimizing compiler-option profile"),
         "{error}"
     );
     parse_import_with(restrict, Accept).unwrap();
+    parse_import_with("int32 first(int32 *restrict p) { return p[0]; }\n", Accept).unwrap_err();
 }
 
 /// Attributes and builtins GCC trusts that the frontend refuses in every
@@ -14735,19 +14903,21 @@ fn memory_library_arguments_use_implicit_byte_views_only_for_library_declaration
             _ => None,
         }
     }
-    for (declaration, adapted) in [
+    for (name, declaration, adapted) in [
         (
+            "memcpy",
             "void *memcpy(void *d, const void *s, unsigned long n);",
             true,
         ),
         (
-            "static void *memcpy(void *d, const void *s, unsigned long n) { return d; }",
+            "my_memcpy",
+            "static void *my_memcpy(void *d, const void *s, unsigned long n) { return d; }",
             false,
         ),
     ] {
         let source = format!(
             "{declaration} unsigned int copy(unsigned int value) {{ \
-             unsigned int out; memcpy(&out, &value, sizeof(out)); return out; }}"
+             unsigned int out; {name}(&out, &value, sizeof(out)); return out; }}"
         );
         let functions = syntax::parse_functions(&source).unwrap();
         let arguments = call_arguments(functions.last().unwrap().body()).unwrap();
@@ -15203,5 +15373,156 @@ fn static_array_addresses_do_not_require_the_callee_local_bindings() {
             })
             .unwrap();
         crate::kernel::test_terms::assert_static_array_decay(binding);
+    }
+}
+
+/// A compiler replaces an external definition with a builtin's name and
+/// machine type. One at another type, a static one, or a mere declaration is
+/// accepted.
+#[test]
+fn external_objects_named_as_library_functions_are_refused() {
+    let parse = |source: &str| {
+        parse_import_with(source, syntax::PromiseAttributes::Accept)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    for source in [
+        "int strlen;",
+        "extern int strlen; int strlen = 5;",
+        "int memcpy[4];",
+        "struct s { int a; }; struct s free;",
+        "struct s { int a; }; struct s puts[2];",
+        "int first, stdout;",
+    ] {
+        let error = parse(source).expect_err(source);
+        assert!(
+            error
+                .to_string()
+                .contains("with external linkage is not supported"),
+            "{source}: {error}"
+        );
+    }
+    // The compiler's own calls can reach a `static` one of these names.
+    for (source, advised) in [
+        ("int memcpy;", false),
+        ("int puts;", false),
+        ("int free;", true),
+        (
+            "void *memset(void *p, int c, unsigned long n) { return p; }",
+            false,
+        ),
+        ("void free(void *p) { }", true),
+    ] {
+        let error = parse(source).expect_err(source);
+        assert_eq!(
+            error.contains("with `static`"),
+            advised,
+            "{source}: {error}"
+        );
+    }
+    for source in [
+        "static int strlen;",
+        "extern int strlen;",
+        "int index; int log; int time;",
+        "int f(void) { int strlen; strlen = 7; return strlen; }",
+    ] {
+        parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
+#[test]
+fn external_definitions_that_compilers_replace_are_refused() {
+    let parse = |source: &str| {
+        parse_import_with(source, syntax::PromiseAttributes::Accept)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    for (name, source) in [
+        ("abs", "int abs(int x) { return 7; }"),
+        ("abs", "unsigned abs(int x) { return 7; }"),
+        ("llabs", "long llabs(long x) { return 7; }"),
+        ("finite", "int finite(double x) { return 7; }"),
+        ("sqrtf", "float sqrtf(float x) { return x; }"),
+        ("atoi", "int atoi(const char *s) { return 7; }"),
+        ("ffsl", "int ffsl(int x) { return 7; }"),
+        ("exit", "int exit(long x) { return 7; }"),
+        ("putchar", "int putchar(int c) { return 7; }"),
+        ("puts", "void puts(short a, float b) {}"),
+        ("fwrite", "void fwrite(void) {}"),
+        (
+            "remove",
+            "struct n { int v; }; int remove(struct n *p) { return 7; }",
+        ),
+        ("access", "int access(int *p, int k) { return 7; }"),
+        ("rewind", "void rewind(int *p) {}"),
+        ("floorl", "float floorl(double x) { return 7.0f; }"),
+        (
+            "abs",
+            "struct b { int v; }; int abs(struct b x) { return 7; }",
+        ),
+        (
+            "abs",
+            "struct b { int v; }; struct b abs(int x) { struct b y; y.v = 7; return y; }",
+        ),
+        (
+            "access",
+            "struct b { int *p; int k; }; int access(struct b x) { return 7; }",
+        ),
+        (
+            "perror",
+            "struct b { long x, y, z; }; struct b perror(void) { struct b r; r.x = 7; return r; }",
+        ),
+    ] {
+        let error = parse(source).expect_err(source);
+        let expected = format!("definition of `{name}` with external linkage is not supported");
+        assert!(error.contains(&expected), "{source}: {error}");
+    }
+    for source in [
+        "int abs(int x);",
+        "static int abs(int x) { return 7; }",
+        "int abs(long x) { return 7; }",
+        "int abs(int x, int y) { return 7; }",
+        "long remainder(long n, long d) { return 7; }",
+        "int isnan(float x) { return 7; }",
+        "double lgamma(double x) { return 7.0; }",
+        "int remove(int *list, int x) { return 7; }",
+        "void remove(int *p) {}",
+        "static int remove(int *p) { return 7; }",
+        "unsigned char read(const unsigned char *p, unsigned long n, unsigned long i) { return 7; }",
+        "struct b { int v; }; int read(struct b x) { return x.v; }",
+        "int abs(short x) { return 7; }",
+    ] {
+        parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
+/// GCC and Clang emit calls to these for statements that never name them, and
+/// a `static` definition in the file is what those calls reach.
+#[test]
+fn static_definitions_of_functions_compilers_call_implicitly_are_refused() {
+    let parse = |source: &str| {
+        parse_import_with(source, syntax::PromiseAttributes::Accept)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    for (name, tail) in [
+        ("memcpy", "(void *a, const void *b, unsigned long n)"),
+        ("memmove", "(void *a, const void *b, unsigned long n)"),
+        ("memset", "(void *a, int b, unsigned long n)"),
+        ("memcmp", "(const void *a, const void *b, unsigned long n)"),
+    ] {
+        let result = if name == "memcmp" { "int" } else { "void *" };
+        let source = format!("static {result} {name}{tail} {{ return 0; }}");
+        let error = parse(&source).expect_err(&source);
+        let expected = format!("`static` definition of `{name}` is not supported");
+        assert!(error.contains(&expected), "{source}: {error}");
+        let renamed = source.replace(name, &format!("my_{name}"));
+        parse(&renamed).unwrap_or_else(|error| panic!("{renamed}: {error}"));
+        for object in ["int @ = 3;", "int @[4];", "int first, @;"] {
+            let source = format!("static {}", object.replace('@', name));
+            let error = parse(&source).expect_err(&source);
+            let expected = format!("`static` global `{name}` is not supported");
+            assert!(error.contains(&expected), "{source}: {error}");
+        }
     }
 }

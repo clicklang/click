@@ -27,7 +27,7 @@ int32 s(int32 j) {
     step();
     step();
     have separate(memory(t[j + 1]), memory(t[0])) by {
-        apply(separation::separate_elements(t, j + 1, 0));
+        apply(separation::separate_elements(t, (j + 1 : int32), 0));
     }
     have separate(statement(2).footprint, memory(t[0])) by {
         deduce(separate(memory(t[j + 1]), memory(t[0])));

@@ -106,14 +106,14 @@ pub(crate) enum SurfaceTerm {
     /// `~operand`, which exists only on machine words.
     BitwiseNot { operand: Box<SurfaceTerm> },
     /// C pointer arithmetic: `pointer` moved by `elements` whole elements of
-    /// `element_width` bytes, backward when `backward` (`p - k`). The width
-    /// is the pointee's size, which elaboration reads from the pointer's
+    /// `element_width` bytes, backward (`p - k`) when `backward` gives `k`'s
+    /// type. The width is the pointee's size, which elaboration reads from the pointer's
     /// type.
     PointerStep {
         pointer: Box<SurfaceTerm>,
         elements: Box<SurfaceTerm>,
         element_width: u32,
-        backward: bool,
+        backward: Option<super::ProgramType>,
     },
     /// `array[index]` for a C name `array`, possibly read at another state:
     /// the element read at the type the name's declaration gives its
@@ -136,6 +136,12 @@ pub(crate) enum SurfaceTerm {
     EnumValue {
         enum_type: crate::kernel::TypeParameterName,
         value: Box<SurfaceTerm>,
+    },
+    /// A typed calculation or observation at a rigid unsigned parameter.
+    Unsigned {
+        parameter: crate::kernel::TypeParameterName,
+        op: crate::kernel::machine_integer::uintn::Operator,
+        operands: Vec<SurfaceTerm>,
     },
     /// The algebraic application of a Click function, at the definition
     /// elaboration instantiated for this call: an Integer parameter's
@@ -223,7 +229,7 @@ pub(crate) enum SurfaceTerm {
     /// the function's execution.
     RegionResultField {
         region: super::CodeRegionRef,
-        offset_bytes: u32,
+        offset_bytes: crate::kernel::LayoutOffset,
         value_type: super::ProgramType,
         through_pointer: bool,
     },
@@ -587,12 +593,12 @@ pub(crate) enum SurfaceArrayRefForm {
         selector: super::ProgramPointSelector,
         array: Box<SurfaceArrayRef>,
     },
-    /// `array + offset`, or `array - offset` when `backward`: the array
-    /// moved by whole elements.
+    /// `array + offset`, or `array - offset` when `backward` gives the
+    /// offset's type: the array moved by whole elements.
     Step {
         array: Box<SurfaceArrayRef>,
         offset: SurfaceTerm,
-        backward: bool,
+        backward: Option<super::ProgramType>,
     },
     /// Any other pointer, read in the current state.
     Pointer(SurfaceTerm),
@@ -710,6 +716,16 @@ pub(crate) enum RangeElementWidth {
     OfBase,
 }
 
+#[cfg(debug_assertions)]
+impl RangeElementWidth {
+    /// Whether this width refines the lowering context's: the declarations
+    /// may type a base the context cannot, such as a global object before
+    /// the function's entry binds it.
+    fn refines(self, lowering_context: Self) -> bool {
+        self == lowering_context || lowering_context == Self::OfBase
+    }
+}
+
 /// The values a range fold's index ranges over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RangeFoldIndex {
@@ -729,12 +745,12 @@ pub(crate) enum SurfaceArray {
         selector: super::ProgramPointSelector,
         array: Box<SurfaceArray>,
     },
-    /// `array + elements`, or `array - elements` when `backward`: the
-    /// array moved by whole elements, read where `array` is.
+    /// `array + elements`, or `array - elements` when `backward` gives their
+    /// type: the array moved by whole elements, read where `array` is.
     Step {
         array: Box<SurfaceArray>,
         elements: Box<SurfaceTerm>,
-        backward: bool,
+        backward: Option<super::ProgramType>,
     },
     /// A pointer-valued native term, read at the current state.
     Pointer(Box<SurfaceTerm>),
@@ -827,10 +843,8 @@ pub(crate) enum SurfaceProposition {
         definition: Box<super::PredicateDefinition>,
         arguments: Vec<SurfaceArgument>,
     },
-    /// A user predicate with an algebraic parameter, which lowering inlines:
-    /// its definition instantiated for its arguments, each an algebraic
-    /// value, an array reference or a native value, and its body elaborated
-    /// in the scope of its parameters at their declared types.
+    /// A predicate with an Integer, algebraic or slice parameter. Lowering
+    /// binds the arguments and inlines the body elaborated in that scope.
     InlinedPredicate {
         definition: Box<super::PredicateDefinition>,
         arguments: Vec<SurfaceArgument>,
@@ -1448,6 +1462,16 @@ fn resource_refines<'a>(
                 pending.push((right, c_right));
             }
             (
+                SurfaceResource::Memory {
+                    segment,
+                    element_width,
+                },
+                SurfaceResource::Memory {
+                    segment: context_segment,
+                    element_width: context_element_width,
+                },
+            ) if segment == context_segment && element_width.refines(*context_element_width) => {}
+            (
                 SurfaceResource::SavedMemory {
                     base,
                     start,
@@ -1660,6 +1684,20 @@ fn refines_term<'a>(
     let mut pair =
         |stored: &'a SurfaceTerm, context: &'a SurfaceTerm| terms.push((stored, context));
     match (stored, context) {
+        (
+            T::Unsigned {
+                parameter,
+                op,
+                operands,
+            },
+            T::Unsigned {
+                parameter: p,
+                op: other,
+                operands: values,
+            },
+        ) if parameter == p && op == other && operands.len() == values.len() => {
+            terms.extend(operands.iter().zip(values));
+        }
         // A reference to a generated binder follows the binders' pairing.
         (
             T::Program {

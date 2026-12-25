@@ -28,6 +28,7 @@ int f(void) {
 verifying "const_destination.c";
 
 int f() {
+    owns scratch[0..4];
     ensures result == 1;
 }
 ```
