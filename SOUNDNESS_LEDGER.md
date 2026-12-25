@@ -2613,3 +2613,4 @@ generated in resource bodies. Speed not measured.
 - 11:22 (real, 12-25): #7710 loss 7 (write to a global owned only via hidden pointer; globals only; workaround owns file::s) added to PR body; lane 14 repairs in follow-up. Lane 11: parity.rs repair +14/-7 local 08455c6c28 -> next USER list.
 - 11:24 (real, 12-25): row 335 attack (lane 29): 100/100 false refused; 32 true lost, 12 with an easy repair -> lane 3 takes it. parity repair pushed on claude/soundness-11-termination-and-induction 08455c6c28.
 - 11:28 (real, 12-25): row 350 patch b97faf7861 (lane 6, base ed28584d6d, ~74 lines operators.rs, gate ok; PR text in notification 3e5b3b1a); lane 1 cJSON, lane 29 attack; needs #7938 first. 2 older click expand defects noted (member claim index; void* struct cast).
+- 11:30 (real, 12-25): 295 cJSON work flat; #7907 pushed to 35e395b245, body updated, still draft. Lane 17 cJSON flat. ASK USER 295 now.
