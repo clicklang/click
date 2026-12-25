@@ -338,3 +338,6 @@ try_range_fold_append_closure
 plan_function_definition
 try_footprint_observation
 close_from_separated_range
+state_selected_arms
+state_selected_arm
+try_conditional_premises

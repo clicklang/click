@@ -32912,3 +32912,64 @@ int f(int x) {
 }"#;
     checked_branch_expansion(source, &program, "ensures result == 0;");
 }
+
+/// A premise read through a decided `if` expands to the `have` that states
+/// it with the selected arm, and the expanded proof verifies. The `if` holds
+/// a converted arm beside a plain `uint64` one, whose raised spelling once
+/// converted the plain arm to `int64`.
+#[test]
+fn a_premise_through_a_decided_conditional_expands_to_a_checked_proof() {
+    for (parameters, premises, claim) in [
+        (
+            "y: int32, x: int64, c: int32",
+            "requires c == 1; requires to_integer(if c == 1 { y } else { x }) == 5;",
+            "y == 5",
+        ),
+        (
+            "y: uint32, x: uint64",
+            "requires to_integer(if 1 == 1 { y } else { x }) == 5;",
+            "y == 5u32",
+        ),
+        (
+            "y: uint32, x: uint64",
+            "requires (if 1 == 1 { y } else { x }) == 5u64;",
+            "(y as uint64) == 5u64",
+        ),
+    ] {
+        let source = format!(
+            "theorem c({parameters}) {{\n{premises}\nensures {claim} by {{\nclose();\n}}\n}}\n"
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
+/// `defined` of a fold whose step owes a condition on its accumulator is
+/// refused as the contract's error, in a requirement and in a claim.
+#[test]
+fn a_fold_whose_definedness_is_not_stated_is_a_contract_error() {
+    let fold = "defined((0..n).fold((0 : int32), |a, k| { a + 1 }))";
+    for clause in [
+        format!("requires {fold}; ensures n == n;"),
+        format!("ensures {fold};"),
+    ] {
+        let source = format!("theorem c(n: int32) {{ {clause} }}");
+        let error = verify_c_sources(&source, &[]).expect_err("the fold owes a condition");
+        assert_eq!(
+            error.proof_refusal(),
+            Some(crate::surface::ProofRefusal::Contract),
+            "{}",
+            error.report()
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("whose step owes a condition on its accumulator"),
+            "{error}"
+        );
+    }
+}

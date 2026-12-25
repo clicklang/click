@@ -1467,7 +1467,9 @@ branch's sum is exact, even at `INT32_MAX` or `UINT32_MAX`
 (`mdtests/an_int32_branch_in_an_integer_comparison_is_exact.md`,
 `mdtests/an_unsigned_branch_in_an_integer_comparison_does_not_wrap.md`).
 `to_integer(if ...)` written out observes the C conditional instead, with
-its branches' C obligations. An
+its branches' C obligations and its one C type: an `int32` branch beside a
+`uint32` one is read as `uint32`, so a negative value there is not the value
+it has in an Integer position. An
 untyped `let` of a plain machine value, such as `t`, or of arithmetic on
 Integers and literals alone, such as `k`, needs no annotation; one of
 literals alone is an Integer

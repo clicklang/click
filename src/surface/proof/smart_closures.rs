@@ -3772,6 +3772,7 @@ enum SolveFallback {
     RefutedEquality = 64,
     ElementAddress = 128,
     GroundRecursion = 256,
+    ConditionalPremise = 512,
 }
 
 /// A candidate can try the other fallback and descend through logical
@@ -5915,6 +5916,9 @@ mod scaling_tests {
     }
     mod refuted_goal {
         include!("../../scaling_tests/surface/proof/smart_closures/refuted_goal_tests.rs");
+    }
+    mod conditional_premise {
+        include!("../../scaling_tests/surface/proof/smart_closures/conditional_premise_tests.rs");
     }
     mod pointer_equality_rewrite {
         include!(
