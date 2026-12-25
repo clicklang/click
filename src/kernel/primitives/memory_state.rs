@@ -5059,6 +5059,10 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
     contains_base_offset(&pointer.offset, &base.offset)
 }
 
+/// Prototype (row 327): any program read of a writable static object needs an
+/// owner or a view, as in threaded code.
+const READS_OF_STATICS_NEED_AUTHORITY: bool = true;
+
 impl SymbolicMemory {
     pub fn new() -> Self {
         Self::default()
@@ -5254,7 +5258,7 @@ impl SymbolicMemory {
         let mut declaration = MemoryBlock::new(size);
         declaration.declared_class = declared_class;
         declaration.read_only = read_only;
-        declaration.shared = shared && !read_only;
+        declaration.shared = (shared || READS_OF_STATICS_NEED_AUTHORITY) && !read_only;
         std::sync::Arc::make_mut(&mut self.blocks).insert(block.clone(), declaration);
         record_memory_derivation(&mut self, MemoryDerivation::BlockDeclared { base, block });
         self
