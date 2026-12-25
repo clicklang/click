@@ -2453,3 +2453,4 @@ generated in resource bodies. Speed not measured.
 - 06:19 (real, 12-25): row 343 (lane 4). #7959 at b8289851 otherwise unchanged from c4f998b31d; lane 4 checking 2023f144.
 - 06:20 (real, 12-25): #7710 pushed bee213b1bb (+1,694/-248, no new losses, gate clean); lane 14 does last master merge, then gate + attacks; lane 11 full Rust suite -> auto-merge.
 - 06:23 (real, 12-25): lane 3 clean on lane 5's 08e6d2dae0 (87 false on master -> 0; 60 correct need have u == p; 143 gained). Lane 5 merges master next. Lane 3 attacks #7710.
+- 06:27 (real, 12-25): #7956 audits clean (lane 25; same 120/1 as base). Left: p == &s shape + text (lane 21).
