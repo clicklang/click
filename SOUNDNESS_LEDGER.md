@@ -2744,3 +2744,4 @@ generated in resource bodies. Speed not measured.
 - 16:10 (real, 12-25): 46/95 from Rust (lane 23, 5eded74e99): 16 false->0 of 70; loses folds after a write at an index known from facts; symbolic lengths int32 only; padding folded into a resource (by(p as uint8*)) accepted on master 7cd2653e01, check against 347 group.
 - 16:10 (real, 12-25): 347 group mended 4f5215a0b, gate 11,122; HOLD for merged gate with lane 5, audits, cJSON; extra loss 21 memcpy.
 - 16:12 (real, 12-25): 360: c0308a1e28 WITHDRAWN (refused observe on a resource owning nothing); new version pending.
+- 16:12 (real, 12-25): lane 5 candidate bbdd8f52d9 (claude/soundness-05-keep-history; +40 on 388d980d42; A,B,D back, 0 lost of 900). Gate: lane 15; with lane 17's patch: lane 12; attacks: 2, 26. 351 cJSON 33/33.
