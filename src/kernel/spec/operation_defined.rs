@@ -1273,7 +1273,7 @@ fn root(
     let selection = member_selection(expression);
     let expression = selection.as_ref().unwrap_or(expression);
     let mut context = definedness_context(assumptions);
-    if claims_address(expression) {
+    if claims_address(expression) || displaced_pointer(expression).is_some() {
         context = context.claim_member_coverage();
     }
     let paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
@@ -1295,19 +1295,23 @@ fn root(
                 _ => None,
             })
     {
-        let claims = crate::kernel::eval::pointer_position_claims(
+        let Some(claims) = crate::kernel::eval::pointer_position_claims(
             scope.state,
             pointer,
             result.address(),
             byte_width,
             &definedness_context(assumptions),
-        )
-        .unwrap_or_else(|| {
-            vec![Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::constant(false),
-                true,
-            )]
-        });
+        ) else {
+            // Neither defined nor undefined can be claimed. A false claim
+            // would be assumed at entry, and its negation proved.
+            budget.drop_unevaluated_spec_path(RuntimeError::ElementAddressDefinedness);
+            return Ok(DefinedPath {
+                claim,
+                value,
+                facts,
+                obligations,
+            });
+        };
         claim = proposition_and_all(
             (!is_true(&claim))
                 .then_some(claim)
