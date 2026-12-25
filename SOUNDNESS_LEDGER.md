@@ -2394,3 +2394,4 @@ generated in resource bodies. Speed not measured.
 - 04:43 (real, 12-25): opened #7950 slice/Adler repair 546c4a6125 (+22/-9); auto-merge OFF: raise-lower lists 1 new fact in its own new test (older gap); ASK USER.
 - 04:46 (real, 12-25): D (#7869): CORRECTION: master already passes the 2 raise-lower cases; D only fixes observe scaling (744/792/984 -> 722 flat) + 8-11% at 128 owners; ASK USER again. #7929 in queue ~04:45.
 - 04:49 (real, 12-25): row 340 NEW (334 found, 298 fixed, 1 documented).
+- 04:53 (real, 12-25): 295 new commit 1a14634caf (claude/soundness-23-passed-records, src +484/-86): by-value struct loss closed; checks ~05:20; lanes 1/11/19 must recheck; 4 programs from lane 11 being classified. #7944 in queue. #7945 clash with IntRange witness check: fix built locally in wt-pr (witness check moved to own test).
