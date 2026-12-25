@@ -42,11 +42,11 @@ pub(super) fn propagate_footprint_reads(
     }
 }
 
-/// The cells a body owns whenever its clauses hold, by root pointer and
-/// constant byte offset, with the constant width owned there. Empty for a
+/// The bytes a body owns whenever its clauses hold, by root pointer: the end
+/// of each constant range, by its first byte offset. Empty for a
 /// term that must be the same in every state.
 #[derive(Default)]
-struct OwnedCells<'a>(HashMap<(&'a super::ProgramExpression, u64), u64>);
+struct OwnedCells<'a>(HashMap<&'a super::ProgramExpression, BTreeMap<u64, u64>>);
 
 impl<'a> OwnedCells<'a> {
     fn own(&mut self, segment: &'a super::MemorySegment) {
@@ -57,14 +57,20 @@ impl<'a> OwnedCells<'a> {
         let width = u64::from(segment.element_width);
         if start < end {
             self.0
-                .insert((root, offset + start * width), (end - start) * width);
+                .entry(root)
+                .or_default()
+                .insert(offset + start * width, offset + end * width);
         }
     }
 
+    /// Whether one owned range holds the `width` bytes at `pointer`, such as a
+    /// field of a struct owned whole. One ordered lookup.
     fn cover(&self, pointer: &'a super::ProgramExpression, width: u32) -> bool {
+        let (root, offset) = root_and_offset(pointer);
         self.0
-            .get(&root_and_offset(pointer))
-            .is_some_and(|owned| u64::from(width) <= *owned)
+            .get(root)
+            .and_then(|ranges| ranges.range(..=offset).next_back())
+            .is_some_and(|(_, owned_end)| offset + u64::from(width) <= *owned_end)
     }
 }
 
