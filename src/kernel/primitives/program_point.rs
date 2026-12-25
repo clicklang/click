@@ -902,10 +902,6 @@ enum EntrySetup {
     #[default]
     Closed,
     Open,
-    /// The entry view after setup, indexed in the materialized view's
-    /// arena. Loadability uses this view, including the input objects.
-    /// Reads still resolve at the node, before its own reads were seeded.
-    Seeded(u32),
 }
 
 impl std::fmt::Debug for PathLink {
@@ -1104,8 +1100,10 @@ impl PathLink {
                 .is_some_and(|point| { point.predecessors.is_empty() && point.steps.is_none() })
         );
         self.1 = IndexedView::Materialized(view.arena_id());
-        if !self.is_entry_setup() {
-            self.2 = EntrySetup::Seeded(view.arena_id().1);
+        // Setup's view names the entry's own contents, so a fact at the
+        // entry quotes one memory before and after a proof-only view.
+        if let Some(id) = self.0 {
+            super::record_memory_occurrence(view, id);
         }
         self
     }
@@ -1145,14 +1143,11 @@ impl PathLink {
         link
     }
 
-    /// Finish entry setup. Subsequent proof-only views must keep quoting
-    /// the completed entry's storage until the first execution step.
+    /// This link with its function entry's setup finished: the next
+    /// transition is the function's first step.
     pub(super) fn closing_entry_setup(mut self) -> Self {
         assert!(self.is_entry_setup(), "only an open entry setup closes");
-        self.2 = match self.1 {
-            IndexedView::Materialized((_, id)) => EntrySetup::Seeded(id),
-            _ => EntrySetup::Closed,
-        };
+        self.2 = EntrySetup::Closed;
         self
     }
 
@@ -1578,23 +1573,6 @@ impl PathLink {
         let shared = intern_memory_ref(memory);
         if shared == node.memory {
             return memory.clone();
-        }
-        // Setup can add blocks and loadable cells after the globals were
-        // recorded. A verified unfold may name more cells, but cannot
-        // change that storage. Carry the setup view through such unfolds
-        // without consulting the chain of earlier materializations.
-        if let EntrySetup::Seeded(entry) = self.2
-            && let IndexedView::Materialized((arena, view)) = self.1
-            && (arena, view) == shared.arena_id()
-        {
-            if view == entry {
-                return memory.clone();
-            }
-            return super::C_MEMORY_ARENA.with(|current| {
-                let current = current.borrow();
-                debug_assert_eq!(arena, current.0);
-                current.1.memories[entry as usize].as_ref().clone()
-            });
         }
         match shared.occurrence() {
             Some(occurrence) if occurrence.id == node.id => node.memory.memory().clone(),
