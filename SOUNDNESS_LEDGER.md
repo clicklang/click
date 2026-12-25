@@ -2556,3 +2556,4 @@ generated in resource bodies. Speed not measured.
 - 08:53 (real, 12-25): 313+346+348 patch pushed (claude/soundness-17-allocation 4c097b4d5d, on 86e7443cde): lists kept (+72/-26), Rust covered; full run going; lane 18 attacks, lane 14 reruns 54.
 - 08:55 (real, 12-25): lane 4's 40dc24ea closes 347, padding hole 3 AND 345 without lane 5's branch; ~100 lines, 1 correct needs extra step; gate running; lane 26 attacks on top of 443d0b9f7a.
 - 09:00 (real, 12-25): lane 4 patch dbce521272 (soundness-patches/row-347.patch) fails kernel stack test (8,208 KB); to move its index behind a pointer. Lane 25: main task = win real stack room, own small PR -> next USER list.
+- 09:01 (real, 12-25): lane 25 combined 4bcf0d81c4: Rust 81/81 in gate, Clippy clean, stack margin unchanged (10 KiB). Stack cause: finish_binary_paths frame 21 KB x 256; repair +64/-28, one file, unbuilt -> next USER list.
