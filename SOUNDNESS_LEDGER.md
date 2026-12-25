@@ -452,7 +452,7 @@ local libc++ copy, which is not included.
 | 346 | 18 | SEVERE: `with(vec(n, d)) { *n = 2; }` keeps the old `separate(vec(n, d), memory(*slot))` though the write makes the resource longer and it now covers `slot`: a closed program returns 9, `result == 4` proved | #7927's rule for resources without fields treats `with` as keeping the instance; `unfold`/`fold` is refused | on master f9b0b5d7d7 and with the row 313 patch | OPEN, lane 17 |
 | 347 | 26 | A struct's padding byte nobody wrote is read as written when the struct is owned/viewed as `p` and read as `z`, the two linked by two stored pointers (`oo == o`, `o[0] == p`, `z == oo[0]`); closed (`g` returns a padding byte) | the padding check does not find the owner under the second name; refused once the proof states `z == p` | on 2af8df7833, 562cab361a, lane 5's 3a0006b256 and its 345 fix; #7959 to test | OPEN, lane 4 |
 | 348 | 17 | inside `with (cell(p)) { have separate(cell(p), memory(*p)) by close(); }` a resource without fields is proved separate from its own open body; the false fact is usable after the scope; no write needed; also Rust | the open resource and its body count as two owners | on master f9b0b5d7d7; older than #7927 | OPEN, lane 17, one fix with 346 |
-| 349 | user's session | in a generic C++ method `produces p[0u64..sizeof(T)]` on a `T*` is proved as bytes but read at `Box<int>` as 4 ints: a caller claims memory it never got back | the range's unit depends on the instance | on master 86c7faf888 | OPEN, user's own PR #7966; lane 22 probes Rust |
+| 349 | user's session | in a generic C++ method `produces p[0u64..sizeof(T)]` on a `T*` is proved as bytes but read at `Box<int>` as 4 ints: a caller claims memory it never got back | the range's unit depends on the instance | on master 86c7faf888 | FIXED, PR #7966 merged |
 
 ## Large findings
 
@@ -2551,3 +2551,4 @@ generated in resource bodies. Speed not measured.
 - 08:40 (real, 12-25): lane 5's 443d0b9f7a passes cJSON 33/33; cost ~09:15.
 - 08:43 (real, 12-25): design D (#7869) repaired: +42/-26 src, fixes nightly speed test (724 flat vs 746/794/986) and a correct proof master refuses; final checks local -> next USER list.
 - 08:48 (real, 12-25): lane 26 on 443d0b9f7a: 564 two-name programs 0 false 0 lost, 108 gained; 26 padded repaired. ORDER: lane 5 lands before (or with) lane 4's 347 fix (345 also via index arithmetic on master; lane 5's head refuses it).
+- 08:49 (real, 12-25): #7966 merged (row 349, Rust too). Lane 22: ~85 programs clean, 338+#7966 clean; full gate on 338 + master 7cd2653e01 running. Display defect fix ca0d23558f on claude/soundness-22-generic-byte-address.
