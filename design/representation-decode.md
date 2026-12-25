@@ -1,7 +1,8 @@
 # Typed reads from representation equality
 
-Status: accepted (2026-12-24). [Steps 1 and 2](#order-of-work) are
-implemented, step 1 for local destinations. The rest is not. The [prototype](#prototype-evidence) added two function declarations to a scratch
+Status: accepted (2026-12-24). [Steps 1 to 3](#order-of-work) and
+`representation_shift` are implemented, step 1 for local destinations.
+`representation_byte` is not. The [prototype](#prototype-evidence) added two function declarations to a scratch
 build and stated the laws as assumed interface theorems.
 
 ## Design check
@@ -92,6 +93,14 @@ address. Three consequences need care:
 `T` starts as the integer types and object pointers. Floats, `_Bool`, function
 pointers and abstract types wait until each has a regression.
 
+*Implemented as three laws*, because `T` must be limited: a library value such
+as Rust's `Vec<T>` also stands for its heap contents, which its own bytes do not
+determine. `bytes::decode_signed<T: intn>` and `bytes::decode_unsigned<T: uintn>`
+use the existing integer bounds, and `bytes::decode_pointer<T>` takes a `T**`.
+`void **` is not covered, since a type argument must have a size. A
+[member after the first](../mdtests/decode_reads_the_members_of_a_copied_struct.md)
+also needs `representation_shift`, so that law landed with these.
+
 ### 2. Mark a fully initialized copy as initialized
 
 *Implemented for local destinations.* `representation_copy_initialization`
@@ -106,8 +115,8 @@ it was written, zeroed or `defined`. Three cases stay as they were:
 - **A source that is only untracked**, such as `*s` under `views *s`. Its padding
   may be unwritten, so the copy must not make those bytes
   [readable](../mdtests/memcpy_of_a_viewed_struct_does_not_initialize_its_padding.md).
-  This includes `const int *s`: its contract states `defined(s[0])` as an
-  `int`, and the copy asks for bytes. Relating the two is part of step 3.
+  An `int` has no padding, so a copy from a viewed `const int *s` into an
+  unwritten local [is readable](../mdtests/decode_reads_a_copied_value.md).
 - **A heap destination.** It has no declared type and takes the source's
   (C11 6.5p6), so copied bytes alone do not make a typed read
   [valid](../mdtests/byte_representation_untyped_source_frontier.md).
@@ -149,7 +158,7 @@ Both were found by the prototype, and both are gaps in their own right.
   scope. After `(unsigned char *)(void *)d` in C, only the direct cast works.
   This breaks the [raise-lower principle](../docs/internals/raise-lower-principle.md):
   either the two casts are one value, or the output must show the difference.
-- **Generic equality.** The generic law above is refused with "comparison has
+- **Generic equality.** *Fixed.* Before the fix: the generic law above is refused with "comparison has
   types T and T". The prototype used one law per type. Fix the comparison, or
   ship one law for each supported type.
 
@@ -172,8 +181,9 @@ its pointer counterpart as theorems without proofs. The proofs used explicit
 | `d->x == old(s->y)` after a struct copy | Refused, as it should be |
 | `d[0]` after copying 2 of 4 bytes | Refused, as it should be |
 
-Not tested: `representation_shift`, a dereference through a pointer recovered by
-the law, symbolic element offsets, expansion and replay, and cost.
+The prototype did not test `representation_shift`, a dereference through a
+pointer recovered by the law, expansion and replay, or cost. The implementation
+does. Symbolic element offsets are still untested.
 
 ## What happens to cell transfer
 
@@ -212,8 +222,9 @@ Each step is one PR with regressions for its accepted and refused cases.
 3. `decode` and its law for `int32` and object pointers, then the other
    integer types, and initialization from a typed `defined` source. Include
    the two refused cases, a dereference through a
-   recovered pointer, and expansion.
-4. `representation_byte` and `representation_shift`, with a two-part append.
+   recovered pointer, and expansion. *Done.*
+4. `representation_byte`, and a two-part append with `representation_shift`.
+   *The shift law is done.*
 
 ## Decisions
 

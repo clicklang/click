@@ -185,7 +185,7 @@ theorem certification consumes checks that theorem once. A proved library
 theorem is trusted to the extent that the check of its proof is; a kernel
 standard theorem is trusted to the extent that its builder is.
 
-The library also declares 166 trusted `axiom`s.
+The library also declares 173 trusted `axiom`s.
 Seven are the laws of the primitive type `Vec<T>` in
 `library/rust/vec.click`, which relate its bodyless operations `vec::len`,
 `vec::get`, `vec::push` and `vec::set`
@@ -202,6 +202,16 @@ object, which C never places at the null pointer, and pointer arithmetic
 past one beyond an object is already undefined, so every such address is an
 object address. An empty range is excluded because C allows a null pointer
 with a zero length.
+
+Seven axioms in `library/bytes.click` are laws of the snapshot type
+`Representation`. Four treat a snapshot as a finite sequence of stored
+fragments: the empty, slice, join and shift laws. The other three,
+`bytes::decode_signed`, `bytes::decode_unsigned` and `bytes::decode_pointer`,
+say that a typed read is a function of the fragments and the type. That holds
+because an integer's or a pointer's whole value, with a pointer's origin, is in
+its own bytes. It would not hold for a library value such as `Vec<T>`, which
+also stands for its heap contents, so no law covers other types. No law
+turns equal numeric bytes into equal snapshots.
 
 The unsigned address-word library adds twelve elementary word axioms and thirty
 scalar-pointer offset axioms (ten pointee types, with `int32`, `int64` and
