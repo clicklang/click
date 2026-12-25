@@ -82,3 +82,55 @@ fn wide_coordinate_reconstruction_retains_cold_index_dags() {
     }
     crate::instrumentation::assert_constant_work(&samples);
 }
+
+#[test]
+fn a_wide_struct_index_is_bounded_without_visiting_other_facts() {
+    let mut samples = Vec::new();
+    for size in [16u64, 64, 256] {
+        let _session = VerificationSession::enter();
+        let base = Address::new("wide_struct_index".into(), AddressOffset::constant(0));
+        // `&base[k]` for eight-byte structs: `(int64)k * 8` bytes.
+        let element = |id| {
+            let bytes = KernelTerm::machine_binary_shared(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::Multiply,
+                [t::uint64_var(Variable(id)), t::int64_literal(8)],
+            );
+            base.with_offset(AddressOffset::int64_scaled(
+                MachineOperandView::Shared(&bytes).retain(MachineIntegerType::Int64),
+                1,
+                false,
+            ))
+        };
+        let below = |facts: PureFactContext, id, bound| {
+            facts.assume_condition_field(
+                t::conditions::uint64_less_equal(
+                    t::uint64_var(Variable(id)),
+                    t::uint64_literal(bound),
+                ),
+                true,
+            )
+        };
+        let mut facts = below(PureFactContext::new(), 1018400, 3);
+        facts = below(facts, 1018401, 4);
+        for other in 0..size {
+            facts = below(facts, 1018500 + other, 3);
+        }
+        let covers = |id, width| {
+            facts.proves_loadable_cell_from_region(
+                &base,
+                MachineOperandView::Shared(&int32_literal(32)),
+                &element(id),
+                width,
+            )
+        };
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            // Whole structs and single fields of four elements.
+            assert!(covers(1018400, 8) && covers(1018400, 4));
+            assert!(!covers(1018400, 9));
+            assert!(!covers(1018401, 8) && !covers(1018402, 4));
+        });
+        samples.push(work);
+    }
+    crate::instrumentation::assert_constant_work(&samples);
+}

@@ -2043,43 +2043,72 @@ impl PureFactContext {
                 _ => summands.push(term),
             }
         }
+        // A 64-bit displacement keeps its index at 64 bits, and may spell the
+        // stride as a product: `&p[k]` is `(int64)k * sizeof(*p)` bytes.
         let scaled = |term: &AddressOffset| match term.view() {
-            OffsetView::Int32Scaled { index, byte_width } => {
-                u32::try_from(byte_width).ok().map(|stride| (index, stride))
+            OffsetView::Int32Scaled { index, byte_width } => u32::try_from(byte_width)
+                .ok()
+                .map(|stride| (index, stride, None)),
+            OffsetView::Int64Scaled { .. } => {
+                let element = crate::kernel::reasoning::scaled_element_offset(term)?;
+                let stride = u32::try_from(element.stride).ok()?;
+                Some((element.index, stride, Some(element.signed)))
             }
             _ => None,
         };
         let Some(stride) = summands
             .iter()
-            .filter_map(|term| scaled(term).map(|(_, stride)| stride))
+            .filter_map(|term| scaled(term).map(|(_, stride, _)| stride))
             .max()
         else {
             return false;
         };
-        // An element as wide as the access is the scalar rule's case.
-        if stride <= byte_width {
-            return false;
-        }
         let mut indices = summands.iter().enumerate().filter_map(|(position, term)| {
             scaled(term)
-                .filter(|(_, width)| *width == stride)
-                .map(|(index, _)| (position, index))
+                .filter(|(_, width, _)| *width == stride)
+                .map(|(index, _, wide)| (position, index, wide))
         });
-        let (Some((position, index)), None) = (indices.next(), indices.next()) else {
+        let (Some((position, index, wide)), None) = (indices.next(), indices.next()) else {
             return false;
         };
+        // An element as wide as the access is the scalar rule's case, unless
+        // its index is one that rule cannot read.
+        if stride < byte_width || (stride == byte_width && wide.is_none()) {
+            return false;
+        }
         let Some(element_count) = element_count_operand(bytes, stride) else {
             return false;
         };
         if !self.assumed_span_covers_its_element_count(element_count.operand_view(), stride) {
             return false;
         }
-        if !holds(
-            MachineOperandView::Shared(&int32_literal_root(0)),
-            index.operand_view(),
-            false,
-        ) || !holds(index.operand_view(), element_count.operand_view(), true)
-        {
+        let in_bounds = if let Some(signed) = wide {
+            // The count is a nonnegative word, so widening keeps it. Bounding
+            // the whole 64-bit index by it also rules out overflow of the
+            // product; a bound on the product or on the low word would not.
+            let count = KernelTerm::machine_cast_folded(
+                crate::kernel::MachineCastSpelling::UInt64FromInt32,
+                MachineIntegerType::Int32,
+                MachineIntegerType::UInt64,
+                element_count.operand_view(),
+            );
+            crate::kernel::reasoning::wide_index_bound_conditions(
+                &index,
+                signed,
+                MachineOperandView::Shared(&count),
+                true,
+                self,
+            )
+            .iter()
+            .all(|bound| self.decide_boolean_operand(bound.producer_view()) == Some(true))
+        } else {
+            holds(
+                MachineOperandView::Shared(&int32_literal_root(0)),
+                index.operand_view(),
+                false,
+            ) && holds(index.operand_view(), element_count.operand_view(), true)
+        };
+        if !in_bounds {
             return false;
         }
         let rest = summands
