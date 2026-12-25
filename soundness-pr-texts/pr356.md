@@ -11,7 +11,7 @@ Design check
   128 uses (linear) and 0 to 1,024 unrelated structs (constant work)
 - Slow: not touched
 - Fact-stable: the writer runs on the sidecar's tokens before any proof and
-  reads no facts; the fact-stability audit was not run
+  reads no facts; the fact-stability audit finds no failure
 - Failure: `missing resource fact` naming the vector, or at capture
   "destructor of a struct holding a vector"
 ```
@@ -25,16 +25,19 @@ pub fn wrapped(v: Vec<u32>) { let log = Log { entries: v }; }
 ```
 
 `fn logs::wrapped(v: Vec<u32>) { owns Vec<u32>(v); }` verified. The same went for
-by-value parameters, reassignment, a drop on one branch, `Box<Log>`, a generic
-callee that drops its `T`, and `Option`, `Result` and nested vector fields. We
+by-value parameters, `drop(log)`, reassignment, a drop on one branch, `Box<Log>`,
+a generic callee that drops its `T`, and `Option`, `Result` and nested vector
+fields. We
 found no wrong value from it: supported Rust cannot compare the addresses.
 
 A struct now owns what its vector fields own, as a generic struct already did:
-`logs::Log(log)` is `Vec<u32>(log.entries)`. Its drop consumes that, a by-value
-parameter consumes it by default, and a result produces it.
+`logs::Log(log)` is `Vec<u32>(log.entries)`. Its drop, at the end of its scope
+or by `drop`, consumes that, a by-value parameter consumes it by default, and a
+result produces it.
 
 Two correct programs newly verify: moving one vector out of a struct of two, and
-destructuring a struct (`left` and `opened` in the new fixture).
+destructuring a struct (`left` and `opened` in the new fixture). An explicit
+`drop` of a generic wrapper, refused at capture before, now imports (`released`).
 
 ## What stops verifying
 
@@ -51,7 +54,9 @@ destructuring a struct (`left` and `opened` in the new fixture).
    }
    ```
 
-   Generic structs already need this. It works for `Some`, `Ok` and `Err`.
+   An explicit `drop(slot)` needs it too, and reassigning such a struct needs one
+   `fold` for each value. Generic structs already need this. It works for `Some`,
+   `Ok` and `Err`.
 
 2. A struct with a vector field and its own `Drop` is refused at capture, with no
    workaround. A struct with a box field and its own `Drop` already is.
@@ -67,23 +72,26 @@ No checked-in example or project builds or drops such a struct.
 ## Tests
 
 `tests/rust_import/struct_vectors.rs` and `design/charon-trial/struct-vectors`:
-12 proofs, nine false claims refused, a single-file unit, the destructor refusal,
+14 proofs, eleven false claims refused, a single-file unit, the destructor refusal,
 and expansion replay (nightly).
 
 Run:
-- `scripts/check.sh`: passed, 11,124 tests. The scaling test and a sentence in
-  `docs/reference/rust.md` came after it; the four `rust_type_resources` tests
-  and `scripts/check.sh --docs-only` passed with them.
-- 19 `rust_import` tests on vectors, owned generics and options, drops and value
-  sizes, nightly ones included: passed.
-- The default `rust_import` suite: 90 of 92 passed and 2 hit the 30-second limit;
-  both passed with the longer limit. This was before a small correction for
-  single-file units.
-- `cargo clippy --all-targets -- -D warnings`: fails on four errors in
-  `tests/rust_import/generic_layouts.rs`, which this change does not touch.
+- `scripts/check.sh`: passed, 11,125 tests.
+- The default `rust_import` suite: 95 passed.
+- 19 `rust_import` tests on struct vectors, vectors, owned generics and options,
+  drops and value sizes, nightly ones included: passed.
+- `cargo clippy --all-targets -- -D warnings`: fails on five errors, in
+  `tests/rust_import/generic_layouts.rs` and `src/surface/tests/expansion_tests.rs`,
+  which this change does not touch.
+- The three audits on `struct-vectors`, `value-sizes`, `owned-vectors`, `vec-values`,
+  `owned-generics`, `recursive-drop`, `option-boxes` and `box-fields`:
+  - expansion: no failure at 241 sites;
+  - fact-stability: no failure;
+  - raise-lower: nine facts fail, all of which master fails too. Eight are in
+    `struct_vectors::count`: Click cannot read back a fact about `log.entries`
+    after a push into a local struct's vector. One is in `value_sizes::pair`.
 
-Not run: the rest of the nightly suite, and the expansion, raise-lower and
-fact-stability audits.
+Not run: the rest of the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
