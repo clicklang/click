@@ -1,7 +1,8 @@
 # Resources that hide a pointer
 
-Attacks on #7710 (head 9a71784188) and on the repair that follows it, each
-applied over `attacks/lane-17/row-313/instance-moments.patch` at 4c097b4d5d.
+Attacks on #7710 alone (head 9a71784188), and on the repair that follows it. The
+repair was built on master 86e7443cde with
+`attacks/lane-17/row-313/instance-moments.patch` (at 4c097b4d5d) and #7710.
 
 Every program puts a resource around `x`, changes it to hold `y`, and then
 claims the hidden pointer is still `x`, or that two resources hide one pointer.
