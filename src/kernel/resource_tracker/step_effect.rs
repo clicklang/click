@@ -493,6 +493,14 @@ fn cell_effect(
                 assumptions,
             ) {
                 hop(MemoryDagHopJustification::CallHavocRanges { ranges })
+            } else if range_holding().is_some_and(|range| {
+                crate::kernel::primitives::symbolic_object_holds_field_access(
+                    range, pointer, extent,
+                )
+            }) {
+                // A field of a kept object of symbolic layout, by the
+                // layout's rule alone.
+                hop(MemoryDagHopJustification::CallHavocKeptObject)
             } else if let Some((range, first, last)) = range_holding().and_then(|range| {
                 let width = range.element_width();
                 if width == 0 || bytes == 0 || !bytes.is_multiple_of(width) {

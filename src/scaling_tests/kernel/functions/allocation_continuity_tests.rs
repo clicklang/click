@@ -225,11 +225,14 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
 
         // A call that may open the abstract owner ends the moved allocation
         // and finds, without expanding them, that the caller's own live on.
-        let sealed =
-            ExecutionState::new().with_memory(memory.clone().with_sealed_allocations(vec![(
-                consumed.clone(),
-                size_terms::int32_allocation_size(bytes.clone()),
-            )]));
+        // A store stands for the call's own effect, which ends the search
+        // for that effect before the claims that made the setup.
+        let bytes_of = || size_terms::int32_allocation_size(bytes.clone());
+        let holding = memory
+            .clone()
+            .with_sealed_allocations(vec![(consumed.clone(), bytes_of())])
+            .store(external_pointer(934_000), crate::kernel::uint8(7));
+        let sealed = ExecutionState::new().with_memory(holding);
         let none = ResourceContext::new();
         let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
             apply_verified_heap_allocation_delta(

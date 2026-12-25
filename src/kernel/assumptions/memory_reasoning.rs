@@ -2592,8 +2592,9 @@ impl PureFactContext {
     /// Whether `ranges` -- memory a caller kept across a call -- holds the
     /// whole object at `pointer`, of a type of abstract size. Such a size is
     /// no number, so the member must be that object's own range,
-    /// `[pointer, pointer + sizeof(T))`; a range that starts below it does
-    /// not place it.
+    /// `[pointer, pointer + sizeof(T))`, or the object of a symbolic layout
+    /// with a field of that type there. Any other range that starts below it
+    /// does not place it.
     pub(in crate::kernel) fn kept_ranges_hold_whole_object(
         &self,
         ranges: &ResourceContext,
@@ -2607,6 +2608,17 @@ impl PureFactContext {
                 .is_some_and(|range| {
                     !range.has_holes() && range.parameter_object() == Some(parameter)
                 })
+                || additive_base_spellings(key).iter().skip(1).any(|object| {
+                    ranges
+                        .unique_memory_member_with_base(object, include_views)
+                        .is_some_and(|range| {
+                            crate::kernel::primitives::symbolic_object_holds_field_access(
+                                range,
+                                key,
+                                AccessExtent::Object(parameter),
+                            )
+                        })
+                })
         })
     }
 
@@ -2619,6 +2631,15 @@ impl PureFactContext {
         pointer: &Address,
         bytes: u32,
     ) -> bool {
+        // A field of a symbolic layout's object lies inside it by the
+        // layout's rule.
+        if crate::kernel::primitives::symbolic_object_holds_field_access(
+            range,
+            pointer,
+            AccessExtent::Bytes(bytes),
+        ) {
+            return true;
+        }
         // A range with holes holds only its other fields, by the field rules.
         if range.has_holes() {
             return false;

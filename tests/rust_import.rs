@@ -6161,7 +6161,7 @@ pub fn looped<T: Copy>(a: W<T>, k: u32) -> u32 { let mut c = a; let mut i = 0; w
 fn borrow::id<T>(w: borrow::W<T>) -> borrow::W<T> { ensures result.n == w.n; ensures result.v == w.v; }
 fn borrow::dis<T>(w: borrow::W<T>) { }
 fn borrow::written<T>(a: borrow::W<T>) -> borrow::W<T> { ensures result.n == 7u32; }
-fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == b.n; }
+fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == old(b.n); }
 fn borrow::looped<T>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
     step_until(loop(0).entry);
     loop { decreases k - i; invariant i <= k; }
@@ -6178,7 +6178,11 @@ fn borrow::looped<T>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; }
             "result.n == 9u32",
             "fn borrow::written<",
         ),
-        ("result.n == b.n", "result.n == 9u32", "fn borrow::second<"),
+        (
+            "result.n == old(b.n)",
+            "result.n == 9u32",
+            "fn borrow::second<",
+        ),
         ("result == 8u32", "result == 7u32", "fn borrow::looped<"),
     ] {
         assert_eq!(sidecar.matches(truth).count(), 1, "{truth}");

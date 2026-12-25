@@ -4714,12 +4714,13 @@ enum CallHavocCellRule {
 /// owning it. A read of such a type is not named across a call's edge, so a
 /// dropped cell would lose the value the caller still holds. A type of
 /// abstract size has no byte count for [`call_havoc_keeps_cell`] to place, so
-/// its whole object is looked up as an exact range.
+/// its whole object is looked up.
 fn caller_keeps_opaque_value(
     rule: &CallHavocCellRule,
     kept: Option<&CallKeptOwnership>,
     pointer: &Address,
     program_type: ProgramType,
+    assumptions: &PureFactContext,
 ) -> bool {
     let ProgramType::Parameter(parameter) = program_type else {
         return false;
@@ -4727,11 +4728,7 @@ fn caller_keeps_opaque_value(
     matches!(rule, CallHavocCellRule::KeptByCaller)
         || parameter.has_abstract_size()
             && kept.is_some_and(|kept| {
-                kept.residual
-                    .contains_exact_representation(&ResourceFact::own_automatic_scalar(
-                        pointer.clone(),
-                        program_type,
-                    ))
+                assumptions.kept_ranges_hold_whole_object(&kept.residual, pointer, parameter, false)
             })
 }
 
@@ -7532,7 +7529,7 @@ impl SymbolicMemory {
             ) {
                 CallHavocCellRule::Separate => CachedValueFate::Kept,
                 rule if matches!(value, CachedValue::Cell(value)
-                    if caller_keeps_opaque_value(&rule, kept, pointer, value.program_type())) =>
+                    if caller_keeps_opaque_value(&rule, kept, pointer, value.program_type(), assumptions)) =>
                 {
                     CachedValueFate::Kept
                 }
@@ -7956,7 +7953,13 @@ impl SymbolicMemory {
                     .cells
                     .exact_stored_value(&pointer)
                     .is_some_and(|value| {
-                        caller_keeps_opaque_value(&rule, kept, &pointer, value.program_type())
+                        caller_keeps_opaque_value(
+                            &rule,
+                            kept,
+                            &pointer,
+                            value.program_type(),
+                            assumptions,
+                        )
                     }) => {}
                 CallHavocCellRule::KeptByCaller | CallHavocCellRule::Dropped => {
                     dropped_initialized.push((pointer.clone(), width));

@@ -1312,17 +1312,27 @@ impl PathLink {
     /// The call that produced `after`, apart from the changes to allocation
     /// claims recorded around it and the retirements recorded after it. A
     /// claim changes no byte, and a retired allocation is one the callee
-    /// held, never memory the caller kept. The retirements may be a point of
-    /// their own after the call's effect, so at most one predecessor is asked.
+    /// held, never memory the caller kept. The declaration of the storage for
+    /// the call's result is passed too, unless it is `cell`'s own block. The
+    /// retirements may be a point of their own after the call's effect, so at
+    /// most one predecessor is asked.
     pub(in crate::kernel) fn recorded_call_havoc_past_claims(
         &self,
         after: &SharedMemory,
+        cell: &Address,
     ) -> Option<CallPastClaims> {
-        fn past_claims(mut log: Option<&StepLog>, after_call: bool) -> Option<&StepLog> {
+        fn past_claims<'a>(
+            mut log: Option<&'a StepLog>,
+            after_call: bool,
+            cell: &Address,
+        ) -> Option<&'a StepLog> {
             while let Some(entry) = log
                 && match &*entry.step {
                     MemoryDerivation::ContractAllocationClaimsChanged { .. } => true,
                     MemoryDerivation::ContractAllocationRetired { .. } => after_call,
+                    MemoryDerivation::BlockDeclared { block, .. } => {
+                        after_call && *block != cell.base
+                    }
                     _ => false,
                 }
             {
@@ -1336,7 +1346,7 @@ impl PathLink {
         if steps.produced != *after || !steps.contiguous {
             return None;
         }
-        if past_claims(Some(&steps), true).is_none() {
+        if past_claims(Some(&steps), true, cell).is_none() {
             let [effect] = &*point.predecessors() else {
                 return None;
             };
@@ -1346,11 +1356,11 @@ impl PathLink {
             point = effect.clone();
             steps = point.steps().filter(|steps| steps.contiguous)?;
         }
-        let call = past_claims(Some(&steps), true)?;
+        let call = past_claims(Some(&steps), true, cell)?;
         if !matches!(&*call.step, MemoryDerivation::CallHavoc { .. }) {
             return None;
         }
-        let start = match past_claims(call.previous.as_deref(), false) {
+        let start = match past_claims(call.previous.as_deref(), false, cell) {
             Some(earlier) => earlier.produced.clone(),
             None => call.first_base.clone(),
         };

@@ -150,7 +150,8 @@ fn borrow::put<T>(x: Option<T>, y: Option<T>, n: &mut u32) {{
 }
 
 /// A vector is three words with the standard allocator alone: this one also
-/// holds its allocator's address, and takes 32 bytes.
+/// holds its allocator's address, and takes 32 bytes. The claim starts after
+/// `v`'s old vector is dropped: that call may write whatever the vector held.
 #[test]
 fn a_rust_vector_with_another_allocator_has_no_assumed_size() {
     let source = |allocator: &str| {
@@ -161,7 +162,11 @@ pub fn put<T>(v: &mut Vec<T, {allocator}>, w: Vec<T, {allocator}>) {{ *v = w; }}
     };
     let sidecar = "verifying \"borrow.rs\";
 fn borrow::put<T>(v: &mut Vec<T>, w: Vec<T>) {
-    ensures (v as (uint8 *))[24] == old((v as (uint8 *))[24]);
+} by {
+    step_until(function.exit);
+    have (v as (uint8 *))[24]
+        == at(statement(0).region(5).effect, (v as (uint8 *))[24]) by { close(); }
+    close();
 }
 ";
     let verify = |allocator: &str| {
