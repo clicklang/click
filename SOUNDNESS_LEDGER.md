@@ -2712,3 +2712,4 @@ generated in resource bodies. Speed not measured.
 - 14:50 (real, 12-25): 347 patch ON HOLD: refiles padded objects per statement (~35 units x struct x load); lane 4 mends; lane 5 asked to check its own fix (#10) for the same.
 - 14:51 (real, 12-25): row 355 attacked (lane 18): 0 false; more losses: 'and', result-x==0 arithmetic, sibling modules; lane 11 asked to recover cheaply.
 - 14:51 (real, 12-25): lane 10 found more leaks in #7710 as is (mixed groups/units); built the same repair in parallel (claude/soundness-10-unit-count); told to stop and attack lane 14's db766d8e4d.
+- 14:53 (real, 12-25): row 319: 19-line form doesn't suffice on lane 5's; cad1e82419 pushed (claude/soundness-21-returned-later), merges with lane 5, pr319.md; lane 29 attacks -> USER list after #7956.
