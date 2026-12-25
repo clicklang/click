@@ -739,7 +739,16 @@ fn a_callees_static_storage_is_installed_at_its_callers_entry_without_binding() 
     );
     assert!(!entry.locals.contains_name("other"));
     assert!(entry.literal_values.is_empty());
-    assert!(entry.resources().facts().is_empty());
+    // Nothing writes a literal, so the caller may read the callee's.
+    let literal =
+        SymbolicMemory::string_literal_pointer(&StringLiteralId::new("callee", 0), b"hi\0");
+    assert_eq!(
+        entry.resources().facts(),
+        [ResourceFact::view_memory(MemoryRange::object(
+            literal,
+            crate::kernel::LayoutSize::Bytes(3),
+        ))]
+    );
     // The callee's entry, built at a call, finds its storage in place.
     let call = initialize_callee_globals(&entry, &callee);
     assert_eq!(call.program_point_id(), entry.program_point_id());

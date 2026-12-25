@@ -34,6 +34,23 @@ following definitions and proofs, verified by the standard library gate.
 `IntRange::lo`, `IntRange::hi`, `IntRange::value`, `IntRange::clamp`,
 `IntRange::limits`, `IntRange::read`, `IntRange::rebuild`.
 
+The sealed [signed](intn_endpoints.md) and [unsigned](uintn_endpoints.md) families add widths and endpoint proofs.
+`int_range::half_range`, `int_range::width_int8`, `int_range::endpoints_int8`,
+`int_range::width_int16`, `int_range::endpoints_int16`,
+`int_range::width_int32`, `int_range::endpoints_int32`,
+`int_range::width_int64`, `int_range::endpoints_int64`,
+`int_range::width_int128`, `int_range::endpoints_int128`,
+`int_range::width_uint8`, `int_range::endpoints_uint8`,
+`int_range::width_uint16`, `int_range::endpoints_uint16`,
+`int_range::width_uint32`, `int_range::endpoints_uint32`,
+`int_range::width_uint64`, `int_range::endpoints_uint64`,
+`int_range::width_uint128`, `int_range::endpoints_uint128`, `intn`,
+`intn::bits`, `intn::width`, `intn::endpoints`, `uintn`, `uintn::bits`,
+`uintn::width`, `uintn::endpoints`.
+
+A signed [literal](intn_literal.md) reads back as its mathematical integer at every native signed width.
+`int_range::half_range_minimum`, `range::signed_byte`.
+
 The unsigned arithmetic laws `integer::increment_gt`,
 `integer::add_to_integer`, `integer::add_with_carry`,
 `integer::carry_of_add_lt`, `integer::subtract_to_integer`,

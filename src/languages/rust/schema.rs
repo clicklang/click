@@ -19,6 +19,10 @@ pub struct RustExport {
     pub records: Vec<Record>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enums: Vec<Enum>,
+    /// The layout of each datatype value the functions and structs hold. A
+    /// capture made before layouts were recorded has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub value_layouts: Vec<ValueLayout>,
     pub functions: Vec<Function>,
 }
 
@@ -29,7 +33,7 @@ pub struct Span {
     pub column: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Type {
     // Named Charon-only shared-byte chunk protocol; not general external ADTs.
@@ -278,6 +282,16 @@ impl Type {
     pub fn is_scalar(&self) -> bool {
         self.is_integer() || *self == Type::Bool
     }
+}
+
+/// The size and alignment the compiler gave a datatype value: an enum, a
+/// tuple or a library value.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValueLayout {
+    pub value_type: Type,
+    pub size: u32,
+    pub alignment: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

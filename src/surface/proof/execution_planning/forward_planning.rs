@@ -655,6 +655,7 @@ fn advance_execution_proof_statement(
         let mut otherwise_certificate = None;
         let mut prove_otherwise = |loop_entry: &ExecutionState,
                                    exit_state: &ExecutionState,
+                                   iterations: &crate::kernel::IntegerTerm,
                                    facts: &crate::kernel::ExecutionFacts,
                                    points_index: Option<usize>| {
             let guard_points = points_index.map(|index| {
@@ -667,6 +668,7 @@ fn advance_execution_proof_statement(
                 tactics,
                 loop_entry,
                 exit_state,
+                iterations,
                 facts,
                 guard_points,
                 &context,

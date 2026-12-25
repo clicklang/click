@@ -986,10 +986,11 @@ of `T`, `&T` or `&mut T`, points at one value of `T` in memory, its
 A generic struct, `struct Cell<T> { value: T, count: u32 }`, holds values of
 its type parameters in memory. Each instance a type names is a record of its
 own, written with its arguments in the sidecar, `generic_structs::Cell<T>` in
-generic code and `generic_structs::Cell<i32>` in a caller. Rust fixes no
-layout for a generic struct and safe code reads none, so Click lays each
-instance at scalar types out in declaration order, each field at its size
-and alignment; the instance at an abstract `T` has a symbolic layout, its
+generic code and `generic_structs::Cell<i32>` in a caller. An
+instance has the size and field offsets rustc gives it, which need not follow
+declaration order: `click capture` records them for each concrete instance the
+crate uses, and for the generic struct when they are the same at every type.
+Any other instance, such as one at an abstract `T`, has a symbolic layout, its
 fields at `offsetof` terms and a `T` field taking `sizeof(T)` bytes (below).
 A generic function over the
 struct, `fn read<T: Copy>(cell: &generic_structs::Cell<T>) -> T { views
@@ -2770,6 +2771,23 @@ and a [type resource](library/index.md#vect-methods). Write `Vec<T>`,
 `v[i]` denote `vec::len(v)` and `vec::get(v, i)` with an automatic
 dereference for a reference. A contract can read an element's logical
 value without acquiring the resource that allows moving or dropping it.
+
+An enum, tuple or library value held in memory occupies the bytes rustc
+gives its type: `Option<u8>` two, `Option<u64>` 16 and `Vec<u8>` 24 on the
+supported target. `click capture` records each size by a second, monomorphic
+Charon translation of the same source, so no size is written in Click. A
+capture made before sizes were recorded has none, and a value over 4096
+bytes or of no bytes gets none: its bytes are `sizeof(Option<u64>)`, a term
+with no known value. A claim that depends on the number is then not proved,
+and neither is a store of such a value into a struct field, or that another
+such value keeps its own across a store. Capture an old unit again to record
+its sizes. An `Option<Box<T>>` and a `Vec<T>` need no recorded size: Rust
+gives them eight and 24 bytes for every `T`. A generic struct with a field of unknown size
+has an unknown size itself. A struct field of such a type is a value in a contract,
+`ensures p.v == v;` or
+`requires click::rust::vec::len(p.v) < 5u64;`
+([`design/charon-trial/value-sizes`](https://github.com/clicklang/click/blob/master/design/charon-trial/value-sizes/sizes.click),
+[`design/charon-trial/enum-sizes`](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-sizes/sizes.click)).
 
 The library declares `type Vec<T> { abstract; }`. One opaque resource
 `Vec<T>(v)` covers the backing storage and `T(x)` for every initialized

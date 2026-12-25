@@ -1390,9 +1390,22 @@ fn memory_derivation_affects_footprint(
 }
 
 /// The widest scalar access the kernel performs. Signed and unsigned
-/// 128-bit cells are sixteen bytes. A caller that cannot name its own access
-/// width must stand in this one to bound every byte possibly touched.
+/// 128-bit cells are sixteen bytes.
 pub(in crate::kernel) const MAX_SCALAR_ACCESS_BYTES: i64 = 16;
+
+/// The widest access the record of written bytes follows byte by byte. It
+/// answers nothing about a wider one.
+pub(in crate::kernel) const MAX_INDEXED_ACCESS_BYTES: i64 = 64;
+
+/// The widest access of the program being verified: a scalar's, or that of
+/// a datatype cell its compiler laid out wider ([`ValueLayouts`]). A caller
+/// that cannot name its own access width must stand in this one to bound
+/// every byte possibly touched.
+///
+/// [`ValueLayouts`]: crate::kernel::ValueLayouts
+pub(in crate::kernel) fn widest_access_bytes() -> i64 {
+    MAX_SCALAR_ACCESS_BYTES.max(i64::from(crate::kernel::types::widest_value_cell()))
+}
 
 /// Whether the byte intervals `[left_start, left_start + left_bytes)` and
 /// `[right_start, right_start + right_bytes)` are disjoint.
@@ -1403,7 +1416,7 @@ pub(in crate::kernel) const MAX_SCALAR_ACCESS_BYTES: i64 = 16;
 /// constant on the other answers a narrower question than it appears to, and
 /// reports overlapping bytes as disjoint whenever the real access is wider
 /// than the constant. A caller with no width of its own passes
-/// [`MAX_SCALAR_ACCESS_BYTES`], which can only shrink the disjoint set.
+/// [`widest_access_bytes`], which can only shrink the disjoint set.
 pub(in crate::kernel) fn byte_intervals_disjoint(
     left_start: i64,
     left_bytes: i64,
@@ -2139,8 +2152,8 @@ impl ResourceContext {
     /// The valid partition supplies the authority; views alone do not separate.
     /// Inspect one exact occurrence per written representation. Cached body
     /// projections are not independent members of the partition. A string
-    /// literal is held as owned but is shared storage: it can be another
-    /// literal, or a caller's literal that this function only views.
+    /// literal is shared storage: it can be another literal, or a caller's
+    /// literal that this function only views.
     pub(crate) fn proves_exact_partition_separation(
         &self,
         left: &Resource,
@@ -2163,13 +2176,7 @@ impl ResourceContext {
             };
             entry
                 .and_then(|entries| entries.iter().next())
-                .is_some_and(|entry| {
-                    !self.storage.supported_by.contains_key(entry)
-                        && !self
-                            .storage
-                            .support_occurrence_by_projection
-                            .contains_key(entry)
-                })
+                .is_some_and(|entry| self.is_direct_entry(entry))
         };
         let left_owned = direct(ResourceFact::own(left.clone()));
         let right_owned = direct(ResourceFact::own(right.clone()));
@@ -2298,6 +2305,23 @@ impl ResourceContext {
                 .filter(|fact| self.storage.index.exact.contains_key(fact))
                 .collect(),
         )
+    }
+
+    /// The occurrences this context and `after` do not share, with whether
+    /// `after` holds each. An occurrence whose entry moved is reported too.
+    /// Persistent differences visit only the changed entries.
+    pub(in crate::kernel) fn occurrence_changes(
+        &self,
+        after: &Self,
+    ) -> Vec<(ResourceOccurrenceId, bool)> {
+        self.storage
+            .entry_by_occurrence
+            .diff(&after.storage.entry_by_occurrence)
+            .map(|(occurrence, _, new)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (*occurrence, new.is_some())
+            })
+            .collect()
     }
 
     /// Carry the resource delta of a constructed logical exchange onto its
@@ -4346,6 +4370,45 @@ impl ResourceContext {
             return None;
         }
         Some((self.occurrence(entry), self.fact(entry)))
+    }
+
+    /// The occurrence that holds `resource` as a whole: its one owner, or a
+    /// view of it no owner here publishes. This state cannot write the cells
+    /// of either while it holds it.
+    pub(in crate::kernel) fn holding_occurrence(
+        &self,
+        resource: &Resource,
+    ) -> Option<ResourceOccurrenceId> {
+        let owned = ResourceFact::own(resource.clone());
+        if let Some((occurrence, _)) = self.unique_owned_occurrence_for_fact(&owned) {
+            return Some(occurrence);
+        }
+        let entry = *self
+            .storage
+            .index
+            .exact
+            .get(&ResourceFact::View(resource.clone()))?
+            .iter()
+            .next()?;
+        self.is_direct_entry(&entry).then(|| self.occurrence(entry))
+    }
+
+    /// Whether no other entry supports this one.
+    fn is_direct_entry(&self, entry: &ResourceEntryId) -> bool {
+        !self.storage.supported_by.contains_key(entry)
+            && !self
+                .storage
+                .support_occurrence_by_projection
+                .contains_key(entry)
+    }
+
+    /// The resource an occurrence owns or views.
+    pub(in crate::kernel) fn resource_of_occurrence(
+        &self,
+        occurrence: ResourceOccurrenceId,
+    ) -> Option<&Resource> {
+        let entry = self.storage.entry_by_occurrence.get(&occurrence)?;
+        Some(self.storage.facts.get(entry)?.resource())
     }
 
     /// Drops the memory views published from one owned occurrence, leaving
@@ -8835,9 +8898,10 @@ impl ResourceContext {
             self.read_access(pointer, 1, assumptions)
         };
         // An object of abstract size has no byte span for the interval
-        // index; its one owned member at the object's own base holds it.
+        // index; the one member at the object's own base, an owner or, for a
+        // read, a view, holds it.
         let Some(entry) = entries.map(|entries| entries.entry()).or_else(|| {
-            self.unique_owned_memory_member_with_base(pointer)
+            self.memory_entry_with_base(pointer, None)
                 .map(|(entry, _)| entry)
         }) else {
             return false;
@@ -11517,6 +11581,7 @@ fn exact_resources_proven_equal(
         ) => {
             left_name == right_name
                 && left_arguments.len() == right_arguments.len()
+                && left_arguments.same_moment(right_arguments)
                 && left_arguments
                     .roots()
                     .zip(right_arguments.roots())

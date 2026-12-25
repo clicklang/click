@@ -713,6 +713,18 @@ pub(super) fn parse_file_items(source: &str) -> Result<ClickFile, ClickError> {
     parser.parse_file_items(&[])
 }
 
+/// The bare item parser skips declaration expansion. A test that validates
+/// or verifies the resulting file needs the standard bound catalog too.
+#[cfg(test)]
+pub(super) fn parse_file_items_with_library(source: &str) -> Result<ClickFile, ClickError> {
+    let mut file = parse_file_items(source)?;
+    let standard = super::validation::file_library(&file)?
+        .exported_bounds
+        .clone();
+    std::sync::Arc::make_mut(&mut file.bounds).attach_standard_for_test(standard);
+    Ok(file)
+}
+
 /// Parses file items as a library module reads them, for tests that state a
 /// library declaration: its arithmetic keeps its native reading, which is the
 /// one its kernel axiom states.
@@ -1301,6 +1313,8 @@ struct Parser {
     local_bindings: std::sync::Arc<SourceBindingIndex>,
     string_literal_values: std::sync::Arc<BTreeMap<crate::kernel::StringLiteralId, ProgramValue>>,
     string_literal_owners: std::sync::Arc<BTreeMap<String, BTreeSet<Option<String>>>>,
+    /// The string literals named so far in the function block being read.
+    named_string_literals: BTreeSet<crate::kernel::StringLiteralId>,
     /// The loop clause currently being read, including its phase proofs.
     /// Source-aware parsing can reject unbound values before proof execution.
     loop_name_context: Option<String>,
@@ -1987,6 +2001,21 @@ pub(super) fn symbolic_field_segment(
 }
 
 impl ResolvedField {
+    /// Whether the field's slot is counted in cells of its own width from
+    /// the start of the struct. A scalar's is, being aligned to its size; a
+    /// datatype value's need not be.
+    fn counts_cells(&self) -> bool {
+        if !matches!(self.interface_type, InterfaceType::Parameter(_)) {
+            return true;
+        }
+        let (Some(offset), width) = (self.offset_bytes(), self.byte_width) else {
+            return true;
+        };
+        width == 0
+            || self.slot_end_bytes < offset.saturating_add(width)
+            || (offset.is_multiple_of(width) && self.slot_end_bytes.is_multiple_of(width))
+    }
+
     fn is_flat_array(&self) -> bool {
         self.interface_type
             .array_element_type()
@@ -2476,6 +2505,7 @@ impl Parser {
             local_bindings: Default::default(),
             string_literal_values: Default::default(),
             string_literal_owners: Default::default(),
+            named_string_literals: BTreeSet::new(),
             rust_object_traits,
             cpp_object_methods,
             object_models: ObjectModels {
@@ -4325,20 +4355,29 @@ impl Parser {
                 }
                 Some(body)
             }
-            // An abstract resource may declare fields, and nothing else: its
-            // instances carry them, but it has no body to fold or unfold.
+            // An abstract resource may declare fields and the memory its
+            // instances own, but it has no body to fold or unfold.
             Some(Token::LBrace) => {
                 let body = self.parse_composite_resource_body(&name)?;
                 if body.fields.is_empty()
                     || !body.children.is_empty()
                     || body.matched.is_some()
                     || body.condition.is_some()
-                    || !body.contains.is_empty()
+                    || !body.contains.iter().all(|clause| {
+                        matches!(
+                            clause,
+                            ResourceClause::OwnMemory(_)
+                                | ResourceClause::MemoryAggregate {
+                                    access: ResourceAccessMode::Own,
+                                    ..
+                                }
+                        )
+                    })
                     || !body.facts.is_empty()
                     || !body.witnesses.is_empty()
                 {
                     return Err(self.error(
-                        "an `abstract resource` body declares only fields: it has no clauses of its own",
+                        "an `abstract resource` body declares only fields and the memory its instances own",
                     ));
                 }
                 Some(body)
@@ -5612,6 +5651,7 @@ impl Parser {
     ) -> Result<FunctionBlock, ClickError> {
         let previous_function_block = std::mem::replace(&mut self.in_function_block, true);
         let first_addressed = self.addressed_names.len();
+        self.named_string_literals.clear();
         if !self.in_contract_definition {
             self.contract_value_parameters.clear();
         }
@@ -6428,6 +6468,7 @@ impl Parser {
         }
         let body_close = self.here();
         self.expect(Token::RBrace)?;
+        let named_string_literals = std::mem::take(&mut self.named_string_literals);
         let grouped_proof_position = self.here();
         let grouped_proof = if self.peek_ident() == Some("by") {
             let proof = self.parse_by_clause()?;
@@ -6739,6 +6780,7 @@ impl Parser {
             constructs,
             ensures,
             exceptional_ensures,
+            named_string_literals: std::sync::Arc::new(named_string_literals),
             ensure_source_clauses,
             grouped_proof: grouped_proof.map(std::sync::Arc::new),
             parameter_struct_casts,
@@ -15396,6 +15438,21 @@ impl Parser {
                 },
             };
         };
+        if !field.counts_cells() {
+            return ContractSegment {
+                element_type: None,
+                uninitialized: false,
+                state: ContractSegmentState::Current,
+                base: crate::kernel::program_expression::pointer_offset_bytes(base, field.offset),
+                start: crate::kernel::program_expression::int32_literal(0),
+                end: crate::kernel::program_expression::int32_literal(1),
+                surface: ContractSegmentSurface::Field {
+                    base: surface_base.map(Box::new),
+                    name: field_name.to_string(),
+                    ty: Some(field.interface_type.to_kernel_type()),
+                },
+            };
+        }
         let start = offset_bytes / element_width;
         let end = field.slot_end_bytes / element_width;
         ContractSegment {
@@ -16196,6 +16253,11 @@ impl Parser {
             return Ok(());
         }
         let width = field.interface_type.to_kernel_type().byte_width();
+        // A datatype value's alignment can be less than its size. Its range
+        // is then the one cell at the field's own address.
+        if !field.counts_cells() && width != 0 && field.byte_width == width {
+            return Ok(());
+        }
         if width == 0
             || field.byte_width != width
             || !offset_bytes.is_multiple_of(width)
@@ -17797,9 +17859,11 @@ impl Parser {
         let value = self
             .string_literal_values
             .get(&id)
+            .cloned()
             .ok_or_else(|| self.error(format!("unknown string literal `{id}`")))?;
+        self.named_string_literals.insert(id);
         Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            value.clone(),
+            value,
         )))
     }
 
@@ -18141,8 +18205,9 @@ impl Parser {
         if self.proof_nesting > 0
             && self.peek_ident() == Some("outer")
             && self.peek_next() == Some(&Token::Dot)
-            // A source record named `outer` still has ordinary field
-            // accesses in proofs, including expanded postconditions.
+            // A record or resource instance named `outer` still has
+            // ordinary field accesses in proofs.
+            && !self.names.resource_bindings.contains_key("outer")
             && self.named_struct("outer").is_none()
             && self.named_struct("&outer").is_none()
             && !self.names.object_declarations.contains_key("outer")

@@ -2299,7 +2299,7 @@ fn evaluate_retained_memory_load_case(
             }];
         }
         if let ProgramType::Parameter(parameter) = value_type
-            && let Some(source) = abstract_value_source(memory, &pointer)
+            && let Some(source) = abstract_value_source(memory, &pointer, value_type.byte_width())
         {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(
@@ -3339,9 +3339,13 @@ fn finish_unresolved_load(
 pub(in crate::kernel) fn abstract_value_source(
     memory: &SymbolicMemory,
     pointer: &Address,
+    bytes: u32,
 ) -> Option<ProgramPoint> {
     let mut source: Option<ProgramPoint> = None;
-    for word in 0..ABSTRACT_VALUE_WIDTH / 4 {
+    if !bytes.is_multiple_of(4) {
+        return None;
+    }
+    for word in 0..bytes / 4 {
         let address = pointer.offset_by_bytes(word * 4);
         let ProgramValue::Int32(term) = memory.known_value(&address)? else {
             return None;
@@ -5180,7 +5184,7 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
             let LoadKind::Algebraic(read_type) = kind else {
                 return None;
             };
-            if read_type.has_abstract_size() {
+            if read_type.is_type_parameter() {
                 return None;
             }
             let (point, address) = read.parts();

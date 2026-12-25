@@ -5093,10 +5093,31 @@ fn evaluate_spec_resource_at_state_in(
         })
         .collect());
     }
-    if let SpecResource::Composite { name, arguments } | SpecResource::Token { name, arguments } =
-        resource
+    if let SpecResource::Composite {
+        name, arguments, ..
+    }
+    | SpecResource::Token { name, arguments } = resource
     {
         let token = matches!(resource, SpecResource::Token { .. });
+        let moment = match resource {
+            SpecResource::Composite {
+                moment: Some(moment),
+                ..
+            } => Some((
+                match &moment.point {
+                    SpecPoint::Current => scope.state.description(),
+                    SpecPoint::FunctionEntry | SpecPoint::LoopEntry => scope
+                        .loop_entry_state
+                        .ok_or(ExecutionLimit::Paths)?
+                        .description(),
+                    SpecPoint::At(point) => {
+                        crate::kernel::StateDescription::with_record(point, Some(&moment.held))
+                    }
+                },
+                moment.while_held,
+            )),
+            _ => None,
+        };
         return Ok(evaluate_spec_retained_values_at_state_in(
             scope,
             arguments,
@@ -5116,9 +5137,15 @@ fn evaluate_spec_resource_at_state_in(
                     arguments,
                 }
             } else {
-                Resource::Composite {
+                let plain = Resource::Composite {
                     name: name.clone(),
                     arguments,
+                };
+                match &moment {
+                    Some((state, while_held)) => {
+                        plain.with_moment(Some(state.moment_of(&plain, *while_held)))
+                    }
+                    None => plain,
                 }
             };
             (resource, path.facts, path.obligations)

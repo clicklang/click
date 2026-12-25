@@ -707,6 +707,18 @@ impl ConstructorTypes {
             .is_some_and(|set| set.contains("uintn"))
     }
 
+    pub(super) fn is_signed_parameter(&self, name: &str) -> bool {
+        self.variables
+            .borrow()
+            .type_bounds
+            .get(name)
+            .is_some_and(|set| set.contains("intn"))
+    }
+
+    fn is_word_parameter(&self, name: &str) -> bool {
+        self.is_unsigned_parameter(name) || self.is_signed_parameter(name)
+    }
+
     /// Give the unapplied constructors in `expression`'s own result
     /// positions the type `expected`.
     pub(super) fn push_expected(
@@ -715,7 +727,7 @@ impl ConstructorTypes {
         expected: &ClickType,
     ) -> Result<(), ClickError> {
         if let ClickType::Parameter(name) = expected
-            && self.is_unsigned_parameter(name)
+            && self.is_word_parameter(name)
             && integer_inference::contextual(expression)
         {
             return self.check_calculation(expression, expected);
@@ -1044,7 +1056,7 @@ impl ConstructorTypes {
     /// At a parameter, ordering is ordering of the mathematical readings.
     /// Retain equality at T for congruence and substitution. A numeral in
     /// either position takes T, so it must fit even the smallest instance.
-    pub(super) fn unsigned_comparison(
+    pub(super) fn word_comparison(
         &self,
         left: &mut SyntaxTerm,
         operator: ComparisonOperator,
@@ -1066,7 +1078,7 @@ impl ConstructorTypes {
             return Ok(());
         }
         let bound = |value: &SyntaxTerm| match self.word_operand_type(value) {
-            Some(ClickType::Parameter(name)) if self.is_unsigned_parameter(&name) => Some(name),
+            Some(ClickType::Parameter(name)) if self.is_word_parameter(&name) => Some(name),
             _ => None,
         };
         let a = bound(left);
