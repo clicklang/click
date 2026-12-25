@@ -1855,10 +1855,14 @@ because the call may have left them unwritten
 `mdtests/a_global_a_call_took_under_an_equal_name_is_not_read.md`,
 `mdtests/a_global_a_call_took_at_a_compared_address_is_not_read.md`). A call
 that gives the global back is enough
-(`mdtests/a_global_given_back_by_a_call_is_read.md`). The caller is not asked for
+(`mdtests/a_global_given_back_by_a_call_is_read.md`), and so is one that gives it
+back in the only arm that took it
+(`mdtests/a_global_taken_and_returned_in_one_arm_is_read_after_the_branch.md`).
+The caller is not asked for
 an owner when the read is in a function it calls, or when the call took the
 global inside a list or through a pointer not known, at that call, to be its
-address. A comparison counts as known only when it is tested directly, as in
+address. That includes a pointer that only a resource nested in the consumed
+one names. A comparison counts as known only when it is tested directly, as in
 `if (p == &s)`: not when its result was first stored in a variable
 (`int e = p == &s; if (e)`), nor when the equality follows only from `<=` with
 `>=` or from integer arithmetic on addresses.

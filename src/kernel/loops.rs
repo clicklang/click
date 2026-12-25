@@ -3021,8 +3021,13 @@ fn join_loop_exit_storage_bookkeeping(
                 .iter()
                 .flat_map(|state| state.memory().forgotten.retired_heap_blocks.iter().cloned())
                 .collect::<crate::kernel::HashedOrdSet<_>>();
+            let taken_statics = exits
+                .iter()
+                .flat_map(|state| state.memory().forgotten.taken_static_blocks.iter().cloned())
+                .collect::<crate::kernel::HashedOrdSet<_>>();
             let forgotten = std::sync::Arc::make_mut(&mut memory.forgotten);
             forgotten.retired_heap_blocks = retired_heap;
+            forgotten.taken_static_blocks = taken_statics;
             forgotten.ended_local_blocks = ended;
             forgotten.ended_addressable_local_blocks = ended_addressable;
             let marker = variables.next_in(budget).map_err(exhausted_identities)?;

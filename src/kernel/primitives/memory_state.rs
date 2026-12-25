@@ -5152,13 +5152,14 @@ impl SymbolicMemory {
     }
 
     /// Whether a program read at `pointer` must find an owner or a view: a
-    /// declared automatic scalar, or static storage that another thread may write
-    /// or a call took.
+    /// declared automatic scalar, or static storage that another thread may
+    /// write or a call took.
     pub(in crate::kernel) fn requires_explicit_read_authority(&self, pointer: &Address) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         self.blocks
             .get(&pointer.base)
             .is_some_and(|block| block.declared_scalar_type.is_some() || block.shared)
+            || self.forgotten.taken_static_blocks.contains(&pointer.base)
     }
 
     /// The declared class of the object `pointer` lies in, when its block
@@ -5451,10 +5452,14 @@ impl SymbolicMemory {
         if !pointer.base.is_static_storage_block() {
             return;
         }
-        let taken = |block: &&MemoryBlock| !block.read_only && !block.shared;
-        if let Some(mut block) = self.blocks.get(&pointer.base).filter(taken).cloned() {
-            block.shared = true;
-            std::sync::Arc::make_mut(&mut self.blocks).insert(pointer.base.clone(), block);
+        let writable = self
+            .blocks
+            .get(&pointer.base)
+            .is_some_and(|block| !block.read_only);
+        if writable && !self.forgotten.taken_static_blocks.contains(&pointer.base) {
+            std::sync::Arc::make_mut(&mut self.forgotten)
+                .taken_static_blocks
+                .insert(pointer.base.clone());
         }
     }
 
@@ -7009,6 +7014,12 @@ impl SymbolicMemory {
                 .iter()
                 .map(|memory| &memory.forgotten.retired_heap_blocks),
         );
+        let taken_static_blocks = union_of_arm_sets(
+            &first.forgotten.taken_static_blocks,
+            others
+                .iter()
+                .map(|memory| &memory.forgotten.taken_static_blocks),
+        );
         let live_allocations = union_of_arm_maps(
             &first.heap.live_allocations,
             others.iter().map(|memory| &memory.heap.live_allocations),
@@ -7265,6 +7276,7 @@ impl SymbolicMemory {
         forgotten.ended_local_blocks = ended_local_blocks;
         forgotten.ended_addressable_local_blocks = ended_addressable_local_blocks;
         forgotten.retired_heap_blocks = retired_heap_blocks;
+        forgotten.taken_static_blocks = taken_static_blocks;
         // A forget mark says this state is some earlier one with cached
         // values dropped and the memory itself unchanged. The joined memory
         // is no arm's memory: it is their abstraction, named by its own
