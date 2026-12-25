@@ -17,5 +17,5 @@ int32 run() { ensures result == 7; }
 ```
 
 ```expect
-fail: 
+fail: missing resource fact `owns
 ```
