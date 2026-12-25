@@ -5749,6 +5749,10 @@ fn execute_verified_function_applications_with_suspension(
             &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
+        // What the caller holds beside the unwritten ranges the call returned.
+        return_state
+            .resources
+            .retake_unwritten_holdings(caller_state.resources(), post_state.resources());
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
@@ -15341,6 +15345,7 @@ fn initialize_produced_memory(
     let mut symbolic_initialized_bytes = Vec::new();
     // Every range whose initialization this sets, conservatively.
     let mut produced_ranges = Vec::new();
+    let mut unwritten_starts = Vec::new();
     // Unwritten ranges first: one of unknown length also drops what a written
     // clause of the same call establishes past its end.
     for resource in [true, false].into_iter().flat_map(|unwritten| {
@@ -15397,9 +15402,8 @@ fn initialize_produced_memory(
         // Mark the same checked bytes at their unique concrete storage
         // anchor, so a descriptor-held alias initializes the original object.
         // This is one indexed address-class lookup, never an alias search.
-        let start = assumptions
-            .equality_graph
-            .storage_address(&range.start_pointer());
+        let storage_address = |at: &Address| assumptions.equality_graph.storage_address(at);
+        let start = storage_address(&range.start_pointer());
         if segment.is_uninitialized() {
             // The evidence may sit under any address stated equal to it.
             let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
@@ -15426,10 +15430,29 @@ fn initialize_produced_memory(
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
             }
+            // Bytes of the clause that left the object unwritten change nothing
+            // of what its record says.
+            if byte_span.is_none()
+                && !post_state
+                    .resources()
+                    .unwritten_clause_supplies(&start, range, assumptions)
+            {
+                unwritten_starts.push(start.clone());
+            }
             memory = memory.with_uninitialized_object(start, span);
             continue;
         }
         let Some(byte_span) = byte_span else {
+            // All that a clause left unwritten was written, whatever its length.
+            let spelled = unwritten_overlap::base_spellings(&start, assumptions);
+            for object in spelled.into_iter().chain([storage_address(range.base())]) {
+                if segment.value_runs().is_none()
+                    && !unwritten_starts.contains(&object)
+                    && post_state.resources().is_unwritten_clause(&object, range)
+                {
+                    memory = memory.without_uninitialized_object(&object);
+                }
+            }
             if let Some(padding) = segment.padding() {
                 memory = memory.with_object_padding(&start, None, padding);
             }
@@ -15479,6 +15502,7 @@ fn initialize_produced_memory(
     // effects; the call's exit takes both, and the produced words' equations
     // are made there.
     post_state.stage_memory(memory);
+    post_state.record_unwritten_holdings(unwritten_starts);
     Ok(Ok((
         symbolic_initialized_bytes,
         word_outputs,

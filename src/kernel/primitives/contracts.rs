@@ -3625,6 +3625,43 @@ impl MemoryRange {
         }
     }
 
+    pub(in crate::kernel) fn ends_at_a_constant(&self) -> bool {
+        match self.kind {
+            RangeIndexKind::Int32 => self.end_bound.as_const().is_some(),
+            RangeIndexKind::UInt64 => self.end_bound.operand_view().uint64_constant().is_some(),
+        }
+    }
+
+    /// Whether the facts place `pointer` inside this range or at its end, and
+    /// it is not written as that end.
+    pub(in crate::kernel) fn is_known_around(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
+        let wide = self.has_wide_bounds();
+        let index = if wide {
+            pointer.shared_wide_element_index_from_base(&self.base, self.element_width)
+        } else {
+            pointer.shared_element_index_from_base_with_width(&self.base, self.element_width)
+        };
+        index.is_some_and(|index| {
+            let at_most = |left, right| {
+                let order = if wide {
+                    wide_index_comparison(CompareRelation::LessEqual, left, right)
+                } else {
+                    index_comparison(CompareRelation::LessEqual, left, right)
+                };
+                assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+            };
+            let (start, end) = self.retained_bounds();
+            at_most(start.operand_view(), index.operand_view())
+                && at_most(index.operand_view(), end.operand_view())
+                && self.end_pointer() != *pointer
+        })
+    }
+
     pub(in crate::kernel) fn starts_at_base(&self) -> bool {
         let start = self.start_bound.operand_view().written_input_view();
         match self.kind {

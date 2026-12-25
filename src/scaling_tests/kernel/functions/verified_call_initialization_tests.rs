@@ -377,6 +377,189 @@ fn reads_beside_separate_unwritten_objects_are_linear_in_both() {
     }
 }
 
+/// Work of one read of `p[0]` and one call lent `p[0..n]`, beside `objects`
+/// unwritten ranges of unknown length under other pointers, each held with
+/// `beside` more clauses of its own pointer.
+fn unknown_length_work(objects: u32, beside: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let length = crate::kernel::test_terms::int32_var(Variable(980_000));
+    let range = |base: &Address, start: u32, end: &KernelTerm| {
+        let start = KernelTerm::int32_literal(start);
+        MemoryRange::new_with_element_width(base.clone(), &start, end, 1)
+    };
+    let lent = range(&parameter_address(990_000), 0, &length);
+    let first = range(
+        &parameter_address(990_001),
+        0,
+        &KernelTerm::int32_literal(4),
+    );
+    let mut memory = SymbolicMemory::new();
+    let mut starts = Vec::new();
+    let mut held = ResourceContext::new()
+        .unchecked_with_fact(ResourceFact::own_memory(lent.clone()))
+        .unchecked_with_fact(ResourceFact::own_memory(first.clone()));
+    for index in 0..objects {
+        let object = parameter_address(1_000_000 + u64::from(index));
+        starts.push(object.clone());
+        memory = memory
+            .with_uninitialized_object(object.clone(), SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
+        held = held.unchecked_with_fact(ResourceFact::own_memory(range(&object, 0, &length)));
+        for cell in 0..beside {
+            let end = KernelTerm::int32_literal(1_001 + 2 * cell);
+            let cell = range(&object, 1_000 + 2 * cell, &end);
+            held = held.unchecked_with_fact(ResourceFact::own_memory(cell));
+        }
+    }
+    let held = held.recording_unwritten_holdings(starts);
+    let assumptions = PureFactContext::new();
+    // A pointer with many clauses is left undecided, at no greater cost.
+    let undecided = beside >= 4;
+    let (meets, read) = crate::instrumentation::measure_deterministic_work(|| {
+        let authority = held.designated_memory_read(first.base(), None, 4, &assumptions);
+        super::read_may_meet_unwritten_object(&memory, first.base(), 4, authority, &assumptions)
+    });
+    assert_eq!(meets, undecided, "read, {objects} objects, {beside} beside");
+    let (meets, call) = crate::instrumentation::measure_deterministic_work(|| {
+        super::super::unwritten_overlap::input_may_meet_unwritten_object(
+            &memory,
+            &lent,
+            &held,
+            &assumptions,
+        )
+    });
+    assert_eq!(meets, undecided, "call, {objects} objects, {beside} beside");
+    [read, call]
+}
+
+#[test]
+fn unwritten_ranges_of_unknown_length_are_checked_by_their_own_clauses() {
+    let objects = [16, 32, 64, 128].map(|objects| unknown_length_work(objects, 0));
+    for sizes in objects.windows(2) {
+        for (before, after) in sizes[0].iter().zip(sizes[1]) {
+            assert!(after <= 2 * before + 64, "{objects:?}");
+        }
+    }
+    let crowded = [8, 16, 32, 64].map(|beside| unknown_length_work(1, beside));
+    assert!(
+        crowded.iter().all(|work| *work == crowded[0]),
+        "{crowded:?}"
+    );
+}
+
+/// Work of one read beside a buffer whose unwritten rest, from the fourth byte
+/// on, is held by one owner with its start, and of asking whether a range is
+/// all of that rest, among `unrelated` facts and objects of each kind.
+fn stated_length_work(unrelated: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = |index: u64| crate::kernel::test_terms::int32_var(Variable(index));
+    let range = |base: &Address, end: &KernelTerm| {
+        MemoryRange::new_with_element_width(base.clone(), &KernelTerm::int32_literal(0), end, 1)
+    };
+    let (length, four) = (variable(980_000), KernelTerm::int32_literal(4));
+    let buffer = range(&parameter_address(990_000), &length);
+    let cell = range(&parameter_address(990_001), &four);
+    let unknown = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+    let mut memory =
+        SymbolicMemory::new().with_uninitialized_object(buffer.base().offset_by_bytes(4), unknown);
+    let mut starts = vec![buffer.base().offset_by_bytes(4)];
+    let mut held = ResourceContext::new()
+        .unchecked_with_fact(ResourceFact::own_memory(buffer.clone()))
+        .unchecked_with_fact(ResourceFact::own_memory(cell.clone()));
+    let at_most = |left: &KernelTerm, right: &KernelTerm| {
+        crate::kernel::test_terms::root_condition::signed_less_equal(left.clone(), right.clone())
+    };
+    let mut assumptions = PureFactContext::new().assume_condition(at_most(&four, &length), true);
+    for index in 0..u64::from(unrelated) {
+        let other = range(
+            &parameter_address(1_000_000 + index),
+            &variable(2_000_000 + index),
+        );
+        memory = memory.with_uninitialized_object(other.base().clone(), unknown);
+        starts.push(other.base().clone());
+        assumptions =
+            assumptions.assume_condition(at_most(&four, &variable(2_000_000 + index)), true);
+        held = held.unchecked_with_fact(ResourceFact::own_memory(other));
+    }
+    let held = held.recording_unwritten_holdings(starts);
+    let (meets, read) = crate::instrumentation::measure_deterministic_work(|| {
+        let authority = held.designated_memory_read(cell.base(), None, 4, &assumptions);
+        super::read_may_meet_unwritten_object(&memory, cell.base(), 4, authority, &assumptions)
+    });
+    assert!(!meets, "{unrelated} unrelated");
+
+    let start = buffer.base().offset_by_bytes(4);
+    let four = KernelTerm::int32_literal(4);
+    let rest = MemoryRange::new_with_element_width(buffer.base().clone(), &four, &length, 1);
+    let (holds, returned) = crate::instrumentation::measure_deterministic_work(|| {
+        held.is_unwritten_clause(&start, &rest)
+            && held.unwritten_clause_supplies(&start, &buffer, &assumptions)
+            && !held.is_unwritten_clause(&start, &cell)
+            && !held.unwritten_clause_supplies(&start, &cell, &assumptions)
+    });
+    assert!(holds, "{unrelated} unrelated");
+    [read, returned]
+}
+
+#[test]
+fn a_length_only_the_facts_bound_is_checked_by_direct_lookups() {
+    let samples = [16, 32, 64, 128].map(stated_length_work);
+    for sizes in samples.windows(2) {
+        // A read asks about each unwritten object once.
+        assert!(sizes[1][0] <= 2 * sizes[0][0] + 64, "{samples:?}");
+        assert!(sizes[1][1] <= sizes[0][1] + 16, "{samples:?}");
+    }
+}
+
+/// Work of recording what is held as a call leaves a range unwritten, and of
+/// joining that with an arm that made no such call, among `unrelated` clauses
+/// and as many ranges recorded before.
+fn recorded_holdings_work(unrelated: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let zero = KernelTerm::int32_literal(0);
+    let length = crate::kernel::test_terms::int32_var(Variable(980_000));
+    let mut held = ResourceContext::new();
+    let mut starts = Vec::new();
+    for index in 0..u64::from(unrelated) {
+        let base = parameter_address(1_000_000 + index);
+        let range = MemoryRange::new_with_element_width(base.clone(), &zero, &length, 1);
+        held = held.unchecked_with_fact(ResourceFact::own_memory(range));
+        starts.push(base);
+    }
+    let before = held.recording_unwritten_holdings(starts);
+    // The flat list that some callers ask for is not copied with a record.
+    assert_eq!(before.facts().len(), unrelated as usize);
+    let object = parameter_address(990_000);
+    let (returned, call) = crate::instrumentation::measure_deterministic_work(|| {
+        let after = before
+            .clone()
+            .recording_unwritten_holdings(vec![object.clone()]);
+        let mut returned = before.clone();
+        returned.retake_unwritten_holdings(&before, &after);
+        returned
+    });
+    assert!(returned.shares_storage_with(&before));
+    assert!(returned.held_when_unwritten().contains_key(&object));
+    let (joined, join) = crate::instrumentation::measure_deterministic_work(|| {
+        let mut joined = before.clone();
+        joined.join_unwritten_holdings(&returned);
+        joined
+    });
+    assert!(joined.shares_storage_with(&before));
+    assert!(joined.held_when_unwritten().contains_key(&object));
+    [call, join]
+}
+
+#[test]
+fn recording_what_is_held_beside_an_unwritten_range_copies_no_facts() {
+    let samples = [16, 64, 256, 1_024].map(recorded_holdings_work);
+    for sizes in samples.windows(2) {
+        for (before, after) in sizes[0].iter().zip(sizes[1]) {
+            // One path of a balanced map, which grows by a level or two.
+            assert!(after <= before + 64, "{samples:?}");
+        }
+    }
+}
+
 /// One equality puts an object inside the element. Every read beside many
 /// other unwritten objects still asks the facts once.
 #[test]
