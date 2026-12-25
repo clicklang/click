@@ -4097,6 +4097,17 @@ fn execute_verified_function_applications_with_suspension(
                 &effective_assumptions,
             )
             .with_caller_before_transfer(caller_state.resources());
+            // No fact states that unnamed memory misses what the caller
+            // keeps, so what it wrote there stays known by its ownership.
+            let kept = if transfer
+                .memory_effects
+                .iter()
+                .any(MemoryRange::is_unnamed_footprint)
+            {
+                kept.keeping_cells()
+            } else {
+                kept
+            };
             // A call whose writes its consumed and borrowed inputs bound
             // records that bound on its step, unless mutex storage or a
             // construction also writes outside them.
@@ -7987,6 +7998,14 @@ fn prepare_verified_function_call<'a>(
                             | Resource::Footprint(_)
                             | Resource::Star(_)
                     ) =>
+                {
+                    Some((input.clause_position, resource.clone()))
+                }
+                // An abstract owner's memory is unnamed, so the owner
+                // itself bounds what the call writes there.
+                ResourceFact::Own(resource @ Resource::Token { name, .. }, _)
+                    if name != ResourceFact::ALLOCATION_RESOURCE_NAME
+                        && !contract_interface.keeps_abstractly_held_memory() =>
                 {
                     Some((input.clause_position, resource.clone()))
                 }

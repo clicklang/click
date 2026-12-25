@@ -105,6 +105,19 @@ impl std::hash::Hash for RegionFootprint {
 }
 
 impl RegionFootprint {
+    /// What bounds this region's writes, when it writes memory no range names:
+    /// the resources its one call was given.
+    pub fn resource_bounding_unnamed_writes(&self) -> Option<&Resource> {
+        let bound = self.resource_bound.as_ref()?;
+        self.members
+            .iter()
+            .any(|member| {
+                crate::instrumentation::record_deterministic_work(1);
+                matches!(member, Resource::Memory(range) if range.is_unnamed_footprint())
+            })
+            .then_some(bound)
+    }
+
     /// The state the region starts in, as descriptions of resources name it.
     pub(crate) fn entry_description(&self) -> crate::kernel::StateDescription {
         crate::kernel::StateDescription::with_record(&self.before_point, Some(&self.before_held))

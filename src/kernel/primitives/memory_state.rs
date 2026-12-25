@@ -4755,10 +4755,17 @@ fn call_havoc_keeps_cell(
     assumptions: &PureFactContext,
     kept: Option<&CallKeptOwnership>,
     preserve_local_slots: bool,
+    blocks: &MemoryBlocks,
 ) -> CallHavocCellRule {
     // A string literal's storage cannot be modified by any C function
-    // (C11 6.4.5p7), so no call writes it, whoever holds it.
-    if matches!(pointer.base, AddressBase::StringLiteral { .. }) {
+    // (C11 6.4.5p7), nor a constant of static storage (6.7.3p6), so no call
+    // writes it, whoever holds it.
+    if matches!(pointer.base, AddressBase::StringLiteral { .. })
+        || (pointer.base.is_static_storage_block()
+            && blocks
+                .get(&pointer.base)
+                .is_some_and(MemoryBlock::is_read_only))
+    {
         return CallHavocCellRule::Separate;
     }
     if preserve_local_slots
@@ -7517,6 +7524,7 @@ impl SymbolicMemory {
             },
             None => ForgetScope::candidates(&candidates),
         };
+        let blocks = self.blocks.clone();
         self.forget_cached_values(
             scope,
             |pointer, value| match call_havoc_keeps_cell(
@@ -7526,6 +7534,7 @@ impl SymbolicMemory {
                 assumptions,
                 kept,
                 preserve_local_slots,
+                &blocks,
             ) {
                 CallHavocCellRule::Separate => CachedValueFate::Kept,
                 rule if matches!(value, CachedValue::Cell(value)
@@ -7947,7 +7956,15 @@ impl SymbolicMemory {
         );
         for (pointer, width) in entries {
             visited += 1;
-            match call_havoc_keeps_cell(&pointer, width, mutable_ranges, assumptions, kept, true) {
+            match call_havoc_keeps_cell(
+                &pointer,
+                width,
+                mutable_ranges,
+                assumptions,
+                kept,
+                true,
+                &before.blocks,
+            ) {
                 CallHavocCellRule::Separate => {}
                 rule if before
                     .cells
@@ -7978,6 +7995,7 @@ impl SymbolicMemory {
                 assumptions,
                 kept,
                 true,
+                &before.blocks,
             ) {
                 CallHavocCellRule::Separate => {}
                 CallHavocCellRule::KeptByCaller => {
@@ -8007,7 +8025,8 @@ impl SymbolicMemory {
                             mutable_ranges,
                             assumptions,
                             kept,
-                            true
+                            true,
+                            &before.blocks,
                         ),
                         CallHavocCellRule::Separate
                     )

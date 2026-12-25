@@ -194,7 +194,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // members are its whole write range, and proving each separate
                 // would cost a search per member at every recent call.
                 None if (outcome || derive_separation || Some(selector) == named.as_ref())
-                    && (footprint.members.len() == 1 || footprint.writes_only_own_stores) =>
+                    && (footprint.members.len() == 1
+                        || footprint.writes_only_own_stores
+                        || footprint.resource_bounding_unnamed_writes().is_some()) =>
                 {
                     // Only the indexed attempt is about one written element.
                     if !loop_exit
@@ -793,10 +795,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let known = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
             .expect("ordinary footprint separation");
         let mut proof = search_input.clone();
-        for member in &footprint.members {
+        // A call given an owner of memory no range names has no writes to
+        // list. What it was given bounds them instead.
+        let bound = footprint.resource_bounding_unnamed_writes();
+        let ranges = footprint.members.iter().take_while(|_| bound.is_none());
+        for member in bound.into_iter().chain(ranges) {
             check_verification_deadline()?;
             crate::instrumentation::record_deterministic_work(1);
-            if !matches!(member, Resource::Memory(_)) {
+            if bound.is_none() && !matches!(member, Resource::Memory(_)) {
                 return Ok(None);
             }
             let Some(written) =

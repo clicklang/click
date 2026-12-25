@@ -6512,6 +6512,21 @@ impl BorrowLedger {
             .then(|| Self::separation_requirement(bound.clone(), footprint))
     }
 
+    /// The memory the active borrows protect, each part once.
+    pub(super) fn protected_resources(&self) -> Vec<Resource> {
+        let mut pending = vec![self.storage.data.active_footprint.resource()];
+        let mut parts = Vec::new();
+        while let Some(resource) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match resource {
+                Resource::Star(pair) => pending.extend([pair.1.clone(), pair.0.clone()]),
+                Resource::Emp => {}
+                part => parts.push(part),
+            }
+        }
+        parts
+    }
+
     fn separation_requirement(bound: Resource, footprint: Resource) -> super::Proposition {
         super::Proposition::ResourceSeparate {
             left: Box::new(bound),

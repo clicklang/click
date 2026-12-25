@@ -2168,22 +2168,45 @@ impl ResourceContext {
         {
             return false;
         }
-        let direct = |fact: ResourceFact| {
-            let entry = if let Some(key) = spatial_memory_fact_key(&fact) {
-                self.storage.index.spatial_memory.get(&key)
-            } else {
-                self.storage.index.exact.get(&fact)
-            };
-            entry
-                .and_then(|entries| entries.iter().next())
-                .is_some_and(|entry| self.is_direct_entry(entry))
-        };
+        let direct = |fact: ResourceFact| self.holds_direct_entry(&fact);
         let left_owned = direct(ResourceFact::own(left.clone()));
         let right_owned = direct(ResourceFact::own(right.clone()));
         let (left_literal, right_literal) = (left.is_string_literal(), right.is_string_literal());
         (left_owned && right_owned && !(left_literal && right_literal))
             || (left_owned && !left_literal && direct(ResourceFact::View(right.clone())))
             || (right_owned && !right_literal && direct(ResourceFact::View(left.clone())))
+    }
+
+    /// Whether each of `views` is held here as a view and never also owned, so
+    /// that the partition separates it from every [`Self::holds_as_member`]
+    /// owner: [`Self::proves_exact_partition_separation`] for all pairs, with
+    /// one lookup for each side's members.
+    pub(crate) fn holds_only_as_views<'r>(
+        &self,
+        views: impl IntoIterator<Item = &'r Resource>,
+    ) -> bool {
+        views.into_iter().all(|view| {
+            crate::instrumentation::record_deterministic_work(1);
+            self.holds_direct_entry(&ResourceFact::View(view.clone()))
+                && !self.holds_direct_entry(&ResourceFact::own(view.clone()))
+        })
+    }
+
+    /// Whether `owner` is a member of this partition in its own right, and
+    /// not the shared storage of a string literal.
+    pub(crate) fn holds_as_member(&self, owner: &Resource) -> bool {
+        !owner.is_string_literal() && self.holds_direct_entry(&ResourceFact::own(owner.clone()))
+    }
+
+    fn holds_direct_entry(&self, fact: &ResourceFact) -> bool {
+        let entry = if let Some(key) = spatial_memory_fact_key(fact) {
+            self.storage.index.spatial_memory.get(&key)
+        } else {
+            self.storage.index.exact.get(fact)
+        };
+        entry
+            .and_then(|entries| entries.iter().next())
+            .is_some_and(|entry| self.is_direct_entry(entry))
     }
 
     /// Whether this state contains the exact named representation.

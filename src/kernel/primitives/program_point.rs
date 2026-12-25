@@ -2752,10 +2752,11 @@ impl ProgramPoint {
     pub fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
         let node = self.memory_node()?;
         let stored = Self::stored_cell(pointer);
-        let version = node
-            .touch_index
-            .last_change(stored.as_ref().unwrap_or(pointer), bytes)
-            .node()?;
+        let cell = stored.as_ref().unwrap_or(pointer);
+        if let Some(start) = Self::constant_since(&node, &cell.base) {
+            return Some(start);
+        }
+        let version = node.touch_index.last_change(cell, bytes).node()?;
         Some(Self::of_node(&version, ReadSelection::CellVersion))
     }
 
@@ -2777,6 +2778,20 @@ impl ProgramPoint {
         }
     }
 
+    /// The path's start, when `block` is a constant of static storage there:
+    /// no store, call or loop changes its bytes.
+    fn constant_since(node: &PointNode, block: &AddressBase) -> Option<Self> {
+        if !node.memory.memory().is_permanent_constant_block(block) {
+            return None;
+        }
+        let start = node.touch_index.path_start().node()?;
+        start
+            .memory
+            .memory()
+            .is_permanent_constant_block(block)
+            .then(|| Self::of_node(&start, ReadSelection::CellVersion))
+    }
+
     /// A cell reached through a pointer read is in the object that read's
     /// defining store pointed at: the store's value names the object.
     fn stored_cell(pointer: &Address) -> Option<Address> {
@@ -2792,11 +2807,11 @@ impl ProgramPoint {
     /// [`Self::unchanged_since`] for every byte of the object `block`: the
     /// newest point after which nothing could have changed any of them.
     pub(crate) fn block_unchanged_since(&self, block: &AddressBase) -> Option<Self> {
-        let version = self
-            .memory_node()?
-            .touch_index
-            .last_block_change(block)
-            .node()?;
+        let node = self.memory_node()?;
+        if let Some(start) = Self::constant_since(&node, block) {
+            return Some(start);
+        }
+        let version = node.touch_index.last_block_change(block).node()?;
         Some(Self::of_node(&version, ReadSelection::CellVersion))
     }
 
