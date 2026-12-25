@@ -2542,3 +2542,4 @@ generated in resource bodies. Speed not measured.
 - 08:24 (real, 12-25): row 349 found and fixed by the user's session, PR #7966 (theirs, not ours to touch). Found 347, fixed 303.
 - 08:24 (real, 12-25): row 338 cJSON cost clean: ALL own checks done; waits lane 25 combined, lane 22 trial with #7966, USER.
 - 08:24 (real, 12-25): row 295 a0e97895a4 withdrawn as final: loses true claims with or/not/arithmetic conditions; lane 23 inverts the list (leave out only resource/count/lock reads), merge with master local, new head to come.
+- 08:26 (real, 12-25): lane 25 combined (4bcf0d81c4): gate 3 of 7,488 mdtests differ in MESSAGE only (three #7959 tests, likely row 337); lane 28 merges master and repairs. Kernel stack test passes with almost no margin; measuring. Lane 19 projects on 338+lane5+337+7710 ~09:10.
