@@ -2536,3 +2536,4 @@ generated in resource bodies. Speed not measured.
 - 08:12 (real, 12-25): check-in 08:12 ok. Row 338 cJSON 31/31 -> only lane 25 combined + cJSON cost + USER.
 - 08:20 (real, 12-25): lane 3 on lane 5: 3,441+2,293 programs, 0 new false (557 set: master 87 false, head 0), 60 lost all repaired by 'have u == p;', ~250 gained. Lane 5 NEW HEAD 443d0b9f7a on master 86c7faf888. Row 335 = function lent uninitialized(r) returns r unwritten after a call; fold part belongs to 46/95 (lane 13 refuses it). Row 340 fix confirmed.
 - 08:21 (real, 12-25): row 322: B1/B2 hit std::vector too; 42 of 106 correct refused, 30 of 33 false refused. Lane 20's push of its programs denied by auto mode; asking the user in its own session; NOT routed around.
+- 08:22 (real, 12-25): #7710 repair (local claude/soundness-14-kept-pointers on 9a71784188): nested child covered, 1,128 + 458 clean; gate etc running; waits #7710 + row 346 fix + USER.
