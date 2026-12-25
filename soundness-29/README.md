@@ -27,6 +27,9 @@ tests, and not meant to be merged.
 - `global-byte-names.patch`: names a non-static global's bytes in proofs, which
   the rule needs. Base commit f4a36288b0, the head of PR #7918; apply with
   `git am`. `p11/gen.py` holds its cases.
+- `p13/t.py`: reads of a global after a call took it (row 327). `results.txt`
+  compares master f99c31e0 (`mt`) with the fix at fd2b537c (`t21`). `K_` is a
+  known open shape, `L_` a correct program known to be refused.
 - `bool-read-rule-pr.md`: title and body for its pull request.
 - `p8/b.py`: programs that put a bad byte in a `_Bool` by a copy, a wrapper or
   a byte write. Run `python3 b.py <old>,<new> [regex]`.
