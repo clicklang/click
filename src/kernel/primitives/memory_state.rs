@@ -5410,7 +5410,9 @@ impl SymbolicMemory {
     /// longer footprint stays.
     pub fn with_uninitialized_object(mut self, pointer: Address, size: u32) -> Self {
         let recorded = self.heap.uninitialized_objects.get(&pointer);
-        let size = recorded.map_or(size, |recorded| size.max(*recorded));
+        if recorded.is_some_and(|recorded| *recorded >= size) {
+            return self;
+        }
         let diagnostic_base = self.clone();
         std::sync::Arc::make_mut(&mut self.heap)
             .uninitialized_objects
@@ -5427,11 +5429,14 @@ impl SymbolicMemory {
     }
 
     /// Drops the marker at `pointer`: every byte it stood for was written.
+    /// No stored value changes, so every load reads what it read before.
     pub(in crate::kernel) fn without_uninitialized_object(mut self, pointer: &Address) -> Self {
         if self.heap.uninitialized_objects.contains_key(pointer) {
+            let base = intern_derivation_base(&mut self);
             std::sync::Arc::make_mut(&mut self.heap)
                 .uninitialized_objects
                 .remove(pointer);
+            record_memory_derivation(&mut self, MemoryDerivation::CellsForgotten { base });
         }
         self
     }
@@ -9882,7 +9887,11 @@ impl SymbolicMemory {
         let mut record = self.heap.initialized.clone();
         let mut changed = false;
         for DroppedRunSlots { run, elements } in dropped {
-            if !run.base().base.is_local_block() && self.heap.uninitialized_objects.is_empty() {
+            let block = &run.base().base;
+            if !block.is_local_block()
+                && *block != AddressBase::ExternalArgument
+                && self.heap.uninitialized_objects.is_empty()
+            {
                 continue;
             }
             let width = run.value_width();
