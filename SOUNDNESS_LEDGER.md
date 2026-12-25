@@ -2592,3 +2592,4 @@ generated in resource bodies. Speed not measured.
 - 10:11 (real, 12-25): 46/95: late-guard hole fixed, 3871d01981 (src +2,676 + 196 scaling), 69 new bad refused, 0 lost of 78; open: owned-vector +26% time, 2 raise-lower, Rust untested, trial merges to redo. Lane 27 attacks.
 - 10:11 (real, 12-25): lane 10 memory growth fixed: 2f4a6e190a on claude/soundness-10-constant-range, +13/-11, 15 s/1.4 GB -> 0.15 s; cost: arrays of 65-200 elements written at symbolic place need have z[5] == v; -> next USER list. p == z+k ownership gap: direction 1 local.
 - 10:17 (real, 12-25): row 351 design: option A (ask for evidence when C displaces a pointer whose bounds came from an equality, 60-120 lines) to be prototyped after 350; B changes contract meaning, C breaks tests.
+- 10:20 (real, 12-25): #7710 repair over lane 17: lane 18: 427 false none accepted, 387 correct verify. Lane 18 next: interaction attack on merge of 7956+7710+338+lane5+7938+328.
