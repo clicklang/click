@@ -2921,3 +2921,4 @@ generated in resource bodies. Speed not measured.
 - 23:00 (real, 12-25): 373 reproduced on ab2099e243, 0 == 1; lane 21 refuses contains() of abstract owners (~130 lines, nothing checked in uses it) -> USER.
 - 23:11 (real, 12-25): check-in; lane 29 building a #7994 repair (constants via equalities/bounds; displaced-from-freed links), fixes most n==3 forms. Master 0395733bd6. #7996 still waits for the user.
 - 23:13 (real, 12-25): 322 verdict (lane 20): 0 false accepted, but 5 correct shapes lost with no way round (Option drop during borrow + internal error; C block in owner returned then freed; 8-byte variable index; arrays; loop break). NOT ready; lane 16 repairs 1-3. Lane 20 idle.
+- 23:13 (real, 12-25): 367/369/371 = own PR first (+338/-109), then #7710 on top (+1701/-278). Lane 14 announces head after gate + sets; then independent attack, then USER.
