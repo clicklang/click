@@ -1,0 +1,652 @@
+From 2748173d0d8d35e9771d3f27fe23d4be32c6efe8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 04:13:47 +0000
+Subject: [PATCH] Name the state a separation of a resource with fields
+ describes it in
+
+A `separate` or `contains` fact about a resource with fields did not say
+which state's resource it meant, so a fact proved before a length changed
+still held of the resource refolded under the same name. It now records
+that state, as a fact about a resource without fields does.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ docs/reference/program-points.md              |  3 +
+ ..._not_outlive_a_refolded_member_instance.md | 34 +++++++++
+ ...instance_survives_writes_to_other_cells.md | 26 +++++++
+ ...ed_instance_does_not_outlive_its_length.md | 34 +++++++++
+ ...ource_is_not_separate_from_another_view.md | 24 ++++++
+ mdtests/cpp_record_pointers.md                |  2 +-
+ src/kernel/assumptions/memory_reasoning.rs    | 10 ++-
+ .../functions/instance_case_selection.rs      |  4 +-
+ src/kernel/mod.rs                             |  2 +-
+ src/kernel/primitives.rs                      |  4 +-
+ src/kernel/primitives/held_since.rs           | 68 +++++++++++++++--
+ src/kernel/primitives/resource_algebra.rs     |  1 +
+ src/kernel/spec.rs                            |  9 ++-
+ .../kernel/primitives/held_since.rs           | 43 +++++++++--
+ src/surface/lowering/annotations.rs           | 32 +++++++-
+ src/surface/proof/surface_synthesis.rs        | 75 +++++++++++++++++++
+ 16 files changed, 349 insertions(+), 22 deletions(-)
+ create mode 100644 mdtests/a_separation_does_not_outlive_a_refolded_member_instance.md
+ create mode 100644 mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md
+ create mode 100644 mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md
+ create mode 100644 mdtests/a_viewed_resource_is_not_separate_from_another_view.md
+
+diff --git a/docs/reference/program-points.md b/docs/reference/program-points.md
+index a2cc8cdbe4..8160d872ee 100644
+--- a/docs/reference/program-points.md
++++ b/docs/reference/program-points.md
+@@ -62,11 +62,14 @@ stays folded and held, if its body owns every cell the extent is read from:
+ writes to other memory, to locals, and by a loop that does not declare the
+ resource cannot change what it covers
+ (`mdtests/a_separation_of_a_held_resource_survives_writes_to_other_cells.md`).
++The same holds of a resource with fields named by its binder
++(`mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md`).
+ The plain spelling stops proving it when:
+ 
+ - a write is made while the resource is unfolded, or a loop or one arm of a
+   branch that may change the resource ends
+   (`mdtests/a_separation_of_a_refolded_resource_does_not_outlive_its_length.md`,
++  `mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md`,
+   `mdtests/a_separation_does_not_outlive_a_branch_that_changes_the_resource.md`,
+   `mdtests/a_separation_does_not_outlive_a_loop_that_changes_the_resource.md`);
+ - a call takes the resource and returns it;
+diff --git a/mdtests/a_separation_does_not_outlive_a_refolded_member_instance.md b/mdtests/a_separation_does_not_outlive_a_refolded_member_instance.md
+new file mode 100644
+index 0000000000..d253c18c13
+--- /dev/null
++++ b/mdtests/a_separation_does_not_outlive_a_refolded_member_instance.md
+@@ -0,0 +1,34 @@
++# A separation does not outlive a refolded member instance
++
++The member `c` has a field, and the store changes the range it covers, so the `vec`
++folded around it afterwards covers `*slot`.
++
++```c filename=a_separation_does_not_outlive_a_refolded_member_instance.c
++void f(int *n, int *d, int *slot) { *n = 2; }
++```
++
++```click
++verifying "a_separation_does_not_outlive_a_refolded_member_instance.c";
++resource part(n: int32*, d: int32*) { field tag: int32; owns *n; owns d[0..*n]; }
++resource vec(n: int32*, d: int32*) { owns c: part(n, d); }
++void f(int32* n, int32* d, int32* slot) {
++    owns vec(n, d);
++    consumes d[1..2];
++    requires *n == 1;
++    requires slot == &d[1];
++    requires separate(vec(n, d), memory(*slot));
++} by {
++    let { c: c } = unfold(vec(n, d));
++    unfold(c);
++    step();
++    fold(c);
++    fold(vec(n, d), { c: c });
++    have separate(vec(n, d), memory(*slot)) by close();
++    step();
++    close();
++}
++```
++
++```expect
++fail: could not establish `separate(vec(n, d), memory(
++```
+diff --git a/mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md b/mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md
+new file mode 100644
+index 0000000000..4a10ea1ebf
+--- /dev/null
++++ b/mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md
+@@ -0,0 +1,26 @@
++# A separation of a held instance survives writes to other cells
++
++The instance stays folded and owns the length its range is read from, so neither
++store can change what it covers.
++
++```c filename=a_separation_of_a_held_instance_survives_writes_to_other_cells.c
++void f(int *n, int *d, int *q, int *slot) { *q = 1; *q = 2; }
++```
++
++```click
++verifying "a_separation_of_a_held_instance_survives_writes_to_other_cells.c";
++resource vec(n: int32*, d: int32*) { field tag: int32; owns *n; owns d[0..*n]; }
++void f(int32* n, int32* d, int32* q, int32* slot) {
++    owns v: vec(n, d);
++    owns *q;
++    requires separate(v, memory(*slot));
++    ensures separate(v, memory(*slot));
++} by {
++    step();
++    have separate(v, memory(*slot)) by close();
++    step();
++    have separate(v, memory(*slot)) by close();
++    step();
++    close();
++}
++```
+diff --git a/mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md b/mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md
+new file mode 100644
+index 0000000000..ded5eb05b5
+--- /dev/null
++++ b/mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md
+@@ -0,0 +1,34 @@
++# A separation of a refolded instance does not outlive its length
++
++The store makes the vector cover `d[1]`, which is `*slot`. Refolding under the same
++name does not make the new `v` separate from it.
++
++```c filename=a_separation_of_a_refolded_instance_does_not_outlive_its_length.c
++void f(int *n, int *d, int *slot) { *n = 2; }
++```
++
++```click
++verifying "a_separation_of_a_refolded_instance_does_not_outlive_its_length.c";
++resource vec(n: int32*, d: int32*) { field tag: int32; owns *n; owns d[0..*n]; }
++void f(int32* n, int32* d, int32* slot) {
++    consumes v: vec(n, d);
++    consumes d[1..2];
++    requires *n == 1;
++    requires slot == &d[1];
++    requires separate(v, memory(*slot));
++    produces *n;
++    produces d[0..2];
++} by {
++    unfold(v);
++    step();
++    fold(v);
++    have separate(v, memory(*slot)) by close();
++    unfold(v);
++    step();
++    close();
++}
++```
++
++```expect
++fail: could not establish `separate(v, memory(
++```
+diff --git a/mdtests/a_viewed_resource_is_not_separate_from_another_view.md b/mdtests/a_viewed_resource_is_not_separate_from_another_view.md
+new file mode 100644
+index 0000000000..94e061217f
+--- /dev/null
++++ b/mdtests/a_viewed_resource_is_not_separate_from_another_view.md
+@@ -0,0 +1,24 @@
++# A viewed resource is not separate from another view
++
++Both are only viewed, so `p` and `q` may be the same byte, and `run` may return 1.
++
++```c filename=a_viewed_resource_is_not_separate_from_another_view.c
++int run(const unsigned char *p, const unsigned char *q) { return p == q; }
++```
++
++```click
++verifying "a_viewed_resource_is_not_separate_from_another_view.c";
++resource cell(p: const uint8*) { owns p[0..1]; }
++int32 run(const uint8* p, const uint8* q) {
++    views cell(p);
++    views q[0..1];
++} by {
++    have separate(cell(p), memory(q[0..1])) by close();
++    step();
++    close();
++}
++```
++
++```expect
++fail: could not establish `separate(cell(p), memory(q[0..1]))`
++```
+diff --git a/mdtests/cpp_record_pointers.md b/mdtests/cpp_record_pointers.md
+index fa8b9d5e79..56ca1644a5 100644
+--- a/mdtests/cpp_record_pointers.md
++++ b/mdtests/cpp_record_pointers.md
+@@ -124,8 +124,8 @@ int relink(Node* first, Node* second) {
+     let empty = fold(list_at(first->next), { items: List<int32>::Nil });
+     step_until(call(first_or, 0).entry);
+     have first->next == second;
++    have separate(memory(first->next), empty) by { close(); }
+     step_until(function.exit);
+-    have separate(memory(first->next), at(call(first_or, 0).entry, empty)) by { close(); }
+     have contains(at(call(first_or, 0).entry, empty), call(first_or, 0).footprint) by { close(); }
+     have separate(memory(first->next), call(first_or, 0).footprint) by { close(); }
+     have at(region(11).exit, first->next) == at(region(11).entry, first->next) by {
+diff --git a/src/kernel/assumptions/memory_reasoning.rs b/src/kernel/assumptions/memory_reasoning.rs
+index 5a81270e51..2bdac18410 100644
+--- a/src/kernel/assumptions/memory_reasoning.rs
++++ b/src/kernel/assumptions/memory_reasoning.rs
+@@ -3894,8 +3894,14 @@ impl PureFactContext {
+         // inside a memory member it also owns: they are two members. The
+         // folded one can hide a string literal, which may share its storage
+         // with another.
+-        if let (folded @ Resource::Composite { .. }, Resource::Memory(range))
+-        | (Resource::Memory(range), folded @ Resource::Composite { .. }) = (left, right)
++        if let (
++            folded @ (Resource::Composite { .. } | Resource::Instance(_)),
++            Resource::Memory(range),
++        )
++        | (
++            Resource::Memory(range),
++            folded @ (Resource::Composite { .. } | Resource::Instance(_)),
++        ) = (left, right)
+         {
+             return resources
+                 .exact_resource_facts(folded)
+diff --git a/src/kernel/functions/instance_case_selection.rs b/src/kernel/functions/instance_case_selection.rs
+index c3abe98b5b..0d1ca5366a 100644
+--- a/src/kernel/functions/instance_case_selection.rs
++++ b/src/kernel/functions/instance_case_selection.rs
+@@ -175,7 +175,9 @@ pub(super) fn matched_resource_instance_case_read_projection(
+     for fact in evaluation.resources.facts() {
+         if let Some(child) = fact.owned_resource() {
+             read_projection.push(Proposition::ResourceContains {
+-                parent: Box::new(Resource::Instance(instance.clone())),
++                parent: Box::new(
++                    Resource::Instance(instance.clone()).described_in(definitions, &described),
++                ),
+                 child: Box::new(child.described_in(definitions, &described)),
+             });
+         }
+diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
+index 2cf9367979..8495b89ee9 100644
+--- a/src/kernel/mod.rs
++++ b/src/kernel/mod.rs
+@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
+ /// artifacts.  This is deliberately separate from source and compiler
+ /// identities: changing the authority interpretation must invalidate an old
+ /// certificate even when its inputs are byte-identical.
+-pub const RESOURCE_SEMANTICS_VERSION: u32 = 121;
++pub const RESOURCE_SEMANTICS_VERSION: u32 = 122;
+ 
+ pub mod assumptions;
+ mod difference_graph;
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index 634928b313..c5bc52ee32 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -407,7 +407,7 @@ mod memory_blocks;
+ pub(crate) use memory_blocks::MemoryBlocks;
+ mod held_since;
+ pub(in crate::kernel) use held_since::HeldSince;
+-pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
++pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, StateDescription};
+ mod memory_state;
+ pub(crate) use observed_population_families::ObservedPopulationFamilies;
+ mod persistent_map;
+@@ -5471,6 +5471,8 @@ pub enum SpecResource {
+     Instance {
+         identity: InstanceId,
+         at_entry: bool,
++        /// The definitions a description of it consults.
++        definitions: DescriptionDefinitions,
+     },
+     Value(Resource),
+     Memory {
+diff --git a/src/kernel/primitives/held_since.rs b/src/kernel/primitives/held_since.rs
+index 102811e193..2df5128f3e 100644
+--- a/src/kernel/primitives/held_since.rs
++++ b/src/kernel/primitives/held_since.rs
+@@ -211,6 +211,41 @@ impl std::hash::Hash for HeldRecord {
+     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+ }
+ 
++/// The compiled definitions of the file a specification is written in. Not part
++/// of the specification's identity.
++#[derive(Clone, Default)]
++pub struct DescriptionDefinitions(pub Arc<std::sync::OnceLock<Vec<CompositeResourceDefinition>>>);
++
++impl DescriptionDefinitions {
++    pub(in crate::kernel) fn get(&self) -> &[CompositeResourceDefinition] {
++        self.0.get().map_or(&[], |definitions| definitions)
++    }
++}
++impl PartialEq for DescriptionDefinitions {
++    fn eq(&self, _: &Self) -> bool {
++        true
++    }
++}
++impl Eq for DescriptionDefinitions {}
++impl PartialOrd for DescriptionDefinitions {
++    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
++        Some(self.cmp(other))
++    }
++}
++impl Ord for DescriptionDefinitions {
++    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
++        std::cmp::Ordering::Equal
++    }
++}
++impl std::hash::Hash for DescriptionDefinitions {
++    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
++}
++impl std::fmt::Debug for DescriptionDefinitions {
++    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        formatter.write_str("DescriptionDefinitions")
++    }
++}
++
+ /// The state a specification describes a resource in.
+ #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+ pub struct SpecResourceMoment {
+@@ -249,15 +284,30 @@ impl Resource {
+                     None => self.clone(),
+                 }
+             }
++            Self::Instance(instance) if instance.arguments.moment().is_none() => {
++                match CompositeResourceDefinition::footprint_moment(definitions, instance.name()) {
++                    Some(while_held) => self.with_moment(Some(state.moment_of(self, while_held))),
++                    None => self.clone(),
++                }
++            }
+             _ => self.clone(),
+         }
+     }
+ 
++    /// The state this named resource is described in.
++    pub fn moment(&self) -> Option<&ResourceMoment> {
++        match self {
++            Self::Composite { arguments, .. } => arguments.moment(),
++            Self::Instance(instance) => instance.arguments.moment(),
++            _ => None,
++        }
++    }
++
+     /// The descriptions a fact made in `state` may name this resource by,
+     /// where its definition is not at hand. At most two.
+     pub(in crate::kernel) fn descriptions_in(&self, state: &StateDescription) -> Vec<Self> {
+         match self {
+-            Self::Composite { arguments, .. } if arguments.moment().is_none() => [true, false]
++            Self::Composite { .. } | Self::Instance(_) if self.moment().is_none() => [true, false]
+                 .map(|while_held| self.with_moment(Some(state.moment_of(self, while_held))))
+                 .into(),
+             _ => vec![self.clone()],
+@@ -266,10 +316,13 @@ impl Resource {
+ 
+     /// Whether this description names the resource of `state`.
+     pub fn names_resource_of(&self, state: &StateDescription) -> bool {
+-        matches!(self, Self::Composite { arguments, .. }
+-            if arguments
+-                .moment()
+-                .is_some_and(|moment| state.is_described_by(&self.with_moment(None), moment)))
++        self.moment()
++            .is_some_and(|moment| state.is_described_by(&self.with_moment(None), moment))
++    }
++
++    /// This resource as a state holds it, described in none.
++    pub fn undescribed(&self) -> Self {
++        self.with_moment(None)
+     }
+ 
+     pub(in crate::kernel) fn with_moment(&self, moment: Option<ResourceMoment>) -> Self {
+@@ -278,6 +331,11 @@ impl Resource {
+                 name: name.clone(),
+                 arguments: arguments.with_moment(moment),
+             },
++            Self::Instance(instance) => {
++                let mut described = instance.clone();
++                described.arguments = instance.arguments.with_moment(moment);
++                Self::Instance(described)
++            }
+             _ => self.clone(),
+         }
+     }
+diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
+index 9a8e6af639..baf266496b 100644
+--- a/src/kernel/primitives/resource_algebra.rs
++++ b/src/kernel/primitives/resource_algebra.rs
+@@ -11542,6 +11542,7 @@ fn exact_resources_proven_equal(
+                 && left.name == right.name
+                 && left.schema == right.schema
+                 && left.resource_arguments == right.resource_arguments
++                && left.arguments.same_moment(&right.arguments)
+                 && left.arguments.len() == right.arguments.len()
+                 && left.fields.len() == right.fields.len()
+                 && left
+diff --git a/src/kernel/spec.rs b/src/kernel/spec.rs
+index 5105209c5a..44b47815d4 100644
+--- a/src/kernel/spec.rs
++++ b/src/kernel/spec.rs
+@@ -5249,7 +5249,11 @@ fn evaluate_spec_resource_at_state_in(
+             })
+             .collect());
+         }
+-        SpecResource::Instance { identity, at_entry } => {
++        SpecResource::Instance {
++            identity,
++            at_entry,
++            definitions,
++        } => {
+             let state = if *at_entry {
+                 scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?
+             } else {
+@@ -5258,7 +5262,8 @@ fn evaluate_spec_resource_at_state_in(
+             let instance = state
+                 .resource_instance_at_path(*identity, &[])
+                 .ok_or(ExecutionLimit::ResourceFieldInstanceUnavailable)?;
+-            let value = Resource::Instance(instance.clone());
++            let value = Resource::Instance(instance.clone())
++                .described_in(definitions.get(), &state.description());
+             (vec![], Box::new(move |_| Some(value.clone())))
+         }
+         SpecResource::Value(value) => {
+diff --git a/src/scaling_tests/kernel/primitives/held_since.rs b/src/scaling_tests/kernel/primitives/held_since.rs
+index 29f278fe70..9f00f64261 100644
+--- a/src/scaling_tests/kernel/primitives/held_since.rs
++++ b/src/scaling_tests/kernel/primitives/held_since.rs
+@@ -4,7 +4,10 @@
+ 
+ use super::*;
+ use crate::kernel::PureFactContext;
+-use crate::kernel::primitives::{Address, SymbolicMemory, Variable};
++use crate::kernel::primitives::{
++    Address, AlgebraicValue, InstanceId, IntegerTerm, ResourceFieldSchema, ResourceFieldType,
++    ResourceInstance, SymbolicMemory, Variable,
++};
+ use crate::kernel::test_terms as t;
+ 
+ const SIZES: [u64; 4] = [16, 64, 256, 1024];
+@@ -16,7 +19,23 @@ fn folded(index: u64) -> Resource {
+     }
+ }
+ 
+-fn holding(count: u64) -> ExecutionState {
++fn folded_with_a_field(index: u64) -> Resource {
++    Resource::Instance(
++        ResourceInstance::new(
++            InstanceId::from_variable(Variable(950_000 + index)),
++            format!("folded_{index:05}").into(),
++            Vec::<crate::kernel::AlgebraicValue>::new().into(),
++            ResourceFieldSchema::new(vec![("tag".into(), ResourceFieldType::Integer)]).unwrap(),
++            vec![AlgebraicValue::Integer(IntegerTerm::Variable(Variable(
++                970_000 + index,
++            )))]
++            .into(),
++        )
++        .unwrap(),
++    )
++}
++
++fn holding(folded: fn(u64) -> Resource, count: u64) -> ExecutionState {
+     ExecutionState::new()
+         .with_memory(SymbolicMemory::new())
+         .with_resource_context(
+@@ -47,10 +66,16 @@ fn assert_logarithmic(what: &str, samples: &[usize]) {
+ 
+ #[test]
+ fn a_write_and_a_description_visit_no_other_resource_or_earlier_write() {
++    for folded in [folded, folded_with_a_field] {
++        check_writes_and_descriptions(folded);
++    }
++}
++
++fn check_writes_and_descriptions(folded: fn(u64) -> Resource) {
+     let _session = crate::kernel::VerificationSession::enter();
+     let (mut writes, mut refolds, mut lookups) = (Vec::new(), Vec::new(), Vec::new());
+     for size in SIZES {
+-        let start = holding(size);
++        let start = holding(folded, size);
+         let first = start.description().moment_of(&folded(1), true);
+         let mut state = start;
+         for index in 0..size {
+@@ -106,11 +131,19 @@ fn a_write_and_a_description_visit_no_other_resource_or_earlier_write() {
+ 
+ #[test]
+ fn loop_entry_and_a_join_visit_only_what_changed() {
++    for folded in [folded, folded_with_a_field] {
++        check_loop_entry_and_joins(folded);
++    }
++}
++
++fn check_loop_entry_and_joins(folded: fn(u64) -> Resource) {
+     let _session = crate::kernel::VerificationSession::enter();
+     let (mut loops, mut joins, mut interfaces) = (Vec::new(), Vec::new(), Vec::new());
+     for size in SIZES {
+-        let entry = write(&holding(size), 0);
+-        let first = holding(size).description().moment_of(&folded(1), true);
++        let entry = write(&holding(folded, size), 0);
++        let first = holding(folded, size)
++            .description()
++            .moment_of(&folded(1), true);
+         let withheld = entry
+             .resources()
+             .clone()
+diff --git a/src/surface/lowering/annotations.rs b/src/surface/lowering/annotations.rs
+index e5612566e9..b763474ef7 100644
+--- a/src/surface/lowering/annotations.rs
++++ b/src/surface/lowering/annotations.rs
+@@ -7059,9 +7059,25 @@ impl AnnotationLowerer<'_> {
+             Some(instance) => instance,
+             None => self.unheld_point_instance(state, Some(selector), identity.into(), name)?,
+         };
+-        Ok(Some(SpecResource::Value(Resource::Instance(
+-            instance.clone(),
+-        ))))
++        let described = self.described_instance(instance, state);
++        Ok(Some(SpecResource::Value(described)))
++    }
++
++    /// The definitions a description of a resource consults.
++    fn description_definitions(&self) -> &[crate::kernel::CompositeResourceDefinition] {
++        self.spec_definitions
++            .resources
++            .and_then(|resources| resources.compiled_definitions.get())
++            .map_or(&[], |definitions| definitions)
++    }
++
++    fn described_instance(
++        &self,
++        instance: &crate::kernel::ResourceInstance,
++        state: &crate::kernel::ExecutionState,
++    ) -> Resource {
++        Resource::Instance(instance.clone())
++            .described_in(self.description_definitions(), &state.description())
+     }
+ 
+     /// The held resource instance `identity`: `at(point, name)` reads the
+@@ -7090,10 +7106,18 @@ impl AnnotationLowerer<'_> {
+                 Some(instance) => instance,
+                 None => self.unheld_point_instance(state, point, identity.into(), name)?,
+             };
+-            Ok(SpecResource::Value(Resource::Instance(instance.clone())))
++            Ok(SpecResource::Value(
++                self.described_instance(instance, state),
++            ))
+         } else {
+             Ok(SpecResource::Instance {
+                 identity,
++                definitions: crate::kernel::DescriptionDefinitions(
++                    self.spec_definitions
++                        .resources
++                        .map(|resources| resources.compiled_definitions.clone())
++                        .unwrap_or_default(),
++                ),
+                 at_entry: environment.at_function_entry,
+             })
+         }
+diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
+index 8cd56b5d1e..e0f9a9808d 100644
+--- a/src/surface/proof/surface_synthesis.rs
++++ b/src/surface/proof/surface_synthesis.rs
+@@ -10489,6 +10489,81 @@ pub(super) fn synthesize_surface_resource_subject(
+     // consumed, produced or remade instance is another value of the binder.
+     // Such an instance is spelled `at(P, b)`, with `P` the point its mint
+     // recorded on it, when the state named there holds this very instance.
++    if let Resource::Instance(instance) = resource
++        && let Some(moment) = resource.moment()
++    {
++        let identity = instance.identity();
++        // The instance a state holds that this describes, with its storage.
++        let held_in = |state: &ExecutionState| {
++            let held = state.resource_instance_at_path(identity, &[])?;
++            let plain = resource.held_in(&state.description());
++            (plain == Resource::Instance(held.clone())).then(|| Resource::Instance(held.clone()))
++        };
++        if let Some(held) = held_in(state) {
++            return synthesize_surface_resource_subject(
++                &held,
++                parameter_binding,
++                state,
++                bound_variables,
++            );
++        }
++        let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
++        let recorded = entry
++            .filter(|entry| moment.is_of(entry.memory()))
++            .map(|entry| {
++                (
++                    ProgramPointSelector::from(ProgramPointRef {
++                        region: CodeRegionRef::Function,
++                        kind: ProgramPointKind::Entry,
++                    }),
++                    entry,
++                )
++            })
++            .or_else(|| {
++                SYNTHESIS_RECORDED_POINTS.with(|slot| {
++                    slot.borrow()
++                        .as_ref()?
++                        .point_describing(moment)
++                        .map(|(selector, recorded)| (selector.clone(), recorded.clone()))
++                })
++            });
++        if let Some((selector, recorded)) = recorded
++            && let Some(held) = held_in(&recorded)
++        {
++            return Some(ResourceSubject::At {
++                selector,
++                resource: Box::new(synthesize_surface_resource_subject(
++                    &held,
++                    parameter_binding,
++                    &recorded,
++                    bound_variables,
++                )?),
++            });
++        }
++        // Points between which only the proof moved share one memory, and the
++        // one above can precede the instance. The instance records where it was
++        // made, which names the state when it is described in that one.
++        let made = synthesize_surface_resource_subject(
++            &resource.undescribed(),
++            parameter_binding,
++            state,
++            bound_variables,
++        );
++        if let Some(ResourceSubject::At { selector, .. }) = &made
++            && SYNTHESIS_RECORDED_POINTS.with(|slot| {
++                slot.borrow()
++                    .as_ref()
++                    .and_then(|points| points.get(selector))
++                    .is_some_and(|recorded| resource.names_resource_of(&recorded.description()))
++            })
++        {
++            return made;
++        }
++        crate::surface::proof::raise_lower_audit::note_reason(|| {
++            "resource instance: no recorded state is the one it is described in".to_string()
++        });
++        return None;
++    }
+     if let Resource::Instance(instance) = resource {
+         let identity = instance.identity();
+         let recorded_proof_resource = || {
+-- 
+2.43.0
+
