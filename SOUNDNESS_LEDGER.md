@@ -2388,3 +2388,4 @@ generated in resource bodies. Speed not measured.
 - 04:33 (real, 12-25): opened #7949 (307, +2/-1 src, standing approval); auto-merge OFF until lane 3 attack. #7942 auto-merge OFF until lane 7 rust results on a3896bd437.
 - 04:35 (real, 12-25): row 338 NEW (332 found, 298 fixed, 1 documented). Regression cause CONFIRMED #7930 (Rust Stack::pop, also C++ template methods). Lane 22 fix: AccessExtent::Object instead of 8. Repair needs USER yes.
 - 04:37 (real, 12-25): row 339 NEW (333 found, 298 fixed, 1 documented). #7938 candidate f03411ab97 (+38/-11 over 230d0de701, total ~+284/-60); waits gate + lane 6. 139: lane 29 gate/clippy/attacks clean, lane 19 projects clean; waits audit ~05:00, lane 11 Rust.
+- 04:39 (real, 12-25): 327 NARROW version (lane 21): +33 lines, 0 of 8,658 files refused, one correct shape refused (call takes arr[1], read arr[2] without clause; views/owns fixes); leaves 2 shapes open. ASKED USER.
