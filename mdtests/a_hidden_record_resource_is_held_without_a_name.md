@@ -42,6 +42,7 @@ verifying "a_hidden_record_resource_is_held_without_a_name.c";
 int32 get(struct pair* p) {
     owns pair(p);
     ensures result >= 0;
+    ensures p->a == old(p->a);
 } by {
     let { first: c } = unfold(pair(p));
     step_until(function.exit);

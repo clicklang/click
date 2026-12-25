@@ -754,10 +754,20 @@ fn write_program_lvalue_paths_for_initialization(
     let lvalue_value_type = lvalue.value_type;
     let lvalue_classes = (lvalue.access_class(), lvalue.object_class());
     match lvalue.storage {
-        // A local of an abstract type holds its value in its binding: its
-        // object has no addressable bytes to store to.
+        // A local of a named type holds its value in its binding. A parameter
+        // whose address the body takes also has a block in the call's frame,
+        // which a borrow of it reads. A declared local's block is only its
+        // lifetime: one that is borrowed is an object in memory and does not
+        // come here.
         LValueStorage::Local { name } if matches!(lvalue_value_type, ProgramType::Parameter(_)) => {
             let mut state = state.clone();
+            if state
+                .locals
+                .slot(&name)
+                .is_some_and(|slot| slot.base.starts_with("local:frame:"))
+            {
+                stage_retained_stack_local(&mut state, &name, &value);
+            }
             state
                 .locals
                 .set_typed(name, value.into_native(), lvalue_value_type);

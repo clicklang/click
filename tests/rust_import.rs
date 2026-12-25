@@ -10567,6 +10567,8 @@ mod refusals;
 mod scalar_slices;
 #[path = "rust_import/signed_arithmetic.rs"]
 mod signed_arithmetic;
+#[path = "rust_import/struct_vectors.rs"]
+mod struct_vectors;
 #[path = "rust_import/trait_methods.rs"]
 mod trait_methods;
 #[path = "rust_import/trait_objects.rs"]
@@ -10578,6 +10580,8 @@ mod user_iterators;
 #[cfg(not(feature = "fast-gate"))]
 #[path = "rust_import/value_sizes.rs"]
 mod value_sizes;
+#[path = "rust_import/vector_fields.rs"]
+mod vector_fields;
 
 #[path = "rust_import/loop_headers.rs"]
 mod loop_headers;

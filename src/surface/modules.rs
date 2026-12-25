@@ -818,10 +818,12 @@ fn append_declarations(
         }
     }
     for (implementation, contract) in &local.override_contracts {
+        // Modules that import one implementation and one interface read the
+        // same contract from them.
         if merged
             .override_contracts
             .insert(implementation.clone(), contract.clone())
-            .is_some()
+            .is_some_and(|other| other != *contract)
         {
             return Err(ClickError::new(format!(
                 "conflicting implementation interfaces for `{}`",

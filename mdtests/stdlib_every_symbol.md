@@ -1132,6 +1132,49 @@ function docs_use_snapshot(a: uint8[], n: uint64) -> Representation {
     representation(a[0..n])
 }
 
+// The copies in `decode_reads_a_copied_value.md` use these laws across a call.
+theorem equal_snapshots_decode_alike(p: int32*, q: int32*, u: uint32*, v: uint32*, a: int32**, b: int32**) {
+    requires representation((p as Pointer) as (uint8*), 0u64, 4u64) == representation((q as Pointer) as (uint8*), 0u64, 4u64);
+    requires representation((u as Pointer) as (uint8*), 0u64, 4u64) == representation((v as Pointer) as (uint8*), 0u64, 4u64);
+    requires representation((a as Pointer) as (uint8*), 0u64, 8u64) == representation((b as Pointer) as (uint8*), 0u64, 8u64);
+    ensures p[0] == q[0] by {
+        apply(bytes::decode_signed(p));
+        apply(bytes::decode_signed(q));
+        close();
+    }
+    ensures u[0] == v[0] by {
+        apply(bytes::decode_unsigned(u));
+        apply(bytes::decode_unsigned(v));
+        close();
+    }
+    ensures a[0] == b[0] by {
+        apply(bytes::decode_pointer(a));
+        apply(bytes::decode_pointer(b));
+        close();
+    }
+    ensures p[0] == bytes::decode<int32>(representation((p as Pointer) as (uint8*), 0u64, 4u64)) by {
+        apply(bytes::decode_signed(p));
+        close();
+    }
+}
+
+theorem snapshots_hold_equal_bytes(a: uint8[], b: uint8[], n: uint64, i: uint64) {
+    requires i < n;
+    requires representation(a[0..n]) == representation(b[0..n]);
+    ensures a[i] == b[i] by {
+        apply(bytes::representation_byte(a, b, 0u64, n, i));
+        close();
+    }
+}
+
+theorem representation_from(a: uint8[], k: uint64, n: uint64) {
+    requires k <= k + n;
+    ensures representation(a + k, 0u64, n) == representation(a, k, k + n) by {
+        apply(bytes::representation_shift(a, k, n));
+        close();
+    }
+}
+
 theorem representation_tail(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: uint64) {
     requires lo <= mid;
     requires mid <= hi;

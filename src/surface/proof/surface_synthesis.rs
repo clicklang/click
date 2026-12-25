@@ -8701,6 +8701,13 @@ fn raise_kernel_term_dispatch(
         }
         Node::ArrayReference { point, pointer } => {
             let raise = |selected: &ExecutionState| {
+                if let Some(element) = term.ty().array_reference_element()
+                    && let Some(ProgramValue::Pointer(value)) = pointer.old_pointer_value()
+                    && let Some(member) =
+                        raise_member_byte_view(value, element.ptr(), parameter_binding, selected)
+                {
+                    return Some(member);
+                }
                 let expression = match raise_call_argument(
                     pointer,
                     SynthesisInputs {
@@ -8720,13 +8727,11 @@ fn raise_kernel_term_dispatch(
                 let element = term.ty().array_reference_element()?;
                 // An opaque local has no conflicting declared element type.
                 // Raw loads still need the explicit view handled below.
-                if spelled_declared_type(&expression, parameter_binding, selected).is_some_and(
-                    |ty| {
-                        ty.is_thin_pointer()
-                            && ty != ProgramType::Opaque.ptr()
-                            && ty != element.ptr()
-                    },
-                ) {
+                // `byte_offset(s, 4)` keeps the type of `s`.
+                let typed = byte_offset_base(&expression);
+                if spelled_declared_type(&typed, parameter_binding, selected).is_some_and(|ty| {
+                    ty.is_thin_pointer() && ty != ProgramType::Opaque.ptr() && ty != element.ptr()
+                }) {
                     let expression = synthesize_observation_operand(expression, element.ptr())?;
                     return match pointer.pointer_payload() {
                         Some(value) => spelled_with_kept_bounds(
@@ -16659,7 +16664,8 @@ fn spelled_with_kept_bounds(
         } if shape.target_type == program_type => operand,
         _ => inner,
     };
-    if !spelled_declared_type(source, parameter_binding, state).is_some_and(|ty| {
+    let typed = byte_offset_base(source);
+    if !spelled_declared_type(&typed, parameter_binding, state).is_some_and(|ty| {
         ty.is_thin_pointer() && !ty.is_character_pointer() && ty != ProgramType::Opaque.ptr()
     }) {
         return Some(expression);
@@ -16685,6 +16691,61 @@ fn spelled_with_kept_bounds(
         };
     }
     Some(kept)
+}
+
+/// The pointer whose type `byte_offset(p, k)` keeps, or the term itself.
+fn byte_offset_base(expression: &SyntaxTerm) -> std::borrow::Cow<'_, SyntaxTerm> {
+    use std::borrow::Cow;
+    match expression {
+        SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::PointerOffsetBytes(_),
+        } => Cow::Borrowed(operand),
+        SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
+            pointer, ..
+        }) => Cow::Owned(SyntaxTerm::ProgramExpression((**pointer).clone())),
+        _ => Cow::Borrowed(expression),
+    }
+}
+
+/// The bytes of one struct member, as `decode_signed(&s->y)` reads them. The
+/// pointer's bounds are the member's extent, so they select the member, and
+/// `s` or an offset from it would name wider bounds. `None` when the bounds
+/// are not a scalar member's, or the member already has the view's type.
+fn raise_member_byte_view(
+    pointer: &crate::kernel::Pointer,
+    view: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if !view.is_character_pointer() {
+        return None;
+    }
+    let address = pointer.address();
+    let bounds = pointer.bounds()?;
+    if bounds.start() != address {
+        return None;
+    }
+    let width = bounds.constant_width()?;
+    let member = |program_type| {
+        synthesize_member_subobject_address(address, width, program_type, parameter_binding, state)
+    };
+    if member(view).is_some() {
+        return None;
+    }
+    // The lookup at `void *` finds the member whatever its type, and writes
+    // that conversion around it.
+    let SyntaxTerm::CUnary {
+        operand,
+        op: CUnaryOp::Cast(_),
+    } = member(ProgramType::Void.ptr())?
+    else {
+        return None;
+    };
+    synthesize_observation_operand(
+        synthesize_observation_operand(*operand, ProgramType::Opaque.ptr())?,
+        view,
+    )
 }
 
 fn synthesize_pointer_equality_address(
