@@ -7637,11 +7637,15 @@ impl SymbolicMemory {
     /// Writes unspecified values over an object, as a struct assignment does
     /// to its padding (C11 6.2.6.1p6) before its fields are stored. The write
     /// is recorded, so a later read of other storage still sees past it.
+    /// Assignment supplies no padding bits: it may keep a byte or copy the
+    /// source's, so only the padding bytes at the offsets `written`, which
+    /// both sides hold written, stay so.
     pub(in crate::kernel) fn forget_object_values(
         mut self,
         destination: &Address,
         bytes: u32,
         padding: &ObjectPadding,
+        written: &[u32],
         context: &PureFactContext,
     ) -> Self {
         let base = intern_derivation_base(&mut self);
@@ -7653,9 +7657,14 @@ impl SymbolicMemory {
             }
             self = prepared;
         }
-        // Assignment supplies no padding bits: the source's may never have
-        // been written, and compilers do copy them.
         self.open_padding(destination, Some(1), padding);
+        for byte in written {
+            let at = destination.offset_by_bytes(*byte);
+            self.write_padding(&at, 1);
+            if matches!(at.base, AddressBase::Heap(_)) {
+                Arc::make_mut(&mut self.heap).initialized.record(&at, 1);
+            }
+        }
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized
@@ -9011,7 +9020,7 @@ impl SymbolicMemory {
         }
         self.retains_written_cells |= value.keeps_written_machine_producer();
         std::sync::Arc::make_mut(&mut self.cells).insert_retained(pointer.clone(), value.clone());
-        self.write_padding(&pointer, value.byte_width());
+        self.write_padding_under_every_name(&pointer, value.byte_width(), context);
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized

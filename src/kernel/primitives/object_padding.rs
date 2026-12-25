@@ -816,6 +816,22 @@ impl SymbolicMemory {
             .insert(key, entries.into());
     }
 
+    /// [`Self::write_padding`] for a store, under each name the facts give its
+    /// address: a call may have opened the objects through an equal pointer.
+    pub(super) fn write_padding_under_every_name(
+        &mut self,
+        pointer: &Address,
+        width: u32,
+        assumptions: &PureFactContext,
+    ) {
+        if self.heap.padded_objects.is_empty() {
+            return;
+        }
+        for name in crate::kernel::functions::padded_object_spellings(pointer, assumptions) {
+            self.write_padding(&name, width);
+        }
+    }
+
     /// Whether the `bytes` bytes at `start` may be left unwritten: a local or
     /// heap block records it, and a clause's object allows it in its padding.
     pub(in crate::kernel) fn may_leave_unwritten(&self, start: &Address, bytes: u32) -> bool {
@@ -910,16 +926,18 @@ impl SymbolicMemory {
 }
 
 impl PaddedObjects {
-    /// The padding still unwritten in the `bytes` bytes `offset` bytes from
-    /// the start, as intervals from the start. `None` when it cannot be listed.
-    pub(in crate::kernel) fn unwritten_gaps_in(
+    /// The padding bytes still unwritten in the `bytes` bytes `offset` bytes
+    /// from the start, as offsets from it. `None` when they cannot be listed.
+    pub(in crate::kernel) fn unwritten_bytes_in(
         &self,
         offset: i64,
         bytes: u32,
-    ) -> Option<impl Iterator<Item = (i64, i64)> + '_> {
+    ) -> Option<impl Iterator<Item = i64> + '_> {
         Some(
             self.gaps_in(offset, bytes)?
-                .filter(|&(start, end)| !self.written_over(start, end)),
+                .filter(|&(start, end)| !self.written_over(start, end))
+                .flat_map(|(start, end)| start..end)
+                .filter(|&byte| !self.written_over(byte, byte + 1)),
         )
     }
 }

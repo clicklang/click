@@ -25744,7 +25744,7 @@ pub(super) use call_initialization::bind_raw_outputs;
 pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
-    cell_is_unwritten_through_an_alias, loop_body_loses_written_padding,
+    cell_is_unwritten_through_an_alias, loop_body_loses_written_padding, padded_object_spellings,
     read_may_meet_unwritten_object, read_may_meet_unwritten_padding,
     read_meets_unwritten_storage_through_an_alias,
 };

@@ -1239,6 +1239,45 @@ pub(in crate::kernel) fn padding_gaps(layout: &AggregateLayout) -> Vec<(u32, u32
     gaps
 }
 
+/// The padding bytes a struct assignment leaves written, whichever object's
+/// each one keeps. A local's own padding starts unwritten and assignment
+/// writes none of it.
+fn padding_written_on_both_sides(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    source: &Address,
+    destination: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> Vec<u32> {
+    /// Longer gaps are taken as unwritten.
+    const GAP_LIMIT: u32 = 64;
+    if destination.base.is_local_block() {
+        return Vec::new();
+    }
+    let written = |object: &Address, byte: u32| {
+        crate::instrumentation::record_deterministic_work(1);
+        let at = MemoryRange::of_access(
+            &object.offset_by_bytes(byte),
+            crate::kernel::AccessExtent::Bytes(1),
+        );
+        super::call_initialization::memory_range_is_initialized(
+            memory,
+            point,
+            &at,
+            None,
+            None,
+            assumptions,
+        )
+    };
+    padding_gaps(layout)
+        .into_iter()
+        .filter(|&(_, bytes)| bytes <= GAP_LIMIT)
+        .flat_map(|(offset, bytes)| offset..offset + bytes)
+        .filter(|&byte| written(source, byte) && written(destination, byte))
+        .collect()
+}
+
 /// Read uncached source fields at `naming` when the caller supplies its
 /// point before argument preparation, or at `site` where the copy began.
 ///
@@ -1260,12 +1299,20 @@ pub(super) fn copy_aggregate_fields_from(
     // after ordinary destination fields have been stored.
     let source_memory = memory.clone();
     let source_point = naming.unwrap_or(site);
-    // The copy leaves the padding unwritten. One write of the whole
+    // The copy may leave any value in the padding. One write of the whole
     // object says so, and the fields are stored over it.
     if let Some(size) = layout.size().bytes()
         && let Some(padding) = ObjectPadding::of_gaps(size, padding_gaps(layout))
     {
-        memory = memory.forget_object_values(destination, size, &padding, assumptions);
+        let written = padding_written_on_both_sides(
+            &source_memory,
+            &site.path_link(),
+            source,
+            destination,
+            layout,
+            assumptions,
+        );
+        memory = memory.forget_object_values(destination, size, &padding, &written, assumptions);
     }
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {

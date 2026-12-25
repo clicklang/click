@@ -363,17 +363,15 @@ pub(in crate::kernel) fn loop_body_loses_written_padding(
                             .and_then(|offset| offset.as_const())
                             .and_then(|offset| {
                                 let bytes = range.constant_byte_count().unwrap_or(u32::MAX);
-                                objects.unwritten_gaps_in(offset, bytes)
+                                objects.unwritten_bytes_in(offset, bytes)
                             });
                         // Gaps that cannot be placed in the range may be its.
-                        gaps.is_none_or(|mut gaps| {
-                            gaps.any(|(from, to)| {
-                                (from..to).any(|byte| {
-                                    readable(&start.with_offset(AddressOffset::add(
-                                        start.offset.clone(),
-                                        AddressOffset::constant(byte),
-                                    )))
-                                })
+                        gaps.is_none_or(|mut unwritten| {
+                            unwritten.any(|byte| {
+                                readable(&start.with_offset(AddressOffset::add(
+                                    start.offset.clone(),
+                                    AddressOffset::constant(byte),
+                                )))
                             })
                         })
                     })
@@ -512,6 +510,14 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
         }
     }
     spellings
+}
+
+/// Every name the facts give an address in padded objects.
+pub(in crate::kernel) fn padded_object_spellings(
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    base_spellings(address, assumptions)
 }
 
 /// `base_spellings`, and the pointer as spelled from any pointer a constant

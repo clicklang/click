@@ -1627,8 +1627,10 @@ Copies between same-type local records, including `struct tag copy = object`
 and `*destination = *source`, transfer the named fields and their initialization
 state. Assigning a record with an unwritten field leaves that field unwritten
 in the destination. Typed assignment supplies no padding bits: the
-destination's padding is unwritten after it, even where a byte was stored
-there before (`mdtests/a_struct_assignment_leaves_written_padding_unwritten.md`).
+destination may keep a padding byte or take the source's, so the byte is
+written afterwards only where both were
+(`mdtests/a_struct_assignment_leaves_written_padding_unwritten.md`). A local's
+padding is always unwritten after it.
 
 A character pointer cast from the address of a local record observes that
 record's representation. A byte write initializes all eight bits of its
@@ -3310,7 +3312,7 @@ writes through a copied data pointer can. Direct whole-struct lvalue loads and
 copies are supported for copyable structs: `dst = *src`, `*dst = *src`, and
 embedded aggregate assignments such as `dst->inner = src->inner` run as one
 step that copies every typed leaf and leaves the destination's padding
-unwritten (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`).
+unspecified (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`).
 It may write the padding, so the writer must own it with the fields:
 `owns *p` does, and an array field's clause leaves out the padding after it
 (`mdtests/a_struct_assignment_needs_its_targets_padding.md`).
