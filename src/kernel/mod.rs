@@ -22,12 +22,7 @@ pub use source_access::{
 };
 pub use source_access::{StatementAssignSource, StatementStoreSource};
 
-/// Version of the resource and stable-view semantics used by proof
-/// artifacts.  This is deliberately separate from source and compiler
-/// identities: changing the authority interpretation must invalidate an old
-/// certificate even when its inputs are byte-identical.
 pub const RESOURCE_SEMANTICS_VERSION: u32 = 130;
-
 pub mod assumptions;
 mod difference_graph;
 pub mod effective_type;

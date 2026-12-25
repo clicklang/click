@@ -160,8 +160,24 @@ pub(super) fn check_function_with_types(
             }
         }
     }
-    for parameter in &function.parameters {
-        checker.place(parameter)?;
+    for (position, parameter) in function.parameters.iter().enumerate() {
+        // Clang numbers source parameters after the synthetic captures
+        // and receiver. Losing a name on a named declaration must still
+        // fail the metadata check.
+        if parameter.name.is_empty() {
+            let slot = position
+                .checked_sub(function.closure_captures)
+                .and_then(|index| index.checked_sub(usize::from(function.receiver().is_some())));
+            if !slot.is_some_and(|slot| {
+                parameter.declaration_id == format!("{}@argument{slot}", function.declaration_id)
+            }) {
+                return Err("C++ unnamed parameter is missing declaration identity".into());
+            }
+            parameter.span.validate(logical_source)?;
+            checker.value_type(&parameter.value_type)?;
+        } else {
+            checker.place(parameter)?;
+        }
     }
     checker.body(&function.body)?;
     checker.unordered_loads_are_private()
@@ -843,6 +859,22 @@ mod tests {
     fn fixture(body: Value) -> CppFunction {
         serde_json::from_value(json!({"declaration_id":"root","name":"root","function_kind":{"kind":"free"},
             "return_type":ty(),"parameters":[place()],"declared_noexcept":true,"span":span(),"body":body})).unwrap()
+    }
+
+    #[test]
+    fn unnamed_parameter_requires_its_owner_and_source_slot() {
+        let mut function = fixture(json!([]));
+        let sources = BTreeSet::from(["fixture.cpp".into()]);
+        function.parameters[0].name.clear();
+        for id in ["", "id", "other@argument0", "root@argument1"] {
+            function.parameters[0].declaration_id = id.to_owned();
+            assert!(
+                check_function(&function, "fixture.cpp", &sources).is_err(),
+                "{id}"
+            );
+        }
+        function.parameters[0].declaration_id = "root@argument0".to_owned();
+        check_function(&function, "fixture.cpp", &sources).unwrap();
     }
 
     fn corpus() -> CppFunction {
