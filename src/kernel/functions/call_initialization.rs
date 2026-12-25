@@ -515,6 +515,8 @@ pub(in crate::kernel) fn with_folded_body_initialization<'a>(
     if !state.holds_unwritten_objects() {
         return state;
     }
+    // The fold that made each owner checked its clauses.
+    let established = super::reading_returned_clauses(assumptions).assume_entry_clause_spans();
     for owner in owners.filter(|fact| fact.is_own()) {
         state = match owner.resource() {
             Resource::Instance(instance) => {
@@ -542,7 +544,7 @@ pub(in crate::kernel) fn with_folded_body_initialization<'a>(
                     composite,
                     definitions,
                     &state,
-                    assumptions,
+                    &established,
                 ) else {
                     continue;
                 };
