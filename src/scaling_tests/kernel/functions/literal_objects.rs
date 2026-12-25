@@ -143,30 +143,30 @@ fn a_pointer_equal_to_a_literal_finds_its_view_past_other_literals() {
         let state =
             initialize_program_function_globals_owned(ExecutionState::new(), &caller, false);
         let first = SymbolicMemory::string_literal_pointer(literal(0).identity(), b"ok\0");
-        let external = |id| {
-            Address::new(
-                "shared".into(),
-                AddressOffset::variable(Variable(93_000 + id)),
-            )
+        let returned = Address::symbolic(Variable(93_000));
+        let owned = Address::symbolic(Variable(93_001));
+        let facts =
+            crate::kernel::proof::PureFactStore::from_ordered(&[Proposition::condition_is(
+                StoredConditionTerm::address_equal(&returned, &first),
+                true,
+            )]);
+        let facts = facts.assumptions();
+        let bytes = |base: &Address| {
+            use crate::kernel::test_terms as t;
+            t::int32_width_range(base.clone(), t::int32_literal(0), t::int32_literal(3), 1)
         };
-        let (returned, owned) = (external(0), external(1));
-        let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
-            StoredConditionTerm::address_equal(&returned, &first),
-            true,
-        ));
-        let bytes =
-            |base: &Address| MemoryRange::object(base.clone(), crate::kernel::LayoutSize::Bytes(3));
-        let resources = state
-            .resources()
-            .clone()
+        let resources = ResourceContext::new_with_equalities(facts)
+            .unchecked_with_facts(state.resources().facts().iter().cloned())
             .unchecked_with_fact(ResourceFact::own(Resource::Memory(bytes(&owned))));
-        resources.synchronize_memory_equalities(&facts);
         let view = ResourceFact::view_memory(bytes(&returned));
         let (views, find) = crate::instrumentation::measure_deterministic_work(|| {
-            resources.view_occurrences_for_fact(&view, &facts)
+            resources.view_occurrences_for_fact(&view, facts)
         });
         let [found] = views[..] else {
-            panic!("one view covers the returned pointer: {views:?}");
+            panic!(
+                "one view covers the returned pointer: {views:?}, equal: {}",
+                facts.pointers_known_equal(&returned, &first)
+            );
         };
         let found = resources.view_fact_for_occurrence(found).unwrap();
         assert_eq!(found.memory_range().unwrap().base(), &first);
