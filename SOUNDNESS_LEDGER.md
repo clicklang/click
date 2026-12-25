@@ -2677,3 +2677,4 @@ generated in resource bodies. Speed not measured.
 - 13:35 (real, 12-25): row 355 head edbe42ea18 (local, move ef74d1ee02 +208/-131; change +310/-83). NOT 'checked like a concrete one': concrete accepts or/implies/forall forms, generic refuses. Later option: proof block on instance promise (new syntax, USER). Notification 17b8db8e.
 - 13:35 (real, 12-25): #7949 CI: mdtests 1/5 hung 14 min in the test LISTING phase (no test started), other shards of the same binary pass -> rerun once (run 51790748921).
 - 13:38 (real, 12-25): row 328 attack (lane 24): no false accepted; loses 108 correct generic programs, small change restores 104 -> lane 24 finishes it on 890361be9c. Possible hole functions.rs:15040 (unwritten through result pointer) -> lane 22.
+- 13:43 (real, 12-25): rows-347-353 723b9ea24e attacked by lane 29: 97/97 refused, none accepted; 4 small correct losses named; follow-up idea: stored-value check for padding (memset then read padding).
