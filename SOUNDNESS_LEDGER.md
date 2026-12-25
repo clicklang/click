@@ -2623,3 +2623,4 @@ generated in resource bodies. Speed not measured.
 - 11:48 (real, 12-25): row 355 filed (lane 11, severe).
 - 11:52 (real, 12-25): 355 cause: generic impl compared only with the generic trait block (verification.rs ~6890-6950); 3 forms; lane 11 builds per-instance check (standing approval if <150 lines, nothing lost). 64 other trait/bound attacks refused.
 - 11:53 (real, 12-25): lane 18 six-way final: 2,290 programs, no new false, 1 true lost (7710 item 5), gate ok on merge. 355 design approved -> USER (true promise may need spelling). Lane 18 hunts Vec<T> #7905.
+- 11:54 (real, 12-25): 295: lane 24 3,988 false claims clean; 4th loss (both arms hand back via named resource + branch join) added to body; tell USER.
