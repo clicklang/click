@@ -2672,14 +2672,19 @@ pub(in crate::kernel) fn memories_proven_equal_for_memory_resolution(
                     // four-byte cell itself; the bytes above it are other
                     // cells this walk compares on their own.
                     let cell_bytes = LoadKind::Int32.byte_width();
-                    memory_has_materialized_load_from(left, right, pointer, cell_bytes, assumptions)
-                        || memory_has_materialized_load_from(
-                            right,
-                            left,
-                            pointer,
-                            cell_bytes,
-                            assumptions,
-                        )
+                    memory_has_materialized_load_from(
+                        left,
+                        right,
+                        pointer,
+                        cell_bytes.into(),
+                        assumptions,
+                    ) || memory_has_materialized_load_from(
+                        right,
+                        left,
+                        pointer,
+                        cell_bytes.into(),
+                        assumptions,
+                    )
                 }
             }
         })
