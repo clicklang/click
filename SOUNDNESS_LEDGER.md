@@ -2666,3 +2666,4 @@ generated in resource bodies. Speed not measured.
 - 13:09 (real, 12-25): row 355 repair built (lane 11, local): ~+560/-215 src incl tests/moves; all false refused; costs: compound instance promises (or, implies, ranges, forall) refused as for a concrete impl; gain w.put(3). -> next USER list after gate; lane 18 attacks.
 - 13:17 (real, 12-25): lane 26 refound 335 (duplicate); lane 3 asked how an honest un-writing contract is stated. rows-347 patch: 5,000 random, 0 false accepted.
 - 13:17 (real, 12-25): &gs.b expand fix ready ebb9d1f2b3 (claude/soundness-08-assumption-reasoning) +69/-2 -> next USER list, pr-expand-member.md.
+- 13:23 (real, 12-25): slow audit test rewriting_a_pointer_cell_address...: lane 17 test-only repair 6c74db924b (attacks/lane-17/slow-test at 5c92db63dd) 23-28 s -> 4-5 s; goes with lane 7's slow tests 61fb99b614 as one PR on next USER list.
