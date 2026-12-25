@@ -2344,3 +2344,4 @@ generated in resource bodies. Speed not measured.
 - 295: lane 23 last run on c2a763d6bd (f2cd06594b), then push+body; I do final merge.
 - 03:03 (real, 12-25): lane 19 on master 56e7021f: expansion 33,068/33,068 CLEAN, rbtree 13/13, json-c 8/8, Bitcoin same; fact-stability 1 (#7902); raise-lower 120; clippy fixed on newest. Last night 8 tests rerun ~03:20. Next: combined 7903+72+100+295.
 - 03:06 (real, 12-25): lane 28 on lane 5 B: false 72->14 (one shape left, stored-pointer alias of middle of unwritten range, on master too), true 58 gained 33 lost (21 one line, 10 fake, 1 REAL REGRESSION: read u[0] with u==t beside split buffer). Lane 5 fixes regression first.
+- 03:07: #7933 merged.
