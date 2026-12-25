@@ -2516,8 +2516,11 @@ memory of a recursive resource such as a list. Consuming one takes away every
 earlier write that may lie in it, except where the caller still knows the value
 (`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Whichever
 way the bytes are lost, they are lost under every pointer equal to theirs
-(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). A function
-that lends out memory it holds as `owns` and gets it back unwritten must store
+(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). An equality
+about one address places the bytes beside it too: under `q + 2 == a + 2`, `q[3]`
+is `a[3]`
+(`mdtests/an_unwritten_byte_is_not_read_beside_an_address_a_call_related.md`).
+A function that lends out memory it holds as `owns` and gets it back unwritten must store
 to it before returning.
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->

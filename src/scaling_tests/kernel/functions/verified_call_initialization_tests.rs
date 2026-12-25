@@ -456,3 +456,54 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
         assert_eq!(second, small[2], "{records}");
     }
 }
+
+/// A read finds the local storage a fact about a neighbouring address puts it
+/// in. It visits the equalities on its own pointer's line, and no others.
+#[test]
+fn reading_storage_named_by_a_neighbour_visits_only_its_own_line() {
+    // A call's result; a parameter never points at a local.
+    let pointer = Address::symbolic(Variable(990_000));
+    let work = |nearby: u32, elsewhere: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let buffer = AddressBase::from("local:buffer");
+        let at = |offset| Address::new(buffer.clone(), AddressOffset::constant(offset));
+        let state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block("local:buffer", 4));
+        let equal = |assumptions: PureFactContext, left: &Address, right: &Address| {
+            assumptions
+                .assume_condition_field(StoredConditionTerm::address_equal(left, right), true)
+        };
+        let mut assumptions =
+            equal(PureFactContext::new(), &pointer.offset_by_bytes(2), &at(2));
+        for index in 0..nearby {
+            let other = parameter_address(1_000_000 + u64::from(index));
+            assumptions = equal(assumptions, &pointer.offset_by_bytes(8 + index), &other);
+        }
+        for index in 0..elsewhere {
+            let left = parameter_address(1_100_000 + u64::from(index));
+            let right = parameter_address(1_200_000 + u64::from(index));
+            assumptions = equal(assumptions, &left.offset_by_bytes(2), &right);
+        }
+        let (unwritten, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::read_meets_unwritten_storage_through_an_alias(
+                state.memory(),
+                state.memory(),
+                &state.memory_point(),
+                &pointer.offset_by_bytes(3),
+                ProgramType::UInt8,
+                &assumptions,
+            )
+        });
+        assert!(unwritten, "{nearby} {elsewhere}");
+        work
+    };
+    let small = work(0, 0);
+    for others in [16, 128, 1024] {
+        assert_eq!(work(0, others), small, "{others}");
+    }
+    let step = work(16, 0) - small;
+    for doublings in [1, 3, 5] {
+        let nearby = work(16 << doublings, 0) - small;
+        assert!(nearby <= (step << doublings) + 16, "{nearby} {step}");
+    }
+}

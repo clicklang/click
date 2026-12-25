@@ -336,7 +336,8 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
     if written.has_initialized_bytes_under(pointer, width, assumptions) {
         return false;
     }
-    base_spellings(pointer, assumptions)
+    // `q + 2 == a + 2` places `q + 3` as well.
+    spellings_on_its_line(pointer, assumptions)
         .iter()
         .skip(1)
         .any(|alias| {
