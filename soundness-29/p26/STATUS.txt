@@ -1,1 +1,1 @@
-Attack on lane 13's 3a3e48a452. Accepted false: n/F_ext, F_cast, F_struct, F_min, F_two, F_pad, F_fun1, F_a2, F_a3, F_a5, F_a10, F_top, F_top2, F_w1, F_v*.
+Attack on lane 13's 3a3e48a452. Wrongly accepted: F_ext, F_cast, F_min, F_two, F_pad, F_a2, F_a3, F_a5, F_a10, F_top, F_top2, F_w1, F_w2, F_v1, F_v3..F_v7 (in n/), and fold.md. F_struct and F_fun1 are accepted correctly: their F_ label is a mistake.
