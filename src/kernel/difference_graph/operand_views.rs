@@ -752,12 +752,13 @@ impl<'a> Query<'a> {
             match (domain, encoding) {
                 // `(short)i` keeps the low bits of `i`.
                 (Domain::Narrow(narrow), E::Generic)
-                    if narrow == destination && matches!(source.bits(), 32 | 64) =>
+                    if narrow == destination && source.bits() <= 64 =>
                 {
                     let source = match source {
                         M::Int64 => Domain::Int64,
                         M::UInt64 => Domain::UInt64,
-                        _ => Domain::Int32,
+                        M::Int32 | M::UInt32 => Domain::Int32,
+                        narrow => Domain::Narrow(narrow),
                     };
                     let (lo, hi) = self.interval(source, value);
                     wrap_interval(domain, lo, hi)
@@ -903,16 +904,19 @@ impl<'a> Query<'a> {
                         return domain.range();
                     }
                 }
-                Op::BitwiseAnd if domain == Domain::UInt64 => {
+                Op::BitwiseAnd => {
                     let Some((mask, value)) = constant_view(domain, b)
                         .map(|k| (k, a))
                         .or_else(|| constant_view(domain, a).map(|k| (k, b)))
+                        .filter(|(mask, _)| *mask >= 0)
                     else {
                         return domain.range();
                     };
                     let (lo, hi) = self.interval(domain, value);
                     if lo == hi {
                         (lo & mask, lo & mask)
+                    } else if lo < 0 {
+                        (0, mask)
                     } else {
                         (0, hi.min(mask))
                     }

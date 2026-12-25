@@ -70,6 +70,16 @@ int truncated(long i) {
     *(a + (short)i) = s;
     return b;
 }
+int masked(int i, unsigned char j) {
+    struct pair s;
+    s.a = 7;
+    s.b = 7;
+    struct pair a[4];
+    int b = 1;
+    *(a + 1 + (i & 1)) = s;
+    *(a + (signed char)j) = s;
+    return b;
+}
 int nested(long i, long j) {
     struct pair s;
     s.a = 7;
@@ -108,6 +118,7 @@ int32 difference(int64 i, int64 j) {
 }
 int32 narrow(uint8 i) { requires i <= 3; ensures result == 1; }
 int32 truncated(int64 i) { requires 65536 <= i and i <= 65539; ensures result == 1; }
+int32 masked(int32 i, uint8 j) { requires j <= 3; ensures result == 1; }
 int32 nested(int64 i, int64 j) {
     requires 0 <= i and i <= 1;
     requires 0 <= j and j <= 2;
