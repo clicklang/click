@@ -2730,3 +2730,4 @@ generated in resource bodies. Speed not measured.
 - 15:41 (real, 12-25): 46/95 new head c46056026d (closes lane 27's false proof; 64-bit lengths, array fields verify; memset fold needs one step, memcpy to non-local refused). Lanes 23, 27 attack.
 - 15:45 (real, 12-25): #7710 repair gate ok (f29bc1d786, src +82/-97), told lane 14 to push to the draft PR; then body: drop item 8, add 361; lane 10 attacks; then USER.
 - 15:45 (real, 12-25): lane 10 attack on #7710 repair: 0 of 118 false accepted (master 62), 1 correct lost vs master (owns 2 of two(0), open one, not refolded).
+- 15:46 (real, 12-25): #7710 head f29bc1d786, body updated; USER question now TEN (adds 7710); held: 7956, lane 5's.
