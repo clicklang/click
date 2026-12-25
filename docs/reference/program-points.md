@@ -62,11 +62,14 @@ stays folded and held, if its body owns every cell the extent is read from:
 writes to other memory, to locals, and by a loop that does not declare the
 resource cannot change what it covers
 (`mdtests/a_separation_of_a_held_resource_survives_writes_to_other_cells.md`).
+The same holds of a resource with fields named by its binder
+(`mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md`).
 The plain spelling stops proving it when:
 
 - a write is made while the resource is unfolded, or a loop or one arm of a
   branch that may change the resource ends
   (`mdtests/a_separation_of_a_refolded_resource_does_not_outlive_its_length.md`,
+  `mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md`,
   `mdtests/a_separation_does_not_outlive_a_branch_that_changes_the_resource.md`,
   `mdtests/a_separation_does_not_outlive_a_loop_that_changes_the_resource.md`);
 - a call takes the resource and returns it;

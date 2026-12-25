@@ -4,7 +4,10 @@
 
 use super::*;
 use crate::kernel::PureFactContext;
-use crate::kernel::primitives::{Address, SymbolicMemory, Variable};
+use crate::kernel::primitives::{
+    Address, AlgebraicValue, InstanceId, IntegerTerm, ResourceFieldSchema, ResourceFieldType,
+    ResourceInstance, SymbolicMemory, Variable,
+};
 use crate::kernel::test_terms as t;
 
 const SIZES: [u64; 4] = [16, 64, 256, 1024];
@@ -16,7 +19,23 @@ fn folded(index: u64) -> Resource {
     }
 }
 
-fn holding(count: u64) -> ExecutionState {
+fn folded_with_a_field(index: u64) -> Resource {
+    Resource::Instance(
+        ResourceInstance::new(
+            InstanceId::from_variable(Variable(950_000 + index)),
+            format!("folded_{index:05}"),
+            Vec::<crate::kernel::AlgebraicValue>::new().into(),
+            ResourceFieldSchema::new(vec![("tag".into(), ResourceFieldType::Integer)]).unwrap(),
+            vec![AlgebraicValue::Integer(IntegerTerm::Variable(Variable(
+                970_000 + index,
+            )))]
+            .into(),
+        )
+        .unwrap(),
+    )
+}
+
+fn holding(folded: fn(u64) -> Resource, count: u64) -> ExecutionState {
     ExecutionState::new()
         .with_memory(SymbolicMemory::new())
         .with_resource_context(
@@ -47,10 +66,16 @@ fn assert_logarithmic(what: &str, samples: &[usize]) {
 
 #[test]
 fn a_write_and_a_description_visit_no_other_resource_or_earlier_write() {
+    for folded in [folded, folded_with_a_field] {
+        check_writes_and_descriptions(folded);
+    }
+}
+
+fn check_writes_and_descriptions(folded: fn(u64) -> Resource) {
     let _session = crate::kernel::VerificationSession::enter();
     let (mut writes, mut refolds, mut lookups) = (Vec::new(), Vec::new(), Vec::new());
     for size in SIZES {
-        let start = holding(size);
+        let start = holding(folded, size);
         let first = start.description().moment_of(&folded(1), true);
         let mut state = start;
         for index in 0..size {
@@ -106,11 +131,19 @@ fn a_write_and_a_description_visit_no_other_resource_or_earlier_write() {
 
 #[test]
 fn loop_entry_and_a_join_visit_only_what_changed() {
+    for folded in [folded, folded_with_a_field] {
+        check_loop_entry_and_joins(folded);
+    }
+}
+
+fn check_loop_entry_and_joins(folded: fn(u64) -> Resource) {
     let _session = crate::kernel::VerificationSession::enter();
     let (mut loops, mut joins, mut interfaces) = (Vec::new(), Vec::new(), Vec::new());
     for size in SIZES {
-        let entry = write(&holding(size), 0);
-        let first = holding(size).description().moment_of(&folded(1), true);
+        let entry = write(&holding(folded, size), 0);
+        let first = holding(folded, size)
+            .description()
+            .moment_of(&folded(1), true);
         let withheld = entry
             .resources()
             .clone()

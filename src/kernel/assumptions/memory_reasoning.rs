@@ -3912,8 +3912,14 @@ impl PureFactContext {
         // inside a memory member it also owns: they are two members. The
         // folded one can hide a string literal, which may share its storage
         // with another.
-        if let (folded @ Resource::Composite { .. }, Resource::Memory(range))
-        | (Resource::Memory(range), folded @ Resource::Composite { .. }) = (left, right)
+        if let (
+            folded @ (Resource::Composite { .. } | Resource::Instance(_)),
+            Resource::Memory(range),
+        )
+        | (
+            Resource::Memory(range),
+            folded @ (Resource::Composite { .. } | Resource::Instance(_)),
+        ) = (left, right)
         {
             return resources
                 .exact_resource_facts(folded)

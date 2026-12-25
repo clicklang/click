@@ -408,7 +408,7 @@ mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
 mod held_since;
 pub(in crate::kernel) use held_since::HeldSince;
-pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
+pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, StateDescription};
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
@@ -5485,6 +5485,8 @@ pub enum SpecResource {
     Instance {
         identity: InstanceId,
         at_entry: bool,
+        /// The definitions a description of it consults.
+        definitions: DescriptionDefinitions,
     },
     Value(Resource),
     Memory {

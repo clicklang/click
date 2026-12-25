@@ -5253,7 +5253,11 @@ fn evaluate_spec_resource_at_state_in(
             })
             .collect());
         }
-        SpecResource::Instance { identity, at_entry } => {
+        SpecResource::Instance {
+            identity,
+            at_entry,
+            definitions,
+        } => {
             let state = if *at_entry {
                 scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?
             } else {
@@ -5262,7 +5266,8 @@ fn evaluate_spec_resource_at_state_in(
             let instance = state
                 .resource_instance_at_path(*identity, &[])
                 .ok_or(ExecutionLimit::ResourceFieldInstanceUnavailable)?;
-            let value = Resource::Instance(instance.clone());
+            let value = Resource::Instance(instance.clone())
+                .described_in(definitions.get(), &state.description());
             (vec![], Box::new(move |_| Some(value.clone())))
         }
         SpecResource::Value(value) => {
