@@ -91,9 +91,19 @@ impl ConsumedCellReturns {
                     .direct
                     .insert(output, ConsumedCellReturn { input: *source });
                 // Whether its bytes are written is for the output clause to say.
-                outputs
-                    .constructed
-                    .insert(output, checked.fact.clone().without_written_claim());
+                let uninitialized = interface
+                    .resource_ensures()
+                    .get(output)
+                    .and_then(|clause| clause.term().memory_segment())
+                    .is_some_and(MemorySegment::is_uninitialized);
+                outputs.constructed.insert(
+                    output,
+                    checked
+                        .fact
+                        .clone()
+                        .without_written_claim()
+                        .promising_no_value(uninitialized),
+                );
                 used.insert(input);
             }
         }

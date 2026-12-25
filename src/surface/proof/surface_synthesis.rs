@@ -4237,6 +4237,28 @@ impl<T> OrDeclined<T> for Option<T> {
     }
 }
 
+/// The recorded state at `state`'s own point `id` that holds `memory`, when
+/// `state` does not. Proof steps name more cells of a point's memory, so a
+/// fact stated about the state recorded there reads an earlier view of it,
+/// which only that point's selector lowers back to. One keyed lookup.
+fn recorded_view_of_current_point(
+    state: &ExecutionState,
+    memory: &SymbolicMemory,
+    id: Option<&crate::kernel::program_point::ProgramPointId>,
+) -> Option<(ProgramPointSelector, ExecutionState)> {
+    let id = *id?;
+    if state.observation_point_id() != Some(id) || state.memory() == memory {
+        return None;
+    }
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let slot = slot.borrow();
+        let points = slot.as_ref()?;
+        let selector = points.point_name(id)?;
+        let recorded = points.get_exact(selector)?;
+        (recorded.memory() == memory).then(|| (selector.clone(), recorded.clone()))
+    })
+}
+
 fn synthesize_surface_atomic_proposition(
     proposition: &Proposition,
     parameter_binding: ParameterBinding<'_>,
@@ -4789,7 +4811,10 @@ fn synthesize_surface_atomic_proposition(
             Some(id) => candidate.observation_point_id() == Some(*id),
             None => candidate.memory() == memory,
         };
-        let historical = if matches_point(state) {
+        let recorded_here = recorded_view_of_current_point(state, memory, at.as_ref());
+        let historical = if recorded_here.is_some() {
+            recorded_here
+        } else if matches_point(state) {
             None
         } else {
             Some(
@@ -4894,8 +4919,11 @@ fn synthesize_surface_atomic_proposition(
                 Some((selector.clone(), recorded.clone(), "its recorded point"))
             })
         };
-        let here = current_point || holds(state);
-        let historical = if here {
+        let recorded_here = recorded_view_of_current_point(state, memory, point.id().as_ref());
+        let here = recorded_here.is_none() && (current_point || holds(state));
+        let historical = if let Some((selector, recorded)) = recorded_here {
+            Some((selector, recorded, "its recorded point"))
+        } else if here {
             None
         } else {
             let found = entry_holding()

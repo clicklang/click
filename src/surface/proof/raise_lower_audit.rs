@@ -6209,6 +6209,23 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn a_defined_fact_about_a_recorded_view_of_the_current_point_round_trips() {
+        // The unfold names a cell of the memory at the store's exit, which is
+        // still the current point. The fact is about the memory recorded
+        // there, without that name, so it is raised at that exit.
+        let lines = round_trip_records(
+            "a_recorded_exit_state_is_named_after_an_unfold.md",
+            include_str!("../../../mdtests/a_recorded_exit_state_is_named_after_an_unfold.md"),
+        );
+        assert!(
+            lines.iter().any(|line| line[2] == "MemoryReadDefined"
+                && line[7].starts_with("at(statement(1).entry, defined(")),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
+    }
+
+    #[test]
     fn a_loop_head_value_stored_in_a_field_round_trips() {
         // After the loop, `out->end = i` stores the head's `i`, and the
         // fold carries it in `outcome.model`. That model names the exact

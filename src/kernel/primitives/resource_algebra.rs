@@ -15368,6 +15368,17 @@ impl ResourceFact {
         self
     }
 
+    /// This fact as held through a clause written `uninitialized(...)`, or
+    /// through a plain one.
+    pub(in crate::kernel) fn promising_no_value(mut self, uninitialized: bool) -> Self {
+        if let Self::Own(Resource::Memory(range), _) | Self::View(Resource::Memory(range)) =
+            &mut self
+        {
+            range.promises_no_value = uninitialized;
+        }
+        self
+    }
+
     pub fn memory_own_range(&self) -> Option<&MemoryRange> {
         match self {
             Self::Own(
