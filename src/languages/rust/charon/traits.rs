@@ -404,7 +404,11 @@ impl Adapter<'_> {
                 match argument.kind() {
                     a::TyKind::TypeVar(
                         a::DeBruijnVar::Bound(_, parameter) | a::DeBruijnVar::Free(parameter),
-                    ) => parameters[parameter.index()] = Some(ty.clone()),
+                    ) => {
+                        let parameter = &mut parameters[parameter.index()];
+                        covers &= parameter.as_ref().is_none_or(|other| other == ty);
+                        *parameter = Some(ty.clone());
+                    }
                     _ => covers &= self.ty(argument)? == *ty,
                 }
             }

@@ -309,7 +309,7 @@ fn charon_generic_implementations_refine_each_instance_block() {
     let prepared = p.prepared().unwrap();
     let sidecar = r#"verifying "lib.rs";
 trait demo::Keep<T> { fn keep(&self, x: T) -> T { ensures result == x; } }
-trait demo::Keep<i32> { fn keep(&self, x: i32) -> i32 { requires x <= 9; ensures result <= 9; } }
+trait demo::Keep<i32> { fn keep(&self, x: i32) -> i32 { requires x <= 9; ensures result == x and result <= x; ensures result <= 9; } }
 impl<T> demo::Keep<T> for demo::Echo { fn keep(&self, x: T) -> T { ensures result == x; } }
 fn demo::bound<K: demo::Keep<i32>>(k: &K, x: i32) -> i32 { requires x <= 9; ensures result <= 9; }
 fn demo::object(k: &dyn demo::Keep<i32>, x: i32) -> i32 { requires x <= 9; ensures result <= 9; }
@@ -354,7 +354,7 @@ fn demo::direct() -> u32 { ensures result == 3; }
         // Its clauses hold where its own `requires` does, and no further.
         (
             vec![(
-                "requires x <= 9; ensures result <= 9; } }",
+                "requires x <= 9; ensures result == x and result <= x; ensures result <= 9; } }",
                 "ensures result <= 9; } }",
             )],
             keep,

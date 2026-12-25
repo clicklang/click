@@ -540,14 +540,19 @@ fn complete_generic_instances(
             function_blocks.len() - 1
         } else {
             // An imported module's implementation answers to an instance
-            // block here, which that module could not read.
-            if let Some(contract) = interface
-                .and_then(|interface| stated.get(interface))
+            // block here or in another import, which that module could not
+            // read.
+            if let Some(mut contract) = interface
+                .and_then(|name| match stated.get(name) {
+                    Some(&index) => Some(&function_blocks[index]),
+                    None => imported.get(name.as_str()).copied(),
+                })
                 .zip(imported.get(instance.as_str()))
-                .and_then(|(&interface, implementation)| {
-                    function_blocks[interface].on_override_receiver(implementation, "self")
+                .and_then(|(interface, implementation)| {
+                    interface.on_override_receiver(implementation, "self")
                 })
             {
+                contract.split_ensured_conjunctions();
                 override_contracts.insert(OverrideImplementation(instance), contract);
             }
             continue;
@@ -559,7 +564,8 @@ fn complete_generic_instances(
             continue;
         };
         let implementation = OverrideImplementation(instance);
-        if override_contracts.contains_key(&implementation) {
+        if let Some(contract) = override_contracts.get_mut(&implementation) {
+            contract.split_ensured_conjunctions();
             continue;
         }
         let interface_block = |name: &str| {
@@ -568,9 +574,10 @@ fn complete_generic_instances(
                 .map(|&index| &function_blocks[index])
                 .or_else(|| imported.get(name).copied())
         };
-        if let Some(contract) = interface_block(interface)
+        if let Some(mut contract) = interface_block(interface)
             .and_then(|interface| interface.on_override_receiver(&function_blocks[index], "self"))
         {
+            contract.split_ensured_conjunctions();
             override_contracts.insert(implementation, contract);
         }
         // What the generic method inherits, which its proof establishes,
