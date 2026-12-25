@@ -2715,3 +2715,4 @@ generated in resource bodies. Speed not measured.
 - 14:53 (real, 12-25): row 319: 19-line form doesn't suffice on lane 5's; cad1e82419 pushed (claude/soundness-21-returned-later), merges with lane 5, pr319.md; lane 29 attacks -> USER list after #7956.
 - 14:58 (real, 12-25): row 319 WITHDRAWN: cad1e82419 refuses correct 'hand over in folded resource, allocate via wrapper, take back, unfold, read'; malloc/calloc fine; allocates-wrapper to be mended (~5 lines). Testing on lane 13's 46/95 branch: may land after it with no cost.
 - 14:58 (real, 12-25): NUMBER 10 READY at 388d980d42 (+633/-73), gate ok, 463 false 0 accepted, 3 correct lost vs master, scaling flat vs master. 1 rerun of cJSON asked (lane 1).
+- 15:03 (real, 12-25): row 322 head d66131bb87: lane 20: 58 false refused, 93/106 correct (was 96); Rust drop(v); d[i] on slices must be mended; lane 16 to finish.
