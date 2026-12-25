@@ -2241,3 +2241,4 @@ generated in resource bodies. Speed not measured.
 - 00:36 (real, 12-25): #7808 repair 10ced2e67b (+35/-7, 82 test lines): 9 nightly Rust failures fixed, gate 11,038 ok; asked lane 8 for declared property instead of 8 names -> USER.
 - 00:37 (real, 12-25): 281+311 head 44c138a1ca v118 +956/-174: Option<T> &param loss FIXED, no test edit any more; checks restarted, 29 attacks.
 - 00:39 (real, 12-25): lane 3: row 325 v2 closes 3 routes (~180 programs), FOURTH route via cast = row 326 -> follow-up PR; land v2 first (strict progress), USER asked. 320: symbolic START inside value still keeps it (q[n..m], 1<=n), lane 28 fixes.
+- 00:41 (real, 12-25): #7902 0d77e639 lane 19 PASS (rbtree, json-c, Bitcoin). Left: 21 gate, 26, 1 cJSON, USER YES. Lane 19 builds 325+321+72+139 on it (~00:57).
