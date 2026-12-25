@@ -469,6 +469,7 @@ local libc++ copy, which is not included.
 | 363 | 29 | SEVERE (gcc -O1/2/3 returns -6 where 0 is proved, no extern, no written proof): a freed pointer is still used through an equal pointer: `int *r = id(p); free(p); if (r == 0)` with `id` ensuring `result == p` (or `requires r == p`); `if (p == 0)` is refused. UB in C11; no wrong value found. docs/concepts/undefined-behavior.md allows a pointer the verifier cannot tie to a freed block, but here an equality ties it | follow stated equalities in the freed-pointer check (constant work?), or document | closed, master 7cd2653e01 | OPEN, lane 16 or 29; USER choice |
 | 364 | 9 | pointer arithmetic past a block goes unreported: `struct s *p = malloc(n); int *q = p->z + i;` with n == 4, i == 1 (both symbolic); no value consequence found, writes through q are refused | symbolic index in a member of a block of n bytes; constant sizes and indexes are refused from #7938 on | closed, master 4d0fe1020e, 6908dc0935, 7725b2bd0b | OPEN, lane 9 designing |
 | 365 | 9 | the same for `p[i].a + k` with i == n, k == 1 after malloc(n * sizeof(struct s)): one past the last element, then 4 bytes on | symbolic index in the first member of an element past a heap array | closed, same builds | OPEN, lane 9 after lane 6's row 350 |
+| 366 | 21 | minor, extern contracts needed: an earlier write still counts for memory inside a recursive resource: `take(m)` consumes `list(m)`, `get(m)` hands `m->v` back uninitialized, `m->v - m->v == 0` proved | the consumed list has no range naming its bytes | master 9e636dcb2b; `0 == 1` and the old value refused; no closed program found | OPEN, idea: age counter on written records (own approval) |
 
 ## Large findings
 
@@ -2791,3 +2792,4 @@ generated in resource bodies. Speed not measured.
 - 17:39 (real, 12-25): #7938 MERGED (325), master 638cbce303. Auto-merge ON #7970, #7949, #7967, #7968 in that order. #7969, #7971 CI running. 7956 needs scaling test resolution after 7949.
 - 17:40 (real, 12-25): 326/330/332 HOLD: 31287b77bd refuses true programs with non-int byte index (unsigned long i on a void* cast), size_t common; lane 9 PAUSED, notes+PR text on claude/soundness-09-row-364-wip 41633e743c wip-lane-9/. 0 false (55 on base). 364 experiment loses 11 true.
 - 17:43 (real, 12-25): #7969, #7971 green, auto-merge ON behind 7970, 7949, 7967, 7968. Left: 7956 (after 7949 lands), 7907 last.
+- 17:44 (real, 12-25): lane 21 PAUSED; 319 text saved (after 46/95). Row 366 filed.
