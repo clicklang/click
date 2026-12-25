@@ -31,7 +31,19 @@ impl ContractProofClaim {
 }
 
 pub fn verifying_source_paths(click_source: &str) -> Result<Vec<String>, ClickError> {
-    let tokens = plain_source_tokens(click_source)?;
+    Ok(verifying_paths(&plain_source_tokens(click_source)?))
+}
+
+/// Both directives a project's loader needs, from one reading of the text.
+pub(super) fn module_directives(source: &str) -> Result<ModuleDirectives, ClickError> {
+    let tokens = plain_source_tokens(source)?;
+    Ok(ModuleDirectives {
+        c_target: declared_target(&tokens)?,
+        verifying: verifying_paths(&tokens),
+    })
+}
+
+fn verifying_paths(tokens: &[SourceToken]) -> Vec<String> {
     let mut paths = Vec::new();
     for window in tokens.windows(2) {
         if window[0].text == "verifying"
@@ -41,7 +53,7 @@ pub fn verifying_source_paths(click_source: &str) -> Result<Vec<String>, ClickEr
             paths.push(window[1].text[1..window[1].text.len() - 1].to_string());
         }
     }
-    Ok(paths)
+    paths
 }
 
 /// Finds the top-level `target "..."` and `mode "..."` directives
@@ -121,7 +133,7 @@ pub fn selected_project_c_target(project: &ClickProject) -> Result<CTarget, Clic
     modules.sort_by_key(|module| module.identity());
     let mut selected: Option<(&str, CTarget)> = None;
     for module in modules {
-        let Some(declared) = declared_c_target(module.source())? else {
+        let Some(declared) = module.declared_c_target()? else {
             continue;
         };
         match selected {
@@ -152,7 +164,10 @@ pub fn selected_project_c_target(project: &ClickProject) -> Result<CTarget, Clic
 }
 
 fn declared_c_target(click_source: &str) -> Result<Option<CTarget>, ClickError> {
-    let tokens = plain_source_tokens(click_source)?;
+    declared_target(&plain_source_tokens(click_source)?)
+}
+
+fn declared_target(tokens: &[SourceToken]) -> Result<Option<CTarget>, ClickError> {
     let mut target = None;
     let mut mode = None;
     let mut depth = 0usize;

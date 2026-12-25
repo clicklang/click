@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 mod c_frontend;
+mod imported_contracts;
 use c_frontend::file_scope_object_names;
 
 /// Fixed-size identity attached to a checked C proof artifact.
@@ -108,6 +109,15 @@ pub(in crate::surface) struct ProgramSourceContext<'a> {
     /// Bundle sources extracted from a larger file, from the Click project.
     /// Their locations are reported as lines of that file.
     c_source_containers: BTreeMap<String, crate::source::SourceContainer>,
+    /// The C sources the imported modules verify, from the Click project.
+    imported_c_sources: Arc<BTreeMap<String, String>>,
+    /// The project file whose units compile each module's sources.
+    unit_projects: Arc<BTreeMap<String, String>>,
+    /// The captures of the sources each imported module verifies in units.
+    imported_captures: crate::surface::modules::ImportedCaptures,
+    /// Units parsed to compare definitions, by input text and the file each is
+    /// parsed as.
+    comparable_units: RefCell<BTreeMap<imported_contracts::UnitKey, Arc<syntax::CTranslationUnit>>>,
     /// Keeps a prepared program's model accessors bound for printing while
     /// this context lives.
     _model_accessors: Option<super::diagnostics::ModelAccessorScope>,
@@ -168,6 +178,10 @@ impl<'a> ProgramSourceContext<'a> {
             interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
+            imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
+            imported_captures: Default::default(),
+            comparable_units: Default::default(),
             _model_accessors: None,
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
@@ -230,6 +244,10 @@ impl<'a> ProgramSourceContext<'a> {
             interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
+            imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
+            imported_captures: Default::default(),
+            comparable_units: Default::default(),
             _model_accessors: None,
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
@@ -276,6 +294,10 @@ impl<'a> ProgramSourceContext<'a> {
             interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
+            imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
+            imported_captures: Default::default(),
+            comparable_units: Default::default(),
             _model_accessors: model_accessors,
             #[cfg(test)]
             prepared_parse_count: Cell::new(0),
@@ -340,6 +362,9 @@ impl<'a> ProgramSourceContext<'a> {
     pub(in crate::surface) fn with_click_project(mut self, project: &ClickProject) -> Self {
         self.interface_candidates = project.interface_candidates();
         self.c_source_containers = project.c_source_containers().clone();
+        self.imported_c_sources = Arc::clone(&project.imported_c_sources);
+        self.unit_projects = Arc::clone(&project.unit_projects);
+        self.imported_captures = project.imported_captures.clone();
         let mut modules = project.modules().iter().collect::<Vec<_>>();
         modules.sort_by_key(|module| module.identity());
         let mut hasher = Sha256::new();
@@ -360,6 +385,15 @@ impl<'a> ProgramSourceContext<'a> {
             for imported in imports {
                 hasher.update((imported.len() as u64).to_be_bytes());
                 hasher.update(imported.as_bytes());
+            }
+        }
+        let texts = (project.imported_c_sources.iter())
+            .chain(project.unit_projects.iter())
+            .map(|(path, text)| (path.as_str(), text.as_str()));
+        for (path, source) in texts.chain(project.imported_captures.identities()) {
+            for part in [path.as_bytes(), source.as_bytes()] {
+                hasher.update((part.len() as u64).to_be_bytes());
+                hasher.update(part);
             }
         }
         if let Some(profile) = project.c_profile() {
@@ -693,6 +727,7 @@ pub(in crate::surface) fn verify_click_project_theorem_context(
         .iter()
         .find(|theorem| theorem.name() == theorem_name)
         && !theorem.is_interface_export()
+        && !theorem.is_bound_law()
         && !file.theorem_is_selected(theorem)
     {
         return Err(ClickError::new(format!(
@@ -720,6 +755,11 @@ fn verify_click_file_theorem_context(
         .iter()
         .find(|definition| definition.name() == theorem_name)
         .ok_or_else(|| ClickError::new(format!("unknown theorem `{theorem_name}`")))?;
+    if theorem.is_bound_law() {
+        return Err(ClickError::new(format!(
+            "law `{theorem_name}` is proved by each instance"
+        )));
+    }
     if theorem.is_interface_export() {
         return Err(ClickError::new(format!(
             "theorem `{theorem_name}` is a library interface assumption and has no proof to verify"
@@ -1579,6 +1619,7 @@ pub fn c_incremental_selection(
         binding_contracts,
         termination_proof,
         tactic_definitions,
+        imported_sidecars,
         addressed_names,
         // Compared by function below, with the parsed C bodies.
         function_blocks: _,
@@ -1616,13 +1657,14 @@ pub fn c_incremental_selection(
         || *binding_contracts != baseline_file.binding_contracts
         || *termination_proof != baseline_file.termination_proof
         || *tactic_definitions != baseline_file.tactic_definitions
+        || *imported_sidecars != baseline_file.imported_sidecars
         || *addressed_names != baseline_file.addressed_names;
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, struct sizes, or the locals whose address a proof writes changed"
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, imported files' sources, struct sizes, or the locals whose address a proof writes changed"
                     .to_string(),
             ],
             full_rebuild: true,
@@ -2660,9 +2702,12 @@ fn verify_program_in_context(
         .filter(|theorem| file.theorem_is_selected(theorem))
         .map(|theorem| theorem.name().to_string())
         .collect::<Vec<_>>();
+    // A bound law is conditional on the selected witnesses. Their
+    // ordinary theorem names carry any assumptions in a partial check.
     let all_theorem_names = file
         .theorem_definitions()
         .iter()
+        .filter(|theorem| !theorem.is_bound_law())
         .map(|theorem| theorem.name().to_string())
         .collect::<Vec<_>>();
     let all_function_names = file
@@ -4207,6 +4252,132 @@ impl parser::FunctionLocals {
 }
 
 /// [`c_statement_calls`], with built-in operations recorded beside call dependencies.
+/// The functions whose address `expression` takes.
+fn collect_function_addresses(expression: &syntax::CExpression, names: &mut BTreeSet<String>) {
+    match expression {
+        syntax::CExpression::ScalarUpdate { .. } => {}
+        syntax::CExpression::Call { arguments, .. } => {
+            for argument in arguments {
+                collect_function_addresses(argument, names);
+            }
+        }
+        syntax::CExpression::VariableArguments(_, arguments) => {
+            for (_, argument) in arguments {
+                collect_function_addresses(argument, names);
+            }
+        }
+        syntax::CExpression::IndirectCall {
+            function,
+            arguments,
+            ..
+        } => {
+            collect_function_addresses(function, names);
+            for argument in arguments {
+                collect_function_addresses(argument, names);
+            }
+        }
+        syntax::CExpression::StatementExpression { value, .. } => {
+            collect_function_addresses(value, names);
+        }
+        syntax::CExpression::Assignment { target, value, .. } => {
+            if let Some(pointer) = target.pointer() {
+                collect_function_addresses(pointer, names);
+            }
+            collect_function_addresses(value, names);
+        }
+        syntax::CExpression::FunctionAddress(name) => {
+            names.insert(name.clone());
+        }
+        syntax::CExpression::Cast { expression, .. }
+        | syntax::CExpression::FloatNegate(expression)
+        | syntax::CExpression::FloatClassification { expression, .. }
+        | syntax::CExpression::AddressOf(expression)
+        | syntax::CExpression::AggregateAddress {
+            pointer: expression,
+            ..
+        }
+        | syntax::CExpression::UnionAddress {
+            pointer: expression,
+            ..
+        }
+        | syntax::CExpression::PointerOffsetBytes {
+            pointer: expression,
+            ..
+        }
+        | syntax::CExpression::Subobject {
+            pointer: expression,
+            ..
+        }
+        | syntax::CExpression::CheckedArrayIndex {
+            index: expression, ..
+        }
+        | syntax::CExpression::Not(expression)
+        | syntax::CExpression::BitwiseNot(expression)
+        | syntax::CExpression::Load(expression, _)
+        | syntax::CExpression::SequentialRead {
+            target: expression, ..
+        } => {
+            collect_function_addresses(expression, names);
+        }
+        syntax::CExpression::SequentialWrite { target, value, .. } => {
+            collect_function_addresses(target, names);
+            collect_function_addresses(value, names);
+        }
+        syntax::CExpression::Ternary {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            collect_function_addresses(condition, names);
+            collect_function_addresses(then_branch, names);
+            collect_function_addresses(else_branch, names);
+        }
+        syntax::CExpression::LessThan(left, right)
+        | syntax::CExpression::LessEqual(left, right)
+        | syntax::CExpression::GreaterThan(left, right)
+        | syntax::CExpression::GreaterEqual(left, right)
+        | syntax::CExpression::Equal(left, right)
+        | syntax::CExpression::NotEqual(left, right)
+        | syntax::CExpression::And(left, right)
+        | syntax::CExpression::Or(left, right)
+        | syntax::CExpression::Add(left, right)
+        | syntax::CExpression::Subtract(left, right)
+        | syntax::CExpression::Multiply(left, right)
+        | syntax::CExpression::Divide(left, right)
+        | syntax::CExpression::Remainder(left, right)
+        | syntax::CExpression::ShiftLeft(left, right)
+        | syntax::CExpression::ShiftRight(left, right)
+        | syntax::CExpression::BitwiseAnd(left, right)
+        | syntax::CExpression::BitwiseOr(left, right)
+        | syntax::CExpression::BitwiseXor(left, right)
+        | syntax::CExpression::Index(left, right, _) => {
+            collect_function_addresses(left, names);
+            collect_function_addresses(right, names);
+        }
+        syntax::CExpression::Field { pointer, .. } => {
+            collect_function_addresses(pointer, names);
+        }
+        syntax::CExpression::UnionField { pointer, .. } => {
+            collect_function_addresses(pointer, names);
+        }
+        syntax::CExpression::StringLiteral(_)
+        | CExpression::Void
+        | syntax::CExpression::Variable(_)
+        | syntax::CExpression::StepResult { .. }
+        | syntax::CExpression::BuiltinConstantP { .. }
+        | syntax::CExpression::Int32Literal(_)
+        | syntax::CExpression::UInt8Literal(_)
+        | syntax::CExpression::UInt32Literal(_)
+        | syntax::CExpression::Int64Literal(..)
+        | syntax::CExpression::UInt64Literal(..)
+        | syntax::CExpression::Float32Literal(_)
+        | syntax::CExpression::Float64Literal(_)
+        | syntax::CExpression::SizeOfStruct { .. }
+        | syntax::CExpression::SizeOfUnion { .. }
+        | syntax::CExpression::SizeOfType { .. } => {}
+    }
+}
+
 fn c_statement_calls_recording(
     function: &crate::languages::interface::ImportedFunction,
     operations: &mut BTreeSet<(ModelFamily, &'static str)>,
@@ -4291,131 +4462,6 @@ fn c_statement_calls_recording(
             | syntax::CStatement::BuiltinConstantP { .. }
             | syntax::CStatement::StepValue { .. }
             | syntax::CStatement::LoopTest { .. } => {}
-        }
-    }
-
-    fn collect_function_addresses(expression: &syntax::CExpression, names: &mut BTreeSet<String>) {
-        match expression {
-            syntax::CExpression::ScalarUpdate { .. } => {}
-            syntax::CExpression::Call { arguments, .. } => {
-                for argument in arguments {
-                    collect_function_addresses(argument, names);
-                }
-            }
-            syntax::CExpression::VariableArguments(_, arguments) => {
-                for (_, argument) in arguments {
-                    collect_function_addresses(argument, names);
-                }
-            }
-            syntax::CExpression::IndirectCall {
-                function,
-                arguments,
-                ..
-            } => {
-                collect_function_addresses(function, names);
-                for argument in arguments {
-                    collect_function_addresses(argument, names);
-                }
-            }
-            syntax::CExpression::StatementExpression { value, .. } => {
-                collect_function_addresses(value, names);
-            }
-            syntax::CExpression::Assignment { target, value, .. } => {
-                if let Some(pointer) = target.pointer() {
-                    collect_function_addresses(pointer, names);
-                }
-                collect_function_addresses(value, names);
-            }
-            syntax::CExpression::FunctionAddress(name) => {
-                names.insert(name.clone());
-            }
-            syntax::CExpression::Cast { expression, .. }
-            | syntax::CExpression::FloatNegate(expression)
-            | syntax::CExpression::FloatClassification { expression, .. }
-            | syntax::CExpression::AddressOf(expression)
-            | syntax::CExpression::AggregateAddress {
-                pointer: expression,
-                ..
-            }
-            | syntax::CExpression::UnionAddress {
-                pointer: expression,
-                ..
-            }
-            | syntax::CExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | syntax::CExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | syntax::CExpression::CheckedArrayIndex {
-                index: expression, ..
-            }
-            | syntax::CExpression::Not(expression)
-            | syntax::CExpression::BitwiseNot(expression)
-            | syntax::CExpression::Load(expression, _)
-            | syntax::CExpression::SequentialRead {
-                target: expression, ..
-            } => {
-                collect_function_addresses(expression, names);
-            }
-            syntax::CExpression::SequentialWrite { target, value, .. } => {
-                collect_function_addresses(target, names);
-                collect_function_addresses(value, names);
-            }
-            syntax::CExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                collect_function_addresses(condition, names);
-                collect_function_addresses(then_branch, names);
-                collect_function_addresses(else_branch, names);
-            }
-            syntax::CExpression::LessThan(left, right)
-            | syntax::CExpression::LessEqual(left, right)
-            | syntax::CExpression::GreaterThan(left, right)
-            | syntax::CExpression::GreaterEqual(left, right)
-            | syntax::CExpression::Equal(left, right)
-            | syntax::CExpression::NotEqual(left, right)
-            | syntax::CExpression::And(left, right)
-            | syntax::CExpression::Or(left, right)
-            | syntax::CExpression::Add(left, right)
-            | syntax::CExpression::Subtract(left, right)
-            | syntax::CExpression::Multiply(left, right)
-            | syntax::CExpression::Divide(left, right)
-            | syntax::CExpression::Remainder(left, right)
-            | syntax::CExpression::ShiftLeft(left, right)
-            | syntax::CExpression::ShiftRight(left, right)
-            | syntax::CExpression::BitwiseAnd(left, right)
-            | syntax::CExpression::BitwiseOr(left, right)
-            | syntax::CExpression::BitwiseXor(left, right)
-            | syntax::CExpression::Index(left, right, _) => {
-                collect_function_addresses(left, names);
-                collect_function_addresses(right, names);
-            }
-            syntax::CExpression::Field { pointer, .. } => {
-                collect_function_addresses(pointer, names);
-            }
-            syntax::CExpression::UnionField { pointer, .. } => {
-                collect_function_addresses(pointer, names);
-            }
-            syntax::CExpression::StringLiteral(_)
-            | CExpression::Void
-            | syntax::CExpression::Variable(_)
-            | syntax::CExpression::StepResult { .. }
-            | syntax::CExpression::BuiltinConstantP { .. }
-            | syntax::CExpression::Int32Literal(_)
-            | syntax::CExpression::UInt8Literal(_)
-            | syntax::CExpression::UInt32Literal(_)
-            | syntax::CExpression::Int64Literal(..)
-            | syntax::CExpression::UInt64Literal(..)
-            | syntax::CExpression::Float32Literal(_)
-            | syntax::CExpression::Float64Literal(_)
-            | syntax::CExpression::SizeOfStruct { .. }
-            | syntax::CExpression::SizeOfUnion { .. }
-            | syntax::CExpression::SizeOfType { .. } => {}
         }
     }
 
@@ -5302,12 +5348,8 @@ impl parser::ProgramLayouts {
     fn of_execution(execution: &crate::languages::PreparedExecution, cpp: bool) -> Self {
         let mut tables = parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
-            rust_enum_types: execution
-                .rust_enums
-                .iter()
-                .map(|(name, instance)| (name.clone(), instance.value_type))
-                .collect(),
-            rust_enums: execution.rust_enums.clone(),
+            rust_enum_types: execution.rust_types.carriers.clone(),
+            rust_enums: execution.rust_types.enums.clone(),
             rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
@@ -5392,22 +5434,6 @@ impl parser::ProgramLayouts {
                         })
                         .collect(),
                 );
-            }
-            for interface_type in function
-                .parameters()
-                .iter()
-                .map(|parameter| parameter.interface_type())
-                .chain([function.return_type()])
-            {
-                // An enum or a `Vec` a parameter or result holds or refers to.
-                if let InterfaceType::Parameter(enum_type) =
-                    interface_type.pointee().unwrap_or(interface_type)
-                    && enum_type.primitive_instance().is_some()
-                {
-                    tables
-                        .rust_enum_types
-                        .insert(rust_enum_type_name(enum_type), enum_type);
-                }
             }
             if let Some(generic) = function.generic_instance() {
                 if let Some(target) = function.rust_destructor() {
@@ -5597,6 +5623,7 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
     entry_storage: ProgramEntryStorage,
 ) -> Result<BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>, ClickError> {
     let mut functions = import_verified_sources(file, c_sources, entry_storage)?;
+    imported_contracts::check(file, c_sources, &functions)?;
     let mut interfaces = BTreeSet::new();
     for block in file
         .function_blocks()
@@ -6993,6 +7020,20 @@ pub(super) fn function_resource_summary_with_entry_ranges(
     _resource_environment: &ResourceEnvironment,
     mut entry_ranges: Option<&mut BTreeMap<usize, ContractSegment>>,
 ) -> Result<(Vec<ResourceSpec>, Vec<ResourceSpec>), ClickError> {
+    // An interface imported as an assumption can also be selected for
+    // verification. Its body must never inherit an unchecked move promise.
+    let move_spec = |spec: ResourceSpec| {
+        if !function_block.is_external() {
+            return Err(ClickError::new(
+                "moves_in and moves_out require an assumed function interface",
+            )
+            .with_kind(ClickErrorKind::Type));
+        }
+        spec.with_intact_transfer().ok_or_else(|| {
+            ClickError::new("moves_in and moves_out require an owned declared resource")
+                .with_kind(ClickErrorKind::Type)
+        })
+    };
     let borrowed_resources = function_block
         .ensures()
         .iter()
@@ -7126,6 +7167,13 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                 .with_role(role)
                 .with_state_source(ResourceStateSource::Entry)
                 .with_clause_position(clause_index, clause_count);
+            if function_block
+                .requirement_source_clauses
+                .get(index)
+                .is_some_and(|source| function_block.moves_in.contains(source))
+            {
+                *spec = move_spec(spec.clone())?;
+            }
         }
         resource_clause_index += 1;
     }
@@ -7149,7 +7197,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
         .count();
     let ensure_positions = function_block.resource_ensure_positions();
     let mut ensure_clause_index = 0;
-    for ensure in function_block.ensures() {
+    for (index, ensure) in function_block.ensures().iter().enumerate() {
         let Ensure::Resource(resource) = ensure.ensure() else {
             continue;
         };
@@ -7203,6 +7251,13 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             })
             .transpose()?;
         for mut spec in specs {
+            if function_block
+                .ensure_source_clauses
+                .get(index)
+                .is_some_and(|source| function_block.moves_out.contains(source))
+            {
+                spec = move_spec(spec)?;
+            }
             // Instance ownership is identity-borrowed but field-produced: its
             // selected identity comes from entry while its declared fields are
             // checked against the post-call instance.  Keep that exceptional
@@ -9877,104 +9932,6 @@ mod retained_caller_tests {
 
 #[cfg(test)]
 mod construction_return_tests;
-
-/// The name a sidecar's Rust type resolves to for enum type `enum_type`: a
-/// crate enum's own name, or an `Option` or `Result` instance's importer
-/// name.
-fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
-    let algebraic_type = enum_type.algebraic_type();
-    let spelling = |argument: &crate::kernel::AlgebraicValueType| -> String {
-        match argument {
-            // A value of a Rust type parameter is a C value of that type.
-            crate::kernel::AlgebraicValueType::Program(crate::kernel::ProgramType::Parameter(
-                name,
-            )) => name.name().to_string(),
-            crate::kernel::AlgebraicValueType::Program(crate::kernel::ProgramType::Pointer(
-                interned!(crate::kernel::ProgramType::Str),
-            )) => "&str".into(),
-            // A shared slice, one wide pointer: the chunk of
-            // `Option<&[u8]>`.
-            crate::kernel::AlgebraicValueType::Program(
-                slice @ crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Slice(_)),
-                ),
-            ) => {
-                let element = match slice
-                    .slice_element()
-                    .unwrap_or(crate::kernel::ProgramType::Void)
-                {
-                    crate::kernel::ProgramType::Int8 => "i8",
-                    crate::kernel::ProgramType::Int16 => "i16",
-                    crate::kernel::ProgramType::Int32 => "i32",
-                    crate::kernel::ProgramType::Int64 => "i64",
-                    crate::kernel::ProgramType::UInt8 => "u8",
-                    crate::kernel::ProgramType::UInt16 => "u16",
-                    crate::kernel::ProgramType::UInt32 => "u32",
-                    crate::kernel::ProgramType::UInt64 => "usize",
-                    _ => "?",
-                };
-                format!("&[{element}]")
-            }
-            // A crate enum payload is spelled by its name.
-            crate::kernel::AlgebraicValueType::Application(app) => app.name().to_owned(),
-            crate::kernel::AlgebraicValueType::Program(interface_type) => match *interface_type {
-                crate::kernel::ProgramType::Int8 => "i8",
-                crate::kernel::ProgramType::Int16 => "i16",
-                crate::kernel::ProgramType::Int32 => "i32",
-                crate::kernel::ProgramType::Int64 => "i64",
-                crate::kernel::ProgramType::UInt8 => "u8",
-                crate::kernel::ProgramType::UInt16 => "u16",
-                crate::kernel::ProgramType::UInt32 => "u32",
-                crate::kernel::ProgramType::UInt64 => "usize",
-                crate::kernel::ProgramType::Bool => "bool",
-                // A shared reference to a scalar, the item of a slice
-                // iterator: `Option<&u8>`.
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int8),
-                ) => "&i8",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int16),
-                ) => "&i16",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int32),
-                ) => "&i32",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::Int64),
-                ) => "&i64",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt8),
-                ) => "&u8",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt16),
-                ) => "&u16",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt32),
-                ) => "&u32",
-                crate::kernel::ProgramType::Pointer(
-                    interned!(crate::kernel::ProgramType::UInt64),
-                ) => "&usize",
-                _ => "?",
-            }
-            .into(),
-            _ => "?".into(),
-        }
-    };
-    if let Some(instance) = algebraic_type.primitive_instance()
-        && instance.name() == "Vec"
-        && let [element] = instance.arguments()
-    {
-        return crate::languages::rust::names::vec_type_name(&spelling(element));
-    }
-    match algebraic_type.arguments() {
-        [argument] if algebraic_type.name() == "Option" => {
-            crate::languages::rust::names::option_type_name(&spelling(argument))
-        }
-        [ok, err] if algebraic_type.name() == "Result" => {
-            crate::languages::rust::names::result_type_name(&spelling(ok), &spelling(err))
-        }
-        _ => algebraic_type.name().to_owned(),
-    }
-}
 
 pub(in crate::surface) fn termination_analysis_error(
     error: &crate::kernel::TerminationError,

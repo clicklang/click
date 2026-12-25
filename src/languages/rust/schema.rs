@@ -99,9 +99,8 @@ pub enum Type {
     Box {
         pointee: Box<Type>,
     },
-    /// A `Vec<T>` of a scalar: the value of the library's primitive type
-    /// `Vec<T>`, the sequence the vector holds. Its heap buffer and capacity
-    /// are outside the model.
+    /// A logical sequence with its source element type retained for
+    /// instantiation of the library's ownership contracts.
     Vec {
         element: Box<Type>,
     },
@@ -263,8 +262,16 @@ impl Type {
                 super::names::push_type_argument(&mut name, &pointee.resource_type_name()?);
                 Some(name)
             }
+            Self::Vec { element } => {
+                Some(super::names::vec_type_name(&element.resource_type_name()?))
+            }
             scalar => scalar.scalar_name().map(str::to_owned),
         }
+    }
+
+    /// An imported value carried by one datatype in a program slot.
+    pub fn is_algebraic_value(&self) -> bool {
+        matches!(self, Type::Enum { .. } | Type::Vec { .. })
     }
 
     /// An integer or `bool`: what a scalar parameter, result or field is.
@@ -328,7 +335,7 @@ pub enum Destructor {
 /// `spec enum` of the same name, which the import declares for the sidecar.
 /// An instance of a generic enum, `Option<u32>`, names the `spec enum`
 /// `generic` at `arguments`, and its variants' fields are at those arguments.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Enum {
     pub name: String,
@@ -338,7 +345,7 @@ pub struct Enum {
     pub arguments: Vec<Type>,
     pub variants: Vec<Variant>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variant {
     pub name: String,
