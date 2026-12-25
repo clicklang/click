@@ -2331,3 +2331,4 @@ generated in resource bodies. Speed not measured.
 - 02:52 (real, 12-25): #7930 then #7931 in queue; #7933 CI green, waits USER. Lane 5 B: lane 3 closes hole (87 false of 557 refused) but 120 true lost, 53 NOT recovered by one `have` (52: helper fills variable-length buffer, then used under other name; one-name form refused on master already). Lane 5 sizing a fix for that limit + checking if regression. A+B not to USER until then + lane 26 count.
 - 02:53 (real, 12-25): #7930 merged, master v118. 293 closed. Next number 119: #7917 (user's), then row 72.
 - 02:54: #7917 in queue at v117 will be dropped (conflict); told its session to take 119. OURS START AT 120 (row 72 first).
+- 02:54 (real, 12-25): USER "Yes to all pending questions" = five: 281+311 at 969; #7903 at 287; #7869 slowdown; 334 manual sentence; #7933 at 43. Each once remaining checks clean.
