@@ -14,7 +14,9 @@ false. `df_mem_F` there, and `lp_I` in `gen_joins_and_loops.py`, are correct.
   arm of a branch gives a global to a call.
 - `gen_taken_globals.py`: a global taken inside a resource that hides its
   pointer (`hi_F`, `hs_F`) can still be read. The other shapes are caught.
-- `gen_hidden_global_writes.py`: correct programs #7710 refuses (`stat*`).
+- `gen_hidden_global_writes.py`: correct programs (`stat*`) that master
+  7cd2653e01 verifies and #7710 merged onto it refuses. #7710's own base,
+  562cab361a, refuses them too.
 - `gen_hidden_and_filled.py`: hidden pointers into ranges a call filled.
   `foldpass_*` is the known acceptance of unwritten bytes in a folded resource
   (ledger rows 46 and 95).
