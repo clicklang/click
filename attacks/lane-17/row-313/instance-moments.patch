@@ -1,6 +1,6 @@
-From 2c1951c3c06cf919aa4c11a9e8b1c299c1175653 Mon Sep 17 00:00:00 2001
+From 70e7a17615aae4d68940b5fcc48c0769622e3a42 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Fri, 25 Dec 2026 05:24:45 +0000
+Date: Fri, 25 Dec 2026 06:56:58 +0000
 Subject: [PATCH] Name the state a separation of a resource with fields
  describes it in
 
@@ -21,7 +21,6 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  mdtests/cpp_record_pointers.md                |  2 +-
  src/kernel/assumptions/memory_reasoning.rs    | 10 ++-
  .../functions/instance_case_selection.rs      |  4 +-
- src/kernel/mod.rs                             |  2 +-
  src/kernel/primitives.rs                      |  4 +-
  src/kernel/primitives/held_since.rs           | 73 ++++++++++++++++--
  src/kernel/primitives/resource_algebra.rs     |  1 +
@@ -29,7 +28,7 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  .../kernel/primitives/held_since.rs           | 43 +++++++++--
  src/surface/lowering/annotations.rs           | 32 +++++++-
  src/surface/proof/surface_synthesis.rs        | 75 +++++++++++++++++++
- 17 files changed, 392 insertions(+), 24 deletions(-)
+ 16 files changed, 391 insertions(+), 23 deletions(-)
  create mode 100644 mdtests/a_separation_does_not_outlive_a_refolded_member_instance.md
  create mode 100644 mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md
  create mode 100644 mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md
@@ -293,19 +292,6 @@ index c3abe98b5b..0d1ca5366a 100644
                  child: Box::new(child.described_in(definitions, &described)),
              });
          }
-diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
-index 7594a5e6c9..18ab4d3e00 100644
---- a/src/kernel/mod.rs
-+++ b/src/kernel/mod.rs
-@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
- /// artifacts.  This is deliberately separate from source and compiler
- /// identities: changing the authority interpretation must invalidate an old
- /// certificate even when its inputs are byte-identical.
--pub const RESOURCE_SEMANTICS_VERSION: u32 = 121;
-+pub const RESOURCE_SEMANTICS_VERSION: u32 = 122;
- 
- pub mod assumptions;
- mod difference_graph;
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
 index 07cfea01be..774b14775a 100644
 --- a/src/kernel/primitives.rs
@@ -576,7 +562,7 @@ index 29f278fe70..d36e49982d 100644
              .resources()
              .clone()
 diff --git a/src/surface/lowering/annotations.rs b/src/surface/lowering/annotations.rs
-index e5612566e9..b763474ef7 100644
+index 3388cc7897..aec86b36fd 100644
 --- a/src/surface/lowering/annotations.rs
 +++ b/src/surface/lowering/annotations.rs
 @@ -7059,9 +7059,25 @@ impl AnnotationLowerer<'_> {
@@ -629,10 +615,10 @@ index e5612566e9..b763474ef7 100644
              })
          }
 diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
-index 148aab0aa0..62481bfa3c 100644
+index dd4615650e..870c974c3b 100644
 --- a/src/surface/proof/surface_synthesis.rs
 +++ b/src/surface/proof/surface_synthesis.rs
-@@ -10489,6 +10489,81 @@ pub(super) fn synthesize_surface_resource_subject(
+@@ -10499,6 +10499,81 @@ pub(super) fn synthesize_surface_resource_subject(
      // consumed, produced or remade instance is another value of the binder.
      // Such an instance is spelled `at(P, b)`, with `P` the point its mint
      // recorded on it, when the state named there holds this very instance.

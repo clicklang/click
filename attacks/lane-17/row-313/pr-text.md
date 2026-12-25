@@ -17,8 +17,6 @@ The rules #7927 set for resources without fields now also apply to resources wit
 
 A resource inside another one, whose own length changed, is covered too.
 
-The resource semantics version rises.
-
 ## Design check
 
 - Part: resource facts and checked execution (fast).
@@ -36,7 +34,7 @@ One line in `mdtests/cpp_record_pointers.md`: a separation is proved before the 
 
 The two kinds of true claim that #7927 stopped proving for resources without fields are now also refused for resources with fields:
 
-- a separation of a resource that is folded into another resource, carried across a write to a local, and unfolded again;
+- a separation of a resource that is folded into another resource, carried across a write to a local, and unfolded again. The proof can name the earlier state, as in `at(function.entry, v)`. A contract can state the separation of the memory itself, as in `separate(memory(d[0..*n]), memory(*slot))`, which survives the write. With no write between the fold and the unfold, the plain spelling still works;
 - a separation of a resource whose length is read through a cell it only views, carried across any write. The proof can name the earlier state or state the separation of the memory itself.
 
 No checked-in proof is affected by either.
@@ -45,7 +43,7 @@ No checked-in proof is affected by either.
 
 Five new mdtests: four must-fail and one must-verify. Master accepts three of the four false claims. The fourth, `a_viewed_resource_is_not_separate_from_another_view.md`, is already refused and pins that refusal without string literals.
 
-All on this commit, on master f9b0b5d7d7:
+On master f9b0b5d7d7, before the commit was moved unchanged, apart from dropping a version number, onto master 8d5895c64e:
 
 - Gate mdtests and examples pass.
 - Unit tests: 11,114 of 11,114 pass.
@@ -54,7 +52,9 @@ All on this commit, on master f9b0b5d7d7:
 - `click audit fact-stability`: 1 failure, the same one as master.
 - linux-rbtree: all 15 sidecars and `check-insertion.sh` pass. `check-augmentation.py` fails on `erase_bridge` and `erase_repair`, as on master.
 - Adversarial programs: 12 false claims that master accepts are newly refused. Another 1,766 programs give the same results as on master.
-- Clippy fails on five lines this change does not touch, in `tests/rust_import/generic_layouts.rs` and `src/surface/tests/expansion_tests.rs`.
+- Clippy, on that master, fails on five lines this change does not touch, in `tests/rust_import/generic_layouts.rs` and `src/surface/tests/expansion_tests.rs`.
+
+On master 8d5895c64e: it builds, the five new mdtests and the changed one give their expected verdicts, and the 12 false claims are refused.
 
 Not run: the full expansion audit, the nightly library and command-line tests, and the cJSON, json-c and Bitcoin projects.
 
