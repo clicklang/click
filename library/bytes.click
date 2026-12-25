@@ -54,6 +54,24 @@ axiom decode_pointer<T>(p: T**) {
     ensures p[0] == bytes::decode<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64));
 }
 
+// Equal snapshots hold equal bytes. The converse is not a law: equal numbers
+// do not show equal pointer origins.
+theorem representation_byte(a: uint8[], b: uint8[], lo: uint64, hi: uint64, i: uint64) {
+    requires lo <= i;
+    requires i < hi;
+    requires representation(a[lo..hi]) == representation(b[lo..hi]);
+    ensures a[i] == b[i] by {
+        have i <= i + 1u64;
+        have i + 1u64 <= hi;
+        apply(bytes::representation_slice(a, b, lo, hi, i, i + 1u64));
+        apply(bytes::representation_shift(a, i, 1u64));
+        apply(bytes::representation_shift(b, i, 1u64));
+        apply(bytes::decode_unsigned(a + i));
+        apply(bytes::decode_unsigned(b + i));
+        close();
+    }
+}
+
 predicate equal(left: uint8[], left_lo: uint64, right: uint8[], right_lo: uint64, len: uint64) {
     (0u64..len).all(|k| {
         left[left_lo + k] == right[right_lo + k]

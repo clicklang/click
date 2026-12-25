@@ -3068,6 +3068,10 @@ id = "library.theorem.bytes::decode_pointer"
 path = "reference/library/index.md#bytesdecode_pointer"
 
 [[item]]
+id = "library.theorem.bytes::representation_byte"
+path = "reference/library/index.md#bytesrepresentation_byte"
+
+[[item]]
 id = "library.theorem.bytes::same_content_length"
 path = "reference/library/index.md#bytessame_content_length"
 

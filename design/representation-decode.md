@@ -1,8 +1,7 @@
 # Typed reads from representation equality
 
-Status: accepted (2026-12-24). [Steps 1 to 3](#order-of-work) and
-`representation_shift` are implemented, step 1 for local destinations.
-`representation_byte` is not. The [prototype](#prototype-evidence) added two function declarations to a scratch
+Status: accepted (2026-12-24). [Every step](#order-of-work) is
+implemented, step 1 for local destinations. The [prototype](#prototype-evidence) added two function declarations to a scratch
 build and stated the laws as assumed interface theorems.
 
 ## Design check
@@ -138,6 +137,9 @@ axiom representation_shift(a: uint8[], k: uint64, n: uint64) {
 }
 ```
 
+*Implemented.* The first is a theorem, not an axiom: it follows from the slice,
+shift and `decode_unsigned` laws.
+
 The first lets a wrapper promise only `representation` and still give its
 callers `bytes::equal`. The second relates `memcpy(d + k, s, n)` to the range
 `d[k..k + n]`. The current slice and join laws need the same bounds on both
@@ -224,7 +226,7 @@ Each step is one PR with regressions for its accepted and refused cases.
    the two refused cases, a dereference through a
    recovered pointer, and expansion. *Done.*
 4. `representation_byte`, and a two-part append with `representation_shift`.
-   *The shift law is done.*
+   *Done.*
 
 ## Decisions
 

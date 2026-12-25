@@ -6610,7 +6610,7 @@ axiom representation_shift(a: uint8[], k: uint64, n: uint64) {
 
 A range that starts at `k` is the range from 0 of the array shifted by `k`. Use it to relate a struct's bytes to those of a member after the first. This is a trusted law of snapshots.
 
-**Verified use:** [A copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+**Verified use:** [A copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md) and [a copy in two parts](https://github.com/clicklang/click/blob/master/mdtests/representation_joins_a_copy_made_in_two_parts.md).
 
 ### `bytes::decode`
 
@@ -6657,6 +6657,30 @@ axiom decode_pointer<T>(p: T**) {
 The same law for a stored pointer. The decoded pointer can be [dereferenced](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) wherever the original could. `T` is a type with a size, so the law does not apply to `void **`.
 
 **Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::representation_byte`
+
+```click
+theorem representation_byte(a: uint8[], b: uint8[], lo: uint64, hi: uint64, i: uint64) {
+    requires lo <= i;
+    requires i < hi;
+    requires representation(a[lo..hi]) == representation(b[lo..hi]);
+    ensures a[i] == b[i] by {
+        have i <= i + 1u64;
+        have i + 1u64 <= hi;
+        apply(bytes::representation_slice(a, b, lo, hi, i, i + 1u64));
+        apply(bytes::representation_shift(a, i, 1u64));
+        apply(bytes::representation_shift(b, i, 1u64));
+        apply(bytes::decode_unsigned(a + i));
+        apply(bytes::decode_unsigned(b + i));
+        close();
+    }
+}
+```
+
+Equal snapshots hold equal bytes. A function that promises only an equal snapshot can give its callers each byte this way, and so [`bytes::equal`](#bytesequal). The converse does not hold: equal numbers do not show equal pointer origins. This is a theorem proved from the laws above.
+
+**Verified use:** [A wrapper's callers](https://github.com/clicklang/click/blob/master/mdtests/representation_byte_gives_a_callers_bytes.md).
 
 ### `bytes::equal`
 
