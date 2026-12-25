@@ -2219,7 +2219,7 @@ impl PureFactContext {
     pub(in crate::kernel) fn parameter_store_partition(
         &self,
         write: &Address,
-        bytes: u32,
+        extent: impl Into<AccessExtent>,
     ) -> Option<(&ResourceContext, Address)> {
         if self
             .equality_graph
@@ -2227,7 +2227,7 @@ impl PureFactContext {
         {
             return None;
         }
-        let members = match self.owned_store_footprint(write, bytes) {
+        let members = match self.owned_store_footprint(write, extent) {
             OwnedStoreFootprint::Members(members) => members,
             OwnedStoreFootprint::Indexed {
                 spellings, bytes, ..

@@ -1486,7 +1486,7 @@ impl CellStore {
     pub(in crate::kernel) fn parameter_store_candidates(
         &self,
         pointer: &Address,
-        bytes: u32,
+        extent: crate::kernel::AccessExtent,
         candidates: &AliasCandidates,
         gap_kept: &[(Address, Address)],
         assumptions: &PureFactContext,
@@ -1499,9 +1499,9 @@ impl CellStore {
             return None;
         }
         let (resources, base) = if let Some(range) = authorized {
-            assumptions.checked_parameter_store_partition(pointer, bytes, range)?
+            assumptions.checked_parameter_store_partition(pointer, extent.bytes()?, range)?
         } else {
-            assumptions.parameter_store_partition(pointer, bytes)?
+            assumptions.parameter_store_partition(pointer, extent)?
         };
         let connectivity = authorized
             .is_none()
@@ -1540,7 +1540,13 @@ impl CellStore {
                 unknown: unknown.clone(),
             };
             let mut selected = self
-                .ordered_store_candidates(pointer, bytes, candidates, assumptions, Some(domain))
+                .ordered_store_candidates(
+                    pointer,
+                    extent.bytes()?,
+                    candidates,
+                    assumptions,
+                    Some(domain),
+                )
                 .unwrap_or_else(|| {
                     let mut selected = candidates
                         .entries(&unknown)

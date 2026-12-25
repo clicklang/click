@@ -4641,9 +4641,32 @@ fn run_has_direct_store_separation(
 pub(in crate::kernel) fn run_slots_kept_by_store(
     run: &CellRun,
     pointer: &Address,
-    bytes: u32,
+    extent: impl Into<crate::kernel::AccessExtent>,
     assumptions: &PureFactContext,
 ) -> (SlotSet, bool) {
+    let extent = extent.into();
+    // A whole object of abstract type has no last byte to place: it spares a
+    // run in another block, or one held apart from it whole.
+    let crate::kernel::AccessExtent::Bytes(bytes) = extent else {
+        let apart = matches!(run_access(run, pointer), RunAccess::DistinctBlock)
+            || run
+                .live_byte_footprint()
+                .is_some_and(|(run_pointer, run_bytes)| {
+                    let footprint = assumptions.owned_store_footprint(pointer, extent);
+                    assumptions.access_owned_apart_from_store(
+                        &footprint,
+                        pointer,
+                        &run_pointer,
+                        run_bytes,
+                    ) || access_byte_overlap(&run_pointer, run_bytes, pointer, extent, assumptions)
+                        == AccessByteOverlap::Separate
+                });
+        return if apart {
+            (SlotSet::All, false)
+        } else {
+            (SlotSet::Except(0, run.count()), true)
+        };
+    };
     match run_access(run, pointer) {
         RunAccess::DistinctBlock => (SlotSet::All, false),
         RunAccess::Shift(shift) => {
