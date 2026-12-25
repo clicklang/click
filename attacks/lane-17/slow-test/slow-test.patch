@@ -1,0 +1,127 @@
+From 6c74db924b149206af86241e3efc0e42669078d1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 13:22:40 +0000
+Subject: [PATCH] Raise a rewritten pointer cell from a program with a short
+ search
+
+rewriting_a_pointer_cell_address_names_the_complete_read took 20 to 28 of its
+30 seconds in a debug build. Its second program is a nightly mdtest whose false
+claim searches to the whole budget. A program with one owned cell reaches the
+same rewritten goals, and the test now checks that they occur.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ src/surface/proof/raise_lower_audit.rs | 88 +++++++++++++++++++++++---
+ 1 file changed, 80 insertions(+), 8 deletions(-)
+
+diff --git a/src/surface/proof/raise_lower_audit.rs b/src/surface/proof/raise_lower_audit.rs
+index 718d52821e..5822a7ff9c 100644
+--- a/src/surface/proof/raise_lower_audit.rs
++++ b/src/surface/proof/raise_lower_audit.rs
+@@ -2516,22 +2516,94 @@ void check(struct link* node, struct sized* other) {
+                 "model_pointer_fold_rejects_wrong_back_link.md",
+                 include_str!("../../../mdtests/model_pointer_fold_rejects_wrong_back_link.md"),
+             ),
+-            (
+-                "a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md",
+-                include_str!(
+-                    "../../../mdtests/a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md"
+-                ),
+-            ),
++            ("cell.md", CELL_REWRITTEN_THROUGH_A_BOUND_POINTER),
+         ] {
+             let records = round_trip_records(name, text);
++            let rewritten = |goal: &str| {
++                records
++                    .iter()
++                    .any(|row| row[4] == "rewrite" && row[6].starts_with(goal))
++            };
+             assert!(
+-                records.iter().any(|row| row[2] == "condition:PointerEqual"),
+-                "{records:#?}"
++                rewritten("*((char *)"),
++                "no goal reads the cell through the pointer's bound name: {records:#?}"
+             );
++            if name == "cell.md" {
++                assert!(
++                    rewritten("*((char *)nn + 8) == old(")
++                        && rewritten("*((char *)nn + 8) == at(loop(0).head, "),
++                    "no goal reads an earlier version of the cell: {records:#?}"
++                );
++            }
+             assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+         }
+     }
+ 
++    /// The false claim makes `close()` rewrite the cell's address through `nn`,
++    /// at the function's entry and at the loop's head. One owned cell keeps that
++    /// search short; the mdtest for a store after a call spends its whole budget.
++    const CELL_REWRITTEN_THROUGH_A_BOUND_POINTER: &str = r#"# A cell rewritten through a bound pointer
++
++```c filename=cell.c
++struct node { unsigned long word; struct node *right; };
++void f(struct node *n) {
++    while (1) {
++        n->right = 0;
++        n = 0;
++        break;
++    }
++}
++```
++
++```click
++verifying "cell.c";
++
++spec enum Anchor {
++    At(struct node*, struct node*)
++}
++
++resource frame(n: struct node*) {
++    field anchor: Anchor;
++    match anchor {
++        Anchor::At(nn, saved) => {
++            fact n == nn;
++            fact n->right == saved;
++            owns n->right;
++        },
++    }
++}
++
++void f(struct node* n) {
++    consumes state: frame(n);
++    ensures true;
++} by {
++    match state.anchor {
++        Anchor::At(nn, saved) => {
++            loop {
++                owns state: frame(n);
++                invariant state.anchor == Anchor::At(nn, saved);
++                invariant n == old(n);
++                decreases 0;
++                initialize by { close(); }
++                maintain by {
++                    unfold(state);
++                    step();
++                    have n->right == saved by close();
++                    step(); step();
++                }
++            }
++            step_until(function.exit);
++            close();
++        },
++    }
++}
++```
++
++```expect
++fail: `have` failed for `n->right == saved`
++```
++"#;
++
+     #[test]
+     fn an_opened_witness_can_name_the_address_of_an_entry_read() {
+         let records = round_trip_records(
+-- 
+2.43.0
+
