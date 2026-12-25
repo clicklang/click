@@ -1627,6 +1627,109 @@ fn compiler_import_answers_conditionals_on_valued_macros() {
     create_lock(&config).unwrap();
 }
 
+/// A capture has only Click's headers beside the project's, so the answer to
+/// `__has_include` for a header found nowhere is not the program's own.
+#[test]
+fn compiler_import_refuses_has_include_of_a_header_it_cannot_find() {
+    let project = userspace_import(
+        &[
+            ("main.c", ""),
+            ("opt/vendor.h", "\n"),
+            ("opt/tests.h", "#if __has_include(<sys/epoll.h>)\n#endif\n"),
+            (
+                "opt/beside.h",
+                "#if __has_include(\"sub/near.h\")\n#define NEAR 1\n#endif\n",
+            ),
+            ("opt/sub/near.h", "\n"),
+            ("quote/only.h", "\n"),
+        ],
+        &[
+            "-Iopt",
+            "-iquote",
+            "quote",
+            "-DSUPPLIED=__has_include(<stdio.h>)",
+        ],
+    );
+    let config = project.path().join("main.import-description.json");
+    let capture = |source: &str| {
+        fs::write(project.path().join("main.c"), source).unwrap();
+        create_lock(&config).and_then(|()| load_imports(&config))
+    };
+    for (source, message) in [
+        (
+            "#if __has_include(<sys/epoll.h>)\n#endif\n",
+            "cannot test <sys/epoll.h>",
+        ),
+        (
+            "#if 0\n#elif !__has_include ( <linux/limits.h>)\n#endif\n",
+            "cannot test <linux/limits.h>",
+        ),
+        (
+            "#if __has_inc\\\nlude(<sys/epoll.h>)\n#endif\n",
+            "cannot test <sys/epoll.h>",
+        ),
+        ("#include <tests.h>\n", "cannot test <sys/epoll.h>"),
+        (
+            "#if __has_include(\"sys/epoll.h\")\n#endif\n",
+            "cannot test <sys/epoll.h>",
+        ),
+        (
+            "#if __has_include_next(<vendor.h>)\n#endif\n",
+            "cannot test <vendor.h>",
+        ),
+        (
+            "#define H <sys/epoll.h>\n#if __has_include(H)\n#endif\n",
+            "must name its header there",
+        ),
+        (
+            "#define HAS(x) __has_include(x)\n#if HAS(<sys/epoll.h>)\n#endif\n",
+            "must name its header there",
+        ),
+        (
+            "#define HAS __has_include\n#if HAS(<sys/epoll.h>)\n#endif\n",
+            "must name its header there",
+        ),
+    ] {
+        let error = capture(&format!("{source}int x;\n")).unwrap_err();
+        assert!(error.contains(message), "{source}: {error}");
+    }
+
+    // Click or the project has each of these, or the compiler's own search
+    // finds none: only a quoted one reads an `-iquote` directory.
+    let imports = capture(
+        "#if defined(__has_include) && __has_include(<stdio.h>) && __has_include(<limits.h>) \\\n\
+         && __has_include(<vendor.h>) && __has_include(\"only.h\") \\\n\
+         && __has_include(\"vendor.h\") && __has_include(\"stdio.h\") && SUPPLIED \\\n\
+         && !__has_include(<only.h>) && !__has_include(\"click-absent.h\")\n\
+         #define V 1\n#else\n#define V 2\n#endif\n\
+         #include \"beside.h\"\n#if defined __has_include && NEAR\n#define W 0\n#endif\n\
+         int f(void) { return V + W; }\n",
+    )
+    .unwrap();
+    let claim = |value: i32| {
+        verify_c_prepared_sources(
+            &format!("verifying \"main.c\";\nint32 f() {{ ensures result == {value}; }}\n"),
+            &imports,
+        )
+    };
+    claim(1).expect("the compiled result");
+    claim(2).expect_err("the branch no compiler takes");
+
+    let lock = fs::read(project.path().join(".click/captures/manifest.json")).unwrap();
+    assert_eq!(
+        unit_lock(&serde_json::from_slice(&lock).unwrap())["sources"][0]["absent_headers"],
+        json!(["click-absent.h", "only.h"])
+    );
+
+    // A command-line macro can stand for the operator.
+    let project = userspace_import(
+        &[("main.c", "#if HAS(<sys/epoll.h>)\n#endif\nint x;\n")],
+        &["-DHAS=__has_include"],
+    );
+    let error = create_lock(&project.path().join("main.import-description.json")).unwrap_err();
+    assert!(error.contains("must name its header there"), "{error}");
+}
+
 const LABEL_SOURCE: &str = r#"#include <stdint.h>
 #include <string.h>
 #include <limits.h>
