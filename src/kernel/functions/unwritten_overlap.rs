@@ -8,7 +8,9 @@
 
 use super::*;
 use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
-use crate::kernel::primitives::{ReadAuthority, exact_shifted_range, indexed_byte_bounds};
+use crate::kernel::primitives::{
+    ReadAuthority, exact_shifted_range, indexed_byte_bounds, offset_stem_and_constant,
+};
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
@@ -497,22 +499,34 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
     let mut spellings = vec![base.clone()];
     let mut roots = BTreeSet::from([base.object_base()]);
     let mut classes = BTreeSet::new();
+    // Pointers named by a class already read: their class is that one.
+    let mut classed = BTreeSet::new();
     let mut next = 0;
     while let Some(pointer) = spellings.get(next).cloned() {
         crate::instrumentation::record_deterministic_work(1);
         next += 1;
+        // The pointer it was computed from, and that one at its index: only a
+        // constant sets the fields of one element apart.
         let root = pointer.object_base();
+        let element = match offset_stem_and_constant(&pointer.offset) {
+            (Some(stem), _) => pointer.with_offset(stem.clone()),
+            (None, _) => root.clone(),
+        };
         let mut aliases: Vec<_> = assumptions
             .exact_pointer_aliases(&pointer)
             .cloned()
             .collect();
-        aliases.extend(assumptions.stated_pointers_in_new_class(&pointer, &mut classes));
-        if let Some(displacement) = pointer.offset_from_base(&root) {
-            let of_root = assumptions
-                .exact_pointer_aliases(&root)
-                .cloned()
-                .chain(assumptions.stated_pointers_in_new_class(&root, &mut classes));
-            aliases.extend(of_root.map(|alias| {
+        for line in std::iter::once(&root).chain((element != root).then_some(&element)) {
+            let Some(displacement) = pointer.offset_from_base(line) else {
+                continue;
+            };
+            let mut equals: Vec<_> = assumptions.exact_pointer_aliases(line).cloned().collect();
+            if !classed.contains(line) {
+                let stated = assumptions.stated_pointers_in_new_class(line, &mut classes);
+                classed.extend(stated.iter().cloned());
+                equals.extend(stated);
+            }
+            aliases.extend(equals.into_iter().map(|alias| {
                 let offset = AddressOffset::add(alias.offset.clone(), displacement.clone());
                 alias.with_offset(offset)
             }));

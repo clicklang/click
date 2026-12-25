@@ -399,6 +399,32 @@ pub(super) fn byte_product_stride(
         .then_some((index, i64::from(stride)))
 }
 
+/// The terms of one class that stated equalities name: the words of 64-bit
+/// equalities that mention an address, and the pointers of pointer ones. A
+/// read finds in `pointers` the other names of its bytes, also where only
+/// congruence makes them equal to its own.
+#[derive(Clone, Default)]
+pub(super) struct StatedEndpoints {
+    pub(super) words: PersistentSet<MachineAtom>,
+    pub(super) pointers: PersistentSet<Address>,
+}
+
+fn union_into_larger<T: Clone + Ord>(
+    left: PersistentSet<T>,
+    right: PersistentSet<T>,
+) -> PersistentSet<T> {
+    let (mut larger, smaller) = if left.len() > right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    for member in smaller.iter() {
+        crate::instrumentation::record_deterministic_work(1);
+        larger = larger.with_value(member.clone());
+    }
+    larger
+}
+
 #[derive(Clone, Default)]
 pub(super) struct TermClasses {
     #[cfg(test)]
@@ -618,15 +644,10 @@ pub(super) struct TermClasses {
     // An exact read of a program T and the read at the last change to
     // its object. Join them once their enclosing terms are registered.
     pending_parameter_reads: Vec<(u64, u64)>,
-    // The endpoints of recorded true 64-bit equality facts, by class. A
-    // consumer that needs a recorded fact about a word (a pointer recovered
-    // from `word == address(p)`) finds the facts of every word equal to it.
+    // The endpoints of stated equalities, by class: a consumer that needs a
+    // stated fact about a term finds the facts of every term equal to it.
     // A merge moves the smaller set.
-    wide_equation_endpoints: PersistentMap<u64, PersistentSet<MachineAtom>>,
-    // The endpoints of stated pointer equalities, by class. A read finds the
-    // names of the objects it may meet here even where only congruence makes
-    // them equal to its own. A merge moves the smaller set.
-    stated_pointers: PersistentMap<u64, PersistentSet<Address>>,
+    stated_endpoints: PersistentMap<u64, StatedEndpoints>,
     pending_pointer_calls: Vec<(u64, crate::kernel::SharedPureApplication)>,
     pending_pointer_identities: Vec<(u64, crate::kernel::SharedPureApplication)>,
     registering_dependencies: bool,
@@ -1890,81 +1911,43 @@ impl TermClasses {
     }
 
     pub(super) fn record_wide_equation_endpoint(&mut self, id: u64, term: MachineAtom) {
-        let root = self.root(id);
-        let endpoints = self
-            .wide_equation_endpoints
-            .get(&root)
-            .cloned()
-            .unwrap_or_default();
-        if !endpoints.contains(&term) {
-            self.wide_equation_endpoints
-                .insert(root, endpoints.with_value(term));
+        let mut endpoints = self.stated_endpoints_of_class(id);
+        if !endpoints.words.contains(&term) {
+            endpoints.words = endpoints.words.with_value(term);
+            self.stated_endpoints.insert(self.root(id), endpoints);
         }
-    }
-
-    /// The recorded equality endpoints in `term`'s class.
-    pub(super) fn wide_equation_endpoints_of_class(&self, id: u64) -> PersistentSet<MachineAtom> {
-        self.wide_equation_endpoints
-            .get(&self.root(id))
-            .cloned()
-            .unwrap_or_default()
     }
 
     pub(super) fn record_stated_pointer(&mut self, id: u64, pointer: Address) {
-        let root = self.root(id);
-        let stated = self.stated_pointers_of_class(root);
-        if !stated.contains(&pointer) {
-            self.stated_pointers
-                .insert(root, stated.with_value(pointer));
+        let mut endpoints = self.stated_endpoints_of_class(id);
+        if !endpoints.pointers.contains(&pointer) {
+            endpoints.pointers = endpoints.pointers.with_value(pointer);
+            self.stated_endpoints.insert(self.root(id), endpoints);
         }
     }
 
-    /// The endpoints of stated pointer equalities in the class.
-    pub(super) fn stated_pointers_of_class(&self, id: u64) -> PersistentSet<Address> {
-        self.stated_pointers
+    pub(super) fn stated_endpoints_of_class(&self, id: u64) -> StatedEndpoints {
+        self.stated_endpoints
             .get(&self.root(id))
             .cloned()
             .unwrap_or_default()
     }
 
-    fn merge_stated_pointers(&mut self, moved: u64, kept: u64) {
-        let Some(moved_endpoints) = self.stated_pointers.get(&moved).cloned() else {
+    fn merge_stated_endpoints(&mut self, moved: u64, kept: u64) {
+        let Some(moved_endpoints) = self.stated_endpoints.get(&moved).cloned() else {
             return;
         };
-        self.stated_pointers.remove(&moved);
-        let kept_endpoints = self.stated_pointers.get(&kept).cloned().unwrap_or_default();
-        let (mut larger, smaller) = if moved_endpoints.len() > kept_endpoints.len() {
-            (moved_endpoints, kept_endpoints)
-        } else {
-            (kept_endpoints, moved_endpoints)
-        };
-        for endpoint in smaller.iter() {
-            crate::instrumentation::record_deterministic_work(1);
-            larger = larger.with_value(endpoint.clone());
-        }
-        self.stated_pointers.insert(kept, larger);
-    }
-
-    fn merge_wide_equation_endpoints(&mut self, moved: u64, kept: u64) {
-        let Some(moved_endpoints) = self.wide_equation_endpoints.get(&moved).cloned() else {
-            return;
-        };
-        self.wide_equation_endpoints.remove(&moved);
+        self.stated_endpoints.remove(&moved);
         let kept_endpoints = self
-            .wide_equation_endpoints
+            .stated_endpoints
             .get(&kept)
             .cloned()
             .unwrap_or_default();
-        let (mut larger, smaller) = if moved_endpoints.len() > kept_endpoints.len() {
-            (moved_endpoints, kept_endpoints)
-        } else {
-            (kept_endpoints, moved_endpoints)
+        let merged = StatedEndpoints {
+            words: union_into_larger(moved_endpoints.words, kept_endpoints.words),
+            pointers: union_into_larger(moved_endpoints.pointers, kept_endpoints.pointers),
         };
-        for endpoint in smaller.iter() {
-            crate::instrumentation::record_deterministic_work(1);
-            larger = larger.with_value(endpoint.clone());
-        }
-        self.wide_equation_endpoints.insert(kept, larger);
+        self.stated_endpoints.insert(kept, merged);
     }
 
     pub(super) fn thread_handle_of_class(&self, id: u64) -> Option<crate::kernel::ThreadHandleId> {
@@ -2874,8 +2857,7 @@ impl TermClasses {
             self.merge_affine_applications(moved, kept);
             let weight = self.weight(kept) + self.weight(moved);
             self.merge_address_offsets(moved, kept, &mut pending);
-            self.merge_wide_equation_endpoints(moved, kept);
-            self.merge_stated_pointers(moved, kept);
+            self.merge_stated_endpoints(moved, kept);
             if let Some(moved_addresses) = self.addresses_by_offset.get(&moved).cloned() {
                 let mut kept_addresses = self
                     .addresses_by_offset

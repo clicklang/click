@@ -2316,7 +2316,7 @@ impl EqualityGraph {
     /// The endpoints of stated pointer equalities in an address class.
     pub(in crate::kernel) fn stated_pointers(&self, class: u64) -> Vec<Address> {
         let state = self.state.lock().expect("equality graph");
-        let stated = state.terms.stated_pointers_of_class(class);
+        let stated = state.terms.stated_endpoints_of_class(class).pointers;
         let pointers = stated.iter().cloned();
         pointers
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
@@ -2345,7 +2345,7 @@ impl EqualityGraph {
         term: MachineOperandView<'_>,
     ) -> Vec<MachineAtom> {
         let endpoints = self.with_wide_classes([term], |terms, [id]| {
-            terms.wide_equation_endpoints_of_class(id)
+            terms.stated_endpoints_of_class(id).words
         });
         let mut endpoints: Vec<_> = endpoints.iter().cloned().collect();
         endpoints.sort_by(|a, b| {
