@@ -330,3 +330,38 @@ fn uninitialized_aggregate_copy_check_does_not_grow_with_the_array() {
     );
     assert!(samples[0].iter().all(|work| *work <= 256), "{samples:?}");
 }
+
+/// A struct copy moves an array member of any type a range write supports as
+/// one range, whether or not its source caches values.
+#[test]
+fn aggregate_array_copies_of_every_range_type_do_not_grow_with_the_array() {
+    for element in [ProgramType::UInt8, ProgramType::Int32, ProgramType::UInt32] {
+        let mut samples = Vec::new();
+        for count in [16u32, 4096, 1 << 18] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let bytes = count * element.byte_width();
+            let layout = AggregateLayout::new(
+                bytes,
+                element.byte_width(),
+                vec![AggregateField::new("items", 0, element.array(count))],
+            );
+            let source = Address::new("global:copied".into(), AddressOffset::constant(0));
+            let target = Address::new("local:range-target".into(), AddressOffset::constant(0));
+            let memory = SymbolicMemory::new()
+                .with_block(source.base.clone(), bytes)
+                .with_block(target.base.clone(), bytes);
+            let point = crate::kernel::ProgramPoint::starting_at(&memory);
+            let (copied, work) = crate::instrumentation::measure_deterministic_work(|| {
+                copy_aggregate_fields_checked(&point, &source, &target, &layout).unwrap()
+            });
+            let last = target.offset_by_bytes(bytes - element.byte_width());
+            assert!(copied.known_value(&last).is_some(), "{element:?} {count}");
+            assert!(copied.has_initialized_bytes_at(&target, bytes));
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|work| *work == samples[0]),
+            "{element:?}: {samples:?}"
+        );
+    }
+}

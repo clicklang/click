@@ -1337,15 +1337,17 @@ pub(super) fn copy_aggregate_fields_from(
         memory = memory.forget_object_values(destination, size, &padding, &written, assumptions);
     }
     for field in layout.fields() {
-        if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
+        if let Some((element, count)) = field.program_type().flat_array_parts()
+            && element.supports_scalar_array_write(true)
+        {
             let source_field = source.offset_by_layout(field.offset());
             let target_field = destination.offset_by_layout(field.offset());
             let point = Some(naming.unwrap_or(site));
             if let Ok(copied) = memory.clone().write_scalar_array_region_at(
                 &target_field,
-                ProgramType::UInt32,
+                element,
                 count,
-                ProgramValue::typed_pointer(source_field, ProgramType::UInt32.ptr()),
+                ProgramValue::typed_pointer(source_field, element.ptr()),
                 true,
                 false,
                 assumptions,
@@ -1358,12 +1360,9 @@ pub(super) fn copy_aggregate_fields_from(
             // without generating one load for each element of the field.
             if let Ok(copied) = memory.clone().write_scalar_array_state_at(
                 &target_field,
-                ProgramType::UInt32,
+                element,
                 count,
-                ProgramValue::typed_pointer(
-                    source.offset_by_layout(field.offset()),
-                    ProgramType::UInt32.ptr(),
-                ),
+                ProgramValue::typed_pointer(source.offset_by_layout(field.offset()), element.ptr()),
                 true,
                 false,
                 assumptions,
