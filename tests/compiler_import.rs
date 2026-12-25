@@ -1627,6 +1627,109 @@ fn compiler_import_answers_conditionals_on_valued_macros() {
     create_lock(&config).unwrap();
 }
 
+/// A capture has only Click's headers beside the project's, so the answer to
+/// `__has_include` for a header found nowhere is not the program's own.
+#[test]
+fn compiler_import_refuses_has_include_of_a_header_it_cannot_find() {
+    let project = userspace_import(
+        &[
+            ("main.c", ""),
+            ("opt/vendor.h", "\n"),
+            ("opt/tests.h", "#if __has_include(<sys/epoll.h>)\n#endif\n"),
+            (
+                "opt/beside.h",
+                "#if __has_include(\"sub/near.h\")\n#define NEAR 1\n#endif\n",
+            ),
+            ("opt/sub/near.h", "\n"),
+            ("quote/only.h", "\n"),
+        ],
+        &[
+            "-Iopt",
+            "-iquote",
+            "quote",
+            "-DSUPPLIED=__has_include(<stdio.h>)",
+        ],
+    );
+    let config = project.path().join("main.import-description.json");
+    let capture = |source: &str| {
+        fs::write(project.path().join("main.c"), source).unwrap();
+        create_lock(&config).and_then(|()| load_imports(&config))
+    };
+    for (source, message) in [
+        (
+            "#if __has_include(<sys/epoll.h>)\n#endif\n",
+            "cannot test <sys/epoll.h>",
+        ),
+        (
+            "#if 0\n#elif !__has_include ( <linux/limits.h>)\n#endif\n",
+            "cannot test <linux/limits.h>",
+        ),
+        (
+            "#if __has_inc\\\nlude(<sys/epoll.h>)\n#endif\n",
+            "cannot test <sys/epoll.h>",
+        ),
+        ("#include <tests.h>\n", "cannot test <sys/epoll.h>"),
+        (
+            "#if __has_include(\"sys/epoll.h\")\n#endif\n",
+            "cannot test <sys/epoll.h>",
+        ),
+        (
+            "#if __has_include_next(<vendor.h>)\n#endif\n",
+            "cannot test <vendor.h>",
+        ),
+        (
+            "#define H <sys/epoll.h>\n#if __has_include(H)\n#endif\n",
+            "must name its header there",
+        ),
+        (
+            "#define HAS(x) __has_include(x)\n#if HAS(<sys/epoll.h>)\n#endif\n",
+            "must name its header there",
+        ),
+        (
+            "#define HAS __has_include\n#if HAS(<sys/epoll.h>)\n#endif\n",
+            "must name its header there",
+        ),
+    ] {
+        let error = capture(&format!("{source}int x;\n")).unwrap_err();
+        assert!(error.contains(message), "{source}: {error}");
+    }
+
+    // Click or the project has each of these, or the compiler's own search
+    // finds none: only a quoted one reads an `-iquote` directory.
+    let imports = capture(
+        "#if defined(__has_include) && __has_include(<stdio.h>) && __has_include(<limits.h>) \\\n\
+         && __has_include(<vendor.h>) && __has_include(\"only.h\") \\\n\
+         && __has_include(\"vendor.h\") && __has_include(\"stdio.h\") && SUPPLIED \\\n\
+         && !__has_include(<only.h>) && !__has_include(\"click-absent.h\")\n\
+         #define V 1\n#else\n#define V 2\n#endif\n\
+         #include \"beside.h\"\n#if defined __has_include && NEAR\n#define W 0\n#endif\n\
+         int f(void) { return V + W; }\n",
+    )
+    .unwrap();
+    let claim = |value: i32| {
+        verify_c_prepared_sources(
+            &format!("verifying \"main.c\";\nint32 f() {{ ensures result == {value}; }}\n"),
+            &imports,
+        )
+    };
+    claim(1).expect("the compiled result");
+    claim(2).expect_err("the branch no compiler takes");
+
+    let lock = fs::read(project.path().join(".click/captures/manifest.json")).unwrap();
+    assert_eq!(
+        unit_lock(&serde_json::from_slice(&lock).unwrap())["sources"][0]["absent_headers"],
+        json!(["click-absent.h", "only.h"])
+    );
+
+    // A command-line macro can stand for the operator.
+    let project = userspace_import(
+        &[("main.c", "#if HAS(<sys/epoll.h>)\n#endif\nint x;\n")],
+        &["-DHAS=__has_include"],
+    );
+    let error = create_lock(&project.path().join("main.import-description.json")).unwrap_err();
+    assert!(error.contains("must name its header there"), "{error}");
+}
+
 const LABEL_SOURCE: &str = r#"#include <stdint.h>
 #include <string.h>
 #include <limits.h>
@@ -2715,6 +2818,79 @@ fn capture_selects_sources_and_reuses_them_across_proof_layouts() {
     click(&["verify", "src/second.click"]);
     fs::write(root.join("src/second.c"), "int second(void) { return 8; }").unwrap();
     click(&["verify", "proofs/first.click"]);
+}
+
+/// Two units of one project can each have a `static` `k`, or read one header
+/// with different macros. The contract `a.click` proves is used for the other
+/// unit's `k` only when the captures show the same function.
+#[test]
+fn an_imported_contract_is_compared_between_two_units_of_a_project() {
+    let verify = |a: &str, b: &str, b_args: &[&str], header: &str| -> Result<(), String> {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let sources =
+            "\"compiler\":\"/usr/bin/gcc\",\"env\":{\"PATH\":\"/usr/bin:/bin\",\"LC_ALL\":\"C\"}";
+        fs::write(
+            root.join(click::project::FILE_NAME),
+            format!(
+                "{{\"units\":{{\"a\":{{\"language\":\"c\",{sources},\"sources\":{{\"a.c\":{{}}}}}},\
+                 \"b\":{{\"language\":\"c\",{sources},\"args\":{b_args:?},\"sources\":{{\"b.c\":{{}}}}}}}}}}"
+            ),
+        )
+        .unwrap();
+        fs::write(root.join("k.h"), header).unwrap();
+        fs::write(root.join("a.c"), a).unwrap();
+        fs::write(root.join("b.c"), b).unwrap();
+        fs::write(
+            root.join("a.click"),
+            "verifying \"a.c\";\nint32 k() { ensures result == 1; }\n",
+        )
+        .unwrap();
+        let entry =
+            "import \"a.click\";\nverifying \"b.c\";\nint32 go() { ensures result == 1; }\n";
+        let path = root.join("b.click");
+        fs::write(&path, entry).unwrap();
+        click::project::Project::load(&root.join(click::project::FILE_NAME))?.lock()?;
+        let project = click::cli::read_click_project(&path, entry)?;
+        let inputs = click::cli::read_verification_inputs_for_project(&path, entry, &project)?;
+        click::surface::verify_project_with_summary(&project, &inputs.program_inputs())
+            .and_then(|(_, result)| result)
+            .map(|_| ())
+            .map_err(|error| error.message().to_string())
+    };
+    let header = "static inline int k(void) { return W; }\n";
+    let include = "#include \"k.h\"\n";
+    let go = "int go(void) { return k(); }\n";
+    let own = |w: i32| format!("static int k(void) {{ return {w}; }}\n");
+    for (a, b, b_args, refused) in [
+        (own(1), own(1), vec![], None),
+        (own(1), own(2), vec![], Some("defines `k` the same way")),
+        (
+            format!("#define W 1\n{include}"),
+            include.to_string(),
+            vec!["-DW=1"],
+            None,
+        ),
+        (
+            format!("#define W 1\n{include}"),
+            include.to_string(),
+            vec!["-DW=2"],
+            Some("defines `k` the same way"),
+        ),
+        (
+            format!("struct s {{ int x; }};\n{}", own(1)),
+            format!("struct s {{ int x, y; }};\n{}", own(1)),
+            vec![],
+            Some("declare `s` differently"),
+        ),
+    ] {
+        let result = verify(&a, &format!("{b}{go}"), &b_args, header);
+        match (result, refused) {
+            (Ok(()), None) => {}
+            (Err(error), Some(expected)) if error.contains(expected) => {}
+            (result, _) => panic!("{a}{b}{b_args:?}: {result:?}"),
+        }
+    }
 }
 
 #[cfg(not(feature = "fast-gate"))]
