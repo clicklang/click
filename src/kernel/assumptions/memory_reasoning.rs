@@ -316,6 +316,12 @@ pub(in crate::kernel) fn signed_byte_sum_is_nonwrapping_views(
         && proves_signed_less_equal(left, sum)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often a symbolic access end was asked to fit an `int32`.
+    static EXACT_END_DECISIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The `int32` sum `position + length`, which may have wrapped.
 fn int32_end(position: MachineOperandView<'_>, length: u32) -> SharedMachineIntegerTerm {
     index_binary(
@@ -5344,6 +5350,8 @@ impl PureFactContext {
         if let Some(position) = position.word32_constant() {
             return (position as i32).checked_add(signed).is_some();
         }
+        #[cfg(test)]
+        EXACT_END_DECISIONS.with(|decisions| decisions.set(decisions.get() + 1));
         signed == 0
             || self.rebuilt_offset_operation_is_exact(
                 crate::kernel::machine_integer::Operation::Add,
