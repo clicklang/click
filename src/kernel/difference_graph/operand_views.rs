@@ -109,8 +109,7 @@ pub(super) fn link_parts_view(domain: Domain, term: V<'_>) -> Option<(Domain, V<
         }
         // C's `(ptrdiff_t)k` of a narrow `k`: every narrow value fits.
         (Domain::Int64, E::Generic)
-            if destination == MachineIntegerType::Int64
-                && crate::kernel::is_narrow_widening32(source, MachineIntegerType::Int32) =>
+            if destination == MachineIntegerType::Int64 && source.bits() < 32 =>
         {
             Some((Domain::Narrow(source), base, 0, false))
         }
@@ -751,9 +750,24 @@ impl<'a> Query<'a> {
         charge();
         let result = if let Some((encoding, source, destination, value)) = term.cast() {
             match (domain, encoding) {
+                // `(short)i` keeps the low bits of `i`.
+                (Domain::Narrow(narrow), E::Generic)
+                    if narrow == destination && matches!(source.bits(), 32 | 64) =>
+                {
+                    let source = match source {
+                        M::Int64 => Domain::Int64,
+                        M::UInt64 => Domain::UInt64,
+                        _ => Domain::Int32,
+                    };
+                    let (lo, hi) = self.interval(source, value);
+                    wrap_interval(domain, lo, hi)
+                }
                 (Domain::Int32, E::Generic)
                     if crate::kernel::is_narrow_widening32(source, destination) =>
                 {
+                    self.interval(Domain::Narrow(source), value)
+                }
+                (Domain::Int64, E::Generic) if destination == M::Int64 && source.bits() < 32 => {
                     self.interval(Domain::Narrow(source), value)
                 }
                 (Domain::Int32, E::Generic)
