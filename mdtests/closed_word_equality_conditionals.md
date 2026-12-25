@@ -28,7 +28,7 @@ theorem pointer_control(p: int32*, q: int32*) {
     ensures (if 9 == 8 { p } else { q }) == q by close();
 }
 theorem mixed_type_control() {
-    ensures (if 1 == 1 { -1 } else { 3u32 }) < 0 by close();
+    ensures to_integer(if 1 == 1 { -1 } else { 3u32 }) == 4294967295 by close();
 }
 
 theorem bool_control(x: Bool, y: Bool) {
