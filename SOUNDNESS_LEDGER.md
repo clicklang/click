@@ -2863,3 +2863,4 @@ generated in resource bodies. Speed not measured.
 - 19:59 (real, 12-25): USER 'Yes' to 337 (#7986) w/ right-shift loss: auto-merge ON.
 - 20:01 (real, 12-25): #7907 232eaab053 projects PASS (lane 19). Work ~20:20 (expect option-boxes 7.8, owned-generics 5.0, owned-options 2.1: fix text). Waits lane 26 combo.
 - 20:01 (real, 12-25): lane 5 small repairs 0170f97afc ready (text pr-widened-booleans.md); number 10: 0/739 false, 150 gained; lane3 set s1_lp_n2 = row 335.
+- 20:03 (real, 12-25): #7993 MERGED. cJSON of 8fafa18727 clean (+300 units); lane 1 next: #7992, 1c6a1a515f, 313 series, 363.
