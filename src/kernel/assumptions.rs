@@ -4633,7 +4633,7 @@ impl PureFactContext {
         pointer: &Address,
         classes: &mut BTreeSet<u64>,
     ) -> Vec<Address> {
-        if !self.has_address_base_aliases() {
+        if !self.equality_graph.has_stated_pointers() {
             return Vec::new();
         }
         match self.equality_graph.address_class(pointer) {

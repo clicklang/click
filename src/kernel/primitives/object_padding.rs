@@ -862,7 +862,7 @@ impl SymbolicMemory {
         if self.heap.padded_objects.is_empty() {
             return;
         }
-        for name in crate::kernel::functions::padded_object_spellings(pointer, assumptions) {
+        for name in crate::kernel::functions::padded_object_spellings(self, pointer, assumptions) {
             self.write_padding(&name, width);
         }
     }

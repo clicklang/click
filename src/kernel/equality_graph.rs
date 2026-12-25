@@ -2313,6 +2313,23 @@ impl EqualityGraph {
         }
     }
 
+    /// Files the starts of the padded objects a memory holds with them, by
+    /// what changed since the last memory asked about.
+    pub(in crate::kernel) fn file_padded_starts(&self, objects: &PaddedObjectMap) {
+        let entering = {
+            let mut state = self.state.lock().expect("equality graph");
+            state.terms.padded_starts_to_file(objects)
+        };
+        for start in &entering {
+            self.record_stated_pointer(start);
+        }
+    }
+
+    pub(in crate::kernel) fn has_stated_pointers(&self) -> bool {
+        let state = self.state.lock().expect("equality graph");
+        state.terms.has_stated_endpoints()
+    }
+
     /// The endpoints of stated pointer equalities in an address class.
     pub(in crate::kernel) fn stated_pointers(&self, class: u64) -> Vec<Address> {
         let state = self.state.lock().expect("equality graph");

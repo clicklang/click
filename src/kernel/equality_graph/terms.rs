@@ -7,6 +7,7 @@
 //! no memory access, overflow or other definedness obligation.
 
 use super::{Address, AddressBase, AddressOffset, AffineOffset, MachineAtom, OffsetAtom, Variable};
+use crate::kernel::primitives::{PaddedObjectMap, padded_starts_entering};
 use crate::kernel::program_point::ReadKey;
 use crate::kernel::{CarrierWidth, MachineBinaryOp, MachineIntegerType, ProgramPoint};
 use crate::kernel::{OffsetTree, OffsetView};
@@ -400,13 +401,22 @@ pub(super) fn byte_product_stride(
 }
 
 /// The terms of one class that stated equalities name: the words of 64-bit
-/// equalities that mention an address, and the pointers of pointer ones. A
+/// equalities that mention an address, and the pointers of pointer ones,
+/// with those that start a memory's padded objects. A
 /// read finds in `pointers` the other names of its bytes, also where only
 /// congruence makes them equal to its own.
 #[derive(Clone, Default)]
 pub(super) struct StatedEndpoints {
     pub(super) words: PersistentSet<MachineAtom>,
     pub(super) pointers: PersistentSet<Address>,
+}
+
+#[derive(Clone, Default)]
+struct StatedIndex {
+    endpoints: PersistentMap<u64, StatedEndpoints>,
+    /// The padded objects whose starts `endpoints` files beside the pointers
+    /// of equalities: a clause may name one by a load no equality mentions.
+    padded: PaddedObjectMap,
 }
 
 fn union_into_larger<T: Clone + Ord>(
@@ -647,7 +657,8 @@ pub(super) struct TermClasses {
     // The endpoints of stated equalities, by class: a consumer that needs a
     // stated fact about a term finds the facts of every term equal to it.
     // A merge moves the smaller set.
-    stated_endpoints: PersistentMap<u64, StatedEndpoints>,
+    // One allocation, as every recursive proof step holds this structure.
+    stated: Arc<StatedIndex>,
     pending_pointer_calls: Vec<(u64, crate::kernel::SharedPureApplication)>,
     pending_pointer_identities: Vec<(u64, crate::kernel::SharedPureApplication)>,
     registering_dependencies: bool,
@@ -1914,7 +1925,10 @@ impl TermClasses {
         let mut endpoints = self.stated_endpoints_of_class(id);
         if !endpoints.words.contains(&term) {
             endpoints.words = endpoints.words.with_value(term);
-            self.stated_endpoints.insert(self.root(id), endpoints);
+            let root = self.root(id);
+            Arc::make_mut(&mut self.stated)
+                .endpoints
+                .insert(root, endpoints);
         }
     }
 
@@ -1922,32 +1936,50 @@ impl TermClasses {
         let mut endpoints = self.stated_endpoints_of_class(id);
         if !endpoints.pointers.contains(&pointer) {
             endpoints.pointers = endpoints.pointers.with_value(pointer);
-            self.stated_endpoints.insert(self.root(id), endpoints);
+            let root = self.root(id);
+            Arc::make_mut(&mut self.stated)
+                .endpoints
+                .insert(root, endpoints);
         }
     }
 
+    pub(super) fn has_stated_endpoints(&self) -> bool {
+        !self.stated.endpoints.is_empty()
+    }
+
+    /// The starts of padded objects `objects` holds that were not filed when
+    /// this was last asked, or changed since. Visits the changes alone.
+    pub(super) fn padded_starts_to_file(&mut self, objects: &PaddedObjectMap) -> Vec<Address> {
+        if self.stated.padded.diff(objects).next().is_none() {
+            return Vec::new();
+        }
+        let entering = padded_starts_entering(&self.stated.padded, objects)
+            .cloned()
+            .collect();
+        Arc::make_mut(&mut self.stated).padded = objects.clone();
+        entering
+    }
+
     pub(super) fn stated_endpoints_of_class(&self, id: u64) -> StatedEndpoints {
-        self.stated_endpoints
+        self.stated
+            .endpoints
             .get(&self.root(id))
             .cloned()
             .unwrap_or_default()
     }
 
     fn merge_stated_endpoints(&mut self, moved: u64, kept: u64) {
-        let Some(moved_endpoints) = self.stated_endpoints.get(&moved).cloned() else {
+        let Some(moved_endpoints) = self.stated.endpoints.get(&moved).cloned() else {
             return;
         };
-        self.stated_endpoints.remove(&moved);
-        let kept_endpoints = self
-            .stated_endpoints
-            .get(&kept)
-            .cloned()
-            .unwrap_or_default();
+        let endpoints = &mut Arc::make_mut(&mut self.stated).endpoints;
+        endpoints.remove(&moved);
+        let kept_endpoints = endpoints.get(&kept).cloned().unwrap_or_default();
         let merged = StatedEndpoints {
             words: union_into_larger(moved_endpoints.words, kept_endpoints.words),
             pointers: union_into_larger(moved_endpoints.pointers, kept_endpoints.pointers),
         };
-        self.stated_endpoints.insert(kept, merged);
+        endpoints.insert(kept, merged);
     }
 
     pub(super) fn thread_handle_of_class(&self, id: u64) -> Option<crate::kernel::ThreadHandleId> {

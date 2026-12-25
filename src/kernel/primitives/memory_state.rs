@@ -7489,9 +7489,11 @@ impl SymbolicMemory {
                 bytes,
                 unwritten,
             }) => {
-                for name in
-                    crate::kernel::functions::padded_object_spellings(destination, assumptions)
-                {
+                for name in crate::kernel::functions::padded_object_spellings(
+                    &self,
+                    destination,
+                    assumptions,
+                ) {
                     self.write_padding(&name, *bytes);
                     for &(offset, length) in unwritten {
                         self.forget_written_padding(&name.offset_by_bytes(offset), length);
@@ -7668,7 +7670,7 @@ impl SymbolicMemory {
         let names = if destination.base.is_local_block() && !self.has_padded_objects() {
             vec![destination.clone()]
         } else {
-            crate::kernel::functions::padded_object_spellings(destination, context)
+            crate::kernel::functions::padded_object_spellings(&self, destination, context)
         };
         for name in &names {
             self.open_padding(name, Some(1), padding);

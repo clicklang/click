@@ -310,7 +310,7 @@ pub(in crate::kernel) fn read_may_meet_unwritten_padding(
     assumptions: &PureFactContext,
 ) -> bool {
     memory.has_padded_objects()
-        && base_spellings(pointer, assumptions)
+        && padded_object_spellings(memory, pointer, assumptions)
             .iter()
             .any(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)))
 }
@@ -348,7 +348,7 @@ pub(in crate::kernel) fn loop_body_loses_written_padding(
     let memory = head.memory();
     let readable = |at: &Address| !read_may_meet_unwritten_padding(memory, at, 1, assumptions);
     end.padded_objects_changed_since(memory).any(|objects| {
-        base_spellings(&objects.start, assumptions)
+        padded_object_spellings(memory, &objects.start, assumptions)
             .iter()
             .any(|start| {
                 let ranges = || head.resources().owned_memory_ranges_from_root(start);
@@ -540,11 +540,15 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
     spellings
 }
 
-/// Every name the facts give an address in padded objects.
+/// Every name the facts give an address in the padded objects of `memory`,
+/// those the memory itself holds them under included.
 pub(in crate::kernel) fn padded_object_spellings(
+    memory: &SymbolicMemory,
     address: &Address,
     assumptions: &PureFactContext,
 ) -> Vec<Address> {
+    let objects = &memory.heap.padded_objects;
+    assumptions.equality_graph.file_padded_starts(objects);
     base_spellings(address, assumptions)
 }
 
