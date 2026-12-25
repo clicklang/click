@@ -303,6 +303,13 @@ impl AlgebraicType {
         Some(app)
     }
 
+    pub fn application(&self) -> Option<&TypeApplication> {
+        match &self.definition.root {
+            AlgebraicValueType::Application(app) => Some(app),
+            _ => None,
+        }
+    }
+
     pub fn is_parameter(&self) -> bool {
         matches!(self.definition.root, AlgebraicValueType::Parameter(_))
     }

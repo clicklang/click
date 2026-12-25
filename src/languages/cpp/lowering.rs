@@ -224,7 +224,7 @@ fn lower_function(
             if receiver == Some(parameter.declaration_id.as_str()) {
                 return lower_parameter(parameter, layouts, RECEIVER_NAME.into());
             }
-            let binding = if source.axiom.is_some() && parameter.name.is_empty() {
+            let binding = if parameter.name.is_empty() {
                 let ordinal = u32::try_from(index).map_err(|_| "too many C++ parameters")?;
                 BindingName::from(LocalBindingId::new(owner.clone(), true, ordinal, None))
             } else {

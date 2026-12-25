@@ -6,7 +6,8 @@ mod retained_expression;
 pub(in crate::kernel) use retained_expression::evaluate_expression_value_paths;
 mod memory_loads;
 pub(in crate::kernel) use memory_loads::{
-    ComparisonMemo, operand_mentions_a_memory_load, shared_condition_mentions_a_memory_load,
+    ComparisonMemo, copied_boolean_member, operand_mentions_a_memory_load,
+    shared_condition_mentions_a_memory_load, tested_boolean_byte,
 };
 mod operators;
 pub(in crate::kernel) mod pointer_tags;

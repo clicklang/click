@@ -1,0 +1,39 @@
+{
+  "units": {
+    "boolean": {
+      "language": "c++",
+      "args": [
+        "-funsigned-char",
+        "-ffreestanding",
+        "-nostdinc",
+        "-nostdinc++"
+      ],
+      "sources": {
+        "boolean.cpp": {
+          "functions": [
+            "caller"
+          ]
+        }
+      }
+    },
+    "ordered_keys": {
+      "language": "rust",
+      "sources": {
+        "compare.rs": {}
+      },
+      "crate": {
+        "name": "ordered_keys",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "ordered_keys::via_default",
+          "ordered_keys::via_override",
+          "ordered_keys::via_dyn"
+        ],
+        "files": [
+          "compare.rs"
+        ]
+      }
+    }
+  }
+}

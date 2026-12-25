@@ -7023,6 +7023,7 @@ impl<'a> TermRewrite<'a> {
                 let Some(rewritten) = self.rewrite_application(application) else {
                     return exhausted_pointer();
                 };
+                let same_payload = rewritten.payload_id() == application.payload_id();
                 let word = rewritten.integer_address_root();
                 // A displaced direct projection keeps the underlying
                 // binder address and adds the written byte displacement.
@@ -7066,6 +7067,11 @@ impl<'a> TermRewrite<'a> {
                         AddressBase::PureFunctionApplication(rewritten)
                     },
                 )
+                // Reconstructing a numeric address validates its word, including
+                // registered reads. Keep the original producer when neither the
+                // arguments nor the base changed. Otherwise an enclosing read
+                // sees a new producer and is respelled on an unrelated rewrite.
+                .filter(|base| !same_payload || base != &p.base)
             }
             _ => None,
         };

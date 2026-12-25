@@ -337,9 +337,9 @@ The budget is kept by what the gate leaves out, not by a faster machine:
   `#[cfg(not(feature = "fast-gate"))]` so the gate build omits its body.
   When that would leave a test file with no test in the gate, its fastest
   test stays. The gate kills a test still running after 30 seconds.
-  One approved exception: `standard_library_theorems_are_proved_by_their_own_entry_point`
-  proves every library theorem through `verify_standard_library` and stays in
-  the gate as its only proof of the library.
+  One approved exception: the four parts of
+  `standard_library_theorems_are_proved_by_their_own_entry_point` prove every library
+  theorem and stay in the gate as its only proof of the library.
 - A mutation test, which re-verifies a whole example with one C statement
   changed, is nightly. A family keeps at most one or two in the gate.
 - An example that does is listed in `NIGHTLY` in `tests/examples.rs`, and an
@@ -948,7 +948,7 @@ For full expansion/replay audits, keep the small positive and negative proof
 regressions in the gate and run the multi-size audit nightly.
 
 The gate still proves every standard-library theorem through
-`standard_library_theorems_are_proved_by_their_own_entry_point`. Ordinary
+`standard_library_theorems_are_proved_by_their_own_entry_point_1` to `_4`. Ordinary
 verification trusts those dependency declarations, so moving this test to
 nightly would remove foundational coverage from pull requests.
 

@@ -4,7 +4,8 @@
 
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, KernelTerm, KernelTermNode,
-    MachineBinaryOp, MachineIntegerConstant, MachineIntegerType, MachineOperandView,
+    LoadKind, MachineBinaryOp, MachineIntegerConstant, MachineIntegerType, MachineOperandView,
+    ProgramType,
 };
 use num_traits::ToPrimitive;
 
@@ -154,6 +155,9 @@ impl Check {
             let range = self.word(source, operand, depth)?.fits(destination)?;
             return Self::read_at(ty, destination, range);
         }
+        if let Some(format) = boolean_word_format(value) {
+            return Self::read_at(ty, format, Range { min: 0, max: 1 });
+        }
         let (format, op, [a, b]) = value.binary()?;
         if format.bits() != ty.bits() {
             return None;
@@ -211,6 +215,24 @@ impl Check {
         let min = read(range.min)?;
         let max = read(range.max)?;
         (max - min == range.max - range.min).then_some(Range { min, max })
+    }
+}
+
+/// The format of a word that is 0 or 1 by what wrote it: a cast truth value,
+/// or a byte read whose own version is a `_Bool` store. The goal names the
+/// version, so this is one index lookup whatever the path holds.
+fn boolean_word_format(value: MachineOperandView<'_>) -> Option<MachineIntegerType> {
+    let MachineOperandView::Shared(word) = value;
+    match word.node() {
+        KernelTermNode::BoolCast { destination, .. } => Some(*destination),
+        KernelTermNode::MemoryLoad { .. } => {
+            let (point, address, kind) = word.written_read_descriptor()?;
+            let stored = (kind == LoadKind::UInt8)
+                .then(|| point.indexed_typed_version(&address, ProgramType::Bool))??;
+            stored.indexed_stored_value_for_cell(&address)?;
+            Some(MachineIntegerType::UInt8)
+        }
+        _ => None,
     }
 }
 
