@@ -189,7 +189,8 @@ fn a_seeded_entry_and_its_unfold_quote_the_same_loadability_state() {
         let Proposition::MemoryLoadable { memory, .. } = claimed else {
             unreachable!()
         };
-        assert_eq!(&memory, entry.memory());
+        // The setup's storage, without the cells it named.
+        assert_eq!(memory, start.memory().clone().with_block("input", 4));
         assert_ne!(&memory, start.memory());
         // Sharing a point identifier does not make an arbitrary memory
         // one of its views.

@@ -1233,7 +1233,8 @@ fn rewrite_through_loaded_address_base(
     ) -> Address {
         crate::instrumentation::record_deterministic_work(1);
         let bytes = scalar.map_or(crate::kernel::C_POINTER_BYTE_WIDTH, |(_, bytes)| bytes);
-        let point = site.reread_at_site(&address, Some(bytes));
+        let extent = scalar.map_or(bytes.into(), |(kind, bytes)| kind.access_extent(bytes));
+        let point = site.reread_at_site(&address, Some(extent));
         match scalar {
             Some((kind, _)) => Address::symbolic(crate::kernel::eval::mint_load_variable_at(
                 &point, &address, kind, site, bytes,
