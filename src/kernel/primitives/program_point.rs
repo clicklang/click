@@ -108,6 +108,9 @@ pub(crate) struct StepLog {
     produced: SharedMemory,
     previous: Option<Arc<StepLog>>,
     named_cells_origin: Option<NamedCellsOrigin>,
+    /// The memory before the allocation-claim changes that end this log.
+    claims_start: Option<SharedMemory>,
+    call_tail: Option<CallTail>,
     first_base: SharedMemory,
     contiguous: bool,
     // Every step in this batch is a direct non-static store or setup
@@ -115,6 +118,48 @@ pub(crate) struct StepLog {
     only_nonstatic_stores: bool,
     preserves_external_storage: bool,
     preserves_external_arrays: bool,
+}
+
+/// The end of a log that only finishes a call: changes to allocation claims,
+/// retirements of blocks the callee held, and the storage declared for the
+/// call's result. Kept as steps are pushed, so a read after a call that
+/// freed many blocks does not walk them.
+#[derive(Clone, Default)]
+struct CallTail {
+    /// The call's `CallHavoc` step, and the memory before the claims recorded
+    /// for it; none when the whole log is the tail of an earlier point's call.
+    call: Option<(Arc<MemoryDerivation>, SharedMemory)>,
+    /// The result's block. A call declares at most one.
+    declared: Option<AddressBase>,
+}
+
+impl CallTail {
+    fn after(
+        previous: Option<&StepLog>,
+        claims_start: Option<&SharedMemory>,
+        step: &Arc<MemoryDerivation>,
+    ) -> Option<Self> {
+        if matches!(&**step, MemoryDerivation::CallHavoc { .. }) {
+            let start = claims_start.unwrap_or(step.base()).clone();
+            return Some(Self {
+                call: Some((step.clone(), start)),
+                declared: None,
+            });
+        }
+        let mut tail = match previous {
+            Some(log) => log.call_tail.clone()?,
+            None => Self::default(),
+        };
+        match &**step {
+            MemoryDerivation::ContractAllocationClaimsChanged { .. }
+            | MemoryDerivation::ContractAllocationRetired { .. } => Some(tail),
+            MemoryDerivation::BlockDeclared { block, .. } if tail.declared.is_none() => {
+                tail.declared = Some(block.clone());
+                Some(tail)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// A call found by [`PathLink::recorded_call_havoc_past_claims`].
@@ -199,11 +244,20 @@ impl StepLog {
                     crate::instrumentation::record_deterministic_work(1);
                     indexed_local(&range.base().base)
                 })));
+        let earlier_claims = previous.as_ref().and_then(|log| log.claims_start.clone());
+        let call_tail = CallTail::after(previous.as_deref(), earlier_claims.as_ref(), &step);
+        let claims_start = matches!(
+            &*step,
+            MemoryDerivation::ContractAllocationClaimsChanged { .. }
+        )
+        .then(|| earlier_claims.unwrap_or_else(|| step.base().clone()));
         Arc::new(Self {
             step,
             produced,
             previous,
             named_cells_origin,
+            claims_start,
+            call_tail,
             first_base,
             contiguous,
             only_nonstatic_stores,
@@ -1321,54 +1375,34 @@ impl PathLink {
         after: &SharedMemory,
         cell: &Address,
     ) -> Option<CallPastClaims> {
-        fn past_claims<'a>(
-            mut log: Option<&'a StepLog>,
-            after_call: bool,
-            cell: &Address,
-        ) -> Option<&'a StepLog> {
-            while let Some(entry) = log
-                && match &*entry.step {
-                    MemoryDerivation::ContractAllocationClaimsChanged { .. } => true,
-                    MemoryDerivation::ContractAllocationRetired { .. } => after_call,
-                    MemoryDerivation::BlockDeclared { block, .. } => {
-                        after_call && *block != cell.base
-                    }
-                    _ => false,
+        let tail_of = |steps: &StepLog| {
+            crate::instrumentation::record_deterministic_work(1);
+            steps
+                .call_tail
+                .clone()
+                .filter(|tail| steps.contiguous && tail.declared.as_ref() != Some(&cell.base))
+        };
+        let steps = self.steps()?;
+        if steps.produced != *after {
+            return None;
+        }
+        let (point, (step, start)) = match tail_of(&steps)?.call {
+            Some(call) => (self.clone(), call),
+            None => {
+                let [effect] = &*self.predecessors() else {
+                    return None;
+                };
+                if !effect.is_call_effect() || !effect.matches_indexed_view(&steps.first_base) {
+                    return None;
                 }
-            {
-                crate::instrumentation::record_deterministic_work(1);
-                log = entry.previous.as_deref();
+                (effect.clone(), tail_of(&*effect.steps()?)?.call?)
             }
-            log
-        }
-        let mut point = self.clone();
-        let mut steps = point.steps()?;
-        if steps.produced != *after || !steps.contiguous {
-            return None;
-        }
-        if past_claims(Some(&steps), true, cell).is_none() {
-            let [effect] = &*point.predecessors() else {
-                return None;
-            };
-            if !effect.is_call_effect() || !effect.matches_indexed_view(&steps.first_base) {
-                return None;
-            }
-            point = effect.clone();
-            steps = point.steps().filter(|steps| steps.contiguous)?;
-        }
-        let call = past_claims(Some(&steps), true, cell)?;
-        if !matches!(&*call.step, MemoryDerivation::CallHavoc { .. }) {
-            return None;
-        }
-        let start = match past_claims(call.previous.as_deref(), false, cell) {
-            Some(earlier) => earlier.produced.clone(),
-            None => call.first_base.clone(),
         };
         let [before] = &*point.predecessors() else {
             return None;
         };
         Some(CallPastClaims {
-            step: call.step.clone(),
+            step,
             start,
             before: before.clone(),
         })

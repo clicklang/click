@@ -1125,3 +1125,98 @@ fn a_returned_temporary_renames_a_pointer_read_only_once_a_callee_receives_it() 
     let allocated = call(&start, Some(&AddressBase::Heap(38_171)), &[]);
     assert_eq!(version(&allocated), allocated.program_point_id());
 }
+
+/// A read of memory the caller kept finds its version before the call in
+/// constant work, however many blocks that call freed: both when the frees
+/// are recorded with the call's effect and when they are a later point.
+#[test]
+fn a_kept_read_after_a_call_does_not_walk_the_blocks_it_freed() {
+    use crate::kernel::primitives::{CallKeptOwnership, CallKeptRanges};
+    use crate::kernel::test_terms::{int32_allocation_size, int32_literal_range};
+
+    let mut samples = Vec::new();
+    for count in [4u64, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let context = PureFactContext::new();
+        let cell = slot();
+        let lost = cell.offset_by_bytes(4);
+        let size = || int32_allocation_size(int32_literal(4));
+        let freed = |index| {
+            Address::new(
+                AddressBase::Heap(960_000 + index),
+                AddressOffset::constant(0),
+            )
+        };
+        let mut memory = SymbolicMemory::new().with_block(cell.base.clone(), 8);
+        for index in 0..count {
+            memory = memory
+                .with_heap_allocation_claim(freed(index), size())
+                .unwrap();
+        }
+        let before = stored(&ExecutionState::new().with_memory(memory), 7);
+        let kept = CallKeptOwnership::new(
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+                int32_literal_range(cell.clone(), 0, 1),
+            )),
+            CallKeptRanges::new(ResourceContext::new(), vec![], None),
+            &context,
+        );
+        let called = before
+            .memory()
+            .clone()
+            .with_call_memory_havoc(
+                Variable(960_900),
+                &[MemoryRange::unnamed_footprint()],
+                &context,
+                Some(&kept),
+            )
+            .with_block(AddressBase::Heap(970_000), 4);
+        let free_all = |mut memory: SymbolicMemory| {
+            for index in 0..count {
+                memory =
+                    memory.retire_contract_heap_allocation_claim(&freed(index), &size(), &context);
+            }
+            memory
+        };
+        let effect = |mut memory: SymbolicMemory| {
+            let steps = memory.pending_steps.take();
+            let shared = intern_memory_ref(&memory);
+            (
+                before
+                    .program_point()
+                    .path_link()
+                    .after_call_effect(shared, steps, None, &[]),
+                memory,
+            )
+        };
+        let (together, _) = effect(free_all(called.clone()));
+        let (called, memory) = effect(called);
+        let mut memory = free_all(memory);
+        let steps = memory.pending_steps.take();
+        let later = called.at_new_point(intern_memory_ref(&memory), steps);
+        for (shape, link) in [together, later].into_iter().enumerate() {
+            let after = link.memory().unwrap().clone();
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                link.recorded_call_havoc_past_claims(&after, &cell)
+            });
+            let found = found.expect("the call that kept the cell");
+            assert_eq!(found.start.memory(), before.memory());
+            let MemoryDerivation::CallHavoc {
+                kept_by_caller: Some(kept),
+                ..
+            } = &*found.step
+            else {
+                panic!("a call that kept memory");
+            };
+            assert!(kept.range_holding(&context, None, &cell, 4).is_some());
+            assert!(kept.range_holding(&context, None, &lost, 4).is_none());
+            samples.push((shape, count, work));
+        }
+    }
+    assert!(
+        samples
+            .iter()
+            .all(|&(shape, _, work)| work == samples[shape].2),
+        "{samples:?}"
+    );
+}
