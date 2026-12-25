@@ -1,0 +1,17 @@
+# x
+```c filename=t.c
+void un(unsigned char *q) { }
+void wr(unsigned char *q) { *q = 1; }
+void tc(unsigned char *q) { }
+int f(unsigned char *p, int i, int j, int n) { un(p + i); wr(p + i); tc(p + j); return 0; }
+```
+```click
+verifying "t.c";
+void un(uint8* q) { consumes q[0..1]; produces uninitialized(q[0..1]); }
+void wr(uint8* q) { consumes uninitialized(q[0..1]); produces q[0..1]; }
+void tc(uint8* q) { owns q[0..1]; }
+int32 f(uint8* p, int32 i, int32 j, int32 n) { requires 0 <= i and i < n; requires 0 <= j and j < n; requires n <= 100; owns p[0..n];  ensures 0 == 0; }
+```
+```expect
+pass
+```
