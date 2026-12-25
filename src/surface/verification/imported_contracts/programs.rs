@@ -63,6 +63,19 @@ pub(super) fn declare_alike(
                 return refuse(&declared.name);
             }
         }
+        // A `repr` changes an enum's size and not its declaration, so each
+        // program states the size of every value type it names. A type only
+        // one of them states has the same size in the other.
+        let layouts = (ours.export().value_layouts.iter())
+            .map(|layout| (&layout.value_type, layout))
+            .collect::<BTreeMap<_, _>>();
+        for layout in &theirs.export().value_layouts {
+            record_step();
+            if (layouts.get(&layout.value_type)).is_some_and(|kept| *kept != layout) {
+                let name = layout.value_type.resource_type_name();
+                return refuse(name.as_deref().unwrap_or("a value type"));
+            }
+        }
     }
     Ok(())
 }
@@ -94,6 +107,7 @@ impl Compared {
     /// functions. Each function of a program is compared once.
     pub(super) fn same_function(
         &mut self,
+        our_program: &PreparedProgram,
         ours: &PreparedExecution,
         module: &str,
         program: &PreparedProgram,
@@ -103,7 +117,7 @@ impl Compared {
             self.ours = index(ours);
         }
         if !self.theirs.contains_key(module) {
-            let execution = program.prepare_execution()?;
+            let execution = program.execution_comparable_with(our_program)?;
             let by_name = index(&execution);
             let theirs = Theirs {
                 execution,

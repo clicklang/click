@@ -127,6 +127,20 @@ impl PreparedProgram {
         }
     }
 
+    /// The program's functions as `other` would hold them. A Rust crate's
+    /// locals and literals name its source, so it is read as `other`'s source.
+    pub fn execution_comparable_with(
+        &self,
+        other: &Self,
+    ) -> Result<std::sync::Arc<PreparedExecution>, String> {
+        match (self, other) {
+            (Self::Rust(import), Self::Rust(other)) => {
+                import.read_as(other.logical_source()).prepared_execution()
+            }
+            _ => self.prepare_execution(),
+        }
+    }
+
     /// The sources the program verifies, as the sidecar names them.
     pub fn logical_sources(&self) -> Vec<&str> {
         match self {

@@ -3928,7 +3928,7 @@ impl MemoryBlock {
 
 /// The cells [`call_havoc_keeps_cell`] can drop: those in a block not
 /// proven distinct from some mutable range's base. Every other cell is kept
-/// by the first rung of `range_proven_disjoint_from_pointer`, so the producer
+/// by the first rung of `range_proven_disjoint_from_access`, so the producer
 /// and the checker both visit these alone.
 fn call_havoc_candidates(mutable_ranges: &[MemoryRange]) -> AliasCandidates {
     AliasCandidates::of_blocks(mutable_ranges.iter().map(|range| &range.base().base))
@@ -4758,7 +4758,7 @@ fn call_havoc_keeps_cell(
         return CallHavocCellRule::Separate;
     }
     if assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
-        || assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
+        || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
     {
         return CallHavocCellRule::Separate;
     }
@@ -4962,7 +4962,7 @@ fn union_overlay_widths(memory: &SymbolicMemory) -> BTreeMap<Address, u32> {
 /// `pointer` stays within, for an offset that is one scaled index and a
 /// constant: the index's signed interval, or for an unsigned 64-bit index its
 /// unsigned interval, as the facts bound it.
-fn indexed_byte_bounds(
+pub(in crate::kernel) fn indexed_byte_bounds(
     pointer: &Address,
     byte_width: u32,
     assumptions: &PureFactContext,
@@ -4987,7 +4987,11 @@ fn indexed_byte_bounds(
             byte_width: scale,
             unsigned: true,
         } => (
-            assumptions.unsigned_wide_index_interval_view(value.operand_view()),
+            assumptions
+                .wide_constant_from_equalities_view(value.operand_view())
+                .and_then(|value| i64::try_from(value).ok())
+                .map(|value| (value, value))
+                .or_else(|| assumptions.unsigned_wide_index_interval_view(value.operand_view())),
             scale,
         ),
         _ => return None,

@@ -207,6 +207,134 @@ fn a_rust_capture_without_field_offsets_asks_to_be_made_again() {
     assert!(error.contains("with `click capture`"), "{error}");
 }
 
+/// Whether `borrow.click` of `p` verifies with the sidecars it imports.
+fn verified(p: &Project) -> Result<(), String> {
+    let path = p.root.join("borrow.click");
+    let entry = fs::read_to_string(&path).unwrap();
+    let project = click::cli::read_click_project(&path, &entry)?;
+    let inputs = click::cli::read_verification_inputs_for_project(&path, &entry, &project)?;
+    click::surface::verify_project_with_summary(&project, &inputs.program_inputs())
+        .and_then(|(_, result)| result)
+        .map(|_| ())
+        .map_err(|error| error.report())
+}
+
+/// `#[repr(u32)]` makes `K` eight bytes, with its payload at byte 4, and
+/// leaves its declaration the same. A contract proved for the two-byte `K`
+/// says that a store of one keeps byte 4.
+#[test]
+fn a_rust_contract_is_not_imported_for_an_enum_of_another_size() {
+    let source = "pub enum K { A(u8), B }
+pub fn put(p: &mut TYPE, q: TYPE) { *p = q; }
+pub fn via(p: &mut TYPE, q: TYPE) { put(p, q); }
+";
+    let keeps = |byte: u32| {
+        format!("owns *p; ensures (p as (uint8 *))[{byte}] == old((p as (uint8 *))[{byte}]);")
+    };
+    // The largest leaves a size the kernel keeps symbolic.
+    for (ty, byte, attribute, same) in [
+        ("K", 4, "", true),
+        ("K", 4, "#[repr(u32)] ", false),
+        ("K", 4, "#[repr(align(8192))] ", false),
+        ("Option<K>", 8, "", true),
+        ("Option<K>", 8, "#[repr(u32)] ", false),
+        ("Option<Option<K>>", 8, "#[repr(u32)] ", false),
+    ] {
+        let source = source.replace("TYPE", ty);
+        let p = Project::isolated(&format!("{attribute}{source}"));
+        fs::write(p.root.join("one.rs"), &source).unwrap();
+        fs::write(
+            p.project_file(),
+            r#"{"units": {
+                "one": {"language": "rust", "sources": {"one.rs": {}}},
+                "borrow": {"language": "rust", "sources": {"borrow.rs": {}}}}}"#,
+        )
+        .unwrap();
+        p.refresh().unwrap();
+        let claim = keeps(byte);
+        fs::write(
+            p.root.join("one.click"),
+            format!("verifying \"one.rs\";\nfn put(p: &mut {ty}, q: {ty}) {{ {claim} }}\n"),
+        )
+        .unwrap();
+        fs::write(
+            p.root.join("borrow.click"),
+            format!(
+                "import \"one.click\";\nverifying \"borrow.rs\";\nfn via(p: &mut {ty}, q: {ty}) {{ {claim} }}\n"
+            ),
+        )
+        .unwrap();
+        let result = verified(&p);
+        assert_eq!(result.is_ok(), same, "{ty} {attribute}: {result:?}");
+        if let Err(error) = result {
+            let differs = "the two sidecars' sources declare `K` differently";
+            assert!(error.contains(differs), "{ty} {attribute}: {error}");
+        }
+    }
+}
+
+/// rustc puts `last` at byte 5 of `Trio<u32>`, and at byte 4 when the source
+/// has it before `first`. A contract proved for one is not one of the other,
+/// also where only a box in another struct names it.
+#[test]
+fn a_rust_contract_is_not_imported_for_a_struct_of_another_layout() {
+    let trio = "pub struct Trio<T> { pub first: u8, pub last: u8, pub value: T }";
+    let moved = "pub struct Trio<T> { pub last: u8, pub first: u8, pub value: T }";
+    let in_order = "#[repr(C)] pub struct Trio<T> { pub first: u8, pub last: u8, pub value: T }";
+    for (other, field, byte, same) in [
+        (trio, "trio", 4, true),
+        (moved, "trio", 4, false),
+        (in_order, "trio", 4, false),
+        (trio, "outer", 0, true),
+        (moved, "outer", 0, false),
+    ] {
+        let (ty, last) = match field {
+            "trio" => ("Trio<u32>", "last"),
+            _ => ("Outer<u32>", "count"),
+        };
+        let source = |declared: &str| {
+            format!(
+                "{declared}
+pub struct Outer<T> {{ pub inner: Box<Trio<T>>, pub count: u8 }}
+pub fn put(p: &mut {ty}) {{ p.{last} = 1; }}
+pub fn via(p: &mut {ty}) {{ put(p); }}
+"
+            )
+        };
+        let p = Project::isolated(&source(other));
+        fs::write(p.root.join("one.rs"), source(trio)).unwrap();
+        let unit = |file: &str| {
+            serde_json::json!({"language": "rust", "sources": {file: {}},
+                "crate": {"name": "k", "edition": "2024", "features": [],
+                    "roots": ["k::put", "k::via"], "files": [file]}})
+        };
+        let units = serde_json::json!({"units": {
+            "one": unit("one.rs"), "borrow": unit("borrow.rs")}});
+        fs::write(p.project_file(), units.to_string()).unwrap();
+        p.refresh().unwrap();
+        let claim =
+            format!("owns *p; ensures (p as (uint8 *))[{byte}] == old((p as (uint8 *))[{byte}]);");
+        fs::write(
+            p.root.join("one.click"),
+            format!("verifying \"one.rs\";\nfn k::put(p: &mut k::{ty}) {{ {claim} }}\n"),
+        )
+        .unwrap();
+        fs::write(
+            p.root.join("borrow.click"),
+            format!(
+                "import \"one.click\";\nverifying \"borrow.rs\";\nfn k::via(p: &mut k::{ty}) {{ {claim} }}\n"
+            ),
+        )
+        .unwrap();
+        let result = verified(&p);
+        assert_eq!(result.is_ok(), same, "{field} of {other}: {result:?}");
+        if let Err(error) = result {
+            let differs = "the two sidecars' sources declare `k::Trio<u32>` differently";
+            assert!(error.contains(differs), "{field} of {other}: {error}");
+        }
+    }
+}
+
 /// Finding an instance's layout costs the length of the type that names it,
 /// however many other instances the capture records.
 #[test]

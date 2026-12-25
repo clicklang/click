@@ -286,7 +286,7 @@ impl Type {
 
 /// The size and alignment the compiler gave a datatype value: an enum, a
 /// tuple or a library value.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ValueLayout {
     pub value_type: Type,
