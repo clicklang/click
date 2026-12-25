@@ -2886,3 +2886,4 @@ generated in resource bodies. Speed not measured.
 - 21:22 (real, 12-25): 328 ready 4b038b5e5d (+84/-1 src, on 388d980d42; loses byte claims with size only from requires, no way round) -> USER with number 10. Owed: fact-stability, cost, merge with 8fafa+master.
 - 21:24 (real, 12-25): USER 'Yes to 2' = merge #7987 (355, loss: extra requires on &self w/ state) and #7994 (363, loss: pointer known only equal to p+i after free), each once remaining checks pass. Remaining: 7987 = lane 7 nightly; 7994 = lane 26 attack, lane 19 projects, lane 1 work.
 - 21:25 (real, 12-25): #7907 MERGED (295).
+- 21:25 (real, 12-25): USER told lane 27 directly it may push; 368 = draft PR #7996 30ae3e931e; waits CI, attack (lane 26 after #7994), cJSON (lane 1). #7992 panic = older master defect exposed; repairs in progress.
