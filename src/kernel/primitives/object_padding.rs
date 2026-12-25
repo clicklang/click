@@ -45,6 +45,23 @@ impl ObjectPadding {
         })
     }
 
+    /// `gaps`, in order, in `stride` bytes. `None` when there are none.
+    pub(in crate::kernel) fn of_gaps(stride: u32, gaps: Vec<(u32, u32)>) -> Option<Self> {
+        (!gaps.is_empty()).then(|| Self {
+            stride,
+            gaps: gaps.into(),
+        })
+    }
+
+    /// Whether one gap holds all `width` bytes at `offset`.
+    fn covers_in_one_gap(&self, offset: i64, width: i64) -> bool {
+        let at = offset.rem_euclid(i64::from(self.stride));
+        self.gaps.iter().any(|&(gap, bytes)| {
+            crate::instrumentation::record_deterministic_work(1);
+            i64::from(gap) <= at && at + width <= i64::from(gap) + i64::from(bytes)
+        })
+    }
+
     /// The number of objects in `range`, when its length is a constant.
     pub(in crate::kernel) fn count_in(&self, range: &MemoryRange) -> Option<u32> {
         range
@@ -154,6 +171,37 @@ impl PaddedObjects {
         }
         self.placed(pointer, assumptions)
             .is_none_or(|(low, high)| self.padding.meets(low, high, width))
+            && self.some_step(pointer, |at| self.padding.meets(at, at, width))
+    }
+
+    /// Whether `test` holds at some offset within one object that the shape of
+    /// the indexes allows. True when they are too many to try.
+    fn some_step(&self, pointer: &Address, mut test: impl FnMut(i64) -> bool) -> bool {
+        let stride = i64::from(self.padding.stride);
+        let Some((constant, step)) = self.steps_to(pointer) else {
+            return true;
+        };
+        stride / step > STEP_LIMIT || (0..stride / step).any(|index| test(constant + index * step))
+    }
+
+    /// The offset of `pointer` from an object's start, up to whole objects, as
+    /// a constant and a number of steps. Both may be at an index.
+    fn steps_to(&self, pointer: &Address) -> Option<(i64, i64)> {
+        let stride = i64::from(self.padding.stride);
+        let root = self.start.object_base();
+        let from_root = |address: &Address, stride| {
+            let (atoms, constant) = offset_atoms_and_constant(&address.offset_from_base(&root)?);
+            let (moved, step) = steps_by(&atoms, stride)?;
+            Some((constant.checked_add(moved)?, step))
+        };
+        if let Some(offset) = pointer.offset_from_base(&self.start) {
+            let (atoms, constant) = offset_atoms_and_constant(&offset);
+            let (moved, step) = steps_by(&atoms, stride)?;
+            return Some((constant.checked_add(moved)?, step));
+        }
+        let (start, step) = from_root(&self.start, stride)?;
+        let (constant, step) = from_root(pointer, step)?;
+        Some((constant.checked_sub(start)?, step))
     }
 
     /// Whether every gap byte of `offset..offset + width` was written. The
@@ -218,10 +266,194 @@ impl PaddedObjects {
             .collect();
     }
 
+    /// The initialized bytes recorded in the block of a local that these
+    /// objects' gaps may cover, and the ones they do cover elsewhere. Objects
+    /// at an index the facts do not settle may be any elements of the block.
+    fn initialized_over_gaps(&self, initialized: &InitializedBytes) -> Vec<(Address, u32)> {
+        let start = &self.start;
+        let stride = i64::from(self.padding.stride);
+        let at = |offset| start.with_offset(AddressOffset::constant(offset));
+        let mut stale = Vec::new();
+        let anchored = match start.offset.as_const() {
+            Some(offset) => {
+                let end = self.count.map_or(i64::MAX, |count| {
+                    offset.saturating_add(i64::from(count) * stride)
+                });
+                Some((offset, offset, end, self.count))
+            }
+            None if start.base.is_local_block() => {
+                let (atoms, constant) = offset_atoms_and_constant(&start.offset);
+                // Before the block, so that every element of it is counted.
+                steps_by(&atoms, stride)
+                    .filter(|&(_, step)| step == stride)
+                    .and_then(|(moved, _)| constant.checked_add(moved))
+                    .map(|constant| (constant.rem_euclid(stride) - stride, 0, i64::MAX, None))
+            }
+            None => return stale,
+        };
+        if let Some((anchor, from, to, count)) = anchored {
+            let objects = Self {
+                count,
+                ..self.clone()
+            };
+            for (from, to) in initialized.runs_meeting(start, from, to) {
+                let Ok(width) = u32::try_from(to - from) else {
+                    continue;
+                };
+                match objects.gaps_in(from - anchor, width) {
+                    Some(gaps) => {
+                        stale.extend(gaps.map(|(from, to)| (at(anchor + from), (to - from) as u32)))
+                    }
+                    None => stale.push((at(from), width)),
+                }
+            }
+        } else {
+            stale.extend(
+                initialized
+                    .runs_meeting(start, 0, i64::MAX)
+                    .filter_map(|(from, to)| Some((at(from), u32::try_from(to - from).ok()?))),
+            );
+        }
+        if start.base.is_local_block() {
+            stale.extend(
+                initialized
+                    .symbolic_entries(&start.base)
+                    .filter(|(entry, width)| self.may_hold_unwritten(entry, *width, None))
+                    .map(|(entry, width)| (entry.clone(), width)),
+            );
+        }
+        stale
+    }
+
+    /// The gap bytes in `0..stride * count` nothing has written.
+    fn unwritten_gaps(&self) -> Option<Vec<(i64, i64)>> {
+        let bytes = self.count?.checked_mul(self.padding.stride)?;
+        let mut unwritten = Vec::new();
+        for (mut from, to) in self.gaps_in(0, bytes)? {
+            let first = self.written.partition_point(|&(_, stop)| stop <= from);
+            for &(start, stop) in &self.written[first..] {
+                crate::instrumentation::record_deterministic_work(1);
+                if start >= to {
+                    break;
+                }
+                if from < start {
+                    unwritten.push((from, start));
+                }
+                from = from.max(stop);
+            }
+            if from < to {
+                unwritten.push((from, to));
+            }
+        }
+        Some(unwritten)
+    }
+
+    /// An offset of `pointer` from `start`, up to whole objects unless it is a
+    /// constant, and the step between the offsets it can have, when all are inside these objects with
+    /// `bytes` bytes after them.
+    fn inside(
+        &self,
+        pointer: &Address,
+        bytes: i64,
+        assumptions: &PureFactContext,
+    ) -> Option<(i64, i64)> {
+        let stride = i64::from(self.padding.stride);
+        let (atoms, constant) = offset_atoms_and_constant(&pointer.offset_from_base(&self.start)?);
+        let (mut low, mut high) = (constant, constant);
+        for atom in &atoms {
+            let (least, greatest) = super::memory_state::scaled_index_bounds(atom, assumptions)?;
+            (low, high) = (low.checked_add(least)?, high.checked_add(greatest)?);
+        }
+        let (moved, step) = steps_by(&atoms, stride)?;
+        let fits = self
+            .count
+            .is_none_or(|count| high.saturating_add(bytes) <= i64::from(count) * stride);
+        (low >= 0 && fits).then_some((constant.checked_add(moved)?, step))
+    }
+
+    /// Whether all of the `width` bytes at `pointer` are gap bytes of these
+    /// objects that nothing has written, wherever its indexes land.
+    fn holds_unwritten(
+        &self,
+        pointer: &Address,
+        width: i64,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let stride = i64::from(self.padding.stride);
+        let Some((constant, step)) = self.inside(pointer, width, assumptions) else {
+            return false;
+        };
+        let in_gap = |offset| self.padding.covers_in_one_gap(offset, width);
+        if self.constant_offset(pointer).is_some() {
+            return in_gap(constant)
+                && !self
+                    .written
+                    .iter()
+                    .any(|&(from, to)| from < constant + width && constant < to);
+        }
+        self.written.is_empty()
+            && stride / step <= STEP_LIMIT
+            && (0..stride / step).all(|index| in_gap(constant + index * step))
+    }
+
+    /// Whether `objects`, starting at `start` in this record's spelling, are
+    /// some of these ones, and nothing has written any of these.
+    fn holds_unwritten_objects(
+        &self,
+        objects: &Self,
+        start: &Address,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let stride = i64::from(self.padding.stride);
+        self.written.is_empty()
+            && self.padding == objects.padding
+            && (objects.count.is_some() || self.count.is_none())
+            && self
+                .inside(
+                    start,
+                    objects.count.map_or(0, |count| i64::from(count) * stride),
+                    assumptions,
+                )
+                .is_some_and(|(constant, step)| step == stride && constant % stride == 0)
+    }
+
     /// The same objects, whatever has been written to them.
     fn names_the_objects_of(&self, other: &Self) -> bool {
         self.start == other.start && self.count == other.count && self.padding == other.padding
     }
+}
+
+/// The most places in one object an index may leave open before the answer is
+/// the cautious one.
+const STEP_LIMIT: i64 = 4096;
+
+/// Where `atoms` can move an address to, up to whole strides: a constant and a
+/// number of steps, whose length divides `stride`. `None` when an offset has no
+/// scale.
+fn steps_by(atoms: &[AddressOffset], stride: i64) -> Option<(i64, i64)> {
+    atoms
+        .iter()
+        .try_fold((0i64, stride), |(moved, step), atom| {
+            crate::instrumentation::record_deterministic_work(1);
+            let (constant, scale) = match atom.view() {
+                OffsetView::Int32Scaled { index, byte_width } if byte_width % stride != 0 => {
+                    let (constant, every) =
+                        crate::kernel::assumptions::index_residue_view(index.operand_view());
+                    (
+                        constant.checked_mul(byte_width)?,
+                        every.checked_mul(byte_width)?,
+                    )
+                }
+                OffsetView::Int32Scaled { byte_width, .. }
+                | OffsetView::Int64Scaled { byte_width, .. } => (0, byte_width),
+                _ => return None,
+            };
+            let (mut step, mut rest) = (step, scale);
+            while rest != 0 {
+                (step, rest) = (rest, step % rest);
+            }
+            Some(((moved.checked_add(constant)?) % stride, step.abs()))
+        })
 }
 
 /// Every padded object the memory's clauses name, by the pointer each start
@@ -387,32 +619,12 @@ impl SymbolicMemory {
             written: Arc::from([]),
         };
         let mut changed = false;
-        if let Some(offset) = start.offset.as_const() {
-            let end = count.map_or(i64::MAX, |count| {
-                offset.saturating_add(i64::from(count) * i64::from(padding.stride))
-            });
-            let stale = self
-                .heap
-                .initialized
-                .runs_meeting(start, offset, end)
-                .filter_map(|(from, to)| {
-                    let width = u32::try_from(to - from).ok()?;
-                    Some(objects.gaps_in(from - offset, width).map_or_else(
-                        || vec![(from, width)],
-                        |gaps| {
-                            gaps.map(|(from, to)| (offset + from, (to - from) as u32))
-                                .collect()
-                        },
-                    ))
-                })
-                .flatten()
-                .collect::<Vec<_>>();
-            if !stale.is_empty() {
-                changed = true;
-                let record = &mut Arc::make_mut(&mut self.heap).initialized;
-                for (at, width) in stale {
-                    record.forget(&start.with_offset(AddressOffset::constant(at)), width);
-                }
+        let stale = objects.initialized_over_gaps(&self.heap.initialized);
+        if !stale.is_empty() {
+            changed = true;
+            let record = &mut Arc::make_mut(&mut self.heap).initialized;
+            for (at, width) in stale {
+                record.forget(&at, width);
             }
         }
         if start.base.is_local_block() {
@@ -468,10 +680,45 @@ impl SymbolicMemory {
             .get(&start.object_base())
             .is_none_or(|held| {
                 held.iter().all(|objects| {
+                    let stride = i64::from(padding.stride);
                     objects.padding == *padding
                         && objects
-                            .placed(start, None)
-                            .is_some_and(|(low, _)| low % i64::from(padding.stride) == 0)
+                            .steps_to(start)
+                            .is_some_and(|(at, step)| step == stride && at % stride == 0)
+                })
+            })
+    }
+
+    /// Whether objects laid out as `padding` from `start` on claim none of the
+    /// padding this memory names there: every gap of it is in one of theirs.
+    pub(in crate::kernel) fn padding_is_within(
+        &self,
+        start: &Address,
+        padding: &ObjectPadding,
+    ) -> bool {
+        if self.padding_lines_up(start, padding) {
+            return true;
+        }
+        let around = PaddedObjects {
+            start: start.clone(),
+            count: None,
+            padding: padding.clone(),
+            written: Arc::from([]),
+        };
+        self.heap
+            .padded_objects
+            .get(&start.object_base())
+            .is_none_or(|held| {
+                held.iter().all(|objects| {
+                    objects.unwritten_gaps().is_some_and(|gaps| {
+                        gaps.iter().all(|&(from, to)| {
+                            let gap = objects.start.with_offset(AddressOffset::add(
+                                objects.start.offset.clone(),
+                                AddressOffset::constant(from),
+                            ));
+                            !around.some_step(&gap, |at| !padding.covers_in_one_gap(at, to - from))
+                        })
+                    })
                 })
             })
     }
@@ -598,26 +845,69 @@ impl SymbolicMemory {
         padded_starts_entering(&base.heap.padded_objects, &self.heap.padded_objects)
     }
 
-    /// Whether every padding byte `earlier` records as written still is.
-    pub(in crate::kernel) fn keeps_written_padding_of(&self, earlier: &Self) -> bool {
+    /// Whether every padding byte that may be unwritten here, and was not
+    /// already so at `earlier`, is one `earlier` does not own, so that nothing
+    /// there reads it. A clause opened since may name the bytes by another
+    /// pointer, or as part of other objects, than `earlier`'s record of them.
+    pub(in crate::kernel) fn keeps_written_padding_of(
+        &self,
+        earlier: &Self,
+        owned: &ResourceContext,
+        assumptions: &PureFactContext,
+    ) -> bool {
         let (before, after) = (&earlier.heap.padded_objects, &self.heap.padded_objects);
         before.diff(after).all(|change| {
             crate::instrumentation::record_deterministic_work(1);
-            let Some(objects) = before.get(change.key()) else {
-                return true;
-            };
-            objects.iter().all(|earlier| {
-                after
-                    .get(change.key())
+            let key = change.key();
+            after.get(key).is_none_or(|objects| {
+                objects
+                    .iter()
+                    .filter(|objects| !before.get(key).is_some_and(|held| held.contains(objects)))
+                    .all(|objects| objects.were_unwritten(before, owned, assumptions))
+            })
+        })
+    }
+}
+
+impl PaddedObjects {
+    /// [`SymbolicMemory::keeps_written_padding_of`] for one record.
+    fn were_unwritten(
+        &self,
+        before: &PaddedObjectMap,
+        owned: &ResourceContext,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let spellings = crate::kernel::functions::padded_object_spellings(&self.start, assumptions);
+        let held = spellings
+            .iter()
+            .flat_map(|start| {
+                before
+                    .get(&start.object_base())
                     .into_iter()
-                    .flat_map(|objects| objects.iter())
-                    .filter(|later| later.names_the_objects_of(earlier))
-                    .all(|later| {
-                        earlier
-                            .written
-                            .iter()
-                            .all(|&(start, end)| later.written_over(start, end))
-                    })
+                    .flat_map(move |held| held.iter().map(move |held| (start, held)))
+            })
+            .collect::<Vec<_>>();
+        if held
+            .iter()
+            .any(|(start, held)| held.holds_unwritten_objects(self, start, assumptions))
+        {
+            return true;
+        }
+        self.unwritten_gaps().is_some_and(|gaps| {
+            gaps.iter().all(|&(from, to)| {
+                let at = |start: &Address, offset| {
+                    start.with_offset(AddressOffset::add(
+                        start.offset.clone(),
+                        AddressOffset::constant(offset),
+                    ))
+                };
+                held.iter().any(|(start, held)| {
+                    held.holds_unwritten(&at(start, from), to - from, assumptions)
+                }) || (from..to).all(|byte| {
+                    owned
+                        .memory_write_range(&at(&self.start, byte), 1, assumptions)
+                        .is_none()
+                })
             })
         })
     }

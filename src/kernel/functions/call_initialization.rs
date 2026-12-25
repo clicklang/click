@@ -84,7 +84,7 @@ pub(super) fn borrowed_outputs(
         );
     }
     let memory = state.memory();
-    let returned = returned_padding(interface, borrowed, assumptions);
+    let returned = returned_padding(memory, interface, borrowed, assumptions);
     let with_padding = |rest: Option<CallInitialization>| {
         if returned.is_empty() {
             return rest;
@@ -366,6 +366,7 @@ fn copied_padding(
 /// The padded objects a call lends out. Its contract promises their fields
 /// back and nothing about their padding.
 fn returned_padding(
+    memory: &SymbolicMemory,
     interface: &FunctionContractInterface,
     borrowed: &[CheckedResourceFact],
     assumptions: &PureFactContext,
@@ -377,22 +378,88 @@ fn returned_padding(
             let segment = interface.resource_requires().get(index)?;
             let padding = segment.term().memory_segment()?.padding()?;
             input.fact.memory_own_range()?;
-            Some(opened_padding(range, padding, assumptions))
+            Some(opened_padding(memory, range, padding, assumptions))
         })
         .collect()
 }
 
-/// The padded objects of a clause that names `range`, at their storage.
+/// The padded objects of a clause that names `range`, where `memory` records
+/// them.
 pub(super) fn opened_padding(
+    memory: &SymbolicMemory,
     range: &MemoryRange,
     padding: &ObjectPadding,
     assumptions: &PureFactContext,
 ) -> (Address, Option<u32>, ObjectPadding) {
-    let count = padding.count_in(range);
-    let start = assumptions
-        .equality_graph
-        .storage_address(&range.start_pointer());
-    (start, count, padding.clone())
+    let start = padding_record_name(memory, &range.start_pointer(), assumptions);
+    (start, padding.count_in(range), padding.clone())
+}
+
+/// The name of `start` that padding there is recorded under: its storage, or
+/// the first name `memory` already names padded objects by. A store to the
+/// object then finds one record.
+fn padding_record_name(
+    memory: &SymbolicMemory,
+    start: &Address,
+    assumptions: &PureFactContext,
+) -> Address {
+    let storage = assumptions.equality_graph.storage_address(start);
+    if storage.base.is_local_block()
+        || !memory.has_padded_objects()
+        || memory.names_padded_objects(&storage)
+    {
+        return storage;
+    }
+    super::unwritten_overlap::base_spellings(start, assumptions)
+        .into_iter()
+        .find(|name| memory.names_padded_objects(name))
+        .unwrap_or(storage)
+}
+
+/// `memory` once a struct assignment has stored unspecified values over the
+/// padding of `destination`. It may keep a byte or copy the source's (C11
+/// 6.2.6.1p6), so only a byte written on both sides of `before` stays written.
+pub(super) fn copy_padding(
+    memory: SymbolicMemory,
+    before: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    source: &Address,
+    destination: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> SymbolicMemory {
+    /// Longer gaps are taken as a whole.
+    const BYTEWISE_LIMIT: u32 = 64;
+    let gaps = super::padding_gaps(layout);
+    let written = |object: &Address, offset: u32, bytes: u32| {
+        let gap = MemoryRange::object(object.offset_by_bytes(offset), bytes.into());
+        memory_range_is_initialized(before, point, &gap, None, None, assumptions)
+    };
+    if gaps
+        .iter()
+        .all(|&(offset, bytes)| written(source, offset, bytes))
+    {
+        return memory;
+    }
+    let start = padding_record_name(before, destination, assumptions);
+    // A local's own padding starts unwritten, and assignment writes none of it.
+    let kept = gaps
+        .iter()
+        .filter(|&&(_, bytes)| bytes <= BYTEWISE_LIMIT && !start.base.is_local_block())
+        .flat_map(|&(offset, bytes)| offset..offset + bytes)
+        .filter(|&byte| written(source, byte, 1) && written(destination, byte, 1))
+        .collect::<Vec<_>>();
+    let Some(padding) = layout
+        .size()
+        .bytes()
+        .and_then(|size| ObjectPadding::of_gaps(size, gaps))
+    else {
+        return memory;
+    };
+    kept.into_iter().fold(
+        memory.with_object_padding(&start, Some(1), &padding),
+        |memory, byte| memory.with_initialized_object(&start.offset_by_bytes(byte), 1),
+    )
 }
 
 /// Check plain memory inputs, deferring symbolic byte ranges to a checked
@@ -532,7 +599,7 @@ fn padding_is_initialized(
         .iter()
         .filter(|start| memory.names_padded_objects(start))
         .all(|start| {
-            if padding.is_some_and(|padding| memory.padding_lines_up(start, padding)) {
+            if padding.is_some_and(|padding| memory.padding_is_within(start, padding)) {
                 return true;
             }
             let initialized = |start: &Address, bytes: u32| {

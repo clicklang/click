@@ -1265,7 +1265,15 @@ pub(super) fn copy_aggregate_fields_from(
     if let Some(size) = layout.size().bytes()
         && !padding_gaps(layout).is_empty()
     {
-        memory = memory.forget_object_values(destination, size, assumptions);
+        memory = call_initialization::copy_padding(
+            memory.forget_object_values(destination, size, assumptions),
+            &source_memory,
+            &source_point.path_link(),
+            source,
+            destination,
+            layout,
+            assumptions,
+        );
     }
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {

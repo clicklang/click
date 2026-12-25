@@ -16148,6 +16148,20 @@ fn affine_index_terms_views(
     Some((atoms, constant))
 }
 
+/// A constant `c` and a step `s` that divides `2^32`, or is it, with `index`
+/// always a whole number of steps from `c`. Only the shape of the term is read.
+pub(in crate::kernel) fn index_residue_view(index: MachineOperandView<'_>) -> (i64, i64) {
+    let Some((atoms, constant)) = affine_index_terms_views(&[(index, 1)]) else {
+        return (0, 1);
+    };
+    // A 32-bit reading of the sum is exact only up to multiples of 2^32.
+    let step = atoms
+        .values()
+        .map(|coefficient| 1i64 << coefficient.trailing_zeros().min(32))
+        .fold(1 << 32, i64::min);
+    (constant.rem_euclid(step), step)
+}
+
 pub(in crate::kernel) fn affine_bitvector_difference_constant_views(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,

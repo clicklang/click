@@ -466,6 +466,14 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
     spellings
 }
 
+/// Every name the facts give the start of a record of padded objects.
+pub(in crate::kernel) fn padded_object_spellings(
+    start: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    base_spellings(start, assumptions)
+}
+
 /// `base_spellings`, and the pointer as spelled from any pointer a constant
 /// away that the facts state equal to another.
 pub(super) fn spellings_on_its_line(

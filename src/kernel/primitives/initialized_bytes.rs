@@ -316,6 +316,22 @@ impl InitializedBytes {
             })
     }
 
+    /// The entries of `block` at an offset that is not a constant.
+    pub(crate) fn symbolic_entries(
+        &self,
+        block: &AddressBase,
+    ) -> impl Iterator<Item = (&Address, u32)> + '_ {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let block = block.clone();
+        self.entries
+            .range((Excluded(constant_start(&block, i64::MAX)), Unbounded))
+            .take_while(move |(address, _)| address.base == block)
+            .map(|(address, length)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (address, *length)
+            })
+    }
+
     /// Whether one run of `block` holds every byte in `start..end`.
     pub(crate) fn covers_interval(
         &self,
