@@ -455,6 +455,7 @@ local libc++ copy, which is not included.
 | 349 | user's session | in a generic C++ method `produces p[0u64..sizeof(T)]` on a `T*` is proved as bytes but read at `Box<int>` as 4 ints: a caller claims memory it never got back | the range's unit depends on the instance | on master 86c7faf888 | FIXED, PR #7966 merged |
 | 350 | A caller shows `defined(n->z)` by checking only where member `z` starts, but the callee may form pointers across all of `z`: malloc(4), then `n->z + 6` in the callee verifies (UB; no wrong value reached). Also across a nested struct. Low to medium. Lane 6, on master 9e636dcb2b and ed28584d6d |  |  |  | OPEN, lane 6 |
 | 351 | A contract's `requires q == n->z` lets the callee form pointers across all of `z` (`q + 6`), though naming `n->z` claims nothing about the block: malloc(4) verifies (UB pointer only; no read, no defined(), no 0 == 1). Low. Masters 2af8df7833, 9e636dcb2b | OPEN, lane 6 after 350 |
+| 352 | 26 | a buffer linked by the same offset on both sides (`requires a + i == o[0] + i; owns a[0..2];`): a call un-writes `o[0]`, the function returns `a` as written; plain `a == o[0]` is refused. Master 86c7faf888, 443d0b9f7a, and with lane 4's first patch | unwritten storage looked up by whole-pointer names | OPEN, lane 4 with 347 |
 
 ## Large findings
 
@@ -2579,3 +2580,4 @@ generated in resource bodies. Speed not measured.
 - 09:34 (real, 12-25): lane 5 FINAL 443d0b9f7a READY for USER: src +629/-73, 46 mdtests; losses mostly one line (have z == p by close();), few none; gains more. Text pr-lane5.md.
 - 09:37 (real, 12-25): #7938 PR head -> 8a8394872f, body updated, CI running, auto-merge OFF; READY for USER (size +371/-96; 7 raise-lower failures; 4 losses). Also row 337's 2 GiB hole reproduced by lane 27.
 - 09:39 (real, 12-25): #7956 bf2cb02553 lane 29: 469 identical, READY. USER asked for nine (7956, 7710, 338, work-count, expand, lane5/331, 328, test wording, 325). Display defect a5d72d4bc6 (+66/-11, lane 22) -> next list, after 338.
+- 09:52 (real, 12-25): #7938 GitHub green on 8a8394872f. Row 352 filed (same offset both sides). Lane 26 sets on lane 5: 0 new false, 59 lost all via linked stored pointers (one line, being confirmed), 145 gained.
