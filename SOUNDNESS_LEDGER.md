@@ -2477,3 +2477,4 @@ generated in resource bodies. Speed not measured.
 - 06:57 (real, 12-25): row 337 index gap fixed (+45/-16 on top of +91/-5): lane 27's 124 programs 0 wrong either way, 45 gained; gate running. ASKED USER. Row 343 not closed by #7959 or 336: lane 4 design. #7959 2023f144a9 clean from lane 28.
 - 07:01 (real, 12-25): later list: C++ write to a by-value record parameter as first statement with any views clause -> internal error; lane 27 recommends declaration identities for C++ parameters (medium, cpp/lowering.rs); also two views + stored scalar on master.
 - 07:04 (real, 12-25): lane 4 YES on #7959 2023f144a9; designs row 343; rechecks #7919 attacks in own target folder.
+- 07:07 (real, 12-25): lane 3 on #7710 bd417b2d9b: 1,072 programs, 172 false on master, 0 on PR; 4 NEW LOSSES not in list (with(parent), hiding resource in parent with field, ensuring arm, break-only loop) -> lane 14 sizes repair; HOLD; TELL USER.
