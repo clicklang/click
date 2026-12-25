@@ -1013,7 +1013,7 @@ fn scalar_record(layout: &RecordLayout, structs: &BTreeMap<String, RecordLayout>
 fn resource_clause(clause: &[Spanned]) -> bool {
     clause.iter().any(|(token, _)| {
         matches!(token, Token::Ident(word)
-            if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out" | "allocates"))
+            if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out" | "allocates"))
     })
 }
 

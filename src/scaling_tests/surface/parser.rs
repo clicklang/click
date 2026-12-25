@@ -36,6 +36,27 @@ fn contract_primaries_do_not_retry_region_selectors() {
 }
 
 #[test]
+fn mixed_resource_products_read_each_operand_once() {
+    let work = [8, 16, 32, 64].map(|count| {
+        let source = vec!["owner(p) * memory(*q)"; count].join(" * ");
+        let mut parser = Parser::new(&source).unwrap();
+        let (product, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.parse_contract_expression().unwrap()
+        });
+        assert!(parser.peek().is_none());
+        // The declared call is expanded later. Its right operand already
+        // needs to be a descriptor when it reaches declaration expansion.
+        assert!(matches!(
+            &product,
+            SyntaxTerm::Multiply(_, rhs) if matches!(rhs.as_ref(), SyntaxTerm::Resource(_))
+        ));
+        assert!(work > 0);
+        work
+    });
+    assert_linear(&work);
+}
+
+#[test]
 fn a_resource_quantity_lookahead_stops_at_its_own_clause() {
     let work = [1, 16, 64, 256].map(|n| {
         let others = "owns page(p); ".repeat(n);

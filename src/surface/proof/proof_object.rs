@@ -559,7 +559,33 @@ struct ProofLocals {
 
 pub(in crate::surface::proof) mod binding_names;
 
+/// The names one written proof scope binds, of every sort. A tactic kept for
+/// later runs in the scope it was written in, whichever proof runs it, so
+/// that scope is kept and restored whole.
+#[derive(Clone, Default)]
+pub(in crate::surface::proof) struct LexicalScope {
+    pub(in crate::surface::proof) values: PersistentBinderMap<SyntaxTerm>,
+    pub(in crate::surface::proof) integers:
+        PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    pub(in crate::surface::proof) algebraics:
+        PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
+}
+
 impl ProofLocals {
+    fn lexical_scope(&self) -> LexicalScope {
+        LexicalScope {
+            values: self.values.clone(),
+            integers: self.integer_values.clone(),
+            algebraics: self.algebraic_values.clone(),
+        }
+    }
+
+    fn set_lexical_scope(&mut self, scope: LexicalScope) {
+        self.set_values(scope.values);
+        self.set_integer_values(scope.integers);
+        self.set_algebraic_values(scope.algebraics);
+    }
+
     fn set_values(&mut self, values: PersistentBinderMap<SyntaxTerm>) {
         self.value_names.update_values(&self.values, &values);
         self.values = values;
@@ -3186,9 +3212,7 @@ type OutcomeMatchArms = PersistentMap<usize, OutcomeMatchSelection>;
 #[derive(Clone)]
 pub(in crate::surface::proof) struct OutcomeMatchSelection {
     pub(in crate::surface::proof) written: usize,
-    pub(in crate::surface::proof) values: PersistentBinderMap<SyntaxTerm>,
-    pub(in crate::surface::proof) integers:
-        PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    pub(in crate::surface::proof) scope: LexicalScope,
 }
 
 pub(in crate::surface::proof) type OutcomeProofData =
@@ -5074,7 +5098,7 @@ impl ExecutionProofPresentation {
         tactic_index: usize,
         source_index: usize,
         tactic: PostExecutionTactic,
-        lexical_bindings: Option<PersistentBinderMap<SyntaxTerm>>,
+        lexical_bindings: Option<LexicalScope>,
     ) {
         let reads_deferred_binding = tactic.reads_deferred_binding(&self.deferred_value_bindings);
         if let PostExecutionTactic::Leaf(leaf) = &tactic {

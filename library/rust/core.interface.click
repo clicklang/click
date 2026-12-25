@@ -67,14 +67,6 @@ fn Vec::len<T>(v: &Vec<T>) -> usize {
     ensures result == click::rust::vec::len(old(*v));
 }
 
-// Rust panics unless the index is in bounds.
-fn Vec::index<T>(v: &Vec<T>, i: usize) -> T {
-    views *v;
-    views Vec<T>(*v);
-    requires i < click::rust::vec::len(*v);
-    ensures result == click::rust::vec::get(old(*v), i);
-}
-
 // `<[T]>::swap(s, a, b)`: it owns the slice, Rust panics unless both
 // indices are in bounds, and the two elements are exchanged while every
 // other element is unchanged.
