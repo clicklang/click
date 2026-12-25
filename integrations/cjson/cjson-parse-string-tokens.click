@@ -212,7 +212,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
     apply(integer::uint8_pointer_add_associate_uint64(input_buffer->content, start, stop - start));
     have start + (stop - start) == stop by { close(); }
     have same_allocation(input_buffer->content + input_buffer->offset, program::input_end) by { close(); }
-    have program::input_end == (input_buffer->content + input_buffer->offset) + (stop - start) by { close(); }
+    have program::input_end == (input_buffer->content + input_buffer->offset) + (stop - start) by { rewrite(input_buffer->content + input_buffer->offset, input_buffer->content + start); rewrite((input_buffer->content + start) + (stop - start), input_buffer->content + (start + (stop - start))); rewrite(start + (stop - start), stop); close(); }
     have program::input_end != 0 by { close(); }
     have input_buffer->content + input_buffer->offset != 0 by { close(); }
     apply(cursor_distance(input_buffer->content + input_buffer->offset, program::input_end, stop - start));
@@ -298,7 +298,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
             have program::input_pointer == input_buffer->content + p by { close(); }
             apply(size_nonnegative(decoded(text, start, to_nat(loop(1).iterations))));
             have 0 <= to_integer(program::output_pointer - program::output) by { close(); }
-            have to_integer(w) == to_integer(program::output_pointer - program::output) by { close(); }
+            apply(nonnegative_cast(program::output_pointer - program::output)); have to_integer(w) == to_integer(program::output_pointer - program::output) by { rewrite(w, ((program::output_pointer - program::output) as uint64)); close(); }
             have to_integer(w) == size(decoded(text, start, t)) by { rewrite(t, to_nat(loop(1).iterations)); close(); }
             have program::output_pointer == program::output + w by { close(); }
             have p <= stop by { close(); }
@@ -412,7 +412,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
             have program::input_pointer == input_buffer->content + p by { close(); }
             apply(size_nonnegative(decoded(text, start, to_nat(iterations))));
             have 0 <= to_integer(program::output_pointer - program::output) by { close(); }
-            have to_integer(w) == to_integer(program::output_pointer - program::output) by { close(); }
+            apply(nonnegative_cast(program::output_pointer - program::output)); have to_integer(w) == to_integer(program::output_pointer - program::output) by { rewrite(w, ((program::output_pointer - program::output) as uint64)); close(); }
             have to_integer(w) == size(decoded(text, start, t)) by { rewrite(t, to_nat(iterations)); close(); }
             have program::output_pointer == program::output + w by { close(); }
             have p <= stop by { close(); }
@@ -461,7 +461,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
             branch {
                 true => {
                     finish();
-                    have byte_at(text, to_integer(p)) != 92 by { close(); }
+                    have byte_at(text, to_integer(p)) != 92 by { rewrite(byte_at(text, to_integer(p)), program::input_pointer[0]); close(); }
                     apply(literal_token(text, to_integer(p), to_integer(stop)));
                     have separate(memory(input_buffer->content[0u64..input_buffer->length]), memory(output_pointer)) by { close(); }
                     have separate(memory(input_buffer->content[0u64..input_buffer->length]), memory(input_pointer)) by { close(); }
@@ -795,6 +795,9 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have w + 1u64 <= count + 2u64 by { close(); }
                                 have w + 1u64 <= program::allocation_length + 1u64 by { rewrite(program::allocation_length + 1u64, count + 2u64); close(); }
                                 have to_integer(w + 1u64) <= 9223372036854775807 by { deduce(to_integer(w + 1u64) <= to_integer(count) + 2, to_integer(count) <= 2147483647); }
+                                have program::output != 0 by { close(); }
+                                have program::output_pointer != 0 by { rewrite(program::output_pointer, program::output + (w + 1u64)); close(); }
+                                have w + 1u64 <= 9223372036854775807u64 by { close(); }
                                 apply(cursor_distance(program::output, program::output_pointer, w + 1u64));
                                 have program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) by { rewrite(((program::output_pointer - program::output) as uint64), w + 1u64); close(); }
                                 have to_integer(program::output_pointer - program::output) == to_integer(w) + 1 by { close(); }
@@ -899,6 +902,9 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                     have w + 2u64 <= count + 2u64 by { close(); }
                                     have w + 2u64 <= program::allocation_length + 1u64 by { rewrite(program::allocation_length + 1u64, count + 2u64); close(); }
                                     have to_integer(w + 2u64) <= 9223372036854775807 by { deduce(to_integer(w + 2u64) <= to_integer(count) + 2, to_integer(count) <= 2147483647); }
+                                    have program::output != 0 by { close(); }
+                                    have program::output_pointer != 0 by { rewrite(program::output_pointer, program::output + (w + 2u64)); close(); }
+                                    have w + 2u64 <= 9223372036854775807u64 by { close(); }
                                     apply(cursor_distance(program::output, program::output_pointer, w + 2u64));
                                     have program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) by { rewrite(((program::output_pointer - program::output) as uint64), w + 2u64); close(); }
                                     have to_integer(program::output_pointer - program::output) == to_integer(w) + 2 by { close(); }
@@ -1015,6 +1021,9 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                         have w + 3u64 <= count + 2u64 by { close(); }
                                         have w + 3u64 <= program::allocation_length + 1u64 by { rewrite(program::allocation_length + 1u64, count + 2u64); close(); }
                                         have to_integer(w + 3u64) <= 9223372036854775807 by { deduce(to_integer(w + 3u64) <= to_integer(count) + 2, to_integer(count) <= 2147483647); }
+                                        have program::output != 0 by { close(); }
+                                        have program::output_pointer != 0 by { rewrite(program::output_pointer, program::output + (w + 3u64)); close(); }
+                                        have w + 3u64 <= 9223372036854775807u64 by { close(); }
                                         apply(cursor_distance(program::output, program::output_pointer, w + 3u64));
                                         have program::output_pointer == program::output + ((program::output_pointer - program::output) as uint64) by { rewrite(((program::output_pointer - program::output) as uint64), w + 3u64); close(); }
                                         have to_integer(program::output_pointer - program::output) == to_integer(w) + 3 by { close(); }
@@ -1449,7 +1458,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have program::input_pointer == input_buffer->content + ((program::input_pointer - input_buffer->content) as uint64) by { rewrite(((program::input_pointer - input_buffer->content) as uint64), p); close(); }
                                 have 0 <= to_integer(program::input_pointer - input_buffer->content) by { close(); }
                                 have to_integer(program::input_pointer - input_buffer->content) == token_start(text, start, t) by { close(); }
-                                have token_start(text, start, t) < to_integer(stop) by { close(); }
+                                have to_integer(p) < to_integer(stop) by { close(); } have token_start(text, start, t) < to_integer(stop) by { rewrite(token_start(text, start, t), to_integer(p)); close(); }
                                 have not token_ok(text, token_start(text, start, t), to_integer(stop)) by { rewrite(token_start(text, start, t), to_integer(p)); close(); }
                                 have exists (t: Nat) { to_integer(program::input_pointer - input_buffer->content) == token_start(text, start, t) and token_start(text, start, t) < to_integer(stop) and tokens_ok(text, start, t, to_integer(stop)) and not token_ok(text, token_start(text, start, t), to_integer(stop)) } by { witness(t); close(); }
                                 step();
@@ -1474,6 +1483,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                             apply(closes_nat(text, to_integer(p) + token_length(text, to_integer(p)), to_integer(count) - steps_before(text, start, t) - token_steps(text, to_integer(p)), to_integer(stop)));
                             have to_integer((program::sequence_length as uint64)) == token_length(text, to_integer(p)) by { close(); }
                             have to_integer(p) + to_integer((program::sequence_length as uint64)) <= to_integer(stop) by { rewrite(to_integer((program::sequence_length as uint64)), token_length(text, to_integer(p))); close(); }
+                            have to_integer(p) + to_integer((program::sequence_length as uint64)) <= 18446744073709551615 by { have to_integer(stop) <= 18446744073709551615 by { close(); } deduce(to_integer(p) + to_integer((program::sequence_length as uint64)) <= to_integer(stop), to_integer(stop) <= 18446744073709551615); }
                             apply(integer::uint64_add_to_integer(p, (program::sequence_length as uint64)));
                             have exists (r: uint64) { r == p + (program::sequence_length as uint64) } by { witness(p + (program::sequence_length as uint64)); close(); }
                             let r = obtain(exists (r: uint64) { r == p + (program::sequence_length as uint64) });
@@ -1984,7 +1994,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                                 have program::input_pointer == input_buffer->content + ((program::input_pointer - input_buffer->content) as uint64) by { rewrite(((program::input_pointer - input_buffer->content) as uint64), p); close(); }
                                 have 0 <= to_integer(program::input_pointer - input_buffer->content) by { close(); }
                                 have to_integer(program::input_pointer - input_buffer->content) == token_start(text, start, t) by { close(); }
-                                have token_start(text, start, t) < to_integer(stop) by { close(); }
+                                have to_integer(p) < to_integer(stop) by { close(); } have token_start(text, start, t) < to_integer(stop) by { rewrite(token_start(text, start, t), to_integer(p)); close(); }
                                 have not token_ok(text, token_start(text, start, t), to_integer(stop)) by { rewrite(token_start(text, start, t), to_integer(p)); close(); }
                                 have exists (t: Nat) { to_integer(program::input_pointer - input_buffer->content) == token_start(text, start, t) and token_start(text, start, t) < to_integer(stop) and tokens_ok(text, start, t, to_integer(stop)) and not token_ok(text, token_start(text, start, t), to_integer(stop)) } by { witness(t); close(); }
                                 step();
