@@ -1,0 +1,1 @@
+{"units":{"v":{"language":"rust","sources":{"borrow.rs":{}},"crate":{"name":"borrow","edition":"2024","features":[],"roots":["borrow::put","borrow::look","borrow::mess","borrow::lend","borrow::bad","borrow::val"],"files":["borrow.rs"]}}}}
