@@ -423,7 +423,7 @@ fn settling_loaded_ranges_is_one_lookup_per_range() {
                     let point = state.program_point().for_exact_read();
                     let place = crate::kernel::Load::at(point, &record(index)).address();
                     let range = crate::kernel::test_terms::int32_literal_range(place, 0, 1);
-                    (true, vec![range])
+                    vec![range]
                 })
                 .collect::<Vec<_>>()
         };
@@ -435,7 +435,7 @@ fn settling_loaded_ranges_is_one_lookup_per_range() {
                 kept.member_holding(cell, 8, &assumptions).is_some()
             });
         });
-        for ((_, earlier), (_, later)) in earlier.iter().zip(&later) {
+        for (earlier, later) in earlier.iter().zip(&later) {
             assert_eq!(earlier[0].base(), later[0].base());
         }
         work
