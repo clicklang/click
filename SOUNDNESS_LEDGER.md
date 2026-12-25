@@ -2710,3 +2710,4 @@ generated in resource bodies. Speed not measured.
 - 14:48 (real, 12-25): 347 patch closes 342, 345, 347, 352, 353 (NOT 307). Follow-up +11/-3 (a45c77287a followup-stored-padding.patch) recovers w=o[k]+i form; lane 26 attacks.
 - 14:49 (real, 12-25): #7710 repair WORKS (lane 14 db766d8e4d, +82/-97 on top of 9a71784188): 64/64 right, leaks refused incl. row 361, 2,100 random ok; gate etc. running; then lane 10 attacks. Remove item 8 from body if merged in.
 - 14:50 (real, 12-25): 347 patch ON HOLD: refiles padded objects per statement (~35 units x struct x load); lane 4 mends; lane 5 asked to check its own fix (#10) for the same.
+- 14:51 (real, 12-25): row 355 attacked (lane 18): 0 false; more losses: 'and', result-x==0 arithmetic, sibling modules; lane 11 asked to recover cheaply.
