@@ -2435,3 +2435,4 @@ generated in resource bodies. Speed not measured.
 - 05:47 (real, 12-25): lane 19: combined five gate 11,108 pass. Clippy on master: 5 errors (4 from #7942, 1 from user's c866e35697) -> lane 22's branch. RULE: Clippy all targets before every PR. Lane 19 next: projects + Clippy on #7955+#7956.
 - 05:48 (real, 12-25): lane 15 work-count fix: flaky test 7/10 fails -> 0/10; one expression in integer.rs + 1 test; 3 units still vary. Gate then USER.
 - 05:55 (real, 12-25): lane 5 head 08e6d2dae0, part C redesigned (call returning exactly the unwritten range drops the mark), +583/-61 src; store-after-fill now verifies. Audit, 2,784 comparison, gate running; attacks 26, 3, 28. #7955 in queue.
+- 05:58 (real, 12-25): lane 29 on #7956: 138/142 closed, 114 twins kept; open: program compares addresses (if (p == &s)) -> lane 21 adds if <=15 lines, else document. Lane 11: 338 generic store case = false theorem only, no closed program.
