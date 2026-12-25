@@ -32674,3 +32674,71 @@ void* f(uint8** b, uint8* p) {
     let unwritten = source.replace("defined(b[0])", "defined(q[0])");
     assert!(verify_c_sources(&unwritten, &program).is_err());
 }
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay machine arguments over a theorem's Integer parameter"]
+fn machine_tactics_accept_calls_over_integers_but_not_bare_integers() {
+    let source = r#"function g(j: Integer) -> uint64 { 0u64 }
+theorem t(m: Integer) {
+    requires forall (k: uint64) { k <= k };
+    ensures exists (w: uint64) { w == g(m) } by {
+        instantiate(forall (k: uint64) { k <= k }, g(m));
+        witness(g(m));
+        close();
+    }
+}"#;
+    let claim = crate::surface::claim_labels::claim(source, &[], "ensures exists");
+    let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
+    replay_expanded_theorem(source, &expanded, &claim).unwrap();
+    for (call, bare, expected) in [
+        ("}, g(m));", "}, m);", "is an Integer binding"),
+        (
+            "witness(g(m))",
+            "witness(m)",
+            "expected uint64, got Integer",
+        ),
+    ] {
+        let refusal = verify_click_theorems(&source.replace(call, bare))
+            .err()
+            .expect("a bare Integer cannot open a machine binder");
+        let report = refusal.concise_report();
+        assert!(report.contains(expected), "{report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay machine arguments over obtained, current and exited loop counts"]
+fn machine_tactics_resolve_the_integers_in_scope_at_each_step() {
+    let program = [("loop.c", "int f(int x) { while (x > 0) x--; return x; }")];
+    let source = r#"verifying "loop.c";
+function g(j: Integer) -> uint64 { 0u64 }
+int f(int x) {
+    requires x >= 0;
+    requires forall (k: uint64) { k <= k };
+    requires exists (m: Integer) { m == 0 };
+    ensures result == 0;
+} by {
+    let m = obtain(exists (m: Integer) { m == 0 });
+    instantiate(forall (k: uint64) { k <= k }, g(m));
+    have exists (k: uint64) { k == g(m) } by { witness(g(m)); close(); }
+    loop {
+        invariant x >= 0;
+        invariant 0 <= iterations;
+        decreases x;
+        maintain by {
+            instantiate(forall (k: uint64) { k <= k }, g(iterations));
+            have exists (k: uint64) { k == g(iterations) } by { witness(g(iterations)); close(); }
+            step();
+        }
+    }
+    instantiate(forall (k: uint64) { k <= k }, g(loop(0).iterations));
+    have exists (k: uint64) { k == g(loop(0).iterations) } by {
+        witness(g(loop(0).iterations));
+        close();
+    }
+    step();
+}"#;
+    checked_branch_expansion(source, &program, "ensures result == 0;");
+}

@@ -1804,28 +1804,14 @@ impl<'a> Proof<'a> {
                 Vec::new(),
             ));
         }
-        let values = parameter_values(view.parameter_binding)
-            .map_err(|error| self.step_error(error.message))?;
-        let array_refs = array_refs_for_parameters(
-            view.parameter_binding.parameters,
-            &values,
-            &view.fixed_state.state.program_point(),
-        );
-        let (values, array_refs) =
-            contract_environment_at_state(&values, &array_refs, view.fixed_state.state);
-        let value = evaluate_witness_tactic_value(
-            &checked_witness,
-            view.claim_label,
-            0,
-            view.tactic_index,
-            ContractEnvironment::new(&values, &array_refs),
-            view.fixed_state.pre_state,
-            view.fixed_state.state,
-            view.fixed_state.result,
-            self.facts().assumptions(),
-            view.spec_definitions,
-            view.fixed_state.recorded_states,
-        )?;
+        let value = self
+            .evaluate_program_argument_at(checked_witness.value(), view)
+            .map_err(|message| {
+                ClickError::new(format!(
+                    "`witness` failed for `{}` path 0, tactic {}: could not evaluate witness value: {message}",
+                    view.claim_label, view.tactic_index
+                ))
+            })?;
         let bounded = super::bounded_existential(&goal);
         let goal =
             apply_witness_tactic(value, goal, bounded, view.claim_label, 0, view.tactic_index)?;
@@ -1838,14 +1824,47 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    fn evaluate_theorem_program_value<'n>(
+    /// The result must be a program value. A call producing that value
+    /// can still take mathematical arguments from this proof's scope.
+    fn evaluate_program_argument_at(
+        &self,
+        expression: &SyntaxTerm,
+        view: FixedStateOperationView<'_>,
+    ) -> Result<crate::kernel::ExecutionValue, String> {
+        let names = contract_expression_referenced_names(expression);
+        let (values, array_refs) =
+            contract_environment_for_names(view.parameter_binding, &names, view.fixed_state.state)
+                .map_err(|error| error.message)?;
+        let mut integers = self.state().locals().integer_values.clone();
+        for name in &names {
+            if let Some(count) = view.fixed_state.recorded_states.loop_iterations_named(name) {
+                integers.insert(
+                    name.clone(),
+                    crate::kernel::SpecIntegerExpression::Term(count.into()),
+                );
+            }
+        }
+        capture_fixed_state_retained_expression_with_guards(
+            expression,
+            self.facts().assumptions(),
+            ContractEnvironment::new(&values, &array_refs),
+            self.local_algebraic_values().clone(),
+            &integers,
+            view.fixed_state,
+            view.spec_definitions,
+            &BTreeSet::new(),
+        )
+        .map(|(root, _)| crate::kernel::ExecutionValue::Shared(root))
+    }
+
+    fn evaluate_theorem_program_value(
         &self,
         context: &PureProofContext<'_>,
         expression: &SyntaxTerm,
-        names: impl Iterator<Item = &'n String> + Clone,
     ) -> Result<crate::kernel::ExecutionValue, String> {
+        let names = contract_expression_referenced_names(expression);
         let values = names
-            .clone()
+            .iter()
             .filter_map(|name| {
                 context
                     .theorem_context
@@ -1855,7 +1874,7 @@ impl<'a> Proof<'a> {
             })
             .collect();
         let arrays = names
-            .clone()
+            .iter()
             .filter_map(|name| {
                 context
                     .theorem_context
@@ -1864,7 +1883,14 @@ impl<'a> Proof<'a> {
                     .map(|value| (name.clone(), value.clone()))
             })
             .collect();
+        let mut integers = context.theorem_context.integer_values.clone();
+        for name in &names {
+            if let Some(value) = self.state().locals().integer_values.get(name) {
+                integers.insert(name.clone(), value.clone());
+            }
+        }
         let algebraic_values = names
+            .iter()
             .filter_map(|name| {
                 self.known_algebraic_value(name)
                     .cloned()
@@ -1878,15 +1904,42 @@ impl<'a> Proof<'a> {
             })
             .collect();
         let state = ExecutionState::at_point(&context.theorem_context.point);
-        evaluate_fixed_state_program_value(
+        capture_fixed_state_retained_expression_with_guards(
             expression,
             self.facts().assumptions(),
             ContractEnvironment::new(&values, &arrays),
             algebraic_values,
+            &integers,
             FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
             context.spec_definitions,
             &BTreeSet::new(),
         )
+        .map(|(root, _)| crate::kernel::ExecutionValue::Shared(root))
+    }
+
+    /// Distinguish a bare mathematical Integer from a machine expression
+    /// which only mentions one, such as a call taking an Integer argument.
+    fn bare_integer_argument(
+        &self,
+        context: &PureProofContext<'_>,
+        expression: &SyntaxTerm,
+    ) -> Option<SurfaceBinder> {
+        let binder = match expression {
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => SurfaceBinder::from(name.clone()),
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Generated(id),
+            )) => SurfaceBinder::from(*id),
+            _ => return None,
+        };
+        self.state()
+            .locals()
+            .integer_values
+            .get(&binder)
+            .or_else(|| context.theorem_context.integer_values.get(&binder))
+            .map(|_| binder)
     }
 
     fn apply_pure_machine_witness(
@@ -1902,19 +1955,8 @@ impl<'a> Proof<'a> {
         let checked_witness = ProofWitness::single(
             self.substitute_fixed_state_locals_in_expression(witness.value())?,
         );
-        let integer_bindings = &context.theorem_context.integer_values;
         let non_machine_type = match checked_witness.value() {
-            SyntaxTerm::Binding(name)
-                if integer_bindings.get(name).is_some()
-                    || self.local_integer_values().get(name).is_some() =>
-            {
-                Some("Integer".to_owned())
-            }
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                name @ crate::kernel::BindingName::Generated(_),
-            )) if integer_bindings.get(name).is_some()
-                || self.local_integer_values().get(name).is_some() =>
-            {
+            expression if self.bare_integer_argument(context, expression).is_some() => {
                 Some("Integer".to_owned())
             }
             SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
@@ -1948,9 +1990,8 @@ impl<'a> Proof<'a> {
         // Capture only the written value using the theorem's retained memory
         // and lexical bindings, then use the same typed instantiation as a
         // fixed-state witness. No assumption or proof of the body is added.
-        let names = contract_expression_referenced_names(checked_witness.value());
         let value = self
-            .evaluate_theorem_program_value(context, checked_witness.value(), names.iter())
+            .evaluate_theorem_program_value(context, checked_witness.value())
             .map_err(|message| {
                 self.step_error(format!("could not evaluate witness value: {message}"))
             })?;
@@ -2291,65 +2332,18 @@ impl<'a> Proof<'a> {
     ) -> Result<StoredProgramValue, ClickError> {
         let argument = self.substitute_fixed_state_locals_in_expression(written_argument)?;
         let value = if let ProofContext::Pure(context) = self.context.as_ref() {
-            let mut binders = BinderSet::new();
-            collect_contract_expression_referenced_binders(&argument, &mut binders);
-            let mut names = Vec::new();
-            for binder in binders {
-                if self.local_integer_values().get(&binder).is_some()
-                    || context
-                        .theorem_context
-                        .integer_values
-                        .get(&binder)
-                        .is_some()
-                {
-                    let name = binder.written().map_or_else(
-                        || {
-                            crate::surface::diagnostics::describe_contract_expression(
-                                written_argument,
-                            )
-                        },
-                        str::to_owned,
-                    );
-                    return Err(self.step_error(format!(
-                        "expected a program value; `{name}` is an Integer binding"
-                    )));
-                }
-                if let SurfaceBinder::Written(name) = binder {
-                    names.push(name);
-                }
+            if let Some(binder) = self.bare_integer_argument(context, &argument) {
+                let name = binder.written().map_or_else(
+                    || crate::surface::diagnostics::describe_contract_expression(written_argument),
+                    str::to_owned,
+                );
+                return Err(self.step_error(format!(
+                    "expected a program value; `{name}` is an Integer binding"
+                )));
             }
-            self.evaluate_theorem_program_value(context, &argument, names.iter())
+            self.evaluate_theorem_program_value(context, &argument)
         } else {
-            let view = self.instantiate_operation_view()?;
-            let parameter_values = parameter_values(view.parameter_binding)
-                .map_err(|error| self.step_error(error.message))?;
-            let array_refs = array_refs_for_parameters(
-                view.parameter_binding.parameters,
-                &parameter_values,
-                &view.fixed_state.state.program_point(),
-            );
-            let (values, array_refs) = contract_environment_at_state(
-                &parameter_values,
-                &array_refs,
-                view.fixed_state.state,
-            );
-            let algebraic_values = contract_expression_referenced_names(&argument)
-                .into_iter()
-                .filter_map(|name| {
-                    self.known_algebraic_value(&name)
-                        .cloned()
-                        .map(|value| (name, value))
-                })
-                .collect();
-            evaluate_fixed_state_program_value(
-                &argument,
-                self.facts().assumptions(),
-                ContractEnvironment::new(&values, &array_refs),
-                algebraic_values,
-                view.fixed_state,
-                view.spec_definitions,
-                &BTreeSet::new(),
-            )
+            self.evaluate_program_argument_at(&argument, self.instantiate_operation_view()?)
         }
         .map_err(|message| {
             self.step_error(format!(
