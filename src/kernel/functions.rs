@@ -3880,6 +3880,22 @@ fn execute_verified_function_applications_with_suspension(
         // An unnamed byte projection can still have a checked resource
         // bound. Separate that bound from the entire retained borrow frame.
         let caller_borrows = caller_state.borrow_ledger();
+        // The call writes what its bound covers in the caller's state here.
+        let described = |requirement: Proposition| match requirement {
+            Proposition::ResourceSeparate { left, right } => {
+                let describe = |resource: &Resource| {
+                    Box::new(resource.described_in(
+                        &interface.composite_resource_definitions,
+                        &caller_state.description(),
+                    ))
+                };
+                Proposition::ResourceSeparate {
+                    left: describe(&left),
+                    right: describe(&right),
+                }
+            }
+            other => other,
+        };
         let first_write_ordinal = interface.contract_requires().len();
         let written_write_requirements = transfer.written_write_bounds.as_ref().map(|bounds| {
             let site = Arc::new(call_site());
@@ -3891,7 +3907,8 @@ fn execute_verified_function_applications_with_suspension(
                     let mut requirement = match bound {
                         Resource::Memory(range) => ledger.memory_access_requirement(range),
                         _ => ledger.resource_access_requirement(bound),
-                    }?;
+                    }
+                    .map(described)?;
                     if let Some(guard) = guard {
                         requirement =
                             Proposition::Implies(Box::new(guard.clone()), Box::new(requirement));
@@ -3921,6 +3938,7 @@ fn execute_verified_function_applications_with_suspension(
                         && interface.construction_parameter().is_none()
                 })
                 .and_then(|bound| ledger.resource_access_requirement(bound))
+                .map(described)
             else {
                 paths.push(FunctionPath::new(
                     FunctionOutcome::RuntimeError(RuntimeError::UnboundedWriteWithLiveView {
@@ -9030,10 +9048,12 @@ pub(crate) fn storage_writes_outside_owned_footprint(
         }
     };
     let mut outside = Vec::new();
+    let joined = JoinedFootprint::new(&owned, entry.memory());
     for (pointer, write_extent) in storage_writes {
         let within = match write_extent {
             crate::kernel::AccessExtent::Bytes(write_bytes) => {
                 storage_write_within_owned_footprint(pointer, *write_bytes, &owned, assumptions)
+                    || joined.covers(&MemoryRange::of_access(pointer, *write_extent), assumptions)
             }
             // A whole object of abstract size lies in an owned range that
             // covers it.
@@ -9054,9 +9074,6 @@ pub(crate) fn storage_writes_outside_owned_footprint(
             });
         }
     }
-    // Most writes fit one declared range. Build the indexed union only when
-    // a summary crosses adjacent owned fields; it grants no new resources.
-    let joined_owned = std::cell::OnceCell::new();
     for range in storage_summaries {
         if !owned.iter().any(|parent| {
             super::assumptions::memory_range_shallowly_contained_with_facts(
@@ -9064,17 +9081,96 @@ pub(crate) fn storage_writes_outside_owned_footprint(
                 parent,
                 assumptions,
             )
-        }) && !joined_owned
-            .get_or_init(|| {
-                ResourceContext::new()
-                    .unchecked_with_facts(owned.iter().cloned().map(ResourceFact::own_memory))
-            })
-            .satisfies_fact(&ResourceFact::own_memory(range.clone()), assumptions)
+        }) && !joined.covers(range, assumptions)
         {
             outside.push(StorageWriteOutsideFootprint::Range(range.clone()));
         }
     }
     Ok(Some(outside))
+}
+
+/// The union of a footprint's ranges, one for each object: separate objects do
+/// not join, whatever addresses the facts give them, since no pointer into one
+/// reaches the other. Most writes fit one range, so it is built only when one
+/// crosses adjacent fields; it grants no new resources.
+pub(in crate::kernel) struct JoinedFootprint<'a> {
+    ranges: &'a [MemoryRange],
+    memory: &'a SymbolicMemory,
+    /// The ranges written from one base.
+    spelled: std::cell::OnceCell<JoinedRanges>,
+    /// The ranges the facts place in one block, as a parameter equal to a
+    /// global is. Another object may start where the block ends, so these
+    /// cover only what the block holds.
+    placed: std::cell::OnceCell<JoinedRanges>,
+}
+
+type JoinedRanges = std::collections::BTreeMap<AddressBase, ResourceContext>;
+
+impl<'a> JoinedFootprint<'a> {
+    pub(in crate::kernel) fn new(ranges: &'a [MemoryRange], memory: &'a SymbolicMemory) -> Self {
+        Self {
+            ranges,
+            memory,
+            spelled: std::cell::OnceCell::new(),
+            placed: std::cell::OnceCell::new(),
+        }
+    }
+
+    pub(in crate::kernel) fn covers(
+        &self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let storage = |range: &MemoryRange| {
+            assumptions
+                .equality_graph
+                .storage_address(&range.start_pointer())
+        };
+        let covered = |joined: &JoinedRanges, block: &AddressBase| {
+            joined.get(block).is_some_and(|joined| {
+                joined.satisfies_fact(&ResourceFact::own_memory(range.clone()), assumptions)
+            })
+        };
+        let spelled = self
+            .spelled
+            .get_or_init(|| self.joined_by(|range| range.base().base.clone()));
+        if covered(spelled, &range.base().base) {
+            return true;
+        }
+        let start = storage(range);
+        let within_block = start.offset.as_const().is_some_and(|offset| {
+            offset >= 0
+                && range
+                    .constant_byte_count()
+                    .and_then(|bytes| offset.checked_add(i64::from(bytes)))
+                    .zip(
+                        self.memory
+                            .block_allocation_size(&start.base)
+                            .and_then(|size| size.constant_bytes()),
+                    )
+                    .is_some_and(|(end, size)| end <= i64::from(size))
+        });
+        within_block
+            && covered(
+                self.placed
+                    .get_or_init(|| self.joined_by(|range| storage(range).base.clone())),
+                &start.base,
+            )
+    }
+
+    fn joined_by(&self, block_of: impl Fn(&MemoryRange) -> AddressBase) -> JoinedRanges {
+        let mut blocks = std::collections::BTreeMap::<_, Vec<_>>::new();
+        for range in self.ranges {
+            blocks
+                .entry(block_of(range))
+                .or_default()
+                .push(ResourceFact::own_memory(range.clone()));
+        }
+        blocks
+            .into_iter()
+            .map(|(block, facts)| (block, ResourceContext::new().unchecked_with_facts(facts)))
+            .collect()
+    }
 }
 
 fn storage_write_within_owned_footprint(
@@ -13218,33 +13314,44 @@ fn string_literal_instance_constant(
     })
 }
 
-/// Whether `fact` is a composite every piece of whose checked one-level
-/// expansion is a range of string-literal bytes, and whose body facts those
-/// bytes decide: a composite over read-only storage that holds by
-/// construction, such as `cstr_at(p, len)` with `p` into a literal.
-fn string_literal_composite_holds(
+/// What a composite over string-literal bytes gives a call that views it.
+enum LiteralCompositeView {
+    Holds,
+    /// The bytes are the literal's, but this body fact is not established.
+    Unestablished(Box<UnestablishedCompositeFact>),
+    /// The pieces lie in two literals, which can share storage.
+    TwoLiterals,
+}
+
+/// The view a call takes of `fact` when every piece of its checked one-level
+/// expansion is a range of string-literal bytes, such as `cstr_at(p, len)`
+/// with `p` into a literal. It holds when those bytes, or facts the caller
+/// established, decide each body fact. `None` when some piece is not a
+/// literal's.
+fn string_literal_composite_view(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<bool> {
+) -> ExecutionResult<Option<LiteralCompositeView>> {
     let Resource::Composite { name, arguments } = fact.resource() else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(definition) = definitions
         .iter()
         .find(|definition| definition.name() == name)
     else {
-        return Ok(false);
+        return Ok(None);
     };
     if definition.is_recursive()
         || definition.owns_population_authority()
         || !definition.witnesses().is_empty()
         || !definition.facts_are_borrow_stable()
     {
-        return Ok(false);
+        return Ok(None);
     }
+    let written_arguments = arguments;
     let arguments =
         ResourceFieldValues::from_stored(string_literal_instance_fields(arguments, assumptions));
     let literal_pointer = |argument: ResourceFieldValue<'_>| {
@@ -13256,7 +13363,7 @@ fn string_literal_composite_holds(
             || literal_pointer(argument)
     });
     if !pointers_are_literal || !arguments.iter().any(literal_pointer) {
-        return Ok(false);
+        return Ok(None);
     }
     let owned = ResourceFact::own(Resource::Composite {
         name: name.clone(),
@@ -13265,46 +13372,47 @@ fn string_literal_composite_holds(
     let Some((frontier, written)) =
         unheld_composite_frontier(&owned, definitions, state, assumptions)
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    let within_literals = !frontier.is_empty()
-        && frontier.iter().all(|piece| {
-            let Some(range) = piece.memory_range() else {
-                return false;
-            };
-            let base = range.start_pointer();
-            let AddressBase::StringLiteral { bytes: literal, .. } = &base.base else {
-                return false;
-            };
-            match (base.offset.as_const(), range.constant_byte_count()) {
-                (Some(start), Some(length)) => {
-                    start >= 0
-                        && start
-                            .checked_add(i64::from(length))
-                            .is_some_and(|end| end <= literal.len() as i64)
-                }
-                _ => false,
-            }
-        });
-    if !within_literals
-        || !written_pieces_are_separate(&written, assumptions, |base| match base {
-            AddressBase::StringLiteral { bytes, .. } => {
-                u32::try_from(bytes.len()).ok().map(AllocationSize::int32)
-            }
-            _ => None,
-        })
-    {
-        return Ok(false);
+    // Every written piece is spent from its literal's whole block, so the
+    // bytes lie in the literal and are named once. A length may be a term the
+    // caller's facts bound.
+    let literal_size = |base: &AddressBase| match base {
+        AddressBase::StringLiteral { bytes, .. } => {
+            u32::try_from(bytes.len()).ok().map(AllocationSize::int32)
+        }
+        _ => None,
+    };
+    if frontier.is_empty() {
+        return Ok(None);
     }
-    composite_definition_facts_hold(
-        definition,
-        &arguments,
-        state,
-        assumptions,
-        budget,
-        CompositeFactCheck::Assembly(&mut None),
-    )
+    if names_two_string_literals(&written, assumptions) {
+        return Ok(Some(LiteralCompositeView::TwoLiterals));
+    }
+    if !whole_blocks_cover_pieces(&written, assumptions, literal_size) {
+        return Ok(None);
+    }
+    // The bytes decide the facts at the literal's own name. A fact the caller
+    // established is about the pointer it passed.
+    let mut unestablished = None;
+    for arguments in [&arguments, written_arguments] {
+        unestablished = None;
+        if composite_definition_facts_hold(
+            definition,
+            arguments,
+            state,
+            assumptions,
+            budget,
+            CompositeFactCheck::Assembly(&mut unestablished),
+        )? {
+            return Ok(Some(LiteralCompositeView::Holds));
+        }
+    }
+    Ok(unestablished.map(|fact| LiteralCompositeView::Unestablished(Box::new(fact))))
 }
+
+const TWO_LITERALS_VIEW_REFUSAL: &str =
+    "a composite view cannot join pieces of two string literals, which may share storage";
 
 /// Whether two memory pieces lie in different string literals. Those can share
 /// bytes, so holding both does not make them separate.
@@ -13334,9 +13442,17 @@ fn written_pieces_are_separate(
     if written.len() < 2 {
         return true;
     }
-    if names_two_string_literals(written, assumptions) {
-        return false;
-    }
+    !names_two_string_literals(written, assumptions)
+        && whole_blocks_cover_pieces(written, assumptions, block_size)
+}
+
+/// Whether one owner of each written piece's whole block supplies every
+/// piece, for blocks that need no owner.
+fn whole_blocks_cover_pieces(
+    written: &[ResourceFact],
+    assumptions: &PureFactContext,
+    block_size: impl Fn(&AddressBase) -> Option<AllocationSize>,
+) -> bool {
     let mut blocks = BTreeMap::new();
     for piece in written {
         crate::instrumentation::record_deterministic_work(1);
@@ -14230,30 +14346,37 @@ fn prepare_contract_resource_transfer_unexplained(
         .cloned()
         .collect::<Vec<_>>();
     let mut implicit_read_views = implicit_read_views;
+    // A pointer that equals one into permanent constant storage, such as a
+    // string literal a call returned, names it through the view the caller
+    // holds. Nothing can write that storage, so there is no owner to borrow
+    // from and the held range stands for the requirement's.
+    let mut permanent_view_ranges = BTreeMap::new();
+    for requirement in &checked_required_resources {
+        if requirement.fact.is_view()
+            && requirement.fact.memory_range().is_some()
+            && !implicit_read_views.contains(requirement)
+            && let Some(held) = caller_state
+                .resources()
+                .view_occurrences_for_fact(&requirement.fact, assumptions)
+                .into_iter()
+                .filter_map(|view| caller_state.resources().view_fact_for_occurrence(view))
+                .filter_map(ResourceFact::memory_range)
+                .find(|held| {
+                    callee_state
+                        .memory()
+                        .is_permanent_constant_block(&held.base().base)
+                })
+        {
+            permanent_view_ranges.insert(requirement.fact.clone(), held.clone());
+            implicit_read_views.push(requirement.clone());
+        }
+    }
     // A view of a composite whose every piece is string-literal storage, such
     // as `cstr_at` of a literal, is intrinsic read authority on the same
     // terms: the literal's bytes decide the body's facts, and nothing can
     // write them.
     for requirement in &checked_required_resources {
-        if requirement.fact.is_view()
-            && !implicit_read_views.contains(requirement)
-            && string_literal_composite_holds(
-                &requirement.fact,
-                interface.composite_resource_definitions(),
-                callee_state,
-                assumptions,
-                budget,
-            )?
-        {
-            implicit_read_views.push(requirement.clone());
-            continue;
-        }
-        // A view of a composite whose every piece is implicit local storage,
-        // such as `cstr_at` of a local `char` array, is backed the way a view
-        // of those bytes is: each piece is lent as a checked local borrow, and
-        // the composite itself needs no owner. Its body facts are the
-        // caller's to establish at the call.
-        if requirement.fact.is_view()
+        let unheld_view = requirement.fact.is_view()
             && !implicit_read_views.contains(requirement)
             && caller_state
                 .resources()
@@ -14262,7 +14385,40 @@ fn prepare_contract_resource_transfer_unexplained(
             && caller_state
                 .resources()
                 .view_occurrences_for_fact(&requirement.fact, assumptions)
-                .is_empty()
+                .is_empty();
+        if unheld_view
+            && let Some(view) = string_literal_composite_view(
+                &requirement.fact,
+                interface.composite_resource_definitions(),
+                callee_state,
+                assumptions,
+                budget,
+            )?
+        {
+            match view {
+                LiteralCompositeView::Holds => {}
+                LiteralCompositeView::Unestablished(fact) => {
+                    return Ok(Err(RuntimeError::UnestablishedAssemblyFact {
+                        assembled: Box::new(requirement.fact.clone()),
+                        fact: Box::new(fact.proposition),
+                        source: fact.source,
+                    }));
+                }
+                LiteralCompositeView::TwoLiterals => {
+                    return Ok(Err(RuntimeError::FunctionContract(
+                        TWO_LITERALS_VIEW_REFUSAL.to_string(),
+                    )));
+                }
+            }
+            implicit_read_views.push(requirement.clone());
+            continue;
+        }
+        // A view of a composite whose every piece is implicit local storage,
+        // such as `cstr_at` of a local `char` array, is backed the way a view
+        // of those bytes is: each piece is lent as a checked local borrow, and
+        // the composite itself needs no owner. Its body facts are the
+        // caller's to establish at the call.
+        if unheld_view
             && let Some((pieces, unestablished)) = local_storage_composite_pieces(
                 &requirement.fact,
                 interface.composite_resource_definitions(),
@@ -14348,7 +14504,15 @@ fn prepare_contract_resource_transfer_unexplained(
             .iter()
             .chain(local_read_views.iter())
             .chain(empty_composite_views.iter())
-            .filter_map(|requirement| Some((requirement.fact.memory_range().cloned()?, None)))
+            .filter_map(|requirement| {
+                let range = permanent_view_ranges
+                    .get(&requirement.fact)
+                    .or_else(|| requirement.fact.memory_range())?;
+                // Nothing can own a string literal's bytes, so no effect of
+                // the call can reach them.
+                (!matches!(range.base().base, AddressBase::StringLiteral { .. }))
+                    .then(|| (range.clone(), None))
+            })
             .collect::<Vec<_>>()
     } else {
         Vec::new()
@@ -14540,7 +14704,7 @@ fn prepare_contract_resource_transfer_unexplained(
                 // The callee may rely on the pieces being separate.
                 if names_two_string_literals(&written, assumptions) {
                     return Ok(Err(RuntimeError::FunctionContract(
-                        "a composite view cannot join pieces of two string literals, which may share storage".to_string(),
+                        TWO_LITERALS_VIEW_REFUSAL.to_string(),
                     )));
                 }
                 // A viewed piece is a description the head packages (a
@@ -14873,11 +15037,18 @@ fn prepare_contract_resource_transfer_unexplained(
         // callee's first read of the cells beyond the block, which names the
         // wrong invariant: the call is refused because the view is not
         // backed, not because the storage happens to be uninitialized.
+        // Read-only storage has no owner or borrow to bound its view either.
         if matches!(
             intrinsic_view.fact.resource(),
             Resource::Memory(range)
-                if range.base().base.is_local_block()
-                    && !local_view_range_within_block(range, callee_state.memory())
+                if (range.base().base.is_local_block()
+                    && !local_view_range_within_block(range, callee_state.memory()))
+                    || (callee_state.memory().is_read_only_block(&range.base().base)
+                        && !super::borrows::block_storage_covers(
+                            callee_state.memory(),
+                            range,
+                            assumptions,
+                        ))
         ) {
             return Ok(Err(RuntimeError::MissingResource {
                 resource: Box::new(intrinsic_view.fact.clone()),
@@ -15209,6 +15380,9 @@ fn initialize_produced_memory(
             continue;
         }
         let Some(byte_span) = byte_span else {
+            if let Some(padding) = segment.padding() {
+                memory = memory.with_object_padding(&start, None, padding);
+            }
             if range.element_width() == 1
                 && segment.value_runs().is_none()
                 && crate::kernel::eval::program_expression_pointee_type(
@@ -15239,6 +15413,9 @@ fn initialize_produced_memory(
                 memory = memory.with_initialized_call_output(&start, byte_span);
             }
             None => memory = memory.with_initialized_object(&start, byte_span),
+        }
+        if let Some(padding) = segment.padding() {
+            memory = memory.with_object_padding(&start, padding.count_in(range), padding);
         }
         // Only an explicit complete byte output needs this representation
         // equation. Ordinary scalar reads keep their retained roots and do
@@ -18411,6 +18588,12 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             .collect()
     };
     if observe {
+        next.keep_memory_of(&opened_body_padding(
+            state,
+            &evaluated,
+            body_specs,
+            assumptions,
+        ));
         return Ok(ResourceInstanceRewriteResult {
             state: next,
             semantic_facts,
@@ -18520,11 +18703,16 @@ fn rewrite_resource_instance_selecting_children_unspelled(
                 )
         });
     }
+    // The body names whole objects, and folding it promised only their fields.
+    if unfold {
+        let opened = opened_body_padding(state, &evaluated, body_specs, assumptions);
+        next.keep_memory_of(&opened);
+    }
     if matches!(
         operation,
         InstanceBodyOperation::UnfoldNamingCells | InstanceBodyOperation::Destroy
     ) {
-        let named = state.naming_resource_cells(
+        let named = next.naming_resource_cells(
             evaluated.iter().filter_map(|checked| {
                 let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
                 Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
@@ -18539,6 +18727,29 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         body_clauses,
         witness_values,
     })
+}
+
+/// `state` with the padding of the objects an opened body names unwritten.
+fn opened_body_padding(
+    state: &ExecutionState,
+    evaluated: &[CheckedResourceFact],
+    specs: &[ResourceSpec],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    state.opening_object_padding(
+        evaluated
+            .iter()
+            .filter_map(|checked| {
+                let spec = specs.get(checked.section_index?)?;
+                let padding = spec.term().memory_segment()?.padding()?;
+                Some(call_initialization::opened_padding(
+                    checked.fact.memory_range()?,
+                    padding,
+                    assumptions,
+                ))
+            })
+            .flatten(),
+    )
 }
 
 fn quantified_resource_fact_memory_obligation_is_discharged(
@@ -20642,15 +20853,8 @@ fn evaluate_resource_clauses_in_section(
         )?;
         match outcome {
             Ok(resource) => {
-                // The scratch prefix may already contain this exact owned
-                // instance. Repeating it makes identity lookup ambiguous;
-                // the final clause context still checks duplicate ownership.
-                if !matches!(resource.resource(), Resource::Instance(_))
-                    || !evaluation_resources.contains_exact_representation(&resource)
-                {
-                    evaluation_resources = evaluation_resources
-                        .unchecked_with_fact(resource_clause_read_supply(&resource, assumptions));
-                }
+                evaluation_resources =
+                    with_resource_clause_supply(evaluation_resources, &resource, assumptions);
                 supplied.push(resource.clone());
                 evaluated[index] = Some(resource);
             }
@@ -20948,6 +21152,24 @@ fn resource_clause_read_supply(fact: &ResourceFact, assumptions: &PureFactContex
     }
 }
 
+/// The scratch context `resources` with what an evaluated clause supplies.
+/// It may already hold this exact view or instance, as a contract's entry
+/// does. Repeating it makes an identity or whole-object lookup ambiguous; the
+/// final clause context still checks duplicate ownership.
+fn with_resource_clause_supply(
+    resources: ResourceContext,
+    fact: &ResourceFact,
+    assumptions: &PureFactContext,
+) -> ResourceContext {
+    let supply = resource_clause_read_supply(fact, assumptions);
+    let named_once = matches!(supply, ResourceFact::View(_))
+        || matches!(supply.resource(), Resource::Instance(_));
+    if named_once && resources.contains_exact_representation(&supply) {
+        return resources;
+    }
+    resources.unchecked_with_fact(supply)
+}
+
 /// The read authority a section's already-evaluated clauses supply to the
 /// clauses that still need one.
 ///
@@ -20964,11 +21186,7 @@ pub(in crate::kernel) fn resource_clause_section_supply(
     let mut base = state.resources().clone();
     base.capture_empty_memory_input(assumptions);
     for fact in supplied {
-        if !matches!(fact.resource(), Resource::Instance(_))
-            || !base.contains_exact_representation(fact)
-        {
-            base = base.unchecked_with_fact(resource_clause_read_supply(fact, assumptions));
-        }
+        base = with_resource_clause_supply(base, fact, assumptions);
     }
     if definitions.is_empty() {
         return base;
@@ -22868,6 +23086,7 @@ pub(super) fn evaluate_iterated_resource_spec(
     ) else {
         return failure("element shape");
     };
+    let iterated = iterated.with_padding(spec.element.padding().cloned());
     // The segment above spans the clause's indices. The pointer has to
     // designate the cells those indices scale to, and only the pointer value
     // itself keeps the subobject it designates.
@@ -25801,7 +26020,7 @@ pub(super) fn function_outcome_from_body(
             restore_ledgers(&mut caller_state);
         }
         if return_resources.is_none() {
-            caller_state.instance_field_scope = state.instance_field_scope;
+            caller_state.instance_field_scope = state.instance_field_scope.clone();
         }
         for block in &retired_local_blocks {
             let slot = Address::new(block.clone(), AddressOffset::constant(0));
@@ -25822,7 +26041,7 @@ pub(super) fn function_outcome_from_body(
             )?;
         }
         caller_state.population_access = state.population_access.clone();
-        caller_state.observed_population_families = state.observed_population_families;
+        caller_state.observed_population_families = state.observed_population_families.clone();
 
         caller_state.restore_population_creation_after_call(
             original_creation.as_ref(),
@@ -25830,6 +26049,10 @@ pub(super) fn function_outcome_from_body(
         );
         caller_state.next_local_frame = state.next_local_frame;
         caller_state.next_local_lifetime = state.next_local_lifetime;
+        if return_resources.is_none() {
+            // Leaving the frame ends its automatic objects and nothing else.
+            caller_state.continue_held_since(&state);
+        }
         Ok(caller_state)
     };
     match outcome {
@@ -26011,10 +26234,12 @@ mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
+pub(in crate::kernel) use call_initialization::opened_padding;
 pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
-    cell_is_unwritten_through_an_alias, read_may_meet_unwritten_object,
+    cell_is_unwritten_through_an_alias, loop_body_loses_written_padding, padded_object_spellings,
+    read_may_meet_unwritten_object, read_may_meet_unwritten_padding,
     read_meets_unwritten_storage_through_an_alias,
 };
 

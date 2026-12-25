@@ -441,6 +441,11 @@ remain outside the supported surface slice.
 
 ## Callbacks and nested calls
 
+The [ordered keys example](https://github.com/clicklang/click/blob/master/examples/ordered-keys/boolean.click) checks the result of a
+Boolean function pointer in both directions. When neither direction
+holds, the keys are equal by the pure [order laws](https://github.com/clicklang/click/blob/master/examples/ordered-keys/order.click).
+The argument says nothing about equality of the whole records.
+
 A function-pointer parameter is a callback, as in C. Its type is a pointer to a
 `noexcept`, non-variadic function whose parameters and result are bools,
 supported integers or mutable native element pointers, `int (*f)(int) noexcept`;
@@ -1109,6 +1114,19 @@ a caller supplies backing bytes when it passes a span to a reader.
 The importer retains the class and method identities from Clang. The artifact
 contains no allocator layout, object fields, or library body
 (`tests/cpp_import.rs::byte_vector_size_uses_a_layout_free_catalog_contract`).
+
+### Constrained templates at concrete types
+
+For a comparison that depends on overload resolution, export the calling
+function with its concrete specializations. Check a separate method
+contract at each specialization. In [ordered keys](https://github.com/clicklang/click/blob/master/examples/ordered-keys/configured.cpp),
+`KeyOrder` requires a well-formed nonthrowing comparison expression.
+[The sidecar](https://github.com/clicklang/click/blob/master/examples/ordered-keys/configured.click) checks that the signed policy orders
+inputs in one direction and the unsigned policy in the other. Inferring
+direction from concept satisfaction alone would give the wrong answer
+for one of them. See `mdtests/cpp_concept_selected_overload.md` for that
+failed obligation. This approach uses concrete instantiations, outside
+the uniform-body `templates` mode below.
 
 ### Class templates verified once
 

@@ -456,6 +456,10 @@ uninitialized
 ([uninitialized memory](../reference/language/index.md#uninitialized-memory)),
 and a plain `owns`, `views`, or `consumes` clause requires the caller to have
 initialized the bytes it lends. A store initializes its bytes.
+Such a clause over a struct promises its fields only, so its padding starts
+unwritten too. That is recorded per clause, as the objects' start, stride and
+gaps: an access is placed by its offset modulo the stride, and one that keeps
+to the fields owes nothing, whatever its index.
 
 A contract with a raw view and a raw writable borrow can move unwritten
 bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#the-representation-copy-effect)

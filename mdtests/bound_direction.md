@@ -2,44 +2,10 @@
 
 ```click
 import click::integer;
+import click::range;
 
 function least() -> Integer { -1 }
 function greatest() -> Integer { 1 }
-function clip(n: Integer, l: Integer, h: Integer) -> Integer {
-    if n < l { l } else { if n > h { h } else { n } }
-}
-
-theorem clip_inside(n: Integer, l: Integer, h: Integer) {
-    requires l <= n;
-    requires n <= h;
-    ensures clip(n, l, h) == n by {
-        reveal(clip(n, l, h));
-        have not (n < l) by { close(); }
-        have not (n > h) by { close(); }
-        have (if n > h { h } else { n }) == n by { close(); }
-        have (if n < l { l } else { if n > h { h } else { n } }) ==
-            (if n > h { h } else { n }) by { close(); }
-        close();
-    }
-}
-
-bound IntRange<T> {
-    function lo() -> Integer;
-    function hi() -> Integer;
-    function value(x: T) -> Integer;
-    function clamp(n: Integer) -> T;
-
-    law limits() {
-        ensures lo() <= hi();
-    }
-    law read(n: Integer) {
-        ensures value(clamp(n)) == clip(n, lo(), hi());
-    }
-    law rebuild(x: T) {
-        ensures clamp(value(x)) == x;
-    }
-}
-
 spec enum Direction {
     Backward,
     Still,
@@ -158,30 +124,14 @@ theorem direction_limits() {
     ensures least() <= greatest() by { reveal(least()); reveal(greatest()); close(); }
 }
 theorem direction_clamp(n: Integer) {
-    ensures displacement(select_direction(n)) == clip(n, least(), greatest()) by {
+    ensures displacement(select_direction(n)) == int_range::clip(n, least(), greatest()) by {
         reveal(least());
         reveal(greatest());
         rewrite(least(), (-1 : Integer));
         rewrite(greatest(), (1 : Integer));
-        reveal(clip(n, -1, 1));
+        reveal(int_range::clip(n, -1, 1));
         apply(clamp_base(n));
         close();
-    }
-}
-
-theorem clip_range(x: Integer, l: Integer, h: Integer) {
-    requires l <= h;
-    ensures l <= clip(x, l, h) by {
-        reveal(clip(x, l, h));
-        if x < l { close(); } else {
-            if x > h { close(); } else { close(); }
-        }
-    }
-    ensures clip(x, l, h) <= h by {
-        reveal(clip(x, l, h));
-        if x < l { close(); } else {
-            if x > h { close(); } else { close(); }
-        }
     }
 }
 
@@ -196,32 +146,15 @@ instance IntRange<Direction> {
     law rebuild = direction_rebuild;
 }
 
-theorem range<T: IntRange>(x: T) {
-    ensures IntRange::lo<T>() <= IntRange::value(x) by {
-        apply(IntRange::limits<T>());
-        apply(IntRange::rebuild(x));
-        apply(IntRange::read<T>(IntRange::value(x)));
-        apply(clip_range(IntRange::value(x), IntRange::lo<T>(), IntRange::hi<T>()));
-        close();
-    }
-    ensures IntRange::value(x) <= IntRange::hi<T>() by {
-        apply(IntRange::limits<T>());
-        apply(IntRange::rebuild<T>(x));
-        apply(IntRange::read<T>(IntRange::value(x)));
-        apply(clip_range(IntRange::value(x), IntRange::lo<T>(), IntRange::hi<T>()));
-        close();
-    }
-}
-
 theorem next_increases<T: IntRange>(x: T) {
     let n: Integer = IntRange::value(x);
     requires n < IntRange::hi<T>();
     ensures IntRange::value(IntRange::clamp<T>(n + 1)) > n by {
-        apply(range<T>(x));
+        apply(range::observed(x));
         have IntRange::lo<T>() <= n + 1;
         have n + 1 <= IntRange::hi<T>();
         apply(IntRange::read<T>(n + 1));
-        apply(clip_inside(n + 1, IntRange::lo<T>(), IntRange::hi<T>()));
+        apply(int_range::clip_inside(n + 1, IntRange::lo<T>(), IntRange::hi<T>()));
         close();
     }
 }

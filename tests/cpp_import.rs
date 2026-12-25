@@ -21091,6 +21091,61 @@ bool read(const std::vector<unsigned char>& bytes) { ensures result or not resul
     );
 }
 
+// `vector_state` owns the vector's 24 bytes. A program that can write them
+// cannot also hold the state, so a recorded length does not go stale.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: two imports of a system-header fixture"]
+fn byte_vector_state_owns_the_vector_object() {
+    let verify = |program: &str, sidecar: &str| {
+        let project = Project::with_fixture(
+            "driver.cpp",
+            "read",
+            &format!("#include \"vector_fixture.h\"\n{program}\n"),
+        );
+        fs::write(
+            project.directory.join("vector_fixture.h"),
+            BYTE_VECTOR_FIXTURE_HEADER,
+        )
+        .unwrap();
+        refresh_import(&project.config()).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        let source = format!(
+            "import click::cpp::vector_state::{{vector_state}};\nverifying \"driver.cpp\";\n{sidecar}\n"
+        );
+        let path = project.directory.join("read.click");
+        fs::write(&path, &source).unwrap();
+        let parsed = read_click_project(&path, &source).unwrap();
+        verify_program_prepared_project(&parsed, &import)
+            .map(|_| ())
+            .map_err(|error| error.report())
+    };
+    let store = "unsigned long read(const std::vector<unsigned char>& bytes, unsigned char* raw) noexcept { raw[0] = 1; return bytes.size(); }";
+    let head = "unsigned long read(const std::vector<unsigned char>& bytes, unsigned char* raw)";
+    let claim = "owns state: vector_state(&bytes); ensures result == old(state.length);";
+    // The store is into other memory, which the state's ownership separates.
+    verify(store, &format!("{head} {{ owns raw[0..24]; {claim} }}"))
+        .unwrap_or_else(|report| panic!("{report}"));
+    let alias = "requires raw == (&bytes as (uint8*));";
+    for (clauses, expected) in [
+        ("", "missing resource fact `owns raw[0]`"),
+        (
+            "owns raw[0..24];",
+            "overlapping owned memory resource facts",
+        ),
+    ] {
+        let report = verify(store, &format!("{head} {{ {alias} {clauses} {claim} }}"))
+            .expect_err("the store changes the vector the state describes");
+        assert!(report.contains(expected), "{report}");
+    }
+    // Two vectors each have their own state.
+    verify(
+        "unsigned long read(const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) noexcept { return a.size(); }",
+        "unsigned long read(const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) { owns s: vector_state(&a); owns t: vector_state(&b); ensures result == old(s.length); } by { step(std::vector<unsigned char>::size, { state: s }); step(); }",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+}
+
 // The interface head of a system-header member function is its C++
 // declaration: the qualified member name, `const`, and an implicit `this`.
 // Writing `this` out is refused, as it is in a verified function's head.

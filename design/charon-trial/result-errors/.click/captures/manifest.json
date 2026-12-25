@@ -23,11 +23,11 @@
         "sources": {
           "errors.rs": {
             "artifact": {
-              "bytes": 154639,
+              "bytes": 154851,
               "path": ".click/captures/result_errors/errors.rs.ullbc",
-              "sha256": "d4392605acbb1f973fa7d6180a9334459611cd34f3ed19a316ee2d2def540b04"
+              "sha256": "aada47a77740e8efea500eb9df728718cc4fe88558f015308a031005b1037c39"
             },
-            "identity": "9a2864a3c19816479ea050c53d84ee54844886d40f478ee5dcd6511996931c4a",
+            "identity": "6d3a854e12001245ea837691e775273677f5214fad7da711cd21e011a6b18a9c",
             "inputs": {
               "errors.rs": "ec78a45fbec2f011165d9a75a346c9beca7823cfe4a03961c3b6b55c04a2bd55"
             }

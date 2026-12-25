@@ -23,11 +23,11 @@
         "sources": {
           "temporaries.rs": {
             "artifact": {
-              "bytes": 68941,
+              "bytes": 69115,
               "path": ".click/captures/expression_temporaries/temporaries.rs.ullbc",
-              "sha256": "5398c4c5fa9493fe45ed3bb366aa8a4d35990249578ca2f6c3f6d4519c708b7c"
+              "sha256": "132c5685bb01d0056ef6a78fdb13a78b3ec39aa36c9a0941f54d06a623945202"
             },
-            "identity": "b50c694ce9a68327679fbf49e09b68cb8f27a3cd9c38bd03456e760aa4a68486",
+            "identity": "06fc5360d6900d03c444181351c02120858603eedcec29f430c2363badbb357d",
             "inputs": {
               "temporaries.rs": "1718e6d89b28264739b2a56d47b60d95b14bda93376136871bb91c9f2e2a4a9f"
             }

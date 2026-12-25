@@ -296,6 +296,41 @@ impl InitializedBytes {
             .filter(|end| *end > offset)
     }
 
+    /// The runs of `block` that meet `start..end`, clipped to it.
+    pub(crate) fn runs_meeting(
+        &self,
+        block: &Address,
+        start: i64,
+        end: i64,
+    ) -> impl Iterator<Item = (i64, i64)> + '_ {
+        let first = self
+            .run_at_or_before(block, start)
+            .map_or(start, |(run, _)| run);
+        self.entries
+            .range(constant_start(block, first)..constant_start(block, end.max(first)))
+            .filter_map(move |(key, length)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let from = key.offset.as_const()?;
+                let to = from + i64::from(*length);
+                (from < end && start < to).then_some((from.max(start), to.min(end)))
+            })
+    }
+
+    /// The runs of `block` recorded at an index rather than a constant offset.
+    pub(super) fn indexed_runs<'a>(
+        &'a self,
+        block: &'a AddressBase,
+    ) -> impl Iterator<Item = (&'a Address, u32)> + 'a {
+        use std::ops::Bound::{Excluded, Unbounded};
+        self.entries
+            .range((Excluded(constant_start(block, i64::MAX)), Unbounded))
+            .take_while(move |(at, _)| at.base == *block)
+            .map(|(at, length)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (at, *length)
+            })
+    }
+
     /// Whether one run of `block` holds every byte in `start..end`.
     pub(crate) fn covers_interval(
         &self,

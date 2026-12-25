@@ -131,6 +131,43 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
 }
 
 #[test]
+fn a_named_loop_argument_only_reads_the_selected_count() {
+    use crate::kernel::{IntegerTerm, Variable};
+    use crate::persistent::measure_persistent_work;
+
+    let mut samples = Vec::new();
+    for count in [16, 64, 256, 1024] {
+        let mut recorded = RecordedStates::new();
+        for index in 0..count {
+            recorded.record_loop_iterations(
+                index,
+                &IntegerTerm::Variable(Variable(8_320_000 + index as u64)),
+            );
+        }
+        let (term, work) = measure_persistent_work(|| {
+            assert!(
+                recorded
+                    .loop_iterations_named("loop(1024).iterations")
+                    .is_none()
+            );
+            recorded
+                .loop_iterations_named("loop(0).iterations")
+                .unwrap()
+        });
+        assert_eq!(term.as_variable(), Some(Variable(8_320_000)));
+        samples.push((count, work));
+    }
+    let (small, baseline) = samples[0];
+    for &(count, work) in &samples {
+        let extra_levels = (count.ilog2() - small.ilog2()) as usize;
+        assert!(
+            work <= baseline + 4 * extra_levels,
+            "two indexed lookups: {samples:?}"
+        );
+    }
+}
+
+#[test]
 fn recorded_state_join_visits_only_changed_loop_counts() {
     use crate::kernel::{IntegerTerm, Variable};
     use crate::persistent::measure_persistent_work;

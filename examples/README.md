@@ -20,6 +20,10 @@ subsumes an increment, delete the increment and point its mutation checks at
 the general proof
 ([design/proof-reuse.md](../design/proof-reuse.md#r1-retire-superseded-increments-process)).
 
+[`ordered-keys/`](ordered-keys/README.md) proves one prefix exclusion
+lemma for an arbitrary ordered key. Its program contracts connect a C
+callback, a C++ function pointer and a Rust trait to that order.
+
 ## Source provenance
 
 Examples have three distinct provenance classes:

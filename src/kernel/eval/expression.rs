@@ -3910,6 +3910,11 @@ pub(super) fn prepare_indexed_entry_value(
         width,
         false.into(),
         assumptions,
+    ) || crate::kernel::functions::read_may_meet_unwritten_padding(
+        state.memory(),
+        &address,
+        width,
+        assumptions,
     ) || effective_type_refusal(state.memory(), &address, &lvalue).is_some()
     {
         return Ok(None);
@@ -4493,6 +4498,10 @@ fn read_retained_lvalue_paths_without_ranges(
                         &path.outcome,
                         &mut path.facts,
                     );
+                }
+                if lvalue.value_type == ProgramType::Bool && !SpecificationAccessScope::is_active()
+                {
+                    super::memory_loads::owe_boolean_byte(&point, pointer, &mut paths, assumptions);
                 }
                 if let Some(mask) = bit_field_mask {
                     for path in &mut paths {

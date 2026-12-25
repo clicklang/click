@@ -729,7 +729,7 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
                         if let ProgramType::Parameter(_) = element_type {
                             return memory.with_seeded_cells_at(
                                 pointer,
-                                crate::kernel::ABSTRACT_VALUE_WIDTH,
+                                element_type.byte_width(),
                                 element_type,
                                 0,
                                 1,
@@ -892,7 +892,28 @@ fn mark_uninitialized_resource_memory(
             ResourceClause::MemoryAggregate { segments, .. } => segments,
             _ => continue,
         };
-        for segment in segments.iter().filter(|segment| segment.is_uninitialized()) {
+        for segment in segments {
+            if !segment.is_uninitialized() {
+                let Some(padding) = contract_segment_padding(segment) else {
+                    continue;
+                };
+                let state = entry_frame
+                    .clone()
+                    .with_function_entry_memory(memory.clone());
+                memory = match evaluate_requirement_segment(parameter_binding, &state, segment) {
+                    Ok(evaluated) => memory.with_range_padding(&evaluated.range, &padding),
+                    // Wide bounds: every object from the base on. A clause
+                    // whose base has no value here is refused below.
+                    Err(_) => {
+                        match evaluate_requirement_segment_base(parameter_binding, &state, segment)
+                        {
+                            Ok(base) => memory.with_object_padding(&base, None, &padding),
+                            Err(_) => continue,
+                        }
+                    }
+                };
+                continue;
+            }
             let state = entry_frame
                 .clone()
                 .with_function_entry_memory(memory.clone());
@@ -3364,15 +3385,7 @@ pub(in crate::surface) fn contract_segment_value_runs(
     }
     let (layout, count) = match &segment.surface {
         ContractSegmentSurface::RecordRange { layout, .. } => {
-            let start = segment
-                .start
-                .machine_word(crate::kernel::MachineIntegerType::Int32)?
-                .word32_constant()?;
-            let end = segment
-                .end
-                .machine_word(crate::kernel::MachineIntegerType::Int32)?
-                .word32_constant()?;
-            (&layout.layout, end.checked_sub(start)?)
+            (&layout.layout, constant_segment_length(segment)?)
         }
         _ => (object_segment_layout(segment)?, 1),
     };
@@ -3390,6 +3403,33 @@ pub(in crate::surface) fn contract_segment_value_runs(
             })
             .collect(),
     )
+}
+
+/// The number of cells a segment with literal bounds covers.
+fn constant_segment_length(segment: &ContractSegment) -> Option<u32> {
+    let bound = |bound: &ProgramExpression| {
+        bound
+            .machine_word(crate::kernel::MachineIntegerType::Int32)?
+            .word32_constant()
+    };
+    bound(&segment.end)?.checked_sub(bound(&segment.start)?)
+}
+
+/// The gaps in each element of a memory clause that hold no value, whatever
+/// the number of elements: the padding of a struct, or of a scalar field's
+/// slot.
+pub(in crate::surface) fn contract_segment_padding(
+    segment: &ContractSegment,
+) -> Option<crate::kernel::ObjectPadding> {
+    if let Some(width) = segment.scalar_field_value_bytes() {
+        let slot = constant_segment_length(segment)?.checked_mul(segment.cell_width()?)?;
+        return crate::kernel::ObjectPadding::outside_runs(slot, [(0, width)]);
+    }
+    let layout = match &segment.surface {
+        ContractSegmentSurface::RecordRange { layout, .. } => &layout.layout,
+        _ => object_segment_layout(segment)?,
+    };
+    crate::kernel::ObjectPadding::outside_runs(layout.size_bytes(), layout.value_byte_runs())
 }
 
 pub(in crate::surface) fn object_segment_layout(
@@ -3506,6 +3546,7 @@ pub(in crate::surface) fn resource_cell_layout(
                 ProgramExpression::Variable(_) | ProgramExpression::Value(_)
             )
             && element_type == ProgramType::Int32,
+        padding: contract_segment_padding(segment),
     };
     if let Some(record) = object_segment_layout(segment)
         && record.symbolic_layout().is_none()

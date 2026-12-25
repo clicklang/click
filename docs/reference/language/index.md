@@ -2477,6 +2477,16 @@ initialized by its own contract. A byte counts when a store wrote it or a fact
 such as a callee's `ensures defined(p[k])` covers it. Padding holds no value:
 a field's clause needs only the field's bytes, and a whole object `*s` only
 its fields' (`mdtests/a_struct_viewed_whole_needs_only_its_fields_initialized.md`).
+So the callee may not read the padding of such a clause until it writes it or
+holds `defined` evidence
+(`mdtests/a_viewed_structs_padding_is_unwritten.md`,
+`mdtests/an_owned_structs_padding_reads_what_was_written.md`), and may not pass
+the object on as initialized bytes
+(`mdtests/a_viewed_struct_is_not_passed_on_as_bytes.md`). The same holds after
+unfolding a resource whose body names the object, and for the caller after a
+call that borrowed it with `owns`
+(`mdtests/a_callee_may_leave_a_lent_structs_padding_unwritten.md`). To let a
+callee read every byte, name them as bytes: `views (s as (uint8*))[0..8]`.
 A range whose length is known only at the call needs every byte from its start
 to the end of a constant-size object written. A constructor's clauses on the
 object it constructs are exempt, since it runs on raw storage. A callee
@@ -2587,7 +2597,8 @@ return, Click can automatically construct a missing token directly owed by
 Write `create(open_fd(result));` to create an intermediate token, for
 example before folding it into a composite resource.
 
-An abstract resource may declare fields, and nothing else:
+An abstract resource may declare fields, and after them the memory its
+instances own:
 `abstract resource obj(p: int32*) { field size: int32; }`. Its instances are
 named and carry their fields, as a declared resource's do, but it has no body:
 no proof folds, unfolds, or observes one. Only a contract produces or consumes
@@ -2608,6 +2619,12 @@ extern void pack(int32* p) {
     ensures o.size == old(p[0]);
 }
 ```
+
+`owns p[0..1];` after the fields makes each instance own that memory. A
+holder of the instance cannot write it, and cannot own it separately, so
+fields that describe it stay true
+(`mdtests/abstract_resource_owned_memory_is_not_writable.md`). Any other
+clause, `views`, `fact`, another resource, or a guard, is refused.
 
 Repeated owned clauses denote a quantity rather than a duplicate-ownership
 error. Omitting a coefficient transfers one unit. An owned user-declared

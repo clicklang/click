@@ -1083,6 +1083,7 @@ fn loop_state_components_match_at_back_edge_inner(
         // Which views opened resources held: provenance, and every pass
         // starts from the head's.
         opened_resource_views: _,
+        held_since: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -3248,7 +3249,13 @@ fn abstract_loop_exit_memory(
         if held[1..].iter().all(|value| *value == held[0]) {
             continue;
         }
-        if no_binders || !assumptions.ranges_proven_disjoint_from_pointer(declared_memory, &pointer)
+        let bytes = held.iter().map(|value| value.byte_width()).max();
+        if no_binders
+            || !assumptions.ranges_proven_disjoint_from_access(
+                declared_memory,
+                &pointer,
+                crate::kernel::reasoning::nonzero_cell_access_width(bytes.unwrap_or(0)),
+            )
         {
             return Err(format!(
                 "the cell in `{}` that the exits write differently is owned by no loop binder",
@@ -3607,6 +3614,7 @@ fn loop_exit_state_difference(
         borrow_participant,
         // Provenance, like the mint log below.
         opened_resource_views: _,
+        held_since: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -4149,7 +4157,7 @@ fn execute_program_loop_exit_paths(
             })
         };
         if let Some(((state, mut facts, mut obligations, evidence, _), points_index)) = false_exit {
-            let proven = prove(&head.entry, &state, &facts, points_index);
+            let proven = prove(&head.entry, &state, &head.iterations, &facts, points_index);
             let finishes = matches!(proven, Some(LoopOtherwiseExit::Finishing(_)));
             facts = facts.filtered(ExecutionPureFact::is_public);
             match proven {
@@ -4282,12 +4290,16 @@ fn execute_program_loop_exit_paths(
         path.loop_invariant_correspondence.head = Some(head_state.clone());
         if let Some(state) = path.outcome.state_mut() {
             for (head_point, writes) in &iterations {
+                let exit = state.clone();
                 state.record_point_writes(
                     crate::kernel::program_point::PointWrites::loop_iterations(
                         *head_point,
                         writes.clone(),
                     ),
                 );
+                // The head already accounts for these writes, and the exit's
+                // record starts there or at a resource they cannot reach.
+                state.continue_held_since(&exit);
             }
         }
     }
@@ -5374,8 +5386,10 @@ pub(crate) fn restore_loop_exit_state(
     frame: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> ExecutionState {
+    let mut state = state.clone();
+    state.leave_loop_held_since();
     if state.resources() == body {
-        return state.clone().with_resource_context(frame.clone());
+        return state.with_resource_context(frame.clone());
     }
     let Some(resources) = state
         .resources()
@@ -5383,9 +5397,9 @@ pub(crate) fn restore_loop_exit_state(
     else {
         // No additional authority is granted for an unrepresentable or
         // conflicting exchange. Exit obligations still see the actual state.
-        return state.clone();
+        return state;
     };
-    state.clone().with_resource_context(resources)
+    state.with_resource_context(resources)
 }
 
 /// Every composite resource definition this environment's functions declare,
@@ -5746,12 +5760,11 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
+        let bytes =
+            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width());
         let is_stable = summaries.iter().any(|mutable_ranges| {
-            assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
-        }) || kept_by_function(
-            pointer,
-            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width()),
-        );
+            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
+        }) || kept_by_function(pointer, bytes);
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.cells)
                 .insert_retained(pointer.clone(), value.clone());
@@ -5761,8 +5774,9 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
+        let bytes = crate::kernel::reasoning::nonzero_cell_access_width(program_type.byte_width());
         let is_stable = summaries.iter().any(|mutable_ranges| {
-            assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
+            assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
         });
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.union_cells).insert(
@@ -5893,7 +5907,8 @@ pub(super) fn prepare_loop_top_state(
     // The loop's declarations are evaluated where the loop starts, over the
     // head's models: the clause arguments are the ones at loop entry, and the
     // models are the fresh ones an arbitrary visit carries.
-    if let Ok((declared, _)) = loop_declared_and_withheld_resources(
+    let mut kept_with_frame = None;
+    if let Ok((declared, withheld)) = loop_declared_and_withheld_resources(
         &head_state,
         &ordinary_specs,
         assumptions,
@@ -5909,6 +5924,7 @@ pub(super) fn prepare_loop_top_state(
             None,
         );
         top_state = top_state.with_resource_context(refreshed);
+        kept_with_frame = Some(withheld);
     }
     let (mut body_state, body_failures) = loop_body_resource_context(
         &head_state,
@@ -6007,6 +6023,27 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
+    let mut top_state = top_state;
+    let mut body_state = body_state;
+    let left_with_frame = if resource_specs.is_empty() {
+        None
+    } else {
+        kept_with_frame.as_ref()
+    };
+    if resource_specs.is_empty() || left_with_frame.is_some() {
+        ExecutionState::enter_loop_held_since(
+            &entry_state,
+            &mut top_state,
+            &mut body_state,
+            left_with_frame,
+            include_mutable_summaries || writes_reachable_local(&entry_state, body),
+        );
+    } else {
+        top_state.forget_held_since();
+        body_state.forget_held_since();
+    }
+    let mut guard_state = guard_state;
+    guard_state.share_held_since_of(&top_state);
     Ok(LoopHead {
         top: top_state,
         body: body_state,
@@ -7198,7 +7235,13 @@ pub(super) fn unabstracted_loop_write(
         }
     }
     // The head forgets values, never that their bytes were initialized.
-    if !state.memory().keeps_initialization_of(head.body.memory()) {
+    if !state.memory().keeps_initialization_of(head.body.memory())
+        || crate::kernel::functions::loop_body_loses_written_padding(
+            &head.body,
+            state.memory(),
+            assumptions,
+        )
+    {
         return Some(
             "the loop body leaves memory uninitialized that was initialized at the loop head"
                 .to_owned(),
@@ -7243,15 +7286,16 @@ pub(super) fn unabstracted_loop_write(
     let outside = |pointer: &Address| {
         is_loop_effect_relevant_pointer(pointer) && !recorded.created.contains(&pointer.base)
     };
+    let joined = super::functions::JoinedFootprint::new(forgotten, head.entry.memory());
     let accesses = recorded
         .accesses
         .iter()
-        .filter(|(pointer, bytes)| {
+        .filter(|(pointer, extent)| {
             outside(pointer)
-                && !bytes.bytes().is_some_and(|bytes| {
+                && !extent.bytes().is_some_and(|bytes| {
                     forgotten.iter().any(|range| {
                         loop_effect_segment_contains_pointer(range, pointer, bytes, assumptions)
-                    })
+                    }) || joined.covers(&MemoryRange::of_access(pointer, *extent), assumptions)
                 })
         })
         .collect::<Vec<_>>();
@@ -7290,9 +7334,17 @@ pub(super) fn unabstracted_loop_write(
                     range == *owned || loop_effect_segment_contains_range(range, owned, assumptions)
                 })
         }) {
-            let may_reach = accesses.iter().any(|(pointer, _)| {
-                !assumptions
-                    .ranges_proven_disjoint_from_pointer(std::slice::from_ref(gained), pointer)
+            let may_reach = accesses.iter().any(|(pointer, bytes)| {
+                !bytes.bytes().map_or_else(
+                    || gained.base().blocks_proven_distinct(pointer),
+                    |bytes| {
+                        assumptions.ranges_proven_disjoint_from_access(
+                            std::slice::from_ref(gained),
+                            pointer,
+                            bytes,
+                        )
+                    },
+                )
             }) || ranges
                 .iter()
                 .any(|written| !written.base().blocks_proven_distinct(gained.base()));
@@ -7331,12 +7383,19 @@ pub(super) fn collect_loop_effect_check_obligations(
         .filter(|pointer| {
             // Only a cell every recorded write range misses can still hold
             // its value; the memory walk below decides whether it does.
+            let bytes = [after_state, before_state]
+                .iter()
+                .filter_map(|state| state.memory().known_value(pointer))
+                .map(|value| value.byte_width())
+                .max();
+            let bytes = crate::kernel::reasoning::nonzero_cell_access_width(bytes.unwrap_or(0));
             let has_disjoint_effect_summary = recorded.as_ref().is_some_and(|writes| {
                 !writes.ranges.is_empty()
                     && writes.ranges.iter().all(|(range, _)| {
-                        effective_assumptions.ranges_proven_disjoint_from_pointer(
+                        effective_assumptions.ranges_proven_disjoint_from_access(
                             std::slice::from_ref(range),
                             pointer,
+                            bytes,
                         )
                     })
             });
@@ -8664,6 +8723,38 @@ pub(super) fn statement_may_write_memory(
 
 #[cfg(test)]
 mod v10_tests;
+
+/// Whether `statement` assigns a local by name that a resource `entry` holds
+/// can own. A proof may name the address of a local whose address the C never
+/// takes, so only a local without storage, or one whose cell `entry` owns
+/// itself, is outside every resource. One indexed lookup per assigned local.
+fn writes_reachable_local(entry: &ExecutionState, statement: &ProgramStatement) -> bool {
+    let mut names = BTreeSet::new();
+    collect_loop_modified_locals(statement, &mut names);
+    names.iter().any(|name| {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(
+            LocalBinding::Object {
+                slot, program_type, ..
+            }
+            | LocalBinding::UninitializedObject {
+                slot, program_type, ..
+            },
+        ) = entry.locals.binding(name)
+        else {
+            return true;
+        };
+        if !crate::kernel::primitives::block_is_never_address_taken_local(&slot.base) {
+            return true;
+        }
+        let owner = ResourceFact::own_automatic_scalar(slot.clone(), *program_type);
+        entry.memory().has_block(&slot.base)
+            && entry
+                .resources()
+                .unique_owned_occurrence_for_fact(&owner)
+                .is_none()
+    })
+}
 
 pub(super) fn collect_loop_modified_locals(
     statement: &ProgramStatement,

@@ -3928,7 +3928,7 @@ impl MemoryBlock {
 
 /// The cells [`call_havoc_keeps_cell`] can drop: those in a block not
 /// proven distinct from some mutable range's base. Every other cell is kept
-/// by the first rung of `range_proven_disjoint_from_pointer`, so the producer
+/// by the first rung of `range_proven_disjoint_from_access`, so the producer
 /// and the checker both visit these alone.
 fn call_havoc_candidates(mutable_ranges: &[MemoryRange]) -> AliasCandidates {
     AliasCandidates::of_blocks(mutable_ranges.iter().map(|range| &range.base().base))
@@ -4758,7 +4758,7 @@ fn call_havoc_keeps_cell(
         return CallHavocCellRule::Separate;
     }
     if assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
-        || assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
+        || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, bytes)
     {
         return CallHavocCellRule::Separate;
     }
@@ -4972,6 +4972,19 @@ pub(in crate::kernel) fn indexed_byte_bounds(
     let [atom] = atoms.as_slice() else {
         return None;
     };
+    let (low, high) = scaled_index_bounds(atom, assumptions)?;
+    let start = low.checked_add(shift)?;
+    let end = high
+        .checked_add(shift)?
+        .checked_add(i64::from(byte_width))?;
+    Some((start, end))
+}
+
+/// The least and greatest byte offsets one scaled index gives.
+pub(super) fn scaled_index_bounds(
+    atom: &AddressOffset,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
     let (interval, scale) = match atom.view() {
         OffsetView::Int32Scaled {
             index: value,
@@ -5000,12 +5013,7 @@ pub(in crate::kernel) fn indexed_byte_bounds(
         return None;
     }
     let (low, high) = interval?;
-    let start = low.checked_mul(scale)?.checked_add(shift)?;
-    let end = high
-        .checked_mul(scale)?
-        .checked_add(shift)?
-        .checked_add(i64::from(byte_width))?;
-    Some((start, end))
+    Some((low.checked_mul(scale)?, high.checked_mul(scale)?))
 }
 
 fn heap_allocation_may_contain_pointer(
@@ -5397,8 +5405,12 @@ impl SymbolicMemory {
 
     /// Record an unwritten object footprint without declaring or resizing its
     /// containing allocation. Proof-entry ownership supplies its storage
-    /// authority and liveness separately; this marker supplies neither.
+    /// authority and liveness separately; this marker supplies neither. Two
+    /// clauses can name one address, such as `p[0..1]` beside `p[m..4]`, so the
+    /// longer footprint stays.
     pub fn with_uninitialized_object(mut self, pointer: Address, size: u32) -> Self {
+        let recorded = self.heap.uninitialized_objects.get(&pointer);
+        let size = recorded.map_or(size, |recorded| size.max(*recorded));
         let diagnostic_base = self.clone();
         std::sync::Arc::make_mut(&mut self.heap)
             .uninitialized_objects
@@ -6043,7 +6055,7 @@ impl SymbolicMemory {
     /// them alike, so a zeroed allocation must not answer such a load as
     /// zero: the bytes a store wrote are no longer zero. For an offset with a
     /// constant line this is a bounded range query over the cells of that
-    /// line from `WIDEST_CELL_BYTES - 1` below the load to its end, which is
+    /// line from the widest cell's last byte below the load to its end, which is
     /// where any overlapping cell starts, plus the block's runs by byte range.
     /// An offset with no constant line is separated from a cell by no bound
     /// this question can read, so it answers `true` whenever its block holds
@@ -6054,8 +6066,7 @@ impl SymbolicMemory {
         pointer: &Address,
         byte_width: u32,
     ) -> bool {
-        /// The widest cell a store records, in bytes (`Int128`).
-        const WIDEST_CELL_BYTES: i64 = 16;
+        let widest = crate::kernel::widest_access_bytes();
         let (stem, start) = cell_store::offset_stem_and_constant(&pointer.offset);
         let end = start.saturating_add(i64::from(byte_width));
         let overlaps = |cell_offset: i64, cell_width: u32| {
@@ -6065,7 +6076,7 @@ impl SymbolicMemory {
         let found = match stem {
             None => {
                 let at = |offset: i64| pointer.with_offset(AddressOffset::constant(offset));
-                let low = start.saturating_sub(WIDEST_CELL_BYTES - 1);
+                let low = start.saturating_sub(widest - 1);
                 let cell_overlaps =
                     self.cells
                         .concrete()
@@ -7040,6 +7051,11 @@ impl SymbolicMemory {
         )
         .map_err(|base| format!("interface arms disagree on unwritten object size at {base:?}"))?;
 
+        let padded_objects = super::object_padding::join_padded_objects(
+            &first.heap.padded_objects,
+            others.iter().map(|memory| &memory.heap.padded_objects),
+        );
+
         let uninitialized_allocations = union_of_arm_sets(
             &first.heap.uninitialized_allocations,
             others
@@ -7254,6 +7270,7 @@ impl SymbolicMemory {
             pending_object_classes,
             uninitialized_allocations,
             uninitialized_objects,
+            padded_objects,
             initialized,
             zeroed_allocations,
             zeroed_prefix_allocations,
@@ -7443,6 +7460,12 @@ impl SymbolicMemory {
                 }
             },
         );
+        let (opened, initialization) = match initialization {
+            Some(CallInitialization::Padding { objects, rest }) => {
+                (objects.as_slice(), rest.as_deref())
+            }
+            initialization => (&[][..], initialization),
+        };
         match initialization {
             Some(CallInitialization::Copy(copy)) => {
                 self.replace_initialization_for_representation_copy(
@@ -7461,7 +7484,24 @@ impl SymbolicMemory {
                     self.record_raw_write(start, *bytes);
                 }
             }
-            None => {}
+            Some(CallInitialization::WrittenBut {
+                destination,
+                bytes,
+                unwritten,
+            }) => {
+                for name in
+                    crate::kernel::functions::padded_object_spellings(destination, assumptions)
+                {
+                    self.write_padding(&name, *bytes);
+                    for &(offset, length) in unwritten {
+                        self.forget_written_padding(&name.offset_by_bytes(offset), length);
+                    }
+                }
+            }
+            Some(CallInitialization::Padding { .. }) | None => {}
+        }
+        for (start, count, padding) in opened {
+            self.open_padding(start, *count, padding);
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
         self.forget_zeroed_allocations_written_by(
@@ -7555,7 +7595,7 @@ impl SymbolicMemory {
     /// A raw write can leave holes in previously initialized storage.
     /// Automatic objects always track initialization. Other storage
     /// (for example a zeroed allocation) may need a marker for the span.
-    fn record_raw_write(&mut self, start: &Address, bytes: u32) {
+    pub(super) fn record_raw_write(&mut self, start: &Address, bytes: u32) {
         let heap = Arc::make_mut(&mut self.heap);
         heap.initialized.forget_symbolic_offsets(&start.base);
         if !start.base.is_local_block() {
@@ -7604,10 +7644,15 @@ impl SymbolicMemory {
     /// Writes unspecified values over an object, as a struct assignment does
     /// to its padding (C11 6.2.6.1p6) before its fields are stored. The write
     /// is recorded, so a later read of other storage still sees past it.
+    /// Assignment supplies no padding bits: it may keep a byte or copy the
+    /// source's, so only the padding bytes at the offsets `written`, which
+    /// both sides hold written, stay so.
     pub(in crate::kernel) fn forget_object_values(
         mut self,
         destination: &Address,
         bytes: u32,
+        padding: &ObjectPadding,
+        written: &[u32],
         context: &PureFactContext,
     ) -> Self {
         let base = intern_derivation_base(&mut self);
@@ -7619,8 +7664,25 @@ impl SymbolicMemory {
             }
             self = prepared;
         }
-        // An unspecified value is still a value: bytes that were initialized
-        // stay so. Only the known bits of a partly written byte are lost.
+        // Without a record, no other name of a local's bytes needs one.
+        let names = if destination.base.is_local_block() && !self.has_padded_objects() {
+            vec![destination.clone()]
+        } else {
+            crate::kernel::functions::padded_object_spellings(destination, context)
+        };
+        for name in &names {
+            self.open_padding(name, Some(1), padding);
+        }
+        for (name, byte) in names
+            .iter()
+            .flat_map(|name| written.iter().map(move |byte| (name, *byte)))
+        {
+            let at = name.offset_by_bytes(byte);
+            self.write_padding(&at, 1);
+            if matches!(at.base, AddressBase::Heap(_)) {
+                Arc::make_mut(&mut self.heap).initialized.record(&at, 1);
+            }
+        }
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized
@@ -8976,6 +9038,7 @@ impl SymbolicMemory {
         }
         self.retains_written_cells |= value.keeps_written_machine_producer();
         std::sync::Arc::make_mut(&mut self.cells).insert_retained(pointer.clone(), value.clone());
+        self.write_padding_under_every_name(&pointer, value.byte_width(), context);
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized
@@ -9165,8 +9228,14 @@ impl SymbolicMemory {
         if !self.heap.deallocated_allocations.is_empty() || self.is_ended_local_address(pointer) {
             return false;
         }
-        if !self.heap.uninitialized_allocations.is_empty()
-            || !self.heap.zeroed_prefix_allocations.is_empty()
+        // Only fresh heap blocks enter the unwritten allocation indexes.
+        // A caller's argument object predates them. Its exact typed cells
+        // below remain usable, but an opaque pointer can name a fresh block.
+        if !matches!(
+            pointer.base,
+            AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
+        ) && (!self.heap.uninitialized_allocations.is_empty()
+            || !self.heap.zeroed_prefix_allocations.is_empty())
         {
             // The allocation can still have an unwritten tail. Require the
             // exact stored type and initialization of the entire selected
@@ -9867,6 +9936,7 @@ impl SymbolicMemory {
         bytes: u32,
         call_output: Option<LoadKind>,
     ) -> Self {
+        self.write_padding(pointer, bytes);
         if call_output.is_some() || !self.heap.initialized.covers(pointer, bytes) {
             let base = intern_derivation_base(&mut self);
             std::sync::Arc::make_mut(&mut self.heap)
@@ -9888,7 +9958,7 @@ impl SymbolicMemory {
     /// Forgets the initialization of the `byte_width` bytes at `pointer`
     /// (see [`InitializedBytes::forget`]), leaving the heap shared when the
     /// record holds none of them.
-    fn forget_initialized_bytes(&mut self, pointer: &Address, byte_width: u32) {
+    pub(super) fn forget_initialized_bytes(&mut self, pointer: &Address, byte_width: u32) {
         let mut record = self.heap.initialized.clone();
         if record.forget(pointer, byte_width) {
             std::sync::Arc::make_mut(&mut self.heap).initialized = record;
@@ -12902,6 +12972,7 @@ impl ExecutionState {
         );
         let point = std::mem::take(&mut self.state_at_mut().point);
         self.state_at_mut().point = point.with_materialized_view(&source, &view, verified);
+        self.keep_held_since_over(&source, &view);
         memory.pending_steps = None;
         self.with_materialized_memory(memory)
     }
@@ -13038,6 +13109,7 @@ impl ExecutionState {
         // The path goes on from `from`'s, so it carries the mints that path
         // made.
         self.mint_log = from.mint_log.clone();
+        self.held_since = from.held_since.clone();
     }
 
     /// Resume the caller with the callee's memory and the checked return
@@ -13083,6 +13155,7 @@ impl ExecutionState {
         self.mint_log = from.mint_log.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
+        self.held_since = from.held_since.clone();
         self.with_resource_context(resources)
     }
 
@@ -13138,6 +13211,7 @@ impl ExecutionState {
         fresh.install_memory(state.state_at().memory.clone());
         fresh.state_at_mut().memory.pending_steps = None;
         fresh.state_at_mut().point = point.path_link().clone();
+        fresh.held_since = state.held_since.clone();
         fresh
     }
 
@@ -13155,6 +13229,12 @@ impl ExecutionState {
             "a fact quotes a state with staged steps before its atomic region completes"
         );
         self.state_at().point.clone()
+    }
+
+    /// Whether an atomic region is in progress: this state stands between
+    /// points.
+    pub(super) fn has_staged_steps(&self) -> bool {
+        self.state_at().memory.pending_steps.is_some()
     }
 
     /// The identity of the point this state stands at, without interning its
@@ -13284,6 +13364,7 @@ impl ExecutionState {
     /// already accounted for its resources produced.
     pub fn keep_memory_of(&mut self, before: &Self) {
         self.at = before.at.clone();
+        self.held_since = before.held_since.clone();
     }
 
     /// Stand this state at a new point reached from both arms of a join.
@@ -13299,6 +13380,7 @@ impl ExecutionState {
             split,
             super::intern_memory_ref(&self.state_at().memory),
         );
+        self.join_held_since(&[left, right]);
     }
 
     pub fn prepare_interface_join_point(
@@ -13310,6 +13392,7 @@ impl ExecutionState {
         self.state_at_mut().memory.pending_steps = None;
         if let Some(other) = other_abstraction {
             self.state_at_mut().point = other.state_at().point.clone();
+            self.join_held_since(&arms);
         } else {
             self.join_program_points(arms[0], arms[1], split.path_link());
         }
@@ -13370,6 +13453,7 @@ impl ExecutionState {
             None,
             super::intern_memory_ref(&self.state_at().memory),
         );
+        self.join_held_since(exits);
     }
 
     /// Summarize the installed inputs while establishing an execution entry.
