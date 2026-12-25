@@ -3397,6 +3397,8 @@ pub(in crate::surface) fn contract_segment_value_runs(
     }
     let fields = layout.value_byte_runs();
     let size = layout.size_bytes();
+    // A range past 4 GiB is refused where its bytes are counted.
+    count.checked_mul(size)?;
     Some(
         (0..count)
             .flat_map(|index| {

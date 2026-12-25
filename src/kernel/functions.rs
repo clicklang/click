@@ -22189,7 +22189,11 @@ fn resolve_retained_aggregate_fields(
                     name,
                     SpecExpression::PointerOffset {
                         pointer: Box::new(pointer),
-                        elements: Box::new(SpecExpression::value(int32(bytes))),
+                        elements: Box::new(if i32::try_from(bytes).is_ok() {
+                            SpecExpression::value(int32(bytes))
+                        } else {
+                            SpecExpression::uint64_literal(u64::from(bytes))
+                        }),
                         byte_width: 1,
                     },
                 ))
