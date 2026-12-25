@@ -2431,3 +2431,4 @@ generated in resource bodies. Speed not measured.
 - 05:38 (real, 12-25): lane 11 full Rust suite on combined: 585/588, only the 3 Stack::pop fail; adler2+rust_slice repaired by #7950.
 - 05:46 (real, 12-25): row 340 = #7955 (0327fe4705, 2 lines), auto-merge ON (standing approval; lane 3: 4 false now refused, 0 true lost). 338: lane 11 found mirror case (storing a T over a known byte past 8), lane 22 fixing, +~60 lines; also removes 4 Clippy borrows from #7942's generic_layouts.rs.
 - 05:46 (real, 12-25): narrow 327 = #7956 (fd2b537cda), auto-merge OFF until lane 29's attack. 307 repair (+16/-10 on #7949) gives back lane 3's lost programs, closes call input + memcpy; gate running, then push, lane 3 recheck, auto-merge under standing approval. Row 342 added.
+- 05:46 (real, 12-25): #7950 merged. Lane 25 runs audits on #7956; lane 8 rebases expansion gap fix onto master.
