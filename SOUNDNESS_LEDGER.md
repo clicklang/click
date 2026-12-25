@@ -2604,3 +2604,4 @@ generated in resource bodies. Speed not measured.
 - 10:36 (real, 12-25): row 335 fixed locally 234a908232 on 443d0b9f7a (lane 3): +313/-34, 0 lost of ~4,370 wide; losses around memset after a drop, one with no repair (variable n); 1 test contract corrected. -> USER after lane 26 attack. 307 final 37a2fcdbc1 gating (+58/-7 kernel).
 - 10:38 (real, 12-25): 7710 + lane 17 + repair combined: 54+427 false refused, 6 true contains-facts lost; only gate failure = kernel stack test from lane 17's patch (8,207). Order 7710 -> [stack repair] -> lane 17 -> repair.
 - 10:48 (real, 12-25): _Bool fix READY (lane 29, 60 lines, patch soundness-29/bool-choice-rewrite.patch 4f5fe3bedf, gate pass) -> next USER list. 295 cJSON 31/31. Lane 29 attacks row 335.
+- 10:48 (real, 12-25): lane 5: 56 of lane 26's 59 lost recover; other 3 refused on master too under own name. Text refreshed.
