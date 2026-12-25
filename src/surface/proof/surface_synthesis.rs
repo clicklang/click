@@ -7389,15 +7389,23 @@ fn raise_opaque_bounds_claim(
         .shared_element_index_from_base_with_width(&owner.pointer, 1)?
         .operand_view()
         .word32_constant()?;
-    let member = owner
+    // Members with the same bytes state the same claim.
+    let (name, field) = owner
         .layout
         .fields_from_byte_offset(offset)
         .take_while(|(_, field)| field.offset().bytes() == Some(offset))
-        .find(|(_, field)| field.byte_width() == width && field.array_shape().is_none())
-        .map(|(_, field)| match field.struct_name() {
-            Some(name) => ProgramType::struct_type(name),
-            None => field.interface_type().to_kernel_type(),
-        })?;
+        .find(|(_, field)| field.byte_width() == width)?;
+    if field.array_shape().is_some() {
+        let (lowered, member) = scalar_array_member_place(&owner.base, name, field, field.offset());
+        return Some(SyntaxTerm::CUnary {
+            operand: Box::new(member),
+            op: CUnaryOp::split(&ProgramExpression::AddressOf(Box::new(lowered)))?.0,
+        });
+    }
+    let member = match field.struct_name() {
+        Some(name) => ProgramType::struct_type(name),
+        None => field.interface_type().to_kernel_type(),
+    };
     synthesize_member_address_in(start, width, member.ptr(), || [owner])
 }
 

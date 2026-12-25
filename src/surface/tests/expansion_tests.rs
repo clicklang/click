@@ -31459,6 +31459,41 @@ theorem increment_domain(x: int32) {
         .expect("the raised bounds should replay without implicit solve");
 }
 
+/// Opaque bounds that cover an array member raise as `defined(&p->a)`, so a
+/// claim about a position in the array can be written out.
+#[test]
+fn a_claim_about_an_array_member_raises_and_expands() {
+    let c = "struct in { int a; int u[3]; }; struct first { int t[3]; int w; }; struct o { int x; int t[3]; int g[2][3]; struct in s[2]; int *q[2]; struct in e; int w; }; int f(struct o *n, int i) { return 0; } int h(struct first *n, int i) { return 0; }";
+    let inputs = [("cover.c", c)];
+    let source = r#"verifying "cover.c";
+int32 f(struct o* n, int32 i) {
+    requires defined(n->t) and defined(n->g) and defined(n->s) and defined(n->q);
+    requires defined(n->e.u) and 0 <= i and i <= 3;
+    ensures defined(n->t + i) and defined(&n->g) and defined(&n->s) and defined(&n->q) and defined(n->e.u + i);
+}
+int32 h(struct first* n, int32 i) {
+    requires defined(n->t) and 0 <= i and i <= 3;
+    ensures defined(n->t + i);
+}
+"#;
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(source, &inputs).expect("the coverage claims should verify");
+    });
+    let claims = lines
+        .iter()
+        .filter(|line| line.contains("__click_subobject_covers") || line.contains("defined(&"))
+        .collect::<Vec<_>>();
+    assert!(!claims.is_empty(), "{lines:?}");
+    for line in claims {
+        assert!(line.starts_with("same\t"), "{line}");
+    }
+    let claim = crate::surface::claim_labels::claim(source, &inputs, "ensures defined(n->t + i);");
+    let expanded =
+        expand_c_claim_source_by_label(source, &inputs, &claim).expect("the claim should expand");
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &inputs))
+        .expect("the expanded claim should replay without implicit solve");
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: three expansion and strict replay controls took 4.3s locally"]
