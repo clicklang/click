@@ -2231,3 +2231,4 @@ generated in resource bodies. Speed not measured.
 - 00:17 (real, 12-25): lane 26: 01911842 CLEAN; dd5dc0e0 clean so far (1,500 + 889 programs), final by 00:45. #7880 revert updated, gate result 01:15.
 - 00:20 (real, 12-25): row 325 v2 claude/soundness-09-row-325 2a9f49b6ab +209/-16, 15 mdtests, unknown now REFUSED not false (I read the diff), gate building; lane 3 attacks FIRST. USER ask at 209 lines (alternative: revert #7886). Side: #7886 refuses true `requires y == &n->m[i].b` (internal error could not lower) -> lane 9 after.
 - 00:21 (real, 12-25): 281+311 new head 279d1b4b0e (+962/-173; one unit test SETUP edit; possible extra loss &param of Option<T>), v118 placeholder, checks restarted. TOLD USER.
+- 00:27 (real, 12-25): row 72 144b1d16 cJSON 30/30. Lane 1 builds #7902 0d77e639 (~00:39).
