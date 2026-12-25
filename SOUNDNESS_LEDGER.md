@@ -2420,3 +2420,4 @@ generated in resource bodies. Speed not measured.
 - 05:09 (real, 12-25): 338 + Stack::pop repair (lane 22, claude/soundness-22-abstract-value-extent): +138/-77 src, no losses seen, tests running -> USER.
 - 05:11 (real, 12-25): #7918 (139) all checks clean; ready + auto-merge ON.
 - 05:12 (real, 12-25): #7945 merged; #7918 in queue. Lane 6 on b5367f3009: 0 false from the PR, full table ~06:00; 3 vacuous 'losses' (requirement was false on master). Row 341 added.
+- 05:17 (real, 12-25): #7938 branch now b5367f3009 + master (builds); auto-merge OFF; waits USER yes to +295/-59, lane 9 audits + body, lane 6 table. Gate 11085 green on b5367f3009. Combined set: cJSON 31/31. Row 339 also: row stride >= 2 GiB negative.
