@@ -11950,11 +11950,7 @@ impl ExecutionProofCore {
                 format!("return resource exchange changed its retained frame: {error}")
             })?;
         let mut retained_after_state = successor.clone().with_resource_context(resources);
-        retained_after_state.keep_memory_of(&before_state);
-        retained_after_state.locals = before_state.locals().clone();
-        retained_after_state.enclosing_frame_holds_locals =
-            before_state.enclosing_frame_holds_locals;
-        retained_after_state.returns_record = before_state.returns_record;
+        retained_after_state.keep_frame_of(&before_state);
         Arc::make_mut(&mut retained_after_state.population_effects).predicate_count_permissions =
             before_state
                 .population_effects

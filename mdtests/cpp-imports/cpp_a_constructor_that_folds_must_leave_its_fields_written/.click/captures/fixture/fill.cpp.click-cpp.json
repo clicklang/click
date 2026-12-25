@@ -1,0 +1,538 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "initializer": {
+            "arguments": [
+              {
+                "kind": "value",
+                "value": {
+                  "kind": "load",
+                  "place": {
+                    "declaration_id": "c:fill.cpp@193@F@f#*I#@out",
+                    "name": "out",
+                    "span": {
+                      "end_column": 46,
+                      "end_line": 10,
+                      "file": "fill.cpp",
+                      "start_column": 43,
+                      "start_line": 10
+                    }
+                  },
+                  "span": {
+                    "end_column": 46,
+                    "end_line": 10,
+                    "file": "fill.cpp",
+                    "start_column": 43,
+                    "start_line": 10
+                  },
+                  "value_type": {
+                    "kind": "pointer",
+                    "pointee": {
+                      "bits": 32,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": true,
+                      "source_aliases": []
+                    }
+                  }
+                }
+              }
+            ],
+            "callee": {
+              "declaration_id": "c:@S@Filler@F@Filler#*I#",
+              "name": "Filler_constructor",
+              "span": {
+                "end_column": 47,
+                "end_line": 10,
+                "file": "fill.cpp",
+                "start_column": 36,
+                "start_line": 10
+              }
+            },
+            "kind": "constructor",
+            "span": {
+              "end_column": 47,
+              "end_line": 10,
+              "file": "fill.cpp",
+              "start_column": 36,
+              "start_line": 10
+            }
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:fill.cpp@214@F@f#*I#@filler",
+            "name": "filler",
+            "span": {
+              "end_column": 47,
+              "end_line": 10,
+              "file": "fill.cpp",
+              "start_column": 29,
+              "start_line": 10
+            },
+            "value_type": {
+              "declaration_id": "c:@S@Filler",
+              "is_const": false,
+              "kind": "record",
+              "name": "Filler"
+            }
+          },
+          "span": {
+            "end_column": 48,
+            "end_line": 10,
+            "file": "fill.cpp",
+            "start_column": 29,
+            "start_line": 10
+          }
+        }
+      ],
+      "declaration_id": "c:@F@f#*I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z1fPi",
+      "name": "f",
+      "parameter_type_spellings": [
+        "int *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:fill.cpp@193@F@f#*I#@out",
+          "name": "out",
+          "span": {
+            "end_column": 16,
+            "end_line": 10,
+            "file": "fill.cpp",
+            "start_column": 8,
+            "start_line": 10
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "f"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 50,
+        "end_line": 10,
+        "file": "fill.cpp",
+        "start_column": 1,
+        "start_line": 10
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "fill.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/fill.cpp",
+      "canonical_path": "$unit/fill.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "fill.cpp",
+      "-o",
+      "fill.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "fill.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "body": [
+        {
+          "field": {
+            "declaration_id": "c:@S@Filler@FI@value",
+            "name": "value",
+            "record_declaration_id": "c:@S@Filler",
+            "span": {
+              "end_column": 14,
+              "end_line": 4,
+              "file": "fill.cpp",
+              "start_column": 5,
+              "start_line": 4
+            }
+          },
+          "kind": "member_store",
+          "object": {
+            "declaration_id": "c:@S@Filler@F@Filler#*I#@this",
+            "name": "self",
+            "span": {
+              "end_column": 15,
+              "end_line": 8,
+              "file": "fill.cpp",
+              "start_column": 9,
+              "start_line": 8
+            }
+          },
+          "span": {
+            "end_column": 45,
+            "end_line": 8,
+            "file": "fill.cpp",
+            "start_column": 37,
+            "start_line": 8
+          },
+          "value": {
+            "kind": "integer_literal",
+            "span": {
+              "end_column": 44,
+              "end_line": 8,
+              "file": "fill.cpp",
+              "start_column": 43,
+              "start_line": 8
+            },
+            "value": "1",
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        },
+        {
+          "arguments": [
+            {
+              "kind": "value",
+              "value": {
+                "kind": "address_of",
+                "place": {
+                  "declaration_id": "c:@S@Filler@F@Filler#*I#@this",
+                  "name": "self",
+                  "projections": [
+                    {
+                      "declaration_id": "c:@S@Filler@FI@value",
+                      "name": "value",
+                      "record_declaration_id": "c:@S@Filler",
+                      "span": {
+                        "end_column": 65,
+                        "end_line": 8,
+                        "file": "fill.cpp",
+                        "start_column": 60,
+                        "start_line": 8
+                      }
+                    }
+                  ],
+                  "span": {
+                    "end_column": 15,
+                    "end_line": 8,
+                    "file": "fill.cpp",
+                    "start_column": 9,
+                    "start_line": 8
+                  }
+                },
+                "span": {
+                  "end_column": 65,
+                  "end_line": 8,
+                  "file": "fill.cpp",
+                  "start_column": 53,
+                  "start_line": 8
+                },
+                "value_type": {
+                  "kind": "pointer",
+                  "pointee": {
+                    "bits": 32,
+                    "is_const": false,
+                    "kind": "integer",
+                    "signed": true,
+                    "source_aliases": []
+                  }
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@F@drop#*I#",
+            "name": "drop",
+            "span": {
+              "end_column": 52,
+              "end_line": 8,
+              "file": "fill.cpp",
+              "start_column": 48,
+              "start_line": 8
+            }
+          },
+          "kind": "call",
+          "span": {
+            "end_column": 66,
+            "end_line": 8,
+            "file": "fill.cpp",
+            "start_column": 48,
+            "start_line": 8
+          }
+        },
+        {
+          "kind": "store",
+          "pointer": {
+            "kind": "load",
+            "place": {
+              "declaration_id": "c:fill.cpp@121@S@Filler@F@Filler#*I#@out",
+              "name": "out",
+              "span": {
+                "end_column": 72,
+                "end_line": 8,
+                "file": "fill.cpp",
+                "start_column": 69,
+                "start_line": 8
+              }
+            },
+            "span": {
+              "end_column": 72,
+              "end_line": 8,
+              "file": "fill.cpp",
+              "start_column": 69,
+              "start_line": 8
+            },
+            "value_type": {
+              "kind": "pointer",
+              "pointee": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            }
+          },
+          "span": {
+            "end_column": 76,
+            "end_line": 8,
+            "file": "fill.cpp",
+            "start_column": 68,
+            "start_line": 8
+          },
+          "value": {
+            "kind": "integer_literal",
+            "span": {
+              "end_column": 76,
+              "end_line": 8,
+              "file": "fill.cpp",
+              "start_column": 75,
+              "start_line": 8
+            },
+            "value": "2",
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Filler@F@Filler#*I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "constructor",
+        "record_declaration_id": "c:@S@Filler",
+        "record_name": "Filler"
+      },
+      "link_symbol": "_ZN6FillerC1EPi",
+      "name": "Filler_constructor",
+      "parameter_type_spellings": [
+        "int *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Filler@F@Filler#*I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 15,
+            "end_line": 8,
+            "file": "fill.cpp",
+            "start_column": 9,
+            "start_line": 8
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Filler",
+              "is_const": false,
+              "kind": "record",
+              "name": "Filler"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:fill.cpp@121@S@Filler@F@Filler#*I#@out",
+          "name": "out",
+          "span": {
+            "end_column": 24,
+            "end_line": 8,
+            "file": "fill.cpp",
+            "start_column": 16,
+            "start_line": 8
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "Filler",
+        "Filler"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 79,
+        "end_line": 8,
+        "file": "fill.cpp",
+        "start_column": 1,
+        "start_line": 8
+      }
+    },
+    {
+      "body": [
+        {
+          "cleanups": [],
+          "kind": "return_void",
+          "span": {
+            "end_column": 36,
+            "end_line": 1,
+            "file": "fill.cpp",
+            "start_column": 30,
+            "start_line": 1
+          }
+        }
+      ],
+      "declaration_id": "c:@F@drop#*I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z4dropPi",
+      "name": "drop",
+      "parameter_type_spellings": [
+        "int *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:fill.cpp@10@F@drop#*I#@p",
+          "name": "p",
+          "span": {
+            "end_column": 17,
+            "end_line": 1,
+            "file": "fill.cpp",
+            "start_column": 11,
+            "start_line": 1
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "drop"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 39,
+        "end_line": 1,
+        "file": "fill.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 4,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Filler",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Filler@FI@value",
+          "name": "value",
+          "offset_bytes": 0,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 14,
+            "end_line": 4,
+            "file": "fill.cpp",
+            "start_column": 5,
+            "start_line": 4
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "Filler",
+      "path": [
+        "Filler"
+      ],
+      "size_bytes": 4,
+      "span": {
+        "end_column": 2,
+        "end_line": 6,
+        "file": "fill.cpp",
+        "start_column": 1,
+        "start_line": 3
+      }
+    }
+  ],
+  "schema": 62
+}

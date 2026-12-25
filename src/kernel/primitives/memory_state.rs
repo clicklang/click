@@ -13367,6 +13367,16 @@ impl ExecutionState {
         self.held_since = before.held_since.clone();
     }
 
+    /// Keep the C frame of `before` across a logical exchange: its memory,
+    /// automatic locals, and the object it constructs.
+    pub(crate) fn keep_frame_of(&mut self, before: &Self) {
+        self.keep_memory_of(before);
+        self.locals = before.locals.clone();
+        self.enclosing_frame_holds_locals = before.enclosing_frame_holds_locals;
+        self.returns_record = before.returns_record;
+        self.aggregate_destination = before.aggregate_destination.clone();
+    }
+
     /// Stand this state at a new point reached from both arms of a join.
     pub(crate) fn join_program_points(
         &mut self,

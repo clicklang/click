@@ -336,10 +336,7 @@ impl ExecutionProofCore {
             .after_state
             .clone()
             .with_resource_context(resources);
-        retained.keep_memory_of(before);
-        retained.locals = before.locals().clone();
-        retained.enclosing_frame_holds_locals = before.enclosing_frame_holds_locals;
-        retained.returns_record = before.returns_record;
+        retained.keep_frame_of(before);
 
         let facts = semantic_facts
             .iter()
@@ -575,10 +572,7 @@ pub(super) fn retain_resource_delta(
         .clone()
         .with_constructed_exchange(presented_before.resources(), after.resources())?;
     let mut retained = after.clone().with_resource_context(resources);
-    retained.keep_memory_of(before_state);
-    retained.locals = before_state.locals().clone();
-    retained.enclosing_frame_holds_locals = before_state.enclosing_frame_holds_locals;
-    retained.returns_record = before_state.returns_record;
+    retained.keep_frame_of(before_state);
     Arc::make_mut(&mut retained.population_effects).predicate_count_permissions = before_state
         .population_effects
         .predicate_count_permissions
