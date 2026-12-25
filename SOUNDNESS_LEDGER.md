@@ -2647,3 +2647,4 @@ generated in resource bodies. Speed not measured.
 - 12:51 (real, 12-25): lane 1 cJSON: #7938 270157b1 33/33, units flat (-0.0002%), +12.8% on calls gone; row 350 patch 33/33 +0.0003%. Lane 8 &gs.b fix ebb9d1f2b3 on claude/soundness-08-assumption-reasoning, rerunning C++/Rust tests (stale exporter).
 - 12:54 (real, 12-25): row 322 head 8e46b4fd39: B1-B3 + free(q) repaired, src +918/-95 (total +2192/-108), gate ok; 4 losses remain; lane 20 reruns, lane 1 cJSON queued, PR text + split requested. Lane 14 e71ce365b7 gate 11,123 ok, combining with 029d936bcf.
 - 12:56 (real, 12-25): PR #7956 moved to 5b6d86614d (docs sentence only). 319 prototype reworked after one gate failure.
+- 12:56 (real, 12-25): row 328 890361be9c: fact stability ok, cost ~0. UNLISTED LOSS of merged #7942: generic put<T>(p:&mut Option<T>, y) consumes uninitialized(*p) produces *p refused since a3896bd437 (workaround owns *p); user told; lane 7 checks 338 mends it, else fixes locally.
