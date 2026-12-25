@@ -2618,3 +2618,4 @@ generated in resource bodies. Speed not measured.
 - 11:32 (real, 12-25): six-way cost: 7938 (8a8394872f) causes nearly all small-file rises (4..13%); other five +0.2% overall. Lane 19 repeats with lane 9's 270157b1.
 - 11:43 (real, 12-25): memory growth fix ready 64ef1cc618 on claude/soundness-10-constant-range (pr-large-run.md; own gate running) -> next USER list, cost: one have. p==z+10 access: direction 1 held (d818b01e3c local), direction 2 = 200-300 line design, USER later. 7938 cost fixed: fold back to master's units; lane 9 final head pending gate.
 - 11:46 (real, 12-25): #7948 repair confirmed by lane 11 (17/45 variants no longer crash, nothing lost). #7907 GitHub green at 35e395b245. Lane 11 hunts new trait code.
+- 11:47 (real, 12-25): design D ready 05c946b54d local lane 2, +42/-26, nightly 15,326/15,340 (13 on master, 1 random) -> USER list, now EIGHT. Lane 2 maps master's 13 nightly failures to pending fixes; 2 examples tests unassigned.
