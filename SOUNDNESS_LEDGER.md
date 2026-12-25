@@ -2803,3 +2803,4 @@ generated in resource bodies. Speed not measured.
 - 17:49 (real, 12-25): lane 16 PAUSED, 322 head d66131bb87, gate 11,118, +1254/-132 src (450 closes, 804 keeps proofs). Owed: Rust drop(v); d[i] needs hand step (must fix), ways round for 13, entry separation review, Clippy, cJSON.
 - 17:49 (real, 12-25): #7949 MERGED (307), master afc7b53072. #7956 pushed 44f365ba59, CI running, lane 19 gates it.
 - 17:50 (real, 12-25): saved lane 24's local-only patches: type-parameter-arithmetic.patch (base 86c7faf888), loop-facts-t.patch (7cd2653e01). Lane 24 PAUSED, nothing else local-only that matters. Lane 19 runs projects on 44f365ba59 (~18:20).
+- 17:51 (real, 12-25): cJSON: 337 f643b35419 33/33, work +0.000003%; 64ef1cc6 33/33. Lane 1 waits for lane 5.
