@@ -10,7 +10,17 @@ The [native range fixture](int_range_native.md) and the
 The native instances in [the library](../library/int_range.click) bind the
 following definitions and proofs, verified by the standard library gate.
 `int_range::clip`, `int_range::clip_inside`, `int_range::clip_range`,
-`int_range::lo_uint8`, `int_range::hi_uint8`,
+`int_range::lo_int8`, `int_range::hi_int8`, `int_range::clamp_int8`,
+`int_range::limits_int8`, `int_range::read_int8`, `int_range::rebuild_int8`,
+`int_range::lo_int16`, `int_range::hi_int16`, `int_range::clamp_int16`,
+`int_range::limits_int16`, `int_range::read_int16`, `int_range::rebuild_int16`,
+`int_range::lo_int32`, `int_range::hi_int32`, `int_range::clamp_int32`,
+`int_range::limits_int32`, `int_range::read_int32`, `int_range::rebuild_int32`,
+`int_range::lo_int64`, `int_range::hi_int64`, `int_range::clamp_int64`,
+`int_range::limits_int64`, `int_range::read_int64`, `int_range::rebuild_int64`,
+`int_range::lo_int128`, `int_range::hi_int128`, `int_range::clamp_int128`,
+`int_range::limits_int128`, `int_range::read_int128`,
+`int_range::rebuild_int128`, `int_range::lo_uint8`, `int_range::hi_uint8`,
 `int_range::clamp_uint8`, `int_range::limits_uint8`, `int_range::read_uint8`,
 `int_range::rebuild_uint8`, `int_range::lo_uint16`, `int_range::hi_uint16`,
 `int_range::clamp_uint16`, `int_range::limits_uint16`, `int_range::read_uint16`,

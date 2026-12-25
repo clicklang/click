@@ -2184,6 +2184,126 @@ id = "library.theorem.int_range::clip_range"
 path = "reference/library/index.md#clickint_range"
 
 [[item]]
+id = "library.function.int_range::lo_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_int8"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_int16"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_int32"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_int64"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::lo_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::hi_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.function.int_range::clamp_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::limits_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::read_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
+id = "library.theorem.int_range::rebuild_int128"
+path = "reference/library/index.md#clickint_range"
+
+[[item]]
 id = "library.function.int_range::lo_uint8"
 path = "reference/library/index.md#clickint_range"
 
