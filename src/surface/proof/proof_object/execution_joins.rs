@@ -3826,7 +3826,9 @@ impl<'a> Proof<'a> {
         let owner = &record.parent_execution.core.frontier;
         if !matches!(
             owner.region,
-            ExecutionRegionKind::Function | ExecutionRegionKind::LoopBody
+            ExecutionRegionKind::Function
+                | ExecutionRegionKind::LoopBody
+                | ExecutionRegionKind::BranchArm
         ) || !record.arm_branches.contains(&Some(owner_id))
         {
             return Err(self

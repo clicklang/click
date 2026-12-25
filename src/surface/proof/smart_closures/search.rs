@@ -4,6 +4,32 @@ use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 
+// An implication's premise can simplify to literal true. The kernel
+// permits an explicit equality which lowers to true to be vacuous, but
+// the literal itself gives the planner no endpoints for `rewrite(x, y)».
+// Follow only the wrappers that preserve equality evidence in Surface.
+fn has_rewrite_operands(mut proposition: &SyntaxProposition) -> bool {
+    let mut positive = true;
+    loop {
+        match proposition {
+            SyntaxProposition::At {
+                proposition: inner, ..
+            } => proposition = inner,
+            SyntaxProposition::Not(inner) => {
+                positive = !positive;
+                proposition = inner;
+            }
+            SyntaxProposition::Comparison { operator, .. } => {
+                return matches!(
+                    (operator, positive),
+                    (ComparisonOperator::Equal, true) | (ComparisonOperator::NotEqual, false)
+                );
+            }
+            _ => return false,
+        }
+    }
+}
+
 // A retained load has a domain at its own observation point. Keep
 // those bounds in the structural proof instead of asking the signed
 // theorem to read the operands again at the current point.
@@ -7452,6 +7478,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             "try_introduced_equality_then_function_unfold_closure",
         );
         for surface in introduced_surfaces {
+            if !has_rewrite_operands(surface) {
+                continue;
+            }
             for oriented in
                 std::iter::once(surface.clone()).chain(reverse_surface_equality(surface))
             {
