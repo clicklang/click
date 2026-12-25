@@ -4464,6 +4464,56 @@ impl ResourceContext {
         self
     }
 
+    /// Drops everything published from the owner that supplies `member`,
+    /// keeping the owner. Opening a member moves its body beside it, and a
+    /// view left on the head would outlive the body when a call takes it. One
+    /// indexed lookup; the work is that owner's own projections.
+    pub fn without_projections_of_opened_member(
+        mut self,
+        member: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        let projections = self
+            .directly_supporting_owned_entry(member, assumptions)
+            .and_then(|(owner, _)| self.storage.projections_by_support_occurrence.get(&owner))
+            .cloned()
+            .unwrap_or_default();
+        for entry in projections.iter().copied() {
+            crate::instrumentation::record_deterministic_work(1);
+            if self.storage.facts.contains_key(&entry) {
+                self.remove_entry(entry);
+            }
+        }
+        self
+    }
+
+    /// Publishes on the owner of `member` a view of the memory `body` owns
+    /// directly. Closing a member's scope gives back what
+    /// [`Self::without_projections_of_opened_member`] withdrew.
+    pub fn with_projections_of_closed_member(
+        self,
+        member: &ResourceFact,
+        body: &[ResourceFact],
+        memory: &SymbolicMemory,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        let Some((owner, support)) = self
+            .directly_supporting_owned_entry(member, assumptions)
+            .map(|(owner, support)| (owner, support.clone()))
+        else {
+            return self;
+        };
+        let views = body
+            .iter()
+            .filter_map(ResourceFact::memory_own_range)
+            .map(|range| ResourceFact::view_memory(range.clone()))
+            .filter(|view| !self.contains_exact_representation(view))
+            .collect::<Vec<_>>();
+        self.unchecked_with_supported_facts_from_occurrence_with_memory(
+            owner, &support, views, memory,
+        )
+    }
+
     pub fn owned_occurrences_for_fact(&self, required: &ResourceFact) -> Vec<ResourceOccurrenceId> {
         self.storage
             .index

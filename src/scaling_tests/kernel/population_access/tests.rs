@@ -200,3 +200,57 @@ fn a_step_inside_an_open_body_publishes_its_change_only() {
         "{samples:?}"
     );
 }
+
+/// Opening a member withdraws what its own head published, and closing gives
+/// it back. Other owners and their projections are not visited.
+#[test]
+fn moving_a_members_read_authority_ignores_unrelated_owners() {
+    let member = |index: usize| {
+        let Key::Family(name, arguments) = key(index) else {
+            unreachable!()
+        };
+        ResourceFact::own(Resource::Composite { name, arguments })
+    };
+    let cell = |index: usize| {
+        crate::kernel::test_terms::int32_literal_range(
+            crate::kernel::Address::symbolic(crate::kernel::Variable(index as u64 + 1)),
+            0,
+            1,
+        )
+    };
+    let assumptions = PureFactContext::new();
+    let memory = crate::kernel::SymbolicMemory::new();
+    let mut samples = Vec::new();
+    for unrelated in [8usize, 32, 128, 512] {
+        let mut held = ResourceContext::new().unchecked_with_facts((0..=unrelated).map(member));
+        for index in 0..=unrelated {
+            held = held.with_projections_of_closed_member(
+                &member(index),
+                &[ResourceFact::own_memory(cell(index))],
+                &memory,
+                &assumptions,
+            );
+        }
+        let view = |index| ResourceFact::view_memory(cell(index));
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let opened = held
+                .clone()
+                .without_projections_of_opened_member(&member(0), &assumptions);
+            assert!(!opened.contains_exact_representation(&view(0)));
+            assert!(opened.contains_exact_representation(&view(1)));
+            assert!(opened.contains_exact_representation(&member(0)));
+            let closed = opened.with_projections_of_closed_member(
+                &member(0),
+                &[ResourceFact::own_memory(cell(0))],
+                &memory,
+                &assumptions,
+            );
+            assert!(closed.contains_exact_representation(&view(0)));
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 40),
+        "{samples:?}"
+    );
+}

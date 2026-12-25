@@ -2978,10 +2978,16 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         // Opening exposes the population body but does not consume one of its
         // units. Keeping the folded unit in the context is also essential for
         // certifying execution against the enclosing function contract.
+        // What was read through the folded unit is read through the body now.
         state
             .resources()
             .satisfies_fact(&abstract_resource, &assumptions)
-            .then(|| state.resources().clone())
+            .then(|| {
+                state
+                    .resources()
+                    .clone()
+                    .without_projections_of_opened_member(&abstract_resource, &assumptions)
+            })
     } else {
         state
             .resources()
@@ -4659,6 +4665,16 @@ fn fold_composite_resources_on_outcome_with_facts(
                     &selected,
                     pure_facts.assumptions(),
                 );
+            let resources = if preserve_exposed_body || selected.is_view() {
+                resources
+            } else {
+                resources.with_projections_of_closed_member(
+                    &selected,
+                    &lowered_contained,
+                    post_state.memory(),
+                    pure_facts.assumptions(),
+                )
+            };
             post_state = Box::new(post_state.with_resource_context(resources));
             if let Resource::Composite { name, arguments } | Resource::Token { name, arguments } =
                 selected.resource()
