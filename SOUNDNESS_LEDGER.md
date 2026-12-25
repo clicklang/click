@@ -2850,3 +2850,4 @@ generated in resource bodies. Speed not measured.
 - 19:36 (real, 12-25): #7907 merged w/ master 7f452cd57c + one-line fix (232eaab053): #7956 added taken_statics arg, old head didn't compile merged. Waits CI, lane 19, lane 26 combo attack (taken globals + returned memory). 53ef493dd cJSON 33/33 +0.005%. #7987,#7988 CI green.
 - 19:40 (real, 12-25): 339 (#7980) attack clean 0/4761 false, 0 lost: auto-merge ON (standing). LATER list: views *p on a 400 KB struct crashes (memory).
 - 19:43 (real, 12-25): 347 group merged gate 11,127 OK. 363: one message change + test edit (user told). Lane 27: 3a8ecd86 audits clean; row 368 choice A measured (+121/-64, 0 of 61 false, no checked-in changes) -> USER; texts 2/3,3/3 due.
+- 19:44 (real, 12-25): #7990 MERGED (212 lost programs back; no row).
