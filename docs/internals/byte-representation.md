@@ -99,6 +99,14 @@ beyond its input range, so the marker alone cannot permit a copy into
 [an adjacent initialized region](https://github.com/clicklang/click/blob/master/mdtests/representation_output_extent.md).
 
 A whole-range equality carries initialization from the selected source.
+When a local destination has a known span and every source byte was written
+or is `defined`, the call records that span as initialized, even if the
+destination was unwritten. Values stay unknown unless a cell moves
+([regression](https://github.com/clicklang/click/blob/master/mdtests/memcpy_of_viewed_bytes_initializes_an_unwritten_local.md)).
+A viewed struct is not evidence for
+[its padding](https://github.com/clicklang/click/blob/master/mdtests/memcpy_of_a_viewed_struct_does_not_initialize_its_padding.md).
+A heap destination has no declared type, so copied bytes alone do not make
+it readable there.
 If the source is an ordinary view the caller must meet the ordinary
 initialization obligation. For a raw view the call can replace the
 destination's initialization with the source's initialized runs and cells,

@@ -60,6 +60,7 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
                 apply_verified_heap_allocation_delta(
                     &state,
                     &ResourceContext::new(),
+                    &[],
                     &kept,
                     &output,
                     interface,
@@ -119,6 +120,16 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
         vec![],
     )]);
     let interface = function.contract_interface();
+    let owner = ResourceSpec::composite(
+        ResourceAccessMode::Own,
+        "boxed_allocation".into(),
+        vec![variable("p")],
+        vec![ProgramType::Int32.ptr()],
+    );
+    let moving = function.clone().with_resource_summary(
+        vec![owner.clone().with_intact_transfer().unwrap(), owner],
+        vec![],
+    );
     let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
     let consumed = heap(933_000);
     let bytes = size_terms::int32_literal(4);
@@ -135,6 +146,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
         )
     };
     let mut samples = Vec::new();
+    let mut moves = Vec::new();
     for size in [16, 64, 256] {
         let mut memory = SymbolicMemory::new();
         let mut kept = ResourceContext::new();
@@ -155,6 +167,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
             apply_verified_heap_allocation_delta(
                 &state,
                 &input,
+                &[],
                 kept,
                 &output,
                 interface,
@@ -175,6 +188,37 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
         );
         samples.push((size, work));
 
+        // Moving this composite into an opaque owner changes custody
+        // only. The second clause has the same family and still retires.
+        let check = |index| {
+            let checked = CheckedResourceFact {
+                fact: allocation(consumed.clone()),
+                role: ResourceTransferRole::Consume,
+                state_source: ResourceStateSource::Entry,
+                clause_position: None,
+                section_index: Some(index),
+                selected_mutex_source: None,
+                mutex_storage: None,
+            };
+            apply_verified_heap_allocation_delta(
+                &state,
+                &input,
+                &[checked],
+                &kept,
+                &output,
+                moving.contract_interface(),
+                &assumptions,
+                &state,
+                &state,
+            )
+            .unwrap()
+        };
+        let (moved, work) = crate::instrumentation::measure_deterministic_work(|| check(0));
+        assert!(moved.retired_allocations.is_empty());
+        assert!(moved.memory.live_heap_block_size(&consumed).is_some());
+        assert_eq!(check(1).retired_allocations.len(), 1);
+        moves.push((size, work));
+
         if size == 16 {
             let kept_with_continuation = kept.unchecked_with_fact(allocation(consumed.clone()));
             let continued =
@@ -186,6 +230,10 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
     assert!(
         samples.windows(2).all(|pair| pair[1].1 <= 2 * pair[0].1),
         "retirement grows with unrelated folded allocations: {samples:?}"
+    );
+    assert!(
+        moves.windows(2).all(|pair| pair[1].1 <= 2 * pair[0].1),
+        "a move inspected the retained frame: {moves:?}"
     );
 }
 

@@ -116,6 +116,46 @@ fn replacing_copy_initialization_visits_only_the_copied_runs() {
 }
 
 #[test]
+fn recording_a_written_copy_is_independent_of_span_and_unrelated_memory() {
+    let destination = heap_pointer("local:written-destination");
+    let assumptions = PureFactContext::new();
+    let mut measurements = Vec::new();
+    for bytes in [4u32, 64, 1024] {
+        // Start from one entry: the first call from an empty memory costs more
+        // whether or not it initializes anything.
+        for unrelated in [1u32, 64, 256] {
+            let mut entry = SymbolicMemory::new();
+            for index in 0..unrelated {
+                entry =
+                    entry.with_initialized_object(&heap_pointer(&format!("unrelated-{index}")), 1);
+            }
+            let range =
+                crate::kernel::test_terms::int32_width_range(destination.clone(), 0, bytes, 1);
+            let written = crate::kernel::primitives::CallInitialization::Written {
+                destination: destination.clone(),
+                bytes,
+            };
+            let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+                entry.with_call_memory_havoc_with_initialization(
+                    Variable(100),
+                    &[range],
+                    &assumptions,
+                    None,
+                    Some(&written),
+                )
+            });
+            assert!(after.has_initialized_bytes_at(&destination, bytes));
+            assert!(!after.has_initialized_bytes_at(&destination.offset_by_bytes(bytes), 1));
+            measurements.push(work);
+        }
+    }
+    assert!(
+        measurements.iter().all(|work| *work == measurements[0]),
+        "{measurements:?}"
+    );
+}
+
+#[test]
 fn mixed_bit_field_copy_work_tracks_named_bytes() {
     let source = heap_pointer("local:bit-source");
     let destination = heap_pointer("local:bit-destination");

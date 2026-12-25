@@ -41,3 +41,45 @@ fn bounds_visit_only_the_selected_type_arguments() {
         allowed.insert(last, TypeBound::from(["uintn".to_owned()]));
     }
 }
+
+#[test]
+fn logical_type_inference_reads_arguments_without_visiting_variants_or_other_binders() {
+    use crate::kernel::{AlgebraicType, AlgebraicVariantType, TypeParameterName};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let p = ClickType::Parameter("P".into());
+    let allowed = BTreeSet::from(["P"]);
+    let mut samples = Vec::new();
+    for count in [1, 16, 256] {
+        let variants = (0..count)
+            .map(|i| AlgebraicVariantType {
+                name: format!("V{i}"),
+                fields: vec![],
+            })
+            .collect::<Vec<_>>();
+        let slot = AlgebraicType::with_imports(
+            "Slot".into(),
+            vec![AlgebraicValueType::Program(
+                crate::kernel::ProgramType::UInt32,
+            )],
+            variants.into(),
+            [],
+        )
+        .unwrap();
+        let argument = ClickType::Program(InterfaceType::Parameter(TypeParameterName::of(&slot)));
+        let mut inferred = (0..count)
+            .map(|i| (format!("T{i}"), ClickType::Integer))
+            .collect::<TypeSubstitution>();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            unify_click_type(&p, &argument, &allowed, &mut inferred)
+        });
+        result.unwrap();
+        assert_eq!(
+            inferred["P"],
+            click_type_from_algebraic_value_type(&slot.value_type())
+        );
+        samples.push(work);
+    }
+    assert!(samples[0] > 0);
+    assert_eq!(samples, vec![samples[0]; 3]);
+}

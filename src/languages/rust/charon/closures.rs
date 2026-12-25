@@ -727,8 +727,12 @@ impl Adapter<'_> {
         }
         // A parameter bound by nothing else is an abstract type, whose
         // values the function holds and passes on but does not read.
+        let sized = self.parameters_bound_by(generics, LangItem::Sized);
         for (id, parameter) in generics.types.iter_enumerated() {
             if callable[id.index()].is_none() {
+                if !sized.contains(&parameter.name) {
+                    return Err(unsized_parameter());
+                }
                 callable[id.index()] = Some(Type::Parameter {
                     name: parameter.name.clone(),
                 });
@@ -740,6 +744,16 @@ impl Adapter<'_> {
     /// The names of `generics`' type parameters bound by `Copy`, whose
     /// values Rust never drops.
     pub(super) fn copy_type_parameters(&self, generics: &a::GenericParams) -> BTreeSet<String> {
+        self.parameters_bound_by(generics, LangItem::Copy)
+    }
+
+    /// The names of `generics`' type parameters bound by the trait `item`.
+    /// `Sized` is among a parameter's bounds unless it is declared `?Sized`.
+    pub(super) fn parameters_bound_by(
+        &self,
+        generics: &a::GenericParams,
+        item: LangItem,
+    ) -> BTreeSet<String> {
         generics
             .trait_clauses
             .iter()
@@ -750,19 +764,16 @@ impl Adapter<'_> {
                 else {
                     return None;
                 };
-                let copy = self
+                let bound = self
                     .krate
                     .trait_decls
                     .get(trait_ref.id)
                     .and_then(|decl| decl.item_meta.lang_item.clone())
-                    == Some(LangItem::Copy);
-                copy.then(|| {
-                    generics
-                        .types
-                        .get(*id)
-                        .map(|parameter| parameter.name.clone())
-                })
-                .flatten()
+                    == Some(item.clone());
+                if !bound {
+                    return None;
+                }
+                Some(generics.types.get(*id)?.name.clone())
             })
             .collect()
     }
@@ -953,4 +964,11 @@ impl Adapter<'_> {
         self.closure_captures = found;
         Ok(())
     }
+}
+
+/// The refusal of a type parameter declared `T: ?Sized`: a box of an unsized
+/// type holds a length or a vtable beside the address, and boxes are
+/// imported as addresses.
+pub(super) fn unsized_parameter() -> String {
+    unsupported("type parameter that may be unsized (`?Sized`)")
 }

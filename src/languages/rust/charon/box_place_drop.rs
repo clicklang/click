@@ -9,7 +9,7 @@ impl Adapter<'_> {
         let projected = |terminator: &u::Terminator| {
             matches!(&terminator.kind, u::TerminatorKind::Drop { place, .. }
                 if place.as_local().is_none()
-                    && matches!(self.ty(&place.ty), Ok(Type::Box { .. } | Type::Enum { .. })))
+                    && matches!(self.ty(&place.ty), Ok(Type::Box { .. } | Type::Enum { .. } | Type::Vec { .. })))
         };
         if !body.body.iter().any(|block| projected(&block.terminator)) {
             return None;
