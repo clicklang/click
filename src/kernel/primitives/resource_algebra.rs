@@ -3237,6 +3237,49 @@ impl ResourceContext {
         self
     }
 
+    /// What is left of this context's clauses and of `held` once each owned
+    /// unit both have is taken off both. Memory is left alone.
+    pub(in crate::kernel) fn settle_with(
+        mut self,
+        held: &Self,
+        assumptions: &PureFactContext,
+    ) -> (Self, Self) {
+        let mut held = held.clone();
+        let clauses = self
+            .storage
+            .facts
+            .iter()
+            .filter(|(_, fact)| fact.is_own() && fact.memory_range().is_none())
+            .map(|(entry, _)| *entry)
+            .collect::<Vec<_>>();
+        let mut unequal = Vec::new();
+        for entry in clauses {
+            crate::instrumentation::record_deterministic_work(1);
+            if !self.storage.facts.contains_key(&entry) {
+                continue;
+            }
+            let same = held.storage.index.exact.get(self.fact(entry));
+            if let Some(same) = same.and_then(|same| same.last().copied()) {
+                held.remove_entry(same);
+                self.remove_entry(entry);
+            } else {
+                unequal.push(entry);
+            }
+        }
+        // Counts that are grouped differently, and equal arguments.
+        for entry in unequal {
+            if !self.storage.facts.contains_key(&entry) {
+                continue;
+            }
+            let clause = self.fact(entry);
+            if let Some(rest) = held.clone().without_fact_incrementally(clause, assumptions) {
+                held = rest;
+                self.remove_entry(entry);
+            }
+        }
+        (self, held)
+    }
+
     /// `fact`, read for the body of one unit of it. A fact of several units is
     /// no one instance, so the unit read is one nothing else names.
     pub fn one_held_unit(fact: &ResourceFact) -> ResourceFact {

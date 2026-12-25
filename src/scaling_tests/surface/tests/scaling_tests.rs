@@ -13786,6 +13786,40 @@ fn opening_equal_children_that_hide_pointers_is_linear_in_the_children() {
     assert_near_linear_scaling("equal children", &samples);
 }
 
+/// An exit pairs each returned unit with a held one by index, however the two
+/// are grouped, so a leak check costs the same for each unit.
+#[test]
+fn returning_equal_units_that_own_heap_memory_is_linear_in_the_units() {
+    for (grouping, of_two) in [("one clause each", false), ("two in a clause", true)] {
+        let mut samples = Vec::new();
+        for size in [4, 8, 16, 32] {
+            let returned = if of_two {
+                "produces 2 of box(0); ".repeat(size / 2)
+            } else {
+                "produces box(0); ".repeat(size)
+            };
+            let click = format!(
+                "resource box(k: int32) {{
+                    let q: int32* where 0 == 0; owns allocation(q, 4); owns *q;
+                }}
+                verifying \"probe.c\";
+                extern void get() {{ produces box(0); }}
+                void f() {{ {returned} }} by {{ {} step(); close(); }}",
+                "step(); ".repeat(size),
+            );
+            let c = format!(
+                "void get(void); void f(void) {{ {} }}",
+                "get(); ".repeat(size)
+            );
+            let (verified, sample) =
+                scaling_sample(size, || verify_c_sources(&click, &[("probe.c", &c)]));
+            verified.unwrap_or_else(|error| panic!("{size} units: {}", error.message()));
+            samples.push(sample);
+        }
+        assert_near_linear_scaling(grouping, &samples);
+    }
+}
+
 /// Each produced claim needs every returned clause to have a meaning at the
 /// exit. The claims of one exit share that evaluation, also when the contract's
 /// returned resources are not established together: here the last is not held.
