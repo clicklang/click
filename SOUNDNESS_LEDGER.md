@@ -2522,3 +2522,4 @@ generated in resource bodies. Speed not measured.
 - 08:01 (real, 12-25): lane 5: +3/-1 line recovers lane 26's 26; ~50 correct lost, nearly all recovered by one line 'have z == p by close();', ~5 without a way round. New head after merging master -> gate -> USER.
 - 08:01 (real, 12-25): row 313 totals (lane 18): 60 false programs, 0 accepted by the patch (31 accepted by master); gains 2 mutex programs. Row 346 also in Rust. Lane 18 waits for lane 17's head.
 - 08:01 (real, 12-25): row 337 READY head 5a6976eb65 (+135/-20, 7 mdtests, 0 lost, projects clean). pr337.md saved (title: Bound a whole-struct copy by the objects it reads and writes). Waits lane 27 rerun + lane 25 combined + USER.
+- 08:02 (real, 12-25): row 338 full Rust 587/588 (1 = master's). Only cJSON left (lane 1) + lane 25 combined.
