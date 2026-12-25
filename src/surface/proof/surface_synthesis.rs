@@ -14760,6 +14760,28 @@ fn parameter_element_pointer(
             if at_object(&pointer.offset) {
                 return Some(SyntaxTerm::ProgramExpression(name));
             }
+            // A byte inside a field, `byte_offset(&p->f, c)`.
+            if let OffsetView::Add(field, inside) = pointer.offset.view()
+                && let OffsetView::Constant(bytes) = inside.view()
+                && let Ok(bytes) = u32::try_from(bytes)
+                && 0 < bytes
+                && bytes <= i32::MAX as u32
+                && let SyntaxTerm::ProgramExpression(field) = parameter_element_pointer(
+                    &pointer.with_offset(field.clone()),
+                    parameter,
+                    argument,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            {
+                return Some(SyntaxTerm::ProgramExpression(
+                    ProgramExpression::PointerOffsetBytes {
+                        pointer: Box::new(field),
+                        bytes: bytes.into(),
+                    },
+                ));
+            }
             let (rest, field_layout, field) =
                 crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)?;
             let start = rest.cloned().unwrap_or_else(|| AddressOffset::constant(0));
