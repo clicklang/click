@@ -3568,6 +3568,7 @@ fn function_contract_summary_with_source(
                 .all(|(_, body)| proposition_supported_in_opaque_contract(body))
         {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         }
         let (surface, elaboration_failure) =
@@ -3623,6 +3624,7 @@ fn function_contract_summary_with_source(
                 .all(|(_, body)| proposition_supported_in_opaque_contract(body))
         {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         }
         let (surface, elaboration_failure) =
@@ -3668,10 +3670,12 @@ fn function_contract_summary_with_source(
     for clause in function_block.exceptional_ensures() {
         let Ensure::Proposition(proposition) = clause.ensure() else {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         };
         if !proposition_supported_in_opaque_contract(proposition) {
             opaque_contract_supported = false;
+            note_clause_unusable_at_a_call(function_block.signature().name());
             continue;
         }
         let (surface, elaboration_failure) =
@@ -8862,14 +8866,31 @@ fn note_opaque_contract_refusal(function: &str, error: ClickError) {
     });
 }
 
+/// Notes a clause no call can use, such as one
+/// `proposition_supported_in_opaque_contract` refuses.
+fn note_clause_unusable_at_a_call(function: &str) {
+    note_opaque_contract_refusal(
+        function,
+        ClickError::new(
+            "a clause uses `at(...)`, a type test or another form that a call cannot take from a contract",
+        ),
+    );
+}
+
 /// Preserve the first clause's cause and add the opaque-use site.
 pub(in crate::surface) fn opaque_contract_refusal(function: &str, message: String) -> ClickError {
-    OPAQUE_CONTRACT_REFUSALS
-        .with(|refusals| match refusals.borrow().get(function) {
-            Some(reason) => reason.clone().with_context(message),
-            None => ClickError::new(message),
-        })
-        .at_declaration(function)
+    let error = OPAQUE_CONTRACT_REFUSALS.with(|refusals| match refusals.borrow().get(function) {
+        Some(reason) => reason.clone().with_context(message),
+        None => ClickError::new(message),
+    });
+    // A clause's own classified error keeps its kind.
+    let error = match (error.kind(), error.proof_refusal()) {
+        (crate::surface::ClickErrorKind::Proof, None) => {
+            error.with_kind(crate::surface::ClickErrorKind::Unsupported)
+        }
+        _ => error,
+    };
+    error.at_declaration(function)
 }
 
 /// One step of a read through a call's parameter, `R.parameter(v).f[i]`.
