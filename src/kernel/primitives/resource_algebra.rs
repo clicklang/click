@@ -1396,9 +1396,22 @@ fn memory_derivation_affects_footprint(
 }
 
 /// The widest scalar access the kernel performs. Signed and unsigned
-/// 128-bit cells are sixteen bytes. A caller that cannot name its own access
-/// width must stand in this one to bound every byte possibly touched.
+/// 128-bit cells are sixteen bytes.
 pub(in crate::kernel) const MAX_SCALAR_ACCESS_BYTES: i64 = 16;
+
+/// The widest access the record of written bytes follows byte by byte. It
+/// answers nothing about a wider one.
+pub(in crate::kernel) const MAX_INDEXED_ACCESS_BYTES: i64 = 64;
+
+/// The widest access of the program being verified: a scalar's, or that of
+/// a datatype cell its compiler laid out wider ([`ValueLayouts`]). A caller
+/// that cannot name its own access width must stand in this one to bound
+/// every byte possibly touched.
+///
+/// [`ValueLayouts`]: crate::kernel::ValueLayouts
+pub(in crate::kernel) fn widest_access_bytes() -> i64 {
+    MAX_SCALAR_ACCESS_BYTES.max(i64::from(crate::kernel::types::widest_value_cell()))
+}
 
 /// Whether the byte intervals `[left_start, left_start + left_bytes)` and
 /// `[right_start, right_start + right_bytes)` are disjoint.
@@ -1409,7 +1422,7 @@ pub(in crate::kernel) const MAX_SCALAR_ACCESS_BYTES: i64 = 16;
 /// constant on the other answers a narrower question than it appears to, and
 /// reports overlapping bytes as disjoint whenever the real access is wider
 /// than the constant. A caller with no width of its own passes
-/// [`MAX_SCALAR_ACCESS_BYTES`], which can only shrink the disjoint set.
+/// [`widest_access_bytes`], which can only shrink the disjoint set.
 pub(in crate::kernel) fn byte_intervals_disjoint(
     left_start: i64,
     left_bytes: i64,
@@ -9069,9 +9082,10 @@ impl ResourceContext {
             self.read_access(pointer, 1, assumptions)
         };
         // An object of abstract size has no byte span for the interval
-        // index; its one owned member at the object's own base holds it.
+        // index; the one member at the object's own base, an owner or, for a
+        // read, a view, holds it.
         let Some(entry) = entries.map(|entries| entries.entry()).or_else(|| {
-            self.unique_owned_memory_member_with_base(pointer)
+            self.memory_entry_with_base(pointer, None)
                 .map(|(entry, _)| entry)
         }) else {
             return false;

@@ -290,6 +290,7 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
     }
     record_paths.retain(|name, path| name != path);
     Ok(PreparedExecution {
+        value_layouts: Default::default(),
         functions,
         layouts: std::sync::Arc::new(layouts),
         library_contracts,
@@ -422,6 +423,7 @@ mod tests {
     #[test]
     fn a_capture_without_virtual_methods_links_only_a_class_of_its_own() {
         let execution = |class: &str, methods: Option<&[&str]>| PreparedExecution {
+            value_layouts: Default::default(),
             functions: Vec::new(),
             layouts: Default::default(),
             library_contracts: String::new(),

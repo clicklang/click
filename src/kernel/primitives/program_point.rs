@@ -585,7 +585,7 @@ impl ExternalEntryWrites {
             return None;
         }
         let width = i64::from(step.single_write_extent()?.1.bytes()?);
-        if !(1..=super::MAX_SCALAR_ACCESS_BYTES).contains(&width) {
+        if !(1..=super::MAX_INDEXED_ACCESS_BYTES).contains(&width) {
             return None;
         }
         let (anchor, start) = read_displacement(&pointer.offset)?;
@@ -632,7 +632,7 @@ impl ExternalEntryWrites {
         bytes: u32,
         allow_materialized_entry: bool,
     ) -> Option<ProgramPoint> {
-        if !external_storage(&pointer.base) {
+        if !external_storage(&pointer.base) || i64::from(bytes) > super::MAX_INDEXED_ACCESS_BYTES {
             return None;
         }
         let (anchor, start) = read_displacement(&pointer.offset)?;
@@ -2157,10 +2157,9 @@ fn record_point_read_effect(
             let bucket = read_bucket(&pointer.base).expect("indexed write bucket");
             // A symbolic-size write can overlap other fields of the object
             // even when its modeled carrier width does not.
-            if indexed_local(&pointer.base)
-                && step
-                    .single_write_extent()
-                    .is_some_and(|(_, extent)| extent.bytes().is_none())
+            if step
+                .single_write_extent()
+                .is_some_and(|(_, extent)| extent.bytes().is_none())
             {
                 index.blocks.remove(bucket);
             }
@@ -2178,7 +2177,7 @@ fn record_point_read_effect(
             };
             let Some(end) = start
                 .checked_add(width)
-                .filter(|_| (1..=super::MAX_SCALAR_ACCESS_BYTES).contains(&width))
+                .filter(|_| (1..=super::widest_access_bytes()).contains(&width))
             else {
                 index.blocks.remove(bucket);
                 return;
@@ -3477,7 +3476,7 @@ impl ProgramPoint {
         let indexed_algebraic = matches!(value_type, ProgramType::Parameter(ty)
             if indexed_local(&pointer.base)
                 && matches!(pointer.offset.view(), OffsetView::Constant(_))
-                && !ty.has_abstract_size());
+                && !ty.is_type_parameter());
         if let Some(category) = super::PointerLoadCategory::of_type(value_type) {
             return self.indexed_pointer_version(pointer, Some(category));
         }
@@ -3532,7 +3531,7 @@ impl ProgramPoint {
         {
             return None;
         }
-        self.indexed_version(pointer, super::ABSTRACT_VALUE_WIDTH, |store| {
+        self.indexed_version(pointer, parameter.cell_width(), |store| {
             matches!(store, MemoryDerivation::Store { value, .. }
                 if value.program_type() == ProgramType::Parameter(parameter))
         })

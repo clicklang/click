@@ -16,6 +16,9 @@ impl Parser {
     ) -> Result<(), ClickError> {
         self.expect_ident_spelling("bound")?;
         let name = self.expect_ident("bound name")?;
+        if bounds::builtin(&name) && (!self.library_primitives || name == "Packable") {
+            return Err(self.error(format!("cannot redefine built-in bound `{name}`")));
+        }
         self.expect(Token::LessThan)?;
         let parameter = self.expect_ident("bound type parameter")?;
         self.expect(Token::GreaterThan)?;
@@ -105,6 +108,11 @@ impl Parser {
         let at = self.here();
         self.expect_ident_spelling("instance")?;
         let name = self.expect_ident("instance bound")?;
+        if bounds::builtin(&name) && (!self.library_primitives || name == "Packable") {
+            return Err(self.error(format!(
+                "cannot declare an instance of built-in bound `{name}`"
+            )));
+        }
         if self.peek() != Some(&Token::LessThan) {
             return Err(self.error("expected a concrete type in `instance Bound<Type>`"));
         }
@@ -157,7 +165,7 @@ pub(super) fn qualify(
     positions: Vec<SourcePosition>,
     imported: &BTreeSet<String>,
 ) -> (Vec<Token>, Vec<SourcePosition>) {
-    let mut local = BTreeSet::from(["IntRange".to_owned()]);
+    let mut local = BTreeSet::from(["IntRange".to_owned(), "uintn".to_owned(), "intn".to_owned()]);
     let mut depth = 0usize;
     for (i, token) in tokens.iter().enumerate() {
         match token {
@@ -171,11 +179,11 @@ pub(super) fn qualify(
             _ => {}
         }
     }
-    if local.len() == 1
+    if local.len() == 3
         && imported.is_empty()
         && !tokens
             .iter()
-            .any(|token| matches!(token, Token::Ident(name) if name == "IntRange"))
+            .any(|token| matches!(token, Token::Ident(name) if local.contains(name)))
     {
         return (tokens, positions);
     }

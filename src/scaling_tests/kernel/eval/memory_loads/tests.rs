@@ -2395,3 +2395,57 @@ fn comparison_form_lookups_do_not_depend_on_memo_contents() {
         "cold, beside 64 and 256 earlier entries, then memoized: {samples:?}"
     );
 }
+
+/// A `_Bool` read owes its byte with one version lookup and one goal, and a
+/// store it reads back is one lookup too, however many other cells the path
+/// has written. A struct copy asks the same of each `_Bool` member.
+#[test]
+fn a_boolean_byte_obligation_is_flat_in_other_stores() {
+    let mut reads = Vec::new();
+    for stores in [16_u32, 64, 256, 1024] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let empty = PureFactContext::new();
+        let flags = SymbolicMemory::local_pointer("flags");
+        let written = flags.offset_by_bytes(1);
+        let start = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(flags.base.clone(), 4 + stores * 4));
+        let entry = start.program_point().for_exact_read();
+        let stored = ProgramValue::of_stored_bool(StoredConditionTerm::boolean_cell_read(
+            entry,
+            Address::symbolic(Variable(993_001)),
+        ));
+        let mut state = start.clone();
+        state.set_memory(state.memory().clone().store(written.clone(), stored));
+        for index in 0..stores {
+            let cell = flags.offset_by_bytes(4 + index * 4);
+            state.set_memory(state.memory().clone().store(cell, int32(index)));
+        }
+        let point = state.program_point();
+        let read = |cell: &Address| {
+            let value: ExecutionValue =
+                ProgramValue::of_stored_bool(StoredConditionTerm::boolean_cell_read(
+                    point.clone().for_exact_read(),
+                    cell.clone(),
+                ))
+                .into();
+            crate::instrumentation::measure_deterministic_work(|| {
+                let mut owed = Vec::new();
+                assert!(owe_boolean_value(&point, cell, &value, &mut owed, &empty));
+                let copied = copied_boolean_member(&point, cell, value.clone());
+                assert_eq!(copied == value, owed.is_empty());
+                owed.len()
+            })
+        };
+        let (unwritten, unwritten_work) = read(&flags);
+        let (stored, stored_work) = read(&written);
+        assert_eq!((unwritten, stored), (1, 0));
+        reads.push((stores, unwritten_work, stored_work));
+    }
+    eprintln!("boolean byte (other stores, unwritten, stored): {reads:?}");
+    assert!(
+        reads
+            .iter()
+            .all(|sample| sample.1 <= reads[0].1 + 8 && sample.2 <= reads[0].2 + 8),
+        "{reads:?}"
+    );
+}

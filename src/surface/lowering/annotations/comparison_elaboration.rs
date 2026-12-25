@@ -3206,14 +3206,34 @@ impl Elaborator<'_> {
             SyntaxTerm::Call { name, arguments }
                 if name == "to_integer"
                     && arguments.len() == 1
-                    && let Some(parameter) = self.unsigned_parameter(&arguments[0], typing) =>
+                    && let Some(parameter) = self.observation_parameter(&arguments[0], typing) =>
             {
-                let [argument] =
-                    <[SyntaxTerm; 1]>::try_from(arguments.values).expect("one argument");
-                SurfaceTerm::Unsigned {
-                    parameter,
-                    op: UnsignedOp::Observe,
-                    operands: vec![self.algebraic_surface_term(argument, typing)],
+                let bounds = self.definitions.type_bounds.get(&parameter);
+                // The unsigned observation is primitive. Prefer it even
+                // in an uninhabited context requiring both families so
+                // an alias never expands back into itself.
+                if bounds.is_some_and(|b| b.contains("uintn")) {
+                    let [argument] =
+                        <[SyntaxTerm; 1]>::try_from(arguments.values).expect("one argument");
+                    SurfaceTerm::Unsigned {
+                        parameter: crate::kernel::TypeParameterName::intern(&parameter),
+                        op: UnsignedOp::Observe,
+                        operands: vec![self.algebraic_surface_term(argument, typing)],
+                    }
+                } else if bounds.is_some_and(|b| b.contains("intn")) {
+                    self.integer_surface_term(
+                        SyntaxTerm::Call {
+                            name: "IntRange::value".into(),
+                            arguments,
+                        },
+                        typing,
+                    )
+                } else {
+                    SurfaceTerm::Refused {
+                        message: format!(
+                            "Integer context cannot observe an operand of type parameter `{parameter}`"
+                        ),
+                    }
                 }
             }
             SyntaxTerm::Call { name, arguments }
@@ -3407,26 +3427,21 @@ impl Elaborator<'_> {
             })
     }
 
-    fn unsigned_parameter(
+    fn observation_parameter(
         &self,
         operand: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
-    ) -> Option<crate::kernel::TypeParameterName> {
-        let name = match self.contract_expression_click_type(operand, typing)? {
+    ) -> Option<String> {
+        match self.contract_expression_click_type(operand, typing)? {
             ClickType::Algebraic(AlgebraicTypeApplication {
                 rigid: true, name, ..
             })
-            | ClickType::Parameter(name) => name,
+            | ClickType::Parameter(name) => Some(name),
             ClickType::Program(InterfaceType::Parameter(p)) if p.has_abstract_size() => {
-                p.name().to_string()
+                Some(p.name().to_owned())
             }
-            _ => return None,
-        };
-        self.definitions
-            .type_bounds
-            .get(&name)
-            .is_some_and(|set| set.contains("uintn"))
-            .then(|| crate::kernel::TypeParameterName::intern(&name))
+            _ => None,
+        }
     }
 
     fn unsigned_calculation(

@@ -119,7 +119,7 @@ impl ImportedTypes {
             let mut payload_type = |ty: InterfaceType| {
                 if declared.generic.is_some()
                     && let InterfaceType::Parameter(carrier) = ty
-                    && !carrier.has_abstract_size()
+                    && !carrier.is_type_parameter()
                 {
                     let schema = carrier.algebraic_type();
                     let application = schema.value_type();
@@ -213,7 +213,7 @@ impl ImportedTypes {
             return Ok(carrier);
         }
         let argument = match scalar_type(element)? {
-            InterfaceType::Parameter(ty) if !ty.has_abstract_size() => {
+            InterfaceType::Parameter(ty) if !ty.is_type_parameter() => {
                 ty.algebraic_type().value_type()
             }
             other => other.algebraic_value_type(),
@@ -760,6 +760,25 @@ fn integer_from(
         scalar_type(target)?.to_kernel_type(),
     ))
 }
+/// The sizes the compiler gave the datatype values the program holds.
+pub(super) fn value_layouts(export: &RustExport) -> Result<crate::kernel::ValueLayouts, String> {
+    let _imported = ImportedTypes::enter(export)?;
+    let layouts = export
+        .value_layouts
+        .iter()
+        .map(|layout| match scalar_type(&layout.value_type)? {
+            InterfaceType::Parameter(ty) => Ok((
+                ty.algebraic_type(),
+                crate::kernel::ValueLayout {
+                    size: layout.size,
+                    alignment: layout.alignment,
+                },
+            )),
+            _ => Err("layout of a Rust value that is not a datatype".to_string()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::kernel::ValueLayouts::new(layouts)
+}
 pub(crate) fn lower(export: &RustExport) -> Result<LoweredRust, String> {
     lower_with_identity(export, None)
 }
@@ -774,6 +793,7 @@ pub(super) fn lower_with_types(
     export: &RustExport,
     identity: Option<&str>,
 ) -> Result<(LoweredRust, super::ValueTypes), String> {
+    let _value_layouts = value_layouts(export)?.enter();
     let imported = ImportedTypes::enter(export)?;
     let mut layouts = BTreeMap::new();
     let mut fields = BTreeMap::new();

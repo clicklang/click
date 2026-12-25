@@ -36,6 +36,7 @@ pub(super) use temporaries::{
 mod traits;
 mod try_flow;
 mod user_iterators;
+mod value_layouts;
 mod vec_methods;
 
 use super::names::RustDestructor;
@@ -64,6 +65,18 @@ pub struct ExtractionArtifact {
     pub crate_config: Option<super::crate_inputs::CrateConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     crate_profile: Option<String>,
+    /// The layouts of the instances of generic types the crate uses. The
+    /// translation keeps generic declarations, which have none.
+    #[serde(
+        default,
+        skip_serializing_if = "value_layouts::InstanceLayouts::is_empty"
+    )]
+    instance_layouts: value_layouts::InstanceLayouts,
+    /// The field offsets of the instances of the crate's generic structs.
+    /// `None` when the crate has none, and in a capture made before Click
+    /// recorded them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instance_offsets: Option<value_layouts::InstanceOffsets>,
     pub data: charon_lib::export::CrateData,
 }
 
@@ -271,14 +284,29 @@ pub(super) fn extract_crate(
         "--crate-type".into(),
         "lib".into(),
     ]);
-    run_compiler(executable, &args, temp.path(), environment, limits)?;
-    let metadata = std::fs::metadata(&artifact).map_err(|e| e.to_string())?;
-    if !metadata.is_file() || metadata.len() > 4 << 20 {
-        return Err("Rust frontend artifact exceeds its file bound".into());
-    }
-    let bytes = std::fs::read(artifact).map_err(|e| e.to_string())?;
-    let mut data: charon_lib::export::CrateData =
-        serde_json::from_slice(&bytes).map_err(|e| format!("Charon output: {e}"))?;
+    let translate = |args: &[String]| -> Result<charon_lib::export::CrateData, String> {
+        run_compiler(executable, args, temp.path(), environment, limits)?;
+        let metadata = std::fs::metadata(&artifact).map_err(|e| e.to_string())?;
+        if !metadata.is_file() || metadata.len() > 4 << 20 {
+            return Err("Rust frontend artifact exceeds its file bound".into());
+        }
+        let bytes = std::fs::read(&artifact).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&bytes).map_err(|e| format!("Charon output: {e}"))
+    };
+    let mut data = translate(&args)?;
+    // Only a monomorphic translation has the layouts of generic instances.
+    let (instance_layouts, instance_offsets) = if value_layouts::uses_instances(&data.translated) {
+        std::fs::remove_file(&artifact).map_err(|e| e.to_string())?;
+        args.insert(1, "--monomorphize".into());
+        let instances = translate(&args)?.translated;
+        (
+            value_layouts::InstanceLayouts::of(&instances),
+            value_layouts::declares_generic_struct(&data.translated)
+                .then(|| value_layouts::InstanceOffsets::of(&instances)),
+        )
+    } else {
+        Default::default()
+    };
     // Temporary output paths are extraction metadata, not Rust semantics.
     // Keep artifacts reproducible, including configs that share one output.
     data.translated.options.dest_file = Some("trial.ullbc".into());
@@ -320,6 +348,8 @@ pub(super) fn extract_crate(
         flags,
         crate_config: crate_config.cloned(),
         crate_profile: crate_config.map(|_| super::crate_inputs::PROFILE_ID.into()),
+        instance_layouts,
+        instance_offsets,
         data,
     })
     .map_err(|e| e.to_string())
@@ -604,7 +634,9 @@ fn core_declaration<'a>(
 impl Adapter<'_> {
     fn with_callable_parameters<R>(&self, types: Vec<Option<Type>>, read: impl FnOnce() -> R) -> R {
         let previous = self.callable_parameters.replace(types);
+        let spellings = self.parameter_spellings.take();
         let result = read();
+        self.parameter_spellings.replace(spellings);
         self.callable_parameters.replace(previous);
         result
     }
@@ -919,19 +951,9 @@ fn restricted_scalar(ty: &Type) -> bool {
     )
 }
 
-/// The size and alignment of a generic struct field of type `ty`. Rust
-/// fixes no layout for a generic struct, and no safe code reads one, so
-/// Click lays each instance out itself: a scalar at its own size, and a value
-/// of an abstract type parameter at a word.
-fn model_field_size(ty: &Type) -> Option<u32> {
-    Some(match ty {
-        Type::Bool => 1,
-        integer if integer.is_integer() => integer.integer_bits()? / 8,
-        Type::Parameter { .. } | Type::Enum { .. } => crate::kernel::ABSTRACT_VALUE_WIDTH,
-        Type::Box { .. } => 8,
-        _ => return None,
-    })
-}
+/// An instance of a generic struct: the struct, its type arguments and how
+/// the recorded instances spell those.
+type RecordInstance = (a::TypeDeclId, Vec<Type>, Vec<Option<String>>);
 
 fn concrete_size(size: &a::Size) -> Result<u32, String> {
     let Some(expr) = &size.chosen else {
@@ -999,6 +1021,9 @@ struct Adapter<'a> {
     /// The callable type of each type parameter of the function being
     /// adapted, `F: Fn(i32) -> i32`, by its index; `None` for one that is not.
     callable_parameters: std::cell::RefCell<Vec<Option<Type>>>,
+    /// How the recorded instances spell those types, while the fields of a
+    /// generic struct's instance are read.
+    parameter_spellings: std::cell::RefCell<Vec<Option<String>>>,
     /// The type parameters of the function being imported bound by `Copy`,
     /// whose values have no drop.
     copy_parameters: std::cell::RefCell<BTreeSet<String>>,
@@ -1020,13 +1045,21 @@ struct Adapter<'a> {
     /// The crate's generic structs, `struct Cell<T>`, by their names.
     generic_records: BTreeMap<a::TypeDeclId, String>,
     /// Each instance of a generic struct a type names, `Cell<T>` or
-    /// `Cell<i32>`, by its name: the struct and its type arguments.
-    record_instances: std::cell::RefCell<BTreeMap<String, (a::TypeDeclId, Vec<Type>)>>,
+    /// `Cell<i32>`, by its name.
+    record_instances: std::cell::RefCell<BTreeMap<String, RecordInstance>>,
     /// Each library enum instance, after its dependencies.
     enum_instances: std::cell::RefCell<LibraryEnums>,
     /// The external function of each Rust core method a call names, by its
     /// name: `u32::min`, declared once per method and type.
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
+    /// The compiler's layouts of generic instances.
+    instance_layouts: &'a value_layouts::InstanceLayouts,
+    instance_offsets: Option<&'a value_layouts::InstanceOffsets>,
+    /// The layout of each generic struct's instance rustc states one for, by
+    /// its name.
+    record_layouts: std::cell::RefCell<BTreeMap<String, value_layouts::RecordLayout>>,
+    /// The layout of each datatype value adapted, by its type.
+    value_layouts: std::cell::RefCell<BTreeMap<Type, (u32, u32)>>,
 }
 
 /// Type arguments are imported before the application using them. Keep
@@ -1079,6 +1112,11 @@ impl Adapter<'_> {
     }
 
     fn ty(&self, t: &a::Ty) -> Result<Type, String> {
+        let ty = self.adapted_type(t)?;
+        self.record_value_layout(t, &ty);
+        Ok(ty)
+    }
+    fn adapted_type(&self, t: &a::Ty) -> Result<Type, String> {
         // Only diagnose types as we lower them. Opaque libraries may
         // mention many other types that the selected roots never use.
         if let a::TyKind::Adt(r) = t.kind()
@@ -1353,9 +1391,17 @@ impl Adapter<'_> {
                         })?,
                     );
                 }
-                self.record_instances
-                    .borrow_mut()
-                    .insert(name.clone(), (id, arguments));
+                self.record_struct_layout(t, id, &name);
+                let spellings = self.argument_spellings(&r.generics.types);
+                // One use of the instance may spell its arguments where
+                // another, through a type parameter, does not.
+                let mut instances = self.record_instances.borrow_mut();
+                let known = instances
+                    .entry(name.clone())
+                    .or_insert_with(|| (id, arguments, spellings.clone()));
+                if spellings.iter().all(Option::is_some) {
+                    known.2 = spellings;
+                }
                 Type::Record { name }
             }
             a::TyKind::Adt(r) if self.enums.contains_key(&r.id) => Type::Enum {
@@ -1539,8 +1585,10 @@ impl Adapter<'_> {
         let [element, _allocator] = r.generics.types.as_raw_slice() else {
             return None;
         };
-        (!decl.item_meta.is_local && protocol::path(&decl.item_meta.name, &["alloc", "vec", "Vec"]))
-            .then_some(element)
+        (!decl.item_meta.is_local
+            && decl.item_meta.diagnostic_item.as_deref() == Some("Vec")
+            && protocol::path(&decl.item_meta.name, &["alloc", "vec", "Vec"]))
+        .then_some(element)
     }
     /// The `Ok` and `Err` payload types of a `core::result::Result<T, E>`.
     fn result_payloads<'t>(&self, ty: &'t a::Ty) -> Option<(&'t a::Ty, &'t a::Ty)> {
@@ -3612,6 +3660,8 @@ pub(super) fn decode_with_interfaces(
         Some(files) => super::symbols::check_files(files)?,
         None => super::symbols::check([(source, source_bytes)].into_iter())?,
     }
+    let instance_layouts = artifact.instance_layouts;
+    let instance_offsets = artifact.instance_offsets;
     let data = artifact.data;
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
@@ -3751,6 +3801,7 @@ pub(super) fn decode_with_interfaces(
         user_iterator_nexts: BTreeSet::new(),
         closure_captures: BTreeMap::new(),
         callable_parameters: std::cell::RefCell::new(Vec::new()),
+        parameter_spellings: std::cell::RefCell::default(),
         copy_parameters: std::cell::RefCell::new(BTreeSet::new()),
         trait_impl_methods: BTreeMap::new(),
         trait_instances: std::cell::RefCell::default(),
@@ -3760,6 +3811,10 @@ pub(super) fn decode_with_interfaces(
         record_instances: std::cell::RefCell::default(),
         enum_instances: std::cell::RefCell::default(),
         core_methods: std::cell::RefCell::default(),
+        instance_layouts: &instance_layouts,
+        instance_offsets: instance_offsets.as_ref(),
+        record_layouts: std::cell::RefCell::default(),
+        value_layouts: std::cell::RefCell::default(),
     };
     if crate_config.is_some() {
         adapter.record_closure_captures()?;
@@ -4805,60 +4860,68 @@ pub(super) fn decode_with_interfaces(
             ));
         }
     }
-    // Each instance of a generic struct the functions named, laid out in
-    // declaration order. A field's type at the instance's arguments may name
+    // Each instance of a generic struct the functions named. A field's type at the instance's arguments may name
     // further instances, `Option<Box<Node<T>>>`'s `Node<u32>`, which are laid
     // out in turn.
     let mut laid_out = BTreeSet::new();
     // Translating fields may enqueue another batch, including recursive references.
     while !adapter.record_instances.borrow().is_empty() {
-        for (name, (id, arguments)) in adapter.record_instances.take() {
+        for (name, (id, arguments, spellings)) in adapter.record_instances.take() {
             if !laid_out.insert(name.clone()) {
                 continue;
             }
             let declarations = adapter.fields(id)?;
             let instance = arguments.into_iter().map(Some).collect();
+            let concrete = spellings.iter().all(Option::is_some);
             let field_types = adapter.with_callable_parameters(instance, || {
+                adapter.parameter_spellings.replace(spellings);
                 declarations
                     .iter()
                     .map(|field| adapter.ty(&field.ty))
                     .collect::<Result<Vec<_>, _>>()
             })?;
-            // A field of an abstract type takes `sizeof(T)` bytes, so the
-            // instance's size and offsets are terms: it is laid out
-            // symbolically, and the importer states no numbers for it.
-            let symbolic = field_types
-                .iter()
-                .any(|ty| matches!(ty, out::Type::Parameter { .. }));
-            let mut fields = Vec::new();
-            let (mut size, mut alignment) = (0u32, 1u32);
-            for (field, ty) in declarations.iter().zip(field_types) {
-                // A field is of one of the struct's parameters, at the
-                // instance's argument, of a scalar type, or a box of a struct.
-                let field_size = model_field_size(&ty).ok_or_else(|| {
-                    unsupported("generic struct field other than a parameter, scalar or box")
-                })?;
-                let offset = size.next_multiple_of(field_size);
-                size = offset + field_size;
-                alignment = alignment.max(field_size);
-                fields.push(out::Field {
-                    name: field.name.clone(),
-                    value_type: ty,
-                    offset: if symbolic { 0 } else { offset },
-                });
+            // An instance rustc states no layout for, such as one at an
+            // abstract type, has terms for its size and offsets: rustc may
+            // order its fields in any way.
+            let mut least = 1;
+            for ty in &field_types {
+                least = value_layouts::least_alignment(ty)?.max(least);
             }
+            let layout = adapter.record_layouts.borrow_mut().remove(&name);
+            let symbolic = layout.is_none();
+            if symbolic && concrete && adapter.instance_offsets.is_none() {
+                return Err(format!(
+                    "this capture has no field offsets for `{}`: it was made before Click \
+                     recorded them. Capture the source again with `click capture`",
+                    super::names::display_rust_names(&name)
+                ));
+            }
+            let layout = layout.unwrap_or_else(|| value_layouts::RecordLayout {
+                size: 0,
+                alignment: least,
+                offsets: vec![0; field_types.len()],
+            });
+            if layout.offsets.len() != field_types.len() {
+                return Err(unsupported("generic struct layout of other fields"));
+            }
+            let fields = declarations
+                .iter()
+                .zip(field_types)
+                .zip(layout.offsets)
+                .map(|((field, value_type), offset)| out::Field {
+                    name: field.name.clone(),
+                    value_type,
+                    offset,
+                })
+                .collect();
             let destructor = adapter
                 .drop_glues
                 .contains_key(&id)
                 .then_some(out::Destructor::Implicit);
             records.push(out::Record {
                 name,
-                size: if symbolic {
-                    0
-                } else {
-                    size.next_multiple_of(alignment)
-                },
-                alignment,
+                size: layout.size,
+                alignment: layout.alignment,
                 fields,
                 destructor,
                 symbolic,
@@ -4902,6 +4965,16 @@ pub(super) fn decode_with_interfaces(
         logical_source: source.into(),
         records,
         enums,
+        value_layouts: adapter
+            .value_layouts
+            .into_inner()
+            .into_iter()
+            .map(|(value_type, (size, alignment))| out::ValueLayout {
+                value_type,
+                size,
+                alignment,
+            })
+            .collect(),
         functions,
     })
 }
