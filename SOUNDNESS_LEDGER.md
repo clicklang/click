@@ -2906,3 +2906,4 @@ generated in resource bodies. Speed not measured.
 - 22:12 (real, 12-25): #7996 attack 0/887 false (master 125); two unlisted losses (constant-empty range; same range at 2 types) -> ASKED USER, with #7992's n==1 loss.
 - 22:20 (real, 12-25): 370 now ~25 lines (carry viewed cells across free), 39/39 + writes/loops/calls refused; checks running. Row 372 filed (369 found). #7994 waits lane 29 on way round + id(p)+1 gap.
 - 22:19 (real, 12-25): 337 rerun clean. LATER: 'could not raise the generated statement safety obligation' internal error for pointer step 4 + (j % 3) + 1 + (j >> 1).
+- 22:26 (real, 12-25): 94b15b92b2 WITHDRAWN (3 leaks at exit master refuses). Asked lane 14: merge with #7710 into one PR? Lane 1 -> 8fafa+master 4162852cd9.
