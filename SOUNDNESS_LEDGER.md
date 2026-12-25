@@ -437,6 +437,7 @@ local libc++ copy, which is not included.
 | 331 | 3, 11 | unwritten memory of VARIABLE length reached through two stored names or a 64-bit signed index still counts as written when returned or read: `oo == o; o[0] == p; q == oo[0]; consumes uninitialized(p[0..n]); produces q[0..n]` with an empty body (also q[0..1]) | old, on master 56e7021f; left over from 305/323 | OPEN, lane 5's change "117" refuses it, but also four correct twins; with 308 |
 | 332 | 9 | `address_base_bounds` claims no bound when the offset or the block is not a whole number of elements: `char gc[6];` `requires i == 100; ensures defined((gc as (int32*)) + i);` accepted; likely real C too: `int *p = (int*)(void*)(gs + i); int *q = p + j;` with j == 100, struct of three shorts | old, also 1c5aa7f82e | OPEN, lane 9 with 326 and 330 |
 | 333 | 13 | a pointer that equals an unwritten one only through a loaded cell (`requires pp[0] == p; requires qq == pp; requires z == qq[0]; owns uninitialized(p[0..1])`) may be lent (`owns *z`) or returned (`produces z[0..1]`) as written memory, so the callee reads bytes nobody wrote; reading `*z` directly is refused | small | on 0d77e639a1 (= #7902 as merged); older master not checked | FIXED, PR #7920 merged |
+| 334 | 6 | SEVERE: a `void *` returned by a function loses the object's effective type, so the C11 6.5p7 check is skipped: `run(long *x)` writes `long` then `long long` through `id(x)` and Click proves 2; GCC 13.3 -O2 returns 1. Also a string literal returned as `const void *` read as int (UB only) | probably small, src/kernel/effective_type.rs | on master becc565825; without the call (`void *v = x;`) refused | OPEN, lane 6 |
 
 ## Large findings
 
@@ -2322,3 +2323,4 @@ generated in resource bodies. Speed not measured.
 - 02:31 (real, 12-25): lane 4 on #7917: no regression; row 155 leftovers A (loops with other name/start), B (local array, symbolic index), C (struct assignment) also on master; 1 true program lost (s[8*i+4]). Follow-up: lane 4 branch claude/soundness-04-padding-leftovers -> USER.
 - 02:32 (real, 12-25): opened #7930 (row 320, de1dd5c683, v118), auto-merge ON. Row 72 -> v119 or next.
 - 02:34 (real, 12-25): #7917 lands at v117; its own session builds the padding follow-up (lane 4 only supplies mdtests, then attacks).
+- 02:39 (real, 12-25): row 334 (lane 6). 328 found, 292 closed. 281+311 aeb20f2746 cleared by lane 11 attack, Rust suite 02:50. #7902 fact-stability failure = allowed refusal, tidy later (lane 21). 327: ~1 in 350 mdtests.
