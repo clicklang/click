@@ -27,3 +27,12 @@ Correct programs the fix refuses, with the repair:
 Idea, not started: let a quantified `defined` fact count as written for a range
 of variable length. `memset(a, 0, n)` could then also meet `produces a[0..n]`,
 which master refuses (`s7.txt` `nm_prod`, `nm_prodh`).
+
+Lane 27 and lane 29 also found:
+
+- lost before a loop and written inside it (`n27.txt` `i4`, `n4.txt`): no repair;
+  Click cannot use the invariant `0 < i implies defined(p[0])` after the loop.
+- a struct with padding lost whole in a loop pass and written field by field:
+  the padding is never written. Say `produces *p`.
+- `uc(p + i); p[1] = 1;` with `i == 1` known: refused, no repair found.
+- `memset` or `memcpy` over a lost `int`: refused; the base refuses it under `owns`.

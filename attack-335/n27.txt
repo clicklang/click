@@ -1,0 +1,165 @@
+=== i1 T
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { int i; i = 0; while (i < 3) { if (c > 0) { uc(p); *p = 1; break; } i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3;  decreases 3 - i; } step_until(function.exit);  close(); }
+void nop() { ensures 0 == 0; }
+=== i1F F
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { int i; i = 0; while (i < 3) { if (c > 0) { uc(p); break; } i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3;  decreases 3 - i; } step_until(function.exit);  close(); }
+void nop() { ensures 0 == 0; }
+=== i1G F
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { int i; i = 0; while (i < 3) { if (c > 0) { uc(p); *p = 1; break; } if (c < 0) { uc(p); break; } i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3;  decreases 3 - i; } step_until(function.exit);  close(); }
+void nop() { ensures 0 == 0; }
+=== i1H F
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { int i; i = 0; while (i < 3) { if (c > 0) { uc(p); *p = 1; break; } i = i + 1; } uc(p); }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3;  decreases 3 - i; } step_until(function.exit);  close(); }
+void nop() { ensures 0 == 0; }
+=== i1I F
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { int i; i = 0; while (i < 3) { if (c > 0) { *p = 1; uc(p); break; } i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes d[0..1]; produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3;  decreases 3 - i; } step_until(function.exit);  close(); }
+void nop() { ensures 0 == 0; }
+=== i1J T
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { int i; i = 0; while (i < 3) { if (c > 0) { uc(p); *p = 1; break; } i = i + 1; } uc(p); *p = 2; }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3;  decreases 3 - i; } step_until(function.exit);  close(); }
+void nop() { ensures 0 == 0; }
+=== i1K F
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { uc(p); int i; i = 0; while (i < 3) { if (c > 0) { *p = 1; break; } i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3;  decreases 3 - i; } step_until(function.exit);  close(); }
+void nop() { ensures 0 == 0; }
+=== i1M T
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { uc(p); int i; i = 0; while (i < 3) { if (c > 0) { *p = 1; break; } i = i + 1; } *p = 1; }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3;  decreases 3 - i; } step_until(function.exit);  close(); }
+void nop() { ensures 0 == 0; }
+=== i1N F
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { *p = 1; int i; i = 0; while (i < 3) { if (c > 0) { uc(p); *p = 1; break; } if (c < 0) { uc(p); break; } i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3;  decreases 3 - i; } step_until(function.exit);  close(); }
+void nop() { ensures 0 == 0; }
+=== i4 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); int i; i = 0; while (i < 3) { *p = 1; i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3; invariant 0 < i implies defined(p[0]); decreases 3 - i; } step_until(function.exit);  close(); }
+void nop() { ensures 0 == 0; }
+=== i4h T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); int i; i = 0; while (i < 3) { *p = 1; i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3; invariant 0 < i implies defined(p[0]); decreases 3 - i; } step_until(function.exit); have defined(p[0]) by close(); close(); }
+void nop() { ensures 0 == 0; }
+=== i4h2 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); int i; i = 0; while (i < 3) { *p = 1; i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3; invariant 0 < i implies defined(p[0]); decreases 3 - i; } step_until(function.exit); have 0 < i by close(); have defined(p[0]) by close(); close(); }
+void nop() { ensures 0 == 0; }
+=== i4F F
+void uc(int *d); void ini(int *d);
+void lo(int *p, int c) { uc(p); int i; i = 0; while (i < c) { *p = 1; i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p, int32 c) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant 0 < i implies defined(p[0]); decreases c - i; } step_until(function.exit); close(); }
+void nop() { ensures 0 == 0; }
+=== i2 T
+void ucn(int *d, int n);
+void lo(int *p, int n) { ucn(p, n); p[0] = 1; p[1] = 1; }
+---
+extern void ucn(int32* d, int32 n) { consumes uninitialized((d + 0)[0..n]); produces uninitialized(d[0..n]); }
+void lo(int32* p, int32 n) { requires n == 2; owns uninitialized(p[0..n]); }
+=== i2F F
+void ucn(int *d, int n);
+void lo(int *p, int n) { ucn(p, n); p[0] = 1; }
+---
+extern void ucn(int32* d, int32 n) { consumes uninitialized((d + 0)[0..n]); produces uninitialized(d[0..n]); }
+void lo(int32* p, int32 n) { requires n == 2; owns uninitialized(p[0..n]); }
+=== i2F1 F
+void ucn(int *d, int n);
+void lo(int *p, int n) { ucn(p, n); p[1] = 1; }
+---
+extern void ucn(int32* d, int32 n) { consumes uninitialized((d + 0)[0..n]); produces uninitialized(d[0..n]); }
+void lo(int32* p, int32 n) { requires n == 2; owns uninitialized(p[0..n]); }
+=== i2b T
+void ucn(int *d, int n);
+void lo(int *p, int n) { ucn(p, 2); p[0] = 1; p[1] = 1; }
+---
+extern void ucn(int32* d, int32 n) { consumes uninitialized((d + 0)[0..n]); produces uninitialized(d[0..n]); }
+void lo(int32* p, int32 n) { requires n == 2; owns uninitialized(p[0..n]); }
+=== i2c T
+void ucn(int *d, int n);
+void lo(int *p, int n) { ucn(p, n); p[0] = 1; p[1] = 1; }
+---
+extern void ucn(int32* d, int32 n) { consumes uninitialized((d + 0)[0..n]); produces uninitialized(d[0..n]); }
+void lo(int32* p, int32 n) { requires n == 2; owns uninitialized(p[0..2]); }
+=== i2d T
+void ucn(int *d, int n);
+void lo(int *p, int n) { ucn(p, 2); p[0] = 1; p[1] = 1; }
+---
+extern void ucn(int32* d, int32 n) { consumes uninitialized((d + 0)[0..n]); produces uninitialized(d[0..n]); }
+void lo(int32* p, int32 n) { requires n == 2; owns uninitialized(p[0..2]); }
+=== i2le T
+void ucn(int *d, int n);
+void lo(int *p, int n) { ucn(p, n); p[0] = 1; p[1] = 1; }
+---
+extern void ucn(int32* d, int32 n) { consumes uninitialized((d + 0)[0..n]); produces uninitialized(d[0..n]); }
+void lo(int32* p, int32 n) { requires 1 <= n; requires n <= 2; owns uninitialized(p[0..2]); }
+=== i2p T
+void ucn(int *d, int n);
+void lo(int *p, int n) { ucn(p, n); p[0] = 1; p[1] = 1; }
+---
+extern void ucn(int32* d, int32 n) { consumes uninitialized((d + 0)[0..n]); produces uninitialized(d[0..n]); }
+void lo(int32* p, int32 n) { requires n == 2; consumes uninitialized(p[0..n]); produces p[0..n]; }

@@ -1,0 +1,45 @@
+=== m1 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); int i; i = 0; while (i < 3) { *p = 1; i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3; invariant 0 < i implies defined(p[0]); decreases 3 - i; } have defined(p[0]) by close(); step_until(function.exit); close(); }
+void nop() { ensures 0 == 0; }
+=== m2 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); int i; i = 0; while (i < 3) { *p = 1; i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3; invariant 0 < i implies defined(p[0]); decreases 3 - i; } have i == 3 by close(); have 0 < i by close(); have defined(p[0]) by close(); step_until(function.exit); close(); }
+void nop() { ensures 0 == 0; }
+=== m3 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); int i; i = 0; while (i < 3) { *p = 1; i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3; invariant 0 < i implies defined(p[0]); decreases 3 - i; } have 0 < i by close(); deduce(defined(p[0])); step_until(function.exit); close(); }
+void nop() { ensures 0 == 0; }
+=== m4 T
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); int i; i = 0; while (i < 3) { *p = 1; i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant 0 <= i; invariant i <= 3; invariant i == 0 or defined(p[0]); decreases 3 - i; } have 0 < i by close(); have defined(p[0]) by close(); step_until(function.exit); close(); }
+void nop() { ensures 0 == 0; }
+=== m5 F
+void uc(int *d); void ini(int *d);
+void lo(int *p) { uc(p); int i; i = 0; while (i < 0) { *p = 1; i = i + 1; } }
+void nop(void) {}
+---
+extern void ini(int32* d) { consumes uninitialized(*d); produces d[0..1]; }
+extern void uc(int32* d) { consumes uninitialized(*d); produces uninitialized(d[0..1]); }
+void lo(int32* p) { owns uninitialized(p[0..1]); } by { step_until(loop(0).entry); loop { invariant i == 0; decreases 0 - i; } step_until(function.exit); close(); }
+void nop() { ensures 0 == 0; }
