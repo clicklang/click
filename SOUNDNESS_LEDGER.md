@@ -2445,3 +2445,4 @@ generated in resource bodies. Speed not measured.
 - 06:05 (real, 12-25): USER 'Yes to both': #7938 may merge with the two int8/int16-minimum losses once lane 9's audits are clean; #7956 may merge with the consumes+ensures loss once projects pass and the p == &s gap is settled.
 - 06:06 (real, 12-25): row 337 fix 95914e9326 (+91/-5; 58 false closed; gate, clippy, cJSON clean) loses whole-struct copy at UNSIGNED index into a local array -> ASKED USER. Lane 27 attacks; lane 28 drops version, rechecks #7959 (c4f998b31d lost 6 correct programs, 5 false kept). Row 336: 14 lines local 618631857b. Lane 29: pattern 2 of #7956 used nowhere in repo.
 - 06:08 (real, 12-25): #7956 head now 654a672cbc (master merge only); projects pass, nothing newly refused (lane 19). Left: p == &s shape (lane 21), audit (lane 25), CI, text with both losses.
+- 06:08 (real, 12-25): URGENT lane 4: #7959 b8289851 NEW hole (r == &g + 1, caller passes &h). Told owner; not touched. TELL USER.
