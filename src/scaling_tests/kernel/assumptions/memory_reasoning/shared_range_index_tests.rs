@@ -96,11 +96,7 @@ fn an_offset_in_a_constant_size_is_bounded_without_visiting_other_facts() {
                 MachineBinaryOp::Multiply,
                 [index.clone(), t::int64_literal(8)],
             );
-            AddressOffset::int64_scaled(
-                MachineOperandView::Shared(&bytes).retain(int64),
-                1,
-                false,
-            )
+            AddressOffset::int64_scaled(MachineOperandView::Shared(&bytes).retain(int64), 1, false)
         };
         let index = |id| t::machine_variable(int64, Variable(id));
         let ordered = |facts: PureFactContext, low: KernelTerm, high: KernelTerm| {
@@ -126,7 +122,9 @@ fn an_offset_in_a_constant_size_is_bounded_without_visiting_other_facts() {
             facts = ordered(facts, index(id), index(1018400));
         }
         let (i, j, below) = (index(1018400), index(1018401), index(1018500));
-        let shift = |offset: AddressOffset, bytes| AddressOffset::add(offset, AddressOffset::constant(bytes));
+        let shift = |offset: AddressOffset, bytes| {
+            AddressOffset::add(offset, AddressOffset::constant(bytes))
+        };
         let minus = |term: &KernelTerm| {
             element(&KernelTerm::machine_binary_shared(
                 int64,
@@ -134,8 +132,9 @@ fn an_offset_in_a_constant_size_is_bounded_without_visiting_other_facts() {
                 [t::int64_literal(0), term.clone()],
             ))
         };
-        let within =
-            |offset: AddressOffset, size, width| facts.proves_offset_within_constant_size(&offset, size, width);
+        let within = |offset: AddressOffset, size, width| {
+            facts.proves_offset_within_constant_size(&offset, size, width)
+        };
         // Build the difference graph once, outside the measurement.
         assert!(within(element(&i), 32, 8));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -146,7 +145,11 @@ fn an_offset_in_a_constant_size_is_bounded_without_visiting_other_facts() {
             assert!(within(AddressOffset::add(element(&i), element(&j)), 56, 8));
             assert!(!within(AddressOffset::add(element(&i), element(&j)), 48, 8));
             // `below <= i` bounds the difference; nothing orders `j`.
-            assert!(within(AddressOffset::add(element(&i), minus(&below)), 32, 8));
+            assert!(within(
+                AddressOffset::add(element(&i), minus(&below)),
+                32,
+                8
+            ));
             assert!(!within(AddressOffset::add(element(&i), minus(&j)), 32, 8));
             // An index with no bounds.
             assert!(!within(element(&index(1029999)), u32::MAX, 1));
