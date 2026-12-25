@@ -67,6 +67,11 @@ have &p[1] == &p[j] by { rewrite(j, 1); close(); }
 have defined(p[1]) by { close(); }
 ```
 
+With several such writes, step over them one at a time and put these lines after each
+(`programs/index-from-fact/x3a`). This works when the index equals a constant. It does not
+when a call unwrites `p[i]`, the code then writes `p[j]` under `requires i == j`, and the
+length is `n` (`a4`): I tried about ten forms and found none that folds.
+
 For `memset` and `memcpy`, master accepts the fold only because it does not check it. It
 already refuses to read or `produce` the same bytes. Teaching Click that these two calls
 write their destination would remove both rows; that is separate work.
@@ -112,6 +117,25 @@ close to master's cost.
 down. The one clear extra is the final proof search in `arena_write`, 995,056 to 1,601,484
 units, for two new `ensures defined(...)`. One added proof line brings that search back to
 1,000,473, but I saw no gain in total time, so I have not added it.
+
+## A hole that closes only with row 335
+
+This rule lets a resource body say `owns uninitialized(p[0..1])`. A function that borrows
+`uninitialized(p[0..1])` can then fold it, lend it to a call that leaves it unwritten,
+unfold it and return, and its caller still counts its own old write as kept. The program in
+`programs/loan-through-resource` verifies at 57f2680e31 and should not. Master refuses the
+resource body as syntax, but has the same hole in its plain form, row 335. Lane 3 has the
+check for that; **this rule must not land without it.** Another session found this one.
+
+## Rust captures from before 24 December
+
+Master commit da2062a537 added the sizes of generic values (`instance_layouts`) to Rust
+captures. An older capture does not say how big `Option<u32>` is. Master still accepts such
+a capture. This rule can refuse it, at a call that takes the value as written:
+`held-values` and `option-refs` do so with their old captures and verify with the current
+ones. This branch does not change the capture format. Projects with older captures should
+recapture. Whether a value whose size stays unknown in a new capture, such as `Option<T>`
+inside a generic function, is refused too has not been tested.
 
 ## Known programs still accepted
 
