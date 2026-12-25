@@ -8,14 +8,16 @@
 
 use super::*;
 use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
-use crate::kernel::primitives::exact_shifted_range;
+use crate::kernel::primitives::{ReadAuthority, exact_shifted_range, indexed_byte_bounds};
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
-/// Objects rooted elsewhere are held by resources of their own.
+/// Objects rooted elsewhere are held by resources of their own, which a
+/// function that returns the range has to show: `returned_by` is what it holds.
 pub(super) fn range_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     range: &MemoryRange,
+    returned_by: Option<[&ResourceContext; 2]>,
     assumptions: &PureFactContext,
 ) -> bool {
     let mut objects = memory
@@ -24,8 +26,214 @@ pub(super) fn range_may_meet_unwritten_object(
     if objects.peek().is_none() {
         return false;
     }
-    let bases = base_spellings(range.base(), assumptions);
-    objects.any(|(object, size)| object_may_meet(&bases, range, object, size, assumptions))
+    let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
+    let mut apart = returned_by.map(|held| apart_by_owners(held, range, assumptions));
+    objects.any(|(object, size)| {
+        // An equality that places the object settles it, as for a read.
+        inner
+            .put_unwritten(memory, range, object, size, assumptions)
+            .or_else(|| {
+                InnerSpellings::placed_by_index(&inner.bases, object, assumptions).put_unwritten(
+                    memory,
+                    range,
+                    object,
+                    size,
+                    assumptions,
+                )
+            })
+            .unwrap_or_else(|| {
+                let meets = if same_root(&inner.bases, object).next().is_some() {
+                    object_may_meet(&inner.bases, range, object, size, assumptions)
+                } else {
+                    // An object of unknown length has no range to show separate.
+                    i32::try_from(size).is_ok()
+                        && apart.as_mut().is_some_and(|apart| {
+                            // The owners of a length that varies are often not found.
+                            let unknown = || range.constant_byte_count().is_none();
+                            !apart(object, size).unwrap_or_else(unknown)
+                        })
+                };
+                meets
+                    // One written whole since is unwritten nowhere.
+                    && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
+            })
+    })
+}
+
+/// The same for a range a function returns and unwritten objects of other
+/// blocks, such as a parameter's beside a global. Only what the function owns
+/// tells the two apart: another name for the range proves nothing. Holding
+/// both at once, at its return or at its entry, shows them apart for good.
+pub(super) fn returned_range_may_meet_unwritten_object_elsewhere(
+    memory: &SymbolicMemory,
+    held: [&ResourceContext; 2],
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut apart = apart_by_owners(held, range, assumptions);
+    memory.any_unwritten_object_elsewhere(&range.base().base, |object, size| {
+        apart(object, size) != Some(true)
+            && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
+    })
+}
+
+/// Whether owners of `range` in one of `held` hold none of an object's bytes,
+/// or `None` when no owner is found. Each is looked up once.
+fn apart_by_owners<'a>(
+    held: [&'a ResourceContext; 2],
+    range: &'a MemoryRange,
+    assumptions: &'a PureFactContext,
+) -> impl FnMut(&Address, u32) -> Option<bool> + 'a {
+    let mut owners = held.map(|held| (held, None));
+    move |object, size| {
+        let found = owners.iter_mut().filter_map(|(held, owners)| {
+            let owners = owners.get_or_insert_with(|| held.owners_of_range(range, assumptions));
+            Some(owners.as_ref()?.are_apart_from(object, size, assumptions))
+        });
+        found.reduce(|one, other| one || other)
+    }
+}
+
+/// Where the equalities about addresses of one pointer put other pointers:
+/// `z == p` puts `z + 2` inside `*p`, and so does `z + 2 == p + 2`.
+struct InnerSpellings {
+    /// The equal spellings of the pointer asked about.
+    bases: Vec<Address>,
+    inner: Vec<InnerSpelling>,
+}
+
+struct InnerSpelling {
+    /// The pointer asked about, as `on_line` is spelled from it.
+    base: Address,
+    on_line: Address,
+    alias: Address,
+}
+
+impl InnerSpellings {
+    /// `bases` are the spellings of the pointer. Visits the equalities that
+    /// name a constant displacement of one, or of the pointer it is an
+    /// element of.
+    fn of(bases: Vec<Address>, assumptions: &PureFactContext) -> Self {
+        let mut inner = Vec::new();
+        if let Some((pointer, aliases)) = bases.split_first() {
+            inner.extend(aliases.iter().map(|alias| InnerSpelling {
+                base: pointer.clone(),
+                on_line: pointer.clone(),
+                alias: alias.clone(),
+            }));
+        }
+        for base in &bases {
+            let root = base.object_base();
+            let own_line = (root != *base).then_some(base);
+            for on_line in std::iter::once(&root)
+                .chain(own_line)
+                .flat_map(|line| assumptions.aliased_pointers_on_line_of(line))
+                // `bases` already holds what is stated of these two.
+                .filter(|on_line| **on_line != root && *on_line != base)
+            {
+                for alias in base_spellings(on_line, assumptions).into_iter().skip(1) {
+                    inner.push(InnerSpelling {
+                        base: base.clone(),
+                        on_line: on_line.clone(),
+                        alias,
+                    });
+                }
+            }
+        }
+        Self { bases, inner }
+    }
+
+    /// The places the facts give `object` on the line of `bases` by an index
+    /// whose value they know, as `r == q + i` with `i == 1` does. The other
+    /// direction would search every address `q + i` a fact names.
+    fn placed_by_index(bases: &[Address], object: &Address, assumptions: &PureFactContext) -> Self {
+        let mut inner = Vec::new();
+        for spelling in base_spellings(object, assumptions).iter().skip(1) {
+            for base in same_root(bases, spelling) {
+                let Some(displacement) = spelling.offset_from_base(base) else {
+                    continue;
+                };
+                let Some((at, end)) =
+                    indexed_byte_bounds(&base.with_offset(displacement), 0, assumptions)
+                else {
+                    continue;
+                };
+                if at == end {
+                    let at = AddressOffset::constant(at);
+                    inner.push(InnerSpelling {
+                        base: base.clone(),
+                        on_line: base.with_offset(AddressOffset::add(base.offset.clone(), at)),
+                        alias: object.clone(),
+                    });
+                }
+            }
+        }
+        Self {
+            bases: bases.to_vec(),
+            inner,
+        }
+    }
+
+    /// Whether they put unwritten bytes of `object` in `range`, or `None` when
+    /// none of them places it.
+    fn put_unwritten(
+        &self,
+        memory: &SymbolicMemory,
+        range: &MemoryRange,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> Option<bool> {
+        if size == 0 {
+            return None;
+        }
+        self.inner
+            .iter()
+            .filter_map(|inner| {
+                if object.base != inner.alias.base
+                    || object.object_base() != inner.alias.object_base()
+                {
+                    return None;
+                }
+                let Some(shift) = object.offset_from_base(&inner.alias) else {
+                    return Some(true);
+                };
+                let place = inner
+                    .on_line
+                    .with_offset(AddressOffset::add(inner.on_line.offset.clone(), shift));
+                if proven_apart(&inner.base, range, &place, size, assumptions) {
+                    return Some(false);
+                }
+                // Only the shared bytes need writing, where they are known.
+                let from_base = place.offset_from_base(&inner.base);
+                let at = from_base
+                    .as_ref()
+                    .and_then(|at| at.as_const())
+                    .zip(range.signed_constant_start())
+                    .map(|(at, start)| at - start * i64::from(range.element_width()));
+                let (first, bytes) = match (at, range.constant_byte_count()) {
+                    (Some(at), Some(length)) => {
+                        let first = (-at).clamp(0, size.into());
+                        let last = (i64::from(length) - at).clamp(first, size.into());
+                        (first as u32, (last - first) as u32)
+                    }
+                    _ => (0, size),
+                };
+                // A write may name them from any equal spelling.
+                let from_bases = from_base.iter().flat_map(|at| {
+                    self.bases.iter().map(move |base| {
+                        base.with_offset(AddressOffset::add(base.offset.clone(), at.clone()))
+                    })
+                });
+                let shared: Vec<_> = [object.clone(), place.clone()]
+                    .into_iter()
+                    .chain(from_bases)
+                    .map(|spelling| spelling.offset_by_bytes(first))
+                    .collect();
+                Some(!bytes_are_written(memory, &shared, bytes, assumptions))
+            })
+            .reduce(|one, other| one || other)
+    }
 }
 
 fn object_may_meet(
@@ -35,11 +243,14 @@ fn object_may_meet(
     size: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    bases.iter().any(|base| {
-        object.base == base.base
-            && object.object_base() == base.object_base()
-            && !proven_apart(base, range, object, size, assumptions)
-    })
+    same_root(bases, object).any(|base| !proven_apart(base, range, object, size, assumptions))
+}
+
+/// The spellings that name `object`'s own pointer.
+fn same_root<'a>(bases: &'a [Address], object: &Address) -> impl Iterator<Item = &'a Address> {
+    bases
+        .iter()
+        .filter(|base| object.base == base.base && object.object_base() == base.object_base())
 }
 
 /// Whether a read of `width` bytes at `pointer` may meet an unwritten object,
@@ -49,17 +260,63 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     pointer: &Address,
     width: u32,
+    authority: ReadAuthority<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
     let mut read = None;
-    memory.any_unwritten_object_meets(pointer, width, |object, size| {
-        let (bases, range) = read.get_or_insert_with(|| {
+    memory.any_unwritten_object_meets(pointer, width, |object, size, by_spelling| {
+        let (inner, range) = read.get_or_insert_with(|| {
             let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
             let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
-            (base_spellings(pointer, assumptions), range)
+            let bases = base_spellings(pointer, assumptions);
+            (InnerSpellings::of(bases, assumptions), range)
         });
-        object_may_meet(bases, range, object, size, assumptions)
+        // An equality that places the object is asked first, and settles it:
+        // the clause that permits the read may itself hold the object.
+        if let Some(unwritten) = inner.put_unwritten(memory, range, object, size, assumptions) {
+            return unwritten;
+        }
+        // What permits the read may hold none of the object, at any index.
+        if i32::try_from(size).is_ok() && authority.is_apart_from(object, size, assumptions) {
+            return false;
+        }
+        // Spellings are equal, so one of them past the object settles it.
+        let mut placed = same_root(&inner.bases, object).peekable();
+        if placed.peek().is_some() {
+            return !placed.any(|base| proven_apart(base, range, object, size, assumptions));
+        }
+        // Contract text that names another pointer only names a value there.
+        if authority.is_contract_text {
+            return false;
+        }
+        // Missing an equality is no proof that two pointers differ, so only
+        // separate storage keeps the read out. An object of unknown length
+        // has no range to show separate.
+        if i32::try_from(size).is_err() {
+            return by_spelling;
+        }
+        !separate_from_object(object, size, pointer, width, assumptions)
     })
+}
+
+/// Whether the clauses held together, or a stated separation, keep the whole
+/// object apart from the whole read.
+fn separate_from_object(
+    object: &Address,
+    size: u32,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    // Looked up by address: this scans no separations held.
+    crate::kernel::memory_history::indexed_store_byte_separation_evidence(
+        object,
+        size,
+        pointer,
+        width,
+        assumptions,
+    )
+    .is_some()
 }
 
 /// Whether the facts place a read at `pointer` in a local or heap block that
@@ -74,6 +331,11 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
     assumptions: &PureFactContext,
 ) -> bool {
     let width = value_type.byte_width();
+    // Bytes written through the read's own spelling are written under every
+    // other one.
+    if written.has_initialized_bytes_under(pointer, width, assumptions) {
+        return false;
+    }
     base_spellings(pointer, assumptions)
         .iter()
         .skip(1)
@@ -85,6 +347,77 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
                 && !assumptions
                     .has_memory_read_defined_evidence(written, read_point, alias, value_type)
         })
+}
+
+/// Whether a stated equality places the cell at `pointer` in storage not known
+/// to be written. The cell's own spelling is not asked about.
+pub(in crate::kernel) fn cell_is_unwritten_through_an_alias(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    pointer: &Address,
+    value_type: ProgramType,
+    assumptions: &PureFactContext,
+) -> bool {
+    bytes_are_unwritten_through_an_alias(memory, pointer, value_type.byte_width(), assumptions)
+        && !assumptions.has_memory_read_defined_evidence(memory, point, pointer, value_type)
+}
+
+/// The same for the `width` bytes at `pointer`, whatever `defined` facts say.
+pub(in crate::kernel) fn bytes_are_unwritten_through_an_alias(
+    memory: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let spellings = base_spellings(pointer, assumptions);
+    // Unwritten objects of the pointer's own block are placed exactly below.
+    let here = spellings.iter().skip(1).any(|alias| {
+        memory.written_block_may_be_uninitialized(alias, width)
+            || (alias.base != pointer.base
+                && (memory.written_storage_may_be_uninitialized(alias, width)
+                    || memory.may_read_uninitialized_object(alias, width)))
+    }) && !bytes_are_written(memory, &spellings, width, assumptions);
+    here || (pointer.base == AddressBase::ExternalArgument && {
+        let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+        let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
+        let inner = InnerSpellings::of(spellings, assumptions);
+        memory
+            .unwritten_objects_in_block(&pointer.base)
+            .any(|(object, size)| {
+                inner.put_unwritten(memory, &range, object, size, assumptions) == Some(true)
+            })
+    })
+}
+
+/// Whether the bytes a read takes were written through a pointer the facts
+/// make equal to its own.
+pub(in crate::kernel) fn bytes_are_written_through_an_alias(
+    written: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let spellings = base_spellings(pointer, assumptions);
+    spellings.len() > 1 && bytes_are_written(written, &spellings, width, assumptions)
+}
+
+/// Whether the record covers the bytes, as one write or as a write of each:
+/// writes at an offset that is not constant are recorded apart, each under
+/// whichever of the equal `starts` the program or its owner named.
+pub(super) fn bytes_are_written(
+    memory: &SymbolicMemory,
+    starts: &[Address],
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let written = |at: u32, width: u32| {
+        starts.iter().any(|start| {
+            memory.has_initialized_bytes_under(&start.offset_by_bytes(at), width, assumptions)
+        })
+    };
+    written(0, bytes)
+        || ((2..=call_initialization::DEFINED_EVIDENCE_ELEMENT_LIMIT).contains(&bytes)
+            && (0..bytes).all(|at| written(at, 1)))
 }
 
 /// Every spelling of `base` that a chain of exact equalities reaches, about
@@ -119,6 +452,25 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
     spellings
 }
 
+/// `base_spellings`, and the pointer as spelled from any pointer a constant
+/// away that the facts state equal to another.
+pub(super) fn spellings_on_its_line(
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    let mut spelled = InnerSpellings::of(base_spellings(pointer, assumptions), assumptions);
+    let through_inner = spelled.inner.iter().filter_map(|inner| {
+        let displacement = inner.base.offset_from_base(&inner.on_line)?;
+        Some(
+            inner
+                .alias
+                .with_offset(AddressOffset::add(inner.alias.offset.clone(), displacement)),
+        )
+    });
+    spelled.bases.extend(through_inner.collect::<Vec<_>>());
+    spelled.bases
+}
+
 /// Whether the facts place all of `range` before `object` or after it.
 fn proven_apart(
     base: &Address,
@@ -128,9 +480,11 @@ fn proven_apart(
     assumptions: &PureFactContext,
 ) -> bool {
     let width = range.element_width();
-    let delta = object.offset_from_base(base);
+    let delta = object
+        .offset_from_base(base)
+        .and_then(|delta| delta.as_const());
     if let (Some(object_start), Some(first), Some(last)) = (
-        delta.and_then(|delta| delta.as_const()),
+        delta,
         range.signed_constant_start(),
         range.signed_constant_end(),
     ) {
@@ -145,9 +499,26 @@ fn proven_apart(
     if range.has_wide_bounds() {
         // Placed only from its own base: no 32-bit reading of a displacement
         // takes part.
+        let (first, end) = range.retained_bounds();
+        let object_end = delta
+            .filter(|_| size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN && width != 0)
+            .map(|at| at.saturating_add(i64::from(size)).max(0).unsigned_abs());
+        if object_end.is_some_and(|object_end| {
+            let elements = SharedMachineIntegerTerm::literal(
+                MachineIntegerType::UInt64,
+                u128::from(object_end.div_ceil(u64::from(width))),
+            );
+            holds(wide_index_comparison(
+                CompareRelation::LessEqual,
+                elements.operand_view(),
+                first.operand_view(),
+            ))
+        }) {
+            return true;
+        }
         let start = object.shared_wide_element_index_from_base(base, width);
         return start.is_some_and(|start| {
-            let end = range.retained_bounds().1.operand_view();
+            let end = end.operand_view();
             holds(wide_index_comparison(
                 CompareRelation::LessEqual,
                 end,

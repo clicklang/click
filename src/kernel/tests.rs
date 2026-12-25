@@ -138,12 +138,9 @@ fn explicit_frame_in_view(
         &entry,
         &exit,
     ));
-    let kept = Resource::Memory(crate::kernel::test_terms::int32_width_range(
-        address.clone(),
-        0,
-        1,
-        ty.byte_width(),
-    ));
+    // Preserve exactly the selected typed read. An abstract value needs
+    // its whole sizeof(T) range, even when its model has a fixed width.
+    let kept = Resource::Memory(MemoryRange::access(address.clone(), ty));
     // Establish each explicitly selected member's separation, then apply the
     // footprint rule to those facts, as normalize(using: [...]) does.
     let Resource::Footprint(region) = &footprint else {

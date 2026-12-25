@@ -66,11 +66,29 @@ fn unsigned_call(op: Unsigned, ty: &str, args: &[String]) -> String {
     match op {
         Unsigned::Observe => format!("to_integer({})", args[0]),
         Unsigned::Literal => format!("({} : {ty})", args[0]),
-        Unsigned::Add | Unsigned::Subtract | Unsigned::Multiply => {
+        Unsigned::Complement => format!("(~{} : {ty})", args[0]),
+        Unsigned::Add
+        | Unsigned::Subtract
+        | Unsigned::Multiply
+        | Unsigned::And
+        | Unsigned::Or
+        | Unsigned::Xor
+        | Unsigned::ShiftLeft
+        | Unsigned::ShiftRight
+        | Unsigned::Divide
+        | Unsigned::Remainder => {
             let symbol = match op {
                 Unsigned::Add => "+",
                 Unsigned::Subtract => "-",
-                _ => "*",
+                Unsigned::Multiply => "*",
+                Unsigned::And => "&",
+                Unsigned::Or => "|",
+                Unsigned::Xor => "^",
+                Unsigned::ShiftLeft => "<<",
+                Unsigned::ShiftRight => ">>",
+                Unsigned::Divide => "/",
+                Unsigned::Remainder => "%",
+                _ => unreachable!("binary word operator"),
             };
             format!("({} {symbol} {} : {ty})", args[0], args[1])
         }
@@ -630,6 +648,23 @@ impl Printer<'_> {
                         "subobject bounds of {} cover bytes [{}, {})",
                         origin.text, start.text, end.text,
                     )));
+                }
+                if name == crate::kernel::SUBOBJECT_REACHES_PREDICATE
+                    && let [origin, _, to] = arguments.as_slice()
+                {
+                    let origin = self.term(origin, depth)?;
+                    let to = self.term(to, depth)?;
+                    return Some(atom(format!(
+                        "subobject bounds of {} contain {}",
+                        origin.text, to.text,
+                    )));
+                }
+                if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME
+                    && let [_, left, right] = arguments.as_slice()
+                {
+                    let left = self.term(left, depth)?;
+                    let right = self.term(right, depth)?;
+                    return Some(atom(format!("defined({} - {})", left.text, right.text)));
                 }
                 // Bookkeeping predicates have no Click spelling; their kernel
                 // name is the most honest rendering.
@@ -1250,6 +1285,22 @@ impl Printer<'_> {
             _ => {
                 // An equality reads its operands in whichever type one of
                 // them shows, signed by default.
+                let distance = [left, right]
+                    .into_iter()
+                    .any(|side| self.parameter_byte_distance(side, 1).is_some());
+                if distance {
+                    return Some(atom(format!(
+                        "{} {operator_text} {}",
+                        operand(
+                            comparison_operand(left, self.as_type(left, Hint::Int64, depth)?),
+                            SHIFT
+                        ),
+                        operand(
+                            comparison_operand(right, self.as_type(right, Hint::Int64, depth)?),
+                            SHIFT
+                        )
+                    )));
+                }
                 let hint = self.hint_of(left).or_else(|| self.hint_of(right));
                 let hint = match operand_type {
                     "int32" => hint.or(Some(Hint::Signed32)),
@@ -1381,6 +1432,11 @@ impl Printer<'_> {
         hint: Hint,
         depth: usize,
     ) -> Option<Spelled> {
+        if hint == Hint::Int64
+            && let Some(difference) = self.parameter_byte_distance(value, 1)
+        {
+            return Some(difference);
+        }
         let literal = matches!(
             value.written_literal_bits(),
             Some((
@@ -2045,6 +2101,14 @@ impl Printer<'_> {
             {
                 return Some(difference);
             }
+            if (format, op) == (MachineIntegerType::Int64, Op::Divide)
+                && let Some((_, width)) = right.written_literal_bits()
+                && let Ok(width) = u32::try_from(width)
+                && width > 1
+                && let Some(difference) = self.parameter_byte_distance(left, width)
+            {
+                return Some(difference);
+            }
             if !self.source_mode()
                 && !matches!(
                     (format, op),
@@ -2066,8 +2130,19 @@ impl Printer<'_> {
             } else {
                 operand_hint
             };
-            let left = self.operand_as(left, operand_hint, depth)?;
-            let right = self.operand_as(right, right_hint, depth)?;
+            // A signed operation reads an unsigned one as another value.
+            let mut side = |side: MachineOperandView<'_>, hint: Option<Hint>| {
+                if format == MachineIntegerType::Int64
+                    && hint.is_some()
+                    && matches!(side.binary(), Some((MachineIntegerType::UInt64, ..)))
+                {
+                    self.as_type(side, Hint::Int64, depth)
+                } else {
+                    self.operand_as(side, hint, depth)
+                }
+            };
+            let left = side(left, operand_hint)?;
+            let right = side(right, right_hint)?;
             return Some(binary_spelling(symbol, left, right));
         }
         if let Some((_, MachineUnaryOp::BitwiseNot, child)) = view.unary() {
@@ -2243,6 +2318,40 @@ impl Printer<'_> {
             return None;
         };
         (left_width == right_width).then(|| spelled(format!("{left} - {right}"), ADD))
+    }
+
+    /// `x - y` for two named pointer parameters whose elements are `width`
+    /// bytes wide, given the byte distance of their addresses.
+    fn parameter_byte_distance(
+        &self,
+        distance: MachineOperandView<'_>,
+        width: u32,
+    ) -> Option<Spelled> {
+        let Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, operands)) =
+            distance.binary()
+        else {
+            return None;
+        };
+        let mut names = [None, None];
+        for (name, operand) in names.iter_mut().zip(operands) {
+            let address = operand.integer_address()?.export().ok()?;
+            *name = self
+                .labels
+                .pointer_sources
+                .iter()
+                .filter(|(pointer, _)| {
+                    pointer.base == crate::kernel::AddressBase::ExternalArgument
+                        && matches!(pointer.offset.view(), OffsetView::Int32Scaled { byte_width, .. }
+                            if byte_width == i64::from(width))
+                        && **pointer == address
+                })
+                .map(|(_, name)| name.as_str())
+                .min_by_key(|name| (name.len(), *name));
+        }
+        let [Some(left), Some(right)] = names else {
+            return None;
+        };
+        Some(spelled(format!("{left} - {right}"), ADD))
     }
 
     fn machine_variable(&mut self, variable: &Variable, depth: usize) -> Option<Spelled> {
@@ -3908,7 +4017,15 @@ impl Printer<'_> {
             return None;
         }
         let hint = Hint::of_machine(value.ty());
-        let value = self.operand_as(value.operand_view(), hint, depth)?;
+        let operand = value.operand_view();
+        // The signed reading of an unsigned operation names another value.
+        let value = if hint == Some(Hint::Int64)
+            && matches!(operand.binary(), Some((MachineIntegerType::UInt64, ..)))
+        {
+            self.as_type(operand, Hint::Int64, depth)?
+        } else {
+            self.operand_as(operand, hint, depth)?
+        };
         Some(atom(format!("to_integer({})", value.text)))
     }
 

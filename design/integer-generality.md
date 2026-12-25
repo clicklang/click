@@ -5,7 +5,17 @@ in generic calls and type observations, inline type contexts and the
 [PCG migration](../examples/pcg/pcg-basic/pcg_basic.click). All five steps
 of the [inference cleanup](#inference-cleanup-and-acceptance) are implemented.
 The [language reference](../docs/reference/language/index.md#integer-specification-arithmetic)
-describes the current rules.
+describes the current rules. All six steps for
+[unsigned parameters and proofs](#unsigned-parameters-and-proofs)
+are implemented. The [library](../library/integer.click) exposes the
+queries and conversions, wrapping functions and checked laws. See
+[arithmetic](../mdtests/uintn_library.md) and
+[bitwise, shift and division proofs](../mdtests/uintn_word_laws.md)
+for generic and concrete use.
+
+The [typeclass proposal](typeclasses.md#the-machine-integer-families)
+describes how `uintn` and a future `intn` could share range and conversion
+proofs while retaining their own arithmetic rules.
 
 ## Design check
 
@@ -317,9 +327,9 @@ No user implementations or overload search are involved.
 
 Keep membership separate from operation availability. In particular,
 `uint128` is an unsigned integer. The [width matrix](../src/surface/tests/width_uniformity.rs)
-checks addition, subtraction and multiplication at all five widths. A
-temporary bound naming a subset would leak an implementation gap into
-public signatures.
+checks arithmetic, bitwise operations, shifts, division and remainder at
+all five unsigned widths. A temporary bound naming a subset would leak
+an implementation gap into public signatures.
 
 Check the generic body once under rigid parameters. A closed numeric
 literal used as `T` must fit every member, so `1` works for unsigned
@@ -464,7 +474,7 @@ nonnegative residue, including for negative inputs.
 | --- | --- |
 | `+`, `-`, `*`, unary negation | Reduce modulo M after each operation. |
 | `&`, `\|`, `^`, `~` | Operate on W bits. Complement is M − 1 − X. |
-| Left and right shift by k | Require 0 ≤ k < W. Left shift multiplies by 2^k modulo M. Right shift divides by 2^k rounding down. |
+| Left and right shift by a word k of the same type | Require 0 ≤ k < W. Left shift multiplies by 2^k modulo M. Right shift divides by 2^k rounding down. |
 | `/`, `%` | With Y > 0, quotient and remainder satisfy X = QY + R and 0 ≤ R < Y. Preserve Click's opaque specification result at zero. Program definedness still requires a nonzero divisor. |
 
 A closed literal used at `T` must be in 0 through 255. An unsuffixed
@@ -498,6 +508,11 @@ only the instantiations used by a project cannot establish a general law.
   must name or prove its domain. Preserve the original proof context
   and exact operands of every cited fact. Reject unproved claims even if
   the nearest library declaration has a similar name.
+- For a valid count `k`, `(1 << k : T)` is exactly 2^k. The observation
+  of `(x << k : T)` is the exact product only when the product fits.
+  For example, at eight bits `128 << 1` gives zero. The observation of
+  `(x >> k : T)` always equals the quotient by that positive power of two.
+  A concrete source language can type its shift count independently.
 
 ### Delivery order
 

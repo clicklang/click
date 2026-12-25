@@ -89,21 +89,21 @@ pub type LoweredRust = (
 );
 
 thread_local! {
-    /// The kernel types of the crate enums being lowered, by name. One
+    /// The kernel types of the imported values, by their Rust names. One
     /// lowering runs on one thread and sets them for its duration
-    /// ([`EnumTypes::enter`]), so a type is found from its name alone.
-    static ENUM_TYPES: std::cell::RefCell<BTreeMap<String, TypeParameterName>> =
+    /// ([`ImportedTypes::enter`]), so a type is found from its name alone.
+    static VALUE_TYPES: std::cell::RefCell<BTreeMap<String, TypeParameterName>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-/// The crate's enums for the duration of one lowering.
-struct EnumTypes;
+/// The imported datatypes for the duration of one lowering.
+struct ImportedTypes;
 
-impl EnumTypes {
+impl ImportedTypes {
     fn enter(export: &RustExport) -> Result<Self, String> {
         // Each enum is known as soon as it is declared, and the guard clears
         // them all if a later one is refused.
-        ENUM_TYPES.with(|known| known.borrow_mut().clear());
+        VALUE_TYPES.with(|known| known.borrow_mut().clear());
         let guard = Self;
         // Crate enums first: a library enum instance may hold one,
         // `Result<u32, ParseError>`.
@@ -112,21 +112,21 @@ impl EnumTypes {
             .iter()
             .partition(|declared| declared.generic.is_none());
         for declared in crate_enums.into_iter().chain(instances) {
-            // A library enum instance's payload of a crate enum is that enum
-            // itself, `Result<u32, ParseError>`'s error a `ParseError`, whose
-            // variants the instance's schemas carry.
+            // A library instance keeps the same logical application in a
+            // field and in its type arguments. An enum contributes its
+            // constructors, an opaque value just its declared identity.
             let mut nested = Vec::new();
-            let mut payload_type = |t: &Type| -> Result<Option<AlgebraicValueType>, String> {
-                let Type::Enum { name } = t else {
-                    return Ok(None);
-                };
-                if declared.generic.is_none() {
-                    return Ok(None);
+            let mut payload_type = |ty: InterfaceType| {
+                if declared.generic.is_some()
+                    && let InterfaceType::Parameter(carrier) = ty
+                    && !carrier.has_abstract_size()
+                {
+                    let schema = carrier.algebraic_type();
+                    let application = schema.value_type();
+                    nested.push(schema);
+                    return application;
                 }
-                let enum_type = EnumTypes::get(name)?.algebraic_type();
-                let value_type = enum_type.value_type();
-                nested.push(enum_type);
-                Ok(Some(value_type))
+                ty.algebraic_value_type()
             };
             let variants: std::sync::Arc<[AlgebraicVariantType]> = declared
                 .variants
@@ -138,9 +138,6 @@ impl EnumTypes {
                             .fields
                             .iter()
                             .map(|field| {
-                                if let Some(nested) = payload_type(field)? {
-                                    return Ok(nested);
-                                }
                                 // The library's `Option` of a shared slice,
                                 // which a chunk iterator's `next()` returns,
                                 // holds that slice, one wide pointer
@@ -154,9 +151,9 @@ impl EnumTypes {
                                 // The library's `Option` of a shared
                                 // reference, which a slice iterator's
                                 // `next()` returns, holds that reference.
-                                let reference_payload = declared.generic.as_deref()
-                                    == Some("Option")
-                                    && matches!(field, Type::Reference { mutable: false, .. });
+                                let reference_payload = matches!(field, Type::Box { .. })
+                                    || (declared.generic.as_deref() == Some("Option")
+                                        && matches!(field, Type::Reference { mutable: false, .. }));
                                 if interface_type == InterfaceType::Void
                                     || (interface_type.is_thin_pointer() && !reference_payload)
                                 {
@@ -164,7 +161,7 @@ impl EnumTypes {
                                         "Rust enum fields must be integers or booleans".to_string()
                                     );
                                 }
-                                Ok(AlgebraicValueType::Program(interface_type.to_kernel_type()))
+                                Ok(payload_type(interface_type))
                             })
                             .collect::<Result<_, String>>()?,
                     })
@@ -178,20 +175,15 @@ impl EnumTypes {
                 .arguments
                 .iter()
                 .map(|argument| {
-                    if let Some(nested) = payload_type(argument)? {
-                        return Ok(nested);
-                    }
                     if let Some(slice) = shared_slice_type(argument)? {
                         return Ok(AlgebraicValueType::Program(slice));
                     }
-                    Ok(AlgebraicValueType::Program(
-                        scalar_type(argument)?.to_kernel_type(),
-                    ))
+                    Ok(payload_type(scalar_type(argument)?))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             let algebraic_type =
                 AlgebraicType::with_imports(spec_name.clone(), arguments, variants, nested)?;
-            let duplicate = ENUM_TYPES.with(|known| {
+            let duplicate = VALUE_TYPES.with(|known| {
                 known
                     .borrow_mut()
                     .insert(
@@ -207,16 +199,47 @@ impl EnumTypes {
         Ok(guard)
     }
 
+    // Keep the source instance when lowering an opaque type. The carrier
+    // alone cannot tell a borrowed pointer from a box. Register local and
+    // nested instances here as well as those in top-level signatures.
+    fn primitive(
+        ty: &Type,
+        constructor: &str,
+        element: &Type,
+    ) -> Result<TypeParameterName, String> {
+        let name = ty.resource_type_name().ok_or("unnamed Rust library type")?;
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(carrier) = VALUE_TYPES.with(|known| known.borrow().get(&name).copied()) {
+            return Ok(carrier);
+        }
+        let argument = match scalar_type(element)? {
+            InterfaceType::Parameter(ty) if !ty.has_abstract_size() => {
+                ty.algebraic_type().value_type()
+            }
+            other => other.algebraic_value_type(),
+        };
+        let carrier = TypeParameterName::of(&crate::program_types::primitive_instance_type(
+            constructor,
+            &[argument],
+        ));
+        VALUE_TYPES.with(|known| known.borrow_mut().insert(name, carrier));
+        Ok(carrier)
+    }
+
+    fn into_carriers(self) -> BTreeMap<String, TypeParameterName> {
+        VALUE_TYPES.with(|known| known.take())
+    }
+
     fn get(name: &str) -> Result<TypeParameterName, String> {
-        ENUM_TYPES
+        VALUE_TYPES
             .with(|known| known.borrow().get(name).copied())
             .ok_or_else(|| format!("unknown Rust enum `{name}`"))
     }
 }
 
-impl Drop for EnumTypes {
+impl Drop for ImportedTypes {
     fn drop(&mut self) {
-        ENUM_TYPES.with(|known| known.borrow_mut().clear());
+        VALUE_TYPES.with(|known| known.borrow_mut().clear());
     }
 }
 
@@ -227,16 +250,17 @@ fn nested_enum_field_type(
     variant: &str,
     index: usize,
 ) -> Result<Option<InterfaceType>, String> {
-    let enum_type = EnumTypes::get(name)?.algebraic_type();
-    let Some(AlgebraicValueType::Application(field)) = enum_type
+    let enum_type = ImportedTypes::get(name)?.algebraic_type();
+    let Some(field @ AlgebraicValueType::Application(_)) = enum_type
         .variant(variant)
         .and_then(|declared| declared.fields.get(index))
     else {
         return Ok(None);
     };
-    Ok(Some(InterfaceType::Parameter(EnumTypes::get(
-        field.name(),
-    )?)))
+    let ty = enum_type
+        .resolve_nested_type(field)
+        .ok_or_else(|| format!("unknown Rust payload type {field:?}"))?;
+    Ok(Some(InterfaceType::Parameter(TypeParameterName::of(&ty))))
 }
 
 fn enum_construct(
@@ -244,7 +268,7 @@ fn enum_construct(
     variant: &str,
     fields: impl IntoIterator<Item = Result<ProgramExpression, String>>,
 ) -> Result<ProgramExpression, String> {
-    let enum_type = EnumTypes::get(name)?;
+    let enum_type = ImportedTypes::get(name)?;
     let schema = enum_type.algebraic_type();
     let declared = schema
         .variant(variant)
@@ -256,7 +280,8 @@ fn enum_construct(
         .map(|(field, declared)| {
             let value = field?;
             Ok(match declared {
-                AlgebraicValueType::Program(interface_type) => {
+                AlgebraicValueType::Program(interface_type)
+                | AlgebraicValueType::ObjectPointer(interface_type, _) => {
                     crate::kernel::program_expression::cast(value, *interface_type)
                 }
                 _ => value,
@@ -584,7 +609,7 @@ fn initialize_declared_type(id: &LocalBindingId, declared: &Type) {
 
 fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
     match t {
-        Type::Enum { name } => Ok(InterfaceType::Parameter(EnumTypes::get(name)?)),
+        Type::Enum { name } => Ok(InterfaceType::Parameter(ImportedTypes::get(name)?)),
         Type::I8 => Ok(InterfaceType::Int8),
         Type::I16 => Ok(InterfaceType::Int16),
         Type::I32 => Ok(InterfaceType::Int32),
@@ -598,8 +623,10 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
         Type::Parameter { name } => Ok(InterfaceType::Parameter(
             crate::kernel::TypeParameterName::intern(name),
         )),
-        Type::Vec { element } => Ok(InterfaceType::Parameter(vec_type(element)?)),
-        Type::Box { pointee } | Type::OptionBox { pointee } | Type::Reference { pointee, .. } => {
+        Type::Vec { element } => Ok(InterfaceType::Parameter(ImportedTypes::primitive(
+            t, "Vec", element,
+        )?)),
+        Type::Box { pointee } | Type::Reference { pointee, .. } => {
             let target = match pointee.as_ref() {
                 Type::Record { name } => InterfaceType::struct_type(name),
                 Type::TraitObject => InterfaceType::Opaque,
@@ -618,17 +645,6 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
         Type::Tuple { components } => Ok(InterfaceType::Parameter(tuples::tuple_type(components)?)),
         _ => Err("Rust value type outside direct scalar/reference lowering".into()),
     }
-}
-/// The type of a `Vec<element>` value: the library's primitive `Vec` at
-/// `element`, which the kernel reads as a rigid type of its own.
-fn vec_type(element: &Type) -> Result<crate::kernel::TypeParameterName, String> {
-    let element = scalar_type(element)?.to_kernel_type();
-    Ok(crate::kernel::TypeParameterName::of(
-        &crate::program_types::primitive_instance_type(
-            "Vec",
-            &[AlgebraicValueType::Program(element)],
-        ),
-    ))
 }
 /// Closure captures precede the parameters visible to the caller.
 fn matches_signature(
@@ -751,8 +767,14 @@ pub(crate) fn lower_with_identity(
     export: &RustExport,
     identity: Option<&str>,
 ) -> Result<LoweredRust, String> {
-    // Enum fields are scalars, so their types need no other enum's.
-    let _enums = EnumTypes::enter(export)?;
+    lower_with_types(export, identity).map(|(lowered, _)| lowered)
+}
+
+pub(super) fn lower_with_types(
+    export: &RustExport,
+    identity: Option<&str>,
+) -> Result<(LoweredRust, super::ValueTypes), String> {
+    let imported = ImportedTypes::enter(export)?;
     let mut layouts = BTreeMap::new();
     let mut fields = BTreeMap::new();
     for record in &export.records {
@@ -794,22 +816,17 @@ pub(crate) fn lower_with_identity(
                 &BTreeMap::new(),
             )?
         };
-        // A box field, or an option of one, holds its type resource.
+        // Retain the source type independently of the field's storage type.
         let mut layout = layout.named(&record.name);
-        for f in &record.fields {
-            let (optional, pointee) = match &f.value_type {
-                Type::Box { pointee } => (false, pointee),
-                Type::OptionBox { pointee } => (true, pointee),
-                _ => continue,
-            };
-            if let Type::Record { name } = pointee.as_ref() {
-                layout = layout.with_boxed_field(
-                    &f.name,
-                    crate::languages::interface::BoxedField {
-                        optional,
-                        record: name.clone(),
-                    },
-                );
+        layout.rust_drop_glue =
+            matches!(record.destructor, Some(super::schema::Destructor::Implicit));
+        for field in &record.fields {
+            if matches!(
+                field.value_type,
+                Type::Enum { .. } | Type::Box { .. } | Type::Parameter { .. }
+            ) && let Some(name) = field.value_type.resource_type_name()
+            {
+                layout = layout.with_rust_field_type(&field.name, name);
             }
         }
         for f in &record.fields {
@@ -872,7 +889,19 @@ pub(crate) fn lower_with_identity(
         function.rust_destructor = destructors.get(&f.name).cloned();
         functions.push(function);
     }
-    Ok((functions, layouts))
+    let mut types = super::ValueTypes::default();
+    for declaration in &export.enums {
+        let value_type = ImportedTypes::get(&declaration.name)?;
+        types.enums.insert(
+            declaration.name.clone(),
+            super::EnumInstance {
+                value_type,
+                declaration: declaration.clone(),
+            },
+        );
+    }
+    types.carriers = imported.into_carriers();
+    Ok(((functions, layouts), types))
 }
 /// `error`, refusing to lower `f`, with the function's source location
 /// unless it already names one.
@@ -903,7 +932,6 @@ fn lower_function(
                 | Type::Parameter { .. }
                 | Type::Vec { .. }
                 | Type::Box { .. }
-                | Type::OptionBox { .. }
                 | Type::Tuple { .. }
         ))
     {
@@ -1103,14 +1131,13 @@ fn lower_function(
                 LocalBindingId::temporary(owner.clone(), ordinal)
             } else if matches!(local.name, MirLocalId::Compiler(_))
                 && (matches!(local.value_type, Type::Tuple { .. })
+                    || local.value_type.is_algebraic_value()
                     || local.value_type.is_wide_reference())
                 && !mir.spellings.contains_key(&local.name)
             {
-                // A tuple or slice the source does not name, as the
-                // pair a `split_at` returns before it is taken apart,
-                // or the slice a call returns to a method called on
-                // it in place, `s.as_bytes().len()`. Its value raises
-                // as the call's result, `R.result`.
+                // Keep one anonymous binding for a result used by several
+                // projections, variant tests or compiler-generated drops.
+                // Its value raises as the source call's result, `R.result`.
                 let ordinal = u32::try_from(ordinal).ok()?;
                 LocalBindingId::tuple_temporary(owner.clone(), ordinal)
             } else {
@@ -1932,7 +1959,7 @@ impl<'ctx> Context<'ctx> {
             } => {
                 // A shared wide reference stored in an enum keeps its
                 // declared view, including the distinction between &str and &[u8].
-                let schema = EnumTypes::get(name)?.algebraic_type();
+                let schema = ImportedTypes::get(name)?.algebraic_type();
                 match schema
                     .variant(variant)
                     .and_then(|declared| declared.fields.get(*index))
@@ -2353,10 +2380,6 @@ impl<'ctx> Context<'ctx> {
             }
             E::Boolean { value } => Ok(crate::kernel::program_expression::int32_literal(
                 u32::from(*value),
-            )),
-            E::NoneBox => Ok(crate::kernel::program_expression::cast(
-                crate::kernel::program_expression::int32_literal(0),
-                ProgramType::Opaque.ptr(),
             )),
             E::IntegerFrom {
                 value,

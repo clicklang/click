@@ -513,6 +513,18 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<crate::kernel::TypeParameterName> {
         match expression {
+            // A quantified payload can have the same spelling as a program
+            // enum or collection. Use the binder's own type, just as the
+            // native operand does. An explicit program::name bypasses it.
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if typing.declares(name.as_str()) => {
+                match typing.bound_enum_value_type(name.as_str())? {
+                    ProgramType::Parameter(ty) if crate::surface::holds_spec_value(ty) => Some(ty),
+                    _ => None,
+                }
+            }
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramBinding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -530,11 +542,29 @@ impl Elaborator<'_> {
                     _ => None,
                 }
             }
-            SyntaxTerm::MemoryLoad {
+            SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
                 value_type: ProgramType::Parameter(ty),
                 ..
+            })
+            | SyntaxTerm::CUnary {
+                op:
+                    CUnaryOp::TypedLoad(crate::surface::TypedLoadShape {
+                        value_type: ProgramType::Parameter(ty),
+                        ..
+                    }),
+                ..
+            }
+            | SyntaxTerm::MemoryLoad {
+                value_type: ProgramType::Parameter(ty),
+                ..
+            }
+            | SyntaxTerm::Field {
+                field_type: Some(InterfaceType::Parameter(ty)),
+                ..
             } if crate::surface::holds_spec_value(*ty) => Some(*ty),
-            SyntaxTerm::Old(inner) => self.enum_program_value_type(inner, typing),
+            SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
+                self.enum_program_value_type(inner, typing)
+            }
             // The enum value a call returned.
             SyntaxTerm::RegionResult(region) => {
                 match self
@@ -1260,7 +1290,7 @@ impl Elaborator<'_> {
             return Ok(definition.clone());
         }
         let substitution = self.function_substitution(definition, arguments, typing)?;
-        generics::instantiate_function(definition, &substitution)
+        bounds::select_function(self.definitions.functions, definition, &substitution)
     }
 
     /// A result T can be Integer. Compute the header only, without
@@ -1297,28 +1327,60 @@ impl Elaborator<'_> {
         Ok(substitution)
     }
 
+    /// Why a call to `definition` does not meet its type bounds, where this
+    /// context can type the arguments.
+    pub(super) fn unmet_function_bound(
+        &self,
+        definition: &ClickFunctionDefinition,
+        arguments: &CallArguments,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<String> {
+        if definition.type_bounds.is_empty() {
+            return None;
+        }
+        let substitution = self
+            .infer_call_substitution(
+                "function",
+                definition.name(),
+                definition.type_parameters(),
+                definition.parameters(),
+                arguments,
+                typing,
+            )
+            .ok()?;
+        self.definitions
+            .check_type_arguments(&definition.type_bounds, &substitution)
+            .err()
+    }
+
     /// `definition` instantiated for its arguments, as a generic function
-    /// is ([`Self::instantiate_click_function_for_call`]).
+    /// is ([`Self::instantiate_click_function_for_call`]). `None` where this
+    /// context cannot type the arguments, and an error where it types them
+    /// and a type argument does not meet its bound.
     pub(super) fn instantiate_predicate_for_call(
         &self,
         definition: &PredicateDefinition,
         arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
-    ) -> Result<PredicateDefinition, String> {
+    ) -> Option<Result<PredicateDefinition, String>> {
         if definition.type_parameters().is_empty() {
-            return Ok(definition.clone());
+            return Some(Ok(definition.clone()));
         }
-        let substitution = self.infer_call_substitution(
-            "predicate",
-            definition.name(),
-            definition.type_parameters(),
-            definition.parameters(),
-            arguments,
-            typing,
-        )?;
-        self.definitions
-            .check_type_arguments(&definition.type_bounds, &substitution)?;
-        generics::instantiate_predicate(definition, &substitution)
+        let substitution = self
+            .infer_call_substitution(
+                "predicate",
+                definition.name(),
+                definition.type_parameters(),
+                definition.parameters(),
+                arguments,
+                typing,
+            )
+            .ok()?;
+        Some(
+            self.definitions
+                .check_type_arguments(&definition.type_bounds, &substitution)
+                .and_then(|()| generics::instantiate_predicate(definition, &substitution)),
+        )
     }
 
     fn infer_call_substitution(

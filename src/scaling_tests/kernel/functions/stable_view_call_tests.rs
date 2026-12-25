@@ -609,7 +609,6 @@ fn check_produced_call_return_lowering(axis: &str, overlap: bool) {
             ExecutionEnvironment::new().with_external_function_rule(ExternalFunctionRule {
                 function: function.clone(),
                 scoped_unselected: false,
-                representation_copy: None,
             });
         let arguments = [crate::kernel::program_expression::pointer_value(
             selected.clone(),

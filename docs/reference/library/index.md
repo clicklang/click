@@ -1178,7 +1178,11 @@ Both bounds are required, including when the final program result is in range.
 theorem uint32_add_to_integer(left: uint32, right: uint32) {
     requires to_integer(left) + to_integer(right) <= 4294967295;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
+        have to_integer(left) + to_integer(right) < integer::modulus<uint32>() by {
+            deduce(to_integer(left) + to_integer(right) <= 4294967295);
+        }
         apply(integer::add_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1194,6 +1198,7 @@ theorem uint32_subtract_to_integer(left: uint32, right: uint32) {
     requires right <= left;
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
         apply(integer::subtract_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1208,13 +1213,15 @@ Unsigned subtraction agrees with Integer subtraction under the native unsigned n
 theorem uint32_divide_to_integer(left: uint32, right: uint32) {
     requires right != 0u32;
     requires to_integer(right) != 0;
-    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right));
+    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right)) by {
+        apply(integer::divide_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned division agrees with Integer truncating division when both evaluation domains exclude zero. No overflow bound on the dividend is required.
+Applies `integer::divide_to_integer` at `uint32` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint32_remainder_to_integer`
 
@@ -1222,13 +1229,15 @@ Unsigned division agrees with Integer truncating division when both evaluation d
 theorem uint32_remainder_to_integer(left: uint32, right: uint32) {
     requires right != 0u32;
     requires to_integer(right) != 0;
-    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right));
+    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right)) by {
+        apply(integer::remainder_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned remainder agrees with Integer truncating remainder when both evaluation domains exclude zero. A machine comparison is read through its `to_integer` observations, so the native guard `right != 0u32` alone meets both premises.
+Applies `integer::remainder_to_integer` at `uint32` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint32_multiply_to_integer`
 
@@ -1287,7 +1296,11 @@ theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
                 close();
             }
         }
+        have to_integer(left) * to_integer(right) < integer::modulus<uint32>() by {
+            deduce((to_integer(left) * to_integer(right)) <= 4294967295);
+        }
         apply(integer::multiply_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1336,7 +1349,11 @@ A mathematical product bound establishes the native checked-multiplication guard
 theorem uint64_add_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) + to_integer(right) <= 18446744073709551615;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
+        have to_integer(left) + to_integer(right) < integer::modulus<uint64>() by {
+            deduce(to_integer(left) + to_integer(right) <= 18446744073709551615);
+        }
         apply(integer::add_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1517,7 +1534,11 @@ and the incremented word remains at most the upper bound.
 theorem uint64_multiply_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) * to_integer(right) <= 18446744073709551615;
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by {
+        have to_integer(left) * to_integer(right) < integer::modulus<uint64>() by {
+            deduce(to_integer(left) * to_integer(right) <= 18446744073709551615);
+        }
         apply(integer::multiply_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1568,6 +1589,7 @@ theorem uint64_subtract_to_integer(left: uint64, right: uint64) {
     requires to_integer(right) <= to_integer(left);
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
         apply(integer::subtract_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1582,13 +1604,15 @@ Unsigned subtraction agrees with Integer subtraction when the subtrahend is at m
 theorem uint64_divide_to_integer(left: uint64, right: uint64) {
     requires right != 0u64;
     requires to_integer(right) != 0;
-    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right));
+    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right)) by {
+        apply(integer::divide_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned division agrees with the truncating Integer quotient. Both native and observed nonzero divisor premises are required.
+Applies `integer::divide_to_integer` at `uint64` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint64_remainder_to_integer`
 
@@ -1596,13 +1620,15 @@ Unsigned division agrees with the truncating Integer quotient. Both native and o
 theorem uint64_remainder_to_integer(left: uint64, right: uint64) {
     requires right != 0u64;
     requires to_integer(right) != 0;
-    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right));
+    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right)) by {
+        apply(integer::remainder_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned remainder agrees with the truncating Integer remainder. Both native and observed nonzero divisor premises are required.
+Applies `integer::remainder_to_integer` at `uint64` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint64_le_of_to_integer_le`
 
@@ -5227,6 +5253,50 @@ function count(bytes: uint8[], lo: int32, hi: int32, value: uint8) -> int32 {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
+### `bytes::representation_empty`
+
+```click
+axiom representation_empty(a: uint8[], x: uint64, b: uint8[], y: uint64) {
+    ensures representation(a[x..x]) == representation(b[y..y]);
+}
+```
+
+All empty snapshots are equal, even at different positions in different arrays. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `bytes::representation_slice`
+
+```click
+axiom representation_slice(a: uint8[], b: uint8[], lo: uint64, hi: uint64, start: uint64, end: uint64) {
+    requires lo <= start;
+    requires start <= end;
+    requires end <= hi;
+    requires representation(a[lo..hi]) == representation(b[lo..hi]);
+    ensures representation(a[start..end]) == representation(b[start..end]);
+}
+```
+
+Equal snapshots on an interval give equal snapshots on every subinterval of it. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `bytes::representation_join`
+
+```click
+axiom representation_join(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: uint64) {
+    requires lo <= mid;
+    requires mid <= hi;
+    requires representation(a[lo..mid]) == representation(b[lo..mid]);
+    requires representation(a[mid..hi]) == representation(b[mid..hi]);
+    ensures representation(a[lo..hi]) == representation(b[lo..hi]);
+}
+```
+
+Two adjacent intervals with equal representations give equality on their union. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
 ### `bytes::equal`
 
 ```click
@@ -7748,9 +7818,10 @@ Click does not verify an implementation of the external function.
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     requires bytes == 0u64 implies destination != 0;
     requires bytes == 0u64 implies source != 0;
-    views source[0..bytes];
+    views uninitialized(source[0..bytes]);
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
 ```
@@ -7763,13 +7834,19 @@ destination is refused
 ([`mdtests/byte_representation_overlapping_copy_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_overlapping_copy_rejected.md)),
 and `viewable` alone, which grants no read authority, does not lend the
 source
-([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). This exact
-standard-library declaration also carries the checked representation-copy
-effect: after the call, each initialized typed cell whose complete byte
+([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). The
+`representation` postcondition also preserves typed cells. After the call,
+each initialized typed cell whose complete byte
 representation lies in the copied range is established at the mapped
 destination offset. A source cell the copy would split, a symbolic range, an
 unaligned destination, and an untyped source establish no typed value. The
-effect is bound to this declaration, not to the name `memcpy`.
+same [representation postcondition](../../internals/byte-representation.md#the-representation-copy-effect)
+can be verified on a
+[wrapper](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md)
+and on [forward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
+and [backward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_backwards.md)
+loops. The loops need an initialized source for their C loads. The library
+accepts a raw view so it can also transfer unwritten padding.
 
 Both pointers must be non-null even when `bytes` is zero (C11 7.24.1p2): GCC at
 `-O2` deletes a later null test of either one
@@ -9734,7 +9811,15 @@ contracts are stated with these operations
 type Vec<T>;
 ```
 
-A Rust vector's values: a finite sequence of fewer than 2^64 values of `T`. It is a primitive type, like `uint32`: it has no constructors, so a `match`, a proof `match` and `induct` refuse it, and the kernel reads each instance, `Vec<uint32>`, as a rigid type of its own. Its meaning is the four operations below and the axioms that relate them; two vectors that hold the same values are equal by `vec::extensionality`. A `spec enum` field cannot hold a `Vec` yet.
+A Rust vector holds a finite sequence of fewer than 2^64 values of `T`.
+Each instance, such as `Vec<uint32>`, is a rigid primitive type without
+constructors. The four operations below and their axioms describe the
+sequence. Two vectors that hold the same values are equal by
+`vec::extensionality`. A [`spec enum` field](https://github.com/clicklang/click/blob/master/mdtests/a_spec_enum_holds_a_primitive_value.md)
+can hold a vector directly or through a type parameter. A `match` can
+recover it from the outer constructor. A `match`, proof `match` or
+`induct` on the vector itself still fails. A value storing a vector
+cannot be packed into `any`.
 
 ### `vec::len`
 
@@ -10087,40 +10172,74 @@ core-method contracts are in [Rust integer methods](#rust-integer-methods).
 ### `Vec<T>` methods
 
 ```click
+type Vec<T> {
+    abstract;
+}
 fn Vec::new<T>() -> Vec<T> {
+    produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
 }
 fn Vec::with_capacity<T>(capacity: usize) -> Vec<T> {
+    produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
 }
 fn Vec::push<T>(v: &mut Vec<T>, x: T) {
     owns *v;
+    consumes Vec<T>(*v);
+    moves_in T(x);
+    produces Vec<T>(*v);
     requires click::rust::vec::len(*v) < 18446744073709551615u64;
     ensures *v == click::rust::vec::push(old(*v), x);
     ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) + 1;
     ensures click::rust::vec::get(*v, click::rust::vec::len(old(*v))) == x;
     ensures forall (k: usize) { k < click::rust::vec::len(old(*v)) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
+fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
+    owns *v;
+    consumes Vec<T>(*v);
+    produces Vec<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::vec::len(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::vec::len(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures 0u64 < click::rust::vec::len(old(*v)) implies result == Option<T>::Some(click::rust::vec::get(old(*v), click::rust::vec::len(*v)));
+    ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+}
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
+    views Vec<T>(*v);
     ensures result == click::rust::vec::len(old(*v));
 }
 fn Vec::index<T>(v: &Vec<T>, i: usize) -> T {
     views *v;
+    views Vec<T>(*v);
     requires i < click::rust::vec::len(*v);
     ensures result == click::rust::vec::get(old(*v), i);
 }
 ```
 
-**Meaning:** Each call's effect on the library's `Vec<T>` value
-([`click::rust::vec`](#clickrustvec)). The capacity is outside the model.
-`v[i]` requires `i` in bounds, as Rust panics otherwise. A vector holds at
-most `u64::MAX` elements, and `push` requires room below it; Rust's own
-allocation limit is smaller and aborts rather than returns.
+**Meaning:** Each vector owns its backing storage and the resources of its
+initialized elements. The [logical sequence](#rust-vectors) determines
+length and element values. Sequence equality alone gives no ownership.
+A push moves in the new element's resource. A pop moves the last
+element's resource through `Some` and leaves the shorter vector with the
+caller. Popping an empty vector returns `None`. Drop consumes the remaining
+vector, including any elements still in it. Shared borrows grant a view.
+An index read requires an in-bounds index and a supported scalar element.
+The [intact transfers](../language/index.md#read-and-write-resources) on
+push and pop preserve an element's owned cells and their allocations.
+The vector can reallocate its own storage independently.
 
-**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+**Kind:** Each contract is a trusted Rust core assumption. Capacity and the
+backing address are private. The model assumes successful allocation on
+normal return and requires room below `u64::MAX` before a push.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/vec-values/vecs.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.rs) in `charon_vec_values_read_as_the_library_vec`, and refuses each claim mutated false and an index not shown in bounds.
+**Verified use:** [The vector tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs)
+check [scalar reads](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.rs)
+in `charon_vec_values_read_as_the_library_vec` and
+[generic owners](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.rs)
+in `charon_vectors_transfer_each_element_once`. They reject an unchecked
+index, a mutation with only slot ownership and duplicate element transfers.
 
 ### `Box<T>`
 
@@ -10274,49 +10393,83 @@ fn Option::take<T>(o: &mut Option<T>) -> Option<T> {
 ```
 
 **Meaning:** `o.take()` is `mem::replace(o, None)`: it returns the option
-`*o` held and leaves `None` there. The importer declares it at a scalar
-payload, `Option::take<u32>`; an option of a box is still lowered to the move
-the call makes ([Boxes](../rust.md#boxes)).
+`*o` held and leaves `None` there. Both `Option::take<u32>` and
+`Option::take<Box<T>>` use this contract. It writes the slot and leaves
+the payload storage alone. See [type resources](../rust.md#type-resources).
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `scalar_taken` and `take_param` in [`design/charon-trial/option-take/take.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-take/take.rs) in `charon_option_take_moves_out_and_leaves_none`.
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs)
+checks the scalar and boxed calls in [`option-take`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-take/take.rs).
+The [`owned-options` proof](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click)
+checks that a generic caller can take twice and recover the original payload.
 
 ### `Option<T>` and `Result<T, E>` unwrapping
 
 ```click
 fn Option::unwrap<T>(o: Option<T>) -> T {
+    moves_in Option<T>(o);
+    moves_out T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 fn Option::expect<T>(o: Option<T>) -> T {
+    moves_in Option<T>(o);
+    moves_out T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 fn Option::unwrap_or<T>(o: Option<T>, d: T) -> T {
+    consumes Option<T>(o);
+    consumes T(d);
+    produces T(result);
     ensures result == click::rust::option::unwrap_or(o, d);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
+    ensures o == Option<T>::None implies result == d;
 }
 fn Result::unwrap<T, E>(r: Result<T, E>) -> T {
+    consumes Result<T, E>(r);
+    produces T(result);
     requires exists (value: T) { r == Result<T, E>::Ok(value) };
     ensures r == Result<T, E>::Ok(result);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 fn Result::expect<T, E>(r: Result<T, E>) -> T {
+    consumes Result<T, E>(r);
+    produces T(result);
     requires exists (value: T) { r == Result<T, E>::Ok(value) };
     ensures r == Result<T, E>::Ok(result);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
+    consumes Result<T, E>(r);
+    consumes T(d);
+    produces T(result);
     ensures result == click::rust::result::unwrap_or(r, d);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
+    ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;
 }
 ```
 
 **Meaning:** `unwrap` and `expect` require `Some` or `Ok`, as Rust panics
 otherwise, and return its payload; `expect`'s message serves the panic alone
 and is not passed. `unwrap_or` is the library's `option::unwrap_or` or
-`result::unwrap_or`. The importer declares them at a scalar payload.
+`result::unwrap_or`. The receiver transfers its active payload's resource.
+An option's `unwrap` and `expect` transfer the contents of an owner
+intact, including the allocation inside a nested `Some(Some(b))`.
+`unwrap_or` also consumes the default. Only the selected result returns
+its type resource. The equality with `old(v)` preserves the payload's
+value across the call, including the cell of a box. When the default
+is selected, `result == d` gives the corresponding guarantee for it.
+Scalar arguments transfer no resources. The error type of these `Result`
+methods must be a scalar.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import/panics.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/panics.rs) verifies `unwrapped` and `expected` in [`design/charon-trial/panics/panics.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/panics/panics.rs) and refuses an unwrap not shown `Some`; [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `Result` `unwrap`, `expect` and `unwrap_or` in [`design/charon-trial/result-values/results.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.rs) in `charon_result_values_read_as_click_results`; [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `Option::unwrap_or` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs).
+**Verified use:** [`owned-options`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click) verifies the transfer at `Box<T>`.
+[`tests/rust_import/panics.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/panics.rs) verifies `unwrapped` and `expected` in [`design/charon-trial/panics/panics.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/panics/panics.rs) and refuses an unwrap not shown `Some`; [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `Result` `unwrap`, `expect` and `unwrap_or` in [`design/charon-trial/result-values/results.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.rs) in `charon_result_values_read_as_click_results`; [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `Option::unwrap_or` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs).
 
 ## Rust integer methods
 
@@ -11321,72 +11474,396 @@ If `value < bound`, incrementing `value` decreases the remaining distance. The p
 
 [uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
 
-### `integer::uint64_and_commute`
+### `integer::and_commute`
 
 ```click
-axiom uint64_and_commute(a: uint64, b: uint64) {
-    ensures (a & b) == (b & a);
+theorem and_commute<T: uintn>(a: T, b: T) {
+    ensures (a & b : T) == (b & a : T);
 }
 ```
 
-**Axiom:** trusted, not proved.
+Interchanging the operands of bitwise AND preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::and_associate`
+
+```click
+theorem and_associate<T: uintn>(a: T, b: T, c: T) {
+    ensures ((a & b) & c : T) == (a & (b & c) : T);
+}
+```
+
+Regrouping a chain of bitwise AND preserves every bit.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_commute`
+
+```click
+theorem or_commute<T: uintn>(a: T, b: T) {
+    ensures (a | b : T) == (b | a : T);
+}
+```
+
+Interchanging the operands of bitwise OR preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::and_or`
+
+```click
+theorem and_or<T: uintn>(a: T, b: T, mask: T) {
+    ensures ((a | b) & mask : T) == ((a & mask) | (b & mask) : T);
+}
+```
+
+Masking a bitwise OR gives the OR of the masked operands.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_disjoint`
+
+```click
+theorem or_disjoint<T: uintn>(a: T, b: T) {
+    requires (a & b : T) == 0;
+    ensures (a | b : T) == (a + b : T) by {
+        deduce((a & b : T) == 0);
+    }
+}
+```
+
+When no bit is set in both operands, their sum generates no carry. Their OR is the same word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::mask_keep`
+
+```click
+theorem mask_keep<T: uintn>(a: T, mask: T) {
+    requires (a & (~mask) : T) == 0;
+    ensures (a & mask : T) == a by {
+        deduce((a & (~mask) : T) == 0);
+    }
+}
+```
+
+A mask keeps a value with no bits outside the mask.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::xor_cancel`
+
+```click
+theorem xor_cancel<T: uintn>(a: T, b: T) {
+    ensures ((a ^ b) ^ b : T) == a;
+}
+```
+
+XOR with the same operand twice restores the input.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::complement_to_integer`
+
+```click
+theorem complement_to_integer<T: uintn>(a: T) {
+    ensures to_integer((~a : T)) == integer::max<T>() - to_integer(a);
+}
+```
+
+The mathematical reading of the complement is the maximum minus the original reading.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_zero`
+
+```click
+theorem shift_zero<T: uintn>(a: T) {
+    ensures (a << 0 : T) == a;
+    ensures (a >> 0 : T) == a;
+}
+```
+
+Shifting either way by zero preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_left_mul`
+
+```click
+theorem shift_left_mul<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a << k : T) == (a * (1 << k) : T);
+}
+```
+
+Within the count domain, shifting left is modular multiplication by the corresponding power of two.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_right_div`
+
+```click
+theorem shift_right_div<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a >> k : T) == (a / (1 << k) : T);
+}
+```
+
+Within the count domain, shifting right divides by the corresponding power of two and rounds down.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_right_le`
+
+```click
+theorem shift_right_le<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a >> k : T) <= a;
+}
+```
+
+An unsigned right shift by a valid count never increases the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::quotient_remainder`
+
+```click
+theorem quotient_remainder<T: uintn>(a: T, b: T) {
+    requires b != 0;
+    ensures to_integer(a) == to_integer((a / b : T)) * to_integer(b) + to_integer((a % b : T)) by {
+        deduce(b != 0);
+    }
+    ensures (a % b : T) < b by {
+        deduce(b != 0);
+    }
+    ensures (a / b : T) <= a by {
+        deduce(b != 0);
+    }
+}
+```
+
+For a nonzero divisor, the exact quotient times the divisor plus the remainder equals the dividend. The remainder is below the divisor and the quotient is at most the dividend.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::and_zero`
+
+```click
+theorem and_zero<T: uintn>(x: T) {
+    ensures (x & 0 : T) == 0;
+}
+```
+
+Clearing every bit gives the zero word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_zero`
+
+```click
+theorem or_zero<T: uintn>(x: T) {
+    ensures (x | 0 : T) == x;
+}
+```
+
+Taking the bitwise OR with zero preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::mask_subset`
+
+```click
+theorem mask_subset<T: uintn>(base: T, large: T, small: T) {
+    requires (base & large : T) == 0;
+    requires (large & small : T) == small;
+    ensures (base & small : T) == 0 by {
+        deduce((base & large : T) == 0, (large & small : T) == small);
+    }
+}
+```
+
+Clearing a mask clears every submask.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::mask_add_clear`
+
+```click
+theorem mask_add_clear<T: uintn>(base: T, tag: T, mask: T) {
+    requires (base & (~mask) : T) == 0;
+    requires (tag & mask : T) == 0;
+    ensures ((base + tag) & mask : T) == base by {
+        deduce((base & (~mask) : T) == 0, (tag & mask : T) == 0);
+    }
+}
+```
+
+A base inside a mask and a tag outside it have no common bits. Masking their sum recovers the base.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_masked`
+
+```click
+theorem or_masked<T: uintn>(base: T, tag: T, mask: T) {
+    requires (base & mask : T) == 0;
+    ensures (base | (tag & mask) : T) == (base + (tag & mask) : T) by {
+        deduce((base & mask : T) == 0);
+    }
+}
+```
+
+If the base has no bits inside the mask, adding the masked tag equals setting those bits by OR.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::divide_to_integer`
+
+```click
+theorem divide_to_integer<T: uintn>(a: T, b: T) {
+    requires to_integer(b) != 0;
+    ensures to_integer((a / b : T)) == truncating_quotient(to_integer(a), to_integer(b)) by {
+        deduce(to_integer(b) != 0);
+    }
+}
+```
+
+The integer observation of an unsigned quotient is the truncating quotient of the two observations when the divisor is positive.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::remainder_to_integer`
+
+```click
+theorem remainder_to_integer<T: uintn>(a: T, b: T) {
+    requires to_integer(b) != 0;
+    ensures to_integer((a % b : T)) == truncating_remainder(to_integer(a), to_integer(b)) by {
+        deduce(to_integer(b) != 0);
+    }
+}
+```
+
+For a positive divisor the unsigned remainder agrees with the truncating remainder of the two observations.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_left_exact`
+
+```click
+theorem shift_left_exact<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    requires to_integer(a) * to_integer((1 << k : T)) < integer::modulus<T>();
+    ensures to_integer((a << k : T)) == to_integer(a) * to_integer((1 << k : T)) by {
+        deduce(to_integer(a) * to_integer((1 << k : T)) < integer::modulus<T>());
+    }
+}
+```
+
+A left shift is exact when the count is valid and the mathematical product fits. The word `(1 << k : T)` is the positive scale 2^k.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::uint64_and_commute`
+
+```click
+theorem uint64_and_commute(a: uint64, b: uint64) {
+    ensures (a & b) == (b & a) by {
+        apply(integer::and_commute(a, b));
+    }
+}
+```
+
+The `uint64` specialization of `integer::and_commute`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_and_associate`
 
 ```click
-axiom uint64_and_associate(a: uint64, b: uint64, c: uint64) {
-    ensures ((a & b) & c) == (a & (b & c));
+theorem uint64_and_associate(a: uint64, b: uint64, c: uint64) {
+    ensures ((a & b) & c) == (a & (b & c)) by {
+        apply(integer::and_associate(a, b, c));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::and_associate`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_commute`
 
 ```click
-axiom uint64_or_commute(a: uint64, b: uint64) {
-    ensures (a | b) == (b | a);
+theorem uint64_or_commute(a: uint64, b: uint64) {
+    ensures (a | b) == (b | a) by {
+        apply(integer::or_commute(a, b));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::or_commute`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_and_or`
 
 ```click
-axiom uint64_and_or(a: uint64, b: uint64, mask: uint64) {
-    ensures ((a | b) & mask) == ((a & mask) | (b & mask));
+theorem uint64_and_or(a: uint64, b: uint64, mask: uint64) {
+    ensures ((a | b) & mask) == ((a & mask) | (b & mask)) by {
+        apply(integer::and_or(a, b, mask));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::and_or`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_and_zero`
 
 ```click
 theorem uint64_and_zero(a: uint64) {
-    ensures (a & 0u64) == 0u64 by close();
+    ensures (a & 0u64) == 0u64 by {
+        apply(integer::and_zero(a));
+    }
 }
 ```
+
+The `uint64` specialization of `integer::and_zero`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_zero`
 
 ```click
 theorem uint64_or_zero(a: uint64) {
-    ensures (a | 0u64) == a by close();
+    ensures (a | 0u64) == a by {
+        apply(integer::or_zero(a));
+    }
 }
 ```
+
+The `uint64` specialization of `integer::or_zero`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_disjoint`
 
 ```click
-axiom uint64_or_disjoint(a: uint64, b: uint64) {
+theorem uint64_or_disjoint(a: uint64, b: uint64) {
     requires (a & b) == 0u64;
-    ensures (a | b) == ((a + b) as uint64);
+    ensures (a | b) == ((a + b) as uint64) by {
+        apply(integer::or_disjoint(a, b));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::or_disjoint`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_mask_add_low`
 
@@ -11427,26 +11904,34 @@ axiom uint64_mask_multiple(value: uint64, factor: uint64, mask: uint64) {
 ### `integer::uint64_mask_keep`
 
 ```click
-axiom uint64_mask_keep(base: uint64, mask: uint64) {
+theorem uint64_mask_keep(base: uint64, mask: uint64) {
     requires (base & (~mask)) == 0u64;
-    ensures (base & mask) == base;
+    ensures (base & mask) == base by {
+        apply(integer::mask_keep(base, mask));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::mask_keep`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_mask_add_clear`
 
 ```click
-axiom uint64_mask_add_clear(base: uint64, tag: uint64, mask: uint64) {
+theorem uint64_mask_add_clear(base: uint64, tag: uint64, mask: uint64) {
     requires ((~mask) & ((~mask) + 1u64)) == 0u64;
     requires (base & (~mask)) == 0u64;
     requires (tag & mask) == 0u64;
-    ensures ((base + tag) & mask) == base;
+    ensures ((base + tag) & mask) == base by {
+        apply(integer::mask_add_clear(base, tag, mask));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::mask_add_clear`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_add_distinct`
 
@@ -11497,16 +11982,14 @@ theorem uint64_mask_subset(base: uint64, large: uint64, small: uint64) {
     requires (base & large) == 0u64;
     requires (large & small) == small;
     ensures (base & small) == 0u64 by {
-        apply(integer::uint64_and_associate(base, large, small));
-        apply(integer::uint64_and_commute(0u64, small));
-        rewrite(small, large & small);
-        rewrite(base & (large & small), (base & large) & small);
-        rewrite(base & large, 0u64);
-        rewrite(0u64 & small, small & 0u64);
-        close();
+        apply(integer::mask_subset(base, large, small));
     }
 }
 ```
+
+The `uint64` specialization of `integer::mask_subset`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_masked`
 
@@ -11514,20 +11997,14 @@ theorem uint64_mask_subset(base: uint64, large: uint64, small: uint64) {
 theorem uint64_or_masked(base: uint64, tag: uint64, mask: uint64) {
     requires (base & mask) == 0u64;
     ensures (base | (tag & mask)) == ((base + (tag & mask)) as uint64) by {
-        have (base & (tag & mask)) == 0u64 by {
-            apply(integer::uint64_and_commute(tag, mask));
-            apply(integer::uint64_and_associate(base, mask, tag));
-            apply(integer::uint64_and_commute(0u64, tag));
-            rewrite(tag & mask, mask & tag);
-            rewrite(base & (mask & tag), (base & mask) & tag);
-            rewrite(base & mask, 0u64);
-            rewrite(0u64 & tag, tag & 0u64);
-            close();
-        }
-        apply(integer::uint64_or_disjoint(base, tag & mask));
+        apply(integer::or_masked(base, tag, mask));
     }
 }
 ```
+
+The `uint64` specialization of `integer::or_masked`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint8_pointer_add_address_int32`
 
@@ -11567,6 +12044,7 @@ axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
     requires same_allocation(p, q);
     requires q == p + k;
     requires k <= 9223372036854775807u64;
+    ensures defined(q - p);
     ensures to_integer(q - p) == to_integer(k);
 }
 ```
@@ -11575,8 +12053,8 @@ axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
 formed from the other by an offset, are that offset apart (C11 6.5.6p9). The
 offset must fit in `ptrdiff_t`, since the signed difference never equals a
 larger one.
-Pointer equality relates addresses, not the element coordinates a
-subtraction reads, so `e == p + 6u64` alone does not give `e - p == 6`.
+It also gives `defined(q - p)`: a later subtraction of the pair needs no
+other bound on the distance.
 
 ### `integer::int8_pointer_add_address_int32`
 
@@ -13165,6 +13643,86 @@ theorem uint64_shift_left_exact(x: uint64, k: int32) {
 ```
 
 **Proved:** from `integer::uint64_shift_left_bits`. When x * 2^k fits in 64 bits, `x << k` is exactly x * 2^k.
+
+### `integer::uint64_large_is_negative`
+
+```click
+theorem uint64_large_is_negative(d: uint64) {
+    requires d > 9223372036854775807u64;
+    ensures (d as int64) < 0i64 by { close(); }
+}
+```
+
+**Proved:** automatically. A word above the signed maximum reads as a negative `int64`.
+
+### `integer::uint64_nonnegative_signed_bound`
+
+```click
+theorem uint64_nonnegative_signed_bound(d: uint64) {
+    requires 0i64 <= (d as int64);
+    ensures d <= 9223372036854775807u64 by {
+        if d <= 9223372036854775807u64 {
+            close();
+        } else {
+            have d > 9223372036854775807u64 by { close(); }
+            apply(integer::uint64_large_is_negative(d));
+            have false by { deduce((d as int64) < 0i64, 0i64 <= (d as int64)); }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** from `integer::uint64_large_is_negative`. A word whose signed reading is nonnegative is at most the signed maximum.
+
+### `integer::uint64_signed_step`
+
+```click
+theorem uint64_signed_step(d: uint64, k: uint64) {
+    requires k <= d;
+    requires d <= 9223372036854775807u64;
+    ensures to_integer(((d - k) as uint64) as int64) == to_integer(d as int64) - to_integer(k) by {
+        have to_integer((d - k) as uint64) == to_integer(d) - to_integer(k) by { close(); }
+        have to_integer(((d - k) as uint64) as int64) == to_integer((d - k) as uint64) by { close(); }
+        have to_integer(d as int64) == to_integer(d) by { close(); }
+        close();
+    }
+}
+```
+
+**Proved:** automatically. Subtracting `k <= d` from a word that fits `int64` subtracts `k` from its signed reading.
+
+### `integer::uint64_subtract_sum`
+
+```click
+theorem uint64_subtract_sum(a: uint64, b: uint64, c: uint64, k: uint64) {
+    requires c == ((b + k) as uint64);
+    ensures ((a - c) as uint64) == ((((a - b) as uint64) - k) as uint64) by { close(); }
+}
+```
+
+**Proved:** automatically. Subtracting `b + k` is subtracting `b` and then `k`, modulo 2^64.
+
+### `integer::uint8_pointer_distance_after_step`
+
+```click
+theorem uint8_pointer_distance_after_step(p: uint8*, e: uint8*, k: uint64) {
+    requires defined(e - p);
+    requires defined(e - (p + k));
+    requires to_integer(k) <= to_integer(e - p);
+    ensures to_integer(e - (p + k)) == to_integer(e - p) - to_integer(k) by {
+        apply(integer::uint8_pointer_add_address_uint64(p, k));
+        apply(integer::uint64_nonnegative_signed_bound((address(e) - address(p)) as uint64));
+        have to_integer(((address(e) - address(p)) as uint64) as int64)
+            == to_integer((address(e) - address(p)) as uint64) by { close(); }
+        apply(integer::uint64_signed_step((address(e) - address(p)) as uint64, k));
+        apply(integer::uint64_subtract_sum(address(e), address(p), address(p + k), k));
+        close();
+    }
+}
+```
+
+**Proved:** from `integer::uint64_signed_step` and `integer::uint64_subtract_sum`. Moving the lower pointer up by `k` bytes shortens the distance by `k`. Use it after `p += k` in a loop bounded by `e - p`.
 
 ## Floating-point order
 

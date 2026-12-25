@@ -1289,7 +1289,8 @@ fn path_conjuncts(path: &SpecPropositionPath) -> usize {
 /// The path facts of a side read only where `guard` holds. Its logical read
 /// equations stay facts, being consequences of the values read; every other
 /// condition its evaluation selected is owed where the guard holds, as its
-/// obligations are.
+/// obligations are. A certified consequence of those conditions is neither
+/// owed nor kept, since it holds only where they do.
 fn guard_right_facts(
     guard: &Proposition,
     facts: &ExecutionFacts,
@@ -1301,7 +1302,7 @@ fn guard_right_facts(
     obligations.extend(
         facts
             .iter()
-            .filter(|fact| !fact.is_logical_read_equation())
+            .filter(|fact| !fact.is_logical_read_equation() && !fact.is_certified())
             .map(|fact| {
                 ProofObligation::evaluation_domain(Proposition::Implies(
                     Box::new(guard.clone()),
@@ -1829,9 +1830,23 @@ fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
                 .filter_map(|fact| {
                     drop_verified_load_definition_conjuncts(fact.proposition().clone())
                 })
-                .chain(path.obligations.into_iter().filter_map(|obligation| {
-                    drop_verified_load_definition_conjuncts(obligation.proposition().clone())
-                }))
+                .chain(
+                    path.obligations
+                        .into_iter()
+                        // An opaque pointer distance is owed and then kept as a
+                        // path fact; the claim states it once.
+                        .filter(|obligation| {
+                            crate::kernel::assumptions::pointer_distance_pointers(
+                                obligation.proposition(),
+                            )
+                            .is_none()
+                        })
+                        .filter_map(|obligation| {
+                            drop_verified_load_definition_conjuncts(
+                                obligation.proposition().clone(),
+                            )
+                        }),
+                )
                 .collect(),
         )
     });
@@ -3328,6 +3343,32 @@ fn evaluate_spec_algebraic_call_in(
         .into_iter()
         .map(|(arguments, facts, mut obligations)| {
             use crate::kernel::machine_integer::uintn::Operator as Unsigned;
+            if let Some((Unsigned::ShiftLeft | Unsigned::ShiftRight, parameter)) =
+                Unsigned::from_name(name)
+                && let [_, count] = arguments.as_slice()
+            {
+                // The count is an unsigned word of this exact format.
+                // Its lower bound follows from the type. Its upper bound
+                // remains an obligation even for a shift of zero.
+                use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
+                let count = count.clone().into_typed_call_operand().0;
+                let reading = |op: Unsigned, operands| {
+                    let signature = op.signature(parameter).expect("unsigned observation");
+                    SharedIntegerTerm::from_root(
+                        KernelTerm::call(&signature, operands).expect("typed unsigned observation"),
+                    )
+                };
+                let valid = StoredConditionTerm::integer_comparison(
+                    IntegerComparisonOperator::LessThan,
+                    reading(Unsigned::Observe, vec![count]),
+                    reading(Unsigned::Bits, Vec::new()),
+                );
+                retain_required_integer_obligation(
+                    &mut obligations,
+                    assumptions,
+                    Proposition::condition_is(valid, true),
+                );
+            }
             if let Some((Unsigned::Exact, parameter)) = Unsigned::from_name(name)
                 && let [SpecCallArgument::Native(PureFunctionArgument::Integer(value))] =
                     arguments.as_slice()
@@ -6098,14 +6139,18 @@ fn lower_spec_predicate_proposition_at_state_in(
                 )?,
                 None,
             ),
-            SpecPredicateArgument::ArrayRef { point, pointer } => (
+            SpecPredicateArgument::ArrayRef {
+                point,
+                pointer,
+                whole_state,
+            } => (
                 evaluate_spec_expression_paths_with_algebraic_bindings_in(
                     scope,
                     pointer,
                     assumptions,
                     budget,
                 )?,
-                Some(point),
+                Some((point, *whole_state)),
             ),
         };
         let mut next_paths = Vec::new();
@@ -6132,7 +6177,7 @@ fn lower_spec_predicate_proposition_at_state_in(
                 else {
                     unreachable!("predicate lowering should carry predicate propositions")
                 };
-                if let Some(source) = memory {
+                if let Some((source, whole_state)) = memory {
                     let source = match source {
                         SpecPoint::Current => state.program_point(),
                         SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
@@ -6144,7 +6189,11 @@ fn lower_spec_predicate_proposition_at_state_in(
                         }
                         SpecPoint::At(point) => point.clone(),
                     };
-                    let point = predicate_array_read_point(source, argument_path.value.pointer());
+                    let point = if whole_state {
+                        source.for_whole_state_read()
+                    } else {
+                        predicate_array_read_point(source, argument_path.value.pointer())
+                    };
                     arguments.push(Term::ArrayReadPoint(point));
                 }
                 arguments.push(Term::ProgramValue(argument_path.value.clone().into()));
@@ -7027,6 +7076,22 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 assumptions,
                 budget,
                 |left, right, facts, obligations| {
+                    if matches!(
+                        (&left, &right),
+                        (ProgramValue::UInt128(_), ProgramValue::UInt128(_))
+                    ) {
+                        return apply_spec_arithmetic(
+                            shared_machine::operator(expression).expect("binary bitwise operation"),
+                            left,
+                            right,
+                            facts,
+                            obligations,
+                            assumptions,
+                            |a, b, f, o, assumptions| {
+                                apply_program_bitwise_binary(a, b, f, o, assumptions, op)
+                            },
+                        );
+                    }
                     apply_program_bitwise_binary(left, right, facts, obligations, assumptions, op)
                 },
             )
@@ -7781,7 +7846,25 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 budget,
                 None,
                 Some(None),
-                apply_program_bitwise_not,
+                |value, facts, obligations| {
+                    if let ProgramValue::UInt128(_) = &value {
+                        let (format, operand) =
+                            value.written_integer_operand().expect("unsigned word");
+                        let root = KernelTerm::machine_unary_folded(
+                            format,
+                            crate::kernel::MachineUnaryOp::BitwiseNot,
+                            operand,
+                        );
+                        return vec![ExpressionPath {
+                            outcome: ExpressionOutcome::Value(
+                                ProgramValue::from_wide_root(&root).expect("unsigned complement"),
+                            ),
+                            facts,
+                            obligations,
+                        }];
+                    }
+                    apply_program_bitwise_not(value, facts, obligations)
+                },
             )?
         }
         SpecExpression::NarrowArithmetic(operation, format) => 'narrow: {
@@ -8866,7 +8949,12 @@ fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> Program
     let Some(pointer) = pointer else {
         return source.clone();
     };
-    let block = pointer.node().address.atom();
+    array_ref_read_point(source, pointer.node().address.atom())
+}
+
+/// The version a memory-dependent pure function observes for an array
+/// argument. Stores and raising use the same selection as lowering.
+pub fn array_ref_read_point(source: &ProgramPoint, block: &AddressBase) -> ProgramPoint {
     if let Some(version) = indexed_array_version(source, block) {
         return version;
     }

@@ -700,7 +700,11 @@ impl ConstructorTypes {
     }
 
     pub(super) fn is_unsigned_parameter(&self, name: &str) -> bool {
-        self.variables.borrow().type_bounds.get(name) == Some(&TypeBound::Uintn)
+        self.variables
+            .borrow()
+            .type_bounds
+            .get(name)
+            .is_some_and(|set| set.contains("uintn"))
     }
 
     /// Give the unapplied constructors in `expression`'s own result
@@ -1046,10 +1050,22 @@ impl ConstructorTypes {
         operator: ComparisonOperator,
         right: &mut SyntaxTerm,
     ) -> Result<(), ClickError> {
+        // Native comparisons already convert an int32 literal to the
+        // other operand's 128-bit format. Give a larger bare numeral the
+        // same context here, before it can default to int64 or uint64.
+        // A suffix or explicit annotation keeps its own type.
+        let large = |term: &SyntaxTerm| matches!(term, SyntaxTerm::IntegerLiteral(n) if n.parse::<i32>().is_err());
+        let wide = ClickType::Program(InterfaceType::UInt128);
+        if large(left) && self.word_operand_type(right).as_ref() == Some(&wide) {
+            return self.check_calculation(left, &wide);
+        }
+        if large(right) && self.word_operand_type(left).as_ref() == Some(&wide) {
+            return self.check_calculation(right, &wide);
+        }
         if self.variables.borrow().type_bounds.is_empty() {
             return Ok(());
         }
-        let bound = |value: &SyntaxTerm| match self.known_type(value) {
+        let bound = |value: &SyntaxTerm| match self.word_operand_type(value) {
             Some(ClickType::Parameter(name)) if self.is_unsigned_parameter(&name) => Some(name),
             _ => None,
         };

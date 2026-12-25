@@ -140,7 +140,8 @@ pub(super) fn matched_resource_instance_case_read_projection(
         &evaluation,
         &arm.contains,
         &[],
-        assumptions,
+        // The instance is owned, so its fold showed the arm's clauses.
+        &assumptions.clone().assume_entry_clause_spans(),
         &mut budget,
         false,
     ) else {
@@ -425,9 +426,11 @@ pub(super) fn selected_instance_resource_load_values(
         }
         let mut budget = ExecutionBudget::beside_live_state();
         let mut owned_memory = ResourceContext::new_with_equalities(assumptions);
+        // The instance is owned, so its fold showed the arm's clauses.
+        let established = assumptions.clone().assume_entry_clause_spans();
         for resource in &arm.contains {
             let Ok(Ok(fact @ ResourceFact::Own(Resource::Memory(_), _))) =
-                evaluate_function_resource_spec(&evaluation, resource, assumptions, &mut budget)
+                evaluate_function_resource_spec(&evaluation, resource, &established, &mut budget)
             else {
                 continue;
             };

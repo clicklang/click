@@ -639,6 +639,12 @@ impl<'a> Proof<'a> {
                 &before.program_point(),
             );
             let (values, array_refs) = contract_environment_at_state(&values, &array_refs, before);
+            // A completed branch records its call results at the outcome.
+            // Use the same points for a field initializer as for a `have`
+            // at this frontier.
+            let records = outcome.map_or(&execution.presentation.recorded_states, |goal| {
+                &goal.data.presentation.recorded_states
+            });
             let mut proposed = Vec::new();
             for (name, ty) in schema.fields() {
                 let expression = supplied.get(name.as_str()).ok_or_else(|| {
@@ -654,7 +660,7 @@ impl<'a> Proof<'a> {
                     pre_state,
                     before,
                     result,
-                    &execution.presentation.recorded_states,
+                    records,
                     context.spec_definitions,
                 )
                 .map_err(|message| {
@@ -667,7 +673,7 @@ impl<'a> Proof<'a> {
                             before,
                             pre_state,
                             context.parameter_binding(),
-                            execution.presentation.recorded_states.scope_names(),
+                            records.scope_names(),
                         )
                         .unwrap_or(message);
                     self.step_error(format!("{operation} field `{name}`: {message}"))
@@ -1868,6 +1874,18 @@ impl<'a> Proof<'a> {
         )
         .map_err(|message| self.step_error(message))?;
         let Some(definition_body) = definition.body() else {
+            if let Some((owner, _)) = application.name.split_once("::")
+                && spec_definitions
+                    .functions
+                    .bounds
+                    .declarations
+                    .contains_key(owner)
+            {
+                return Err(self.step_error(format!(
+                    "`{tactic}` cannot open the abstract operation `{}` on a type parameter",
+                    application.name
+                )));
+            }
             return Err(self.step_error(format!(
                 "`{tactic}` cannot open `{}`: it is a library primitive operation with no definition; cite its axioms instead",
                 application.name
@@ -3246,31 +3264,13 @@ impl<'a> Proof<'a> {
             // outcome path interprets ordinary resource arguments.
             let source_resource = resource;
             let resource = &self.resolve_proof_resource_arguments(resource)?;
-            // A body fact over a witness an unfold named is spelled with
-            // that name.
-            let named_values = self
-                .state()
-                .locals()
-                .values
-                .iter()
-                .filter_map(|(name, value)| match value {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-                        Some((value.clone(), name.clone()))
-                    }
-                    _ => None,
-                })
-                .collect();
-            let mut transition =
-                crate::surface::proof::surface_synthesis::with_proof_local_value_names(
-                    named_values,
-                    || {
-                        if at_outcome {
-                            self.apply_outcome_resource_fold(resource)
-                        } else {
-                            self.apply_execution_resource_fold(resource, source_resource)
-                        }
-                    },
-                )?;
+            let mut transition = self.with_resource_value_names(|| {
+                if at_outcome {
+                    self.apply_outcome_resource_fold(resource)
+                } else {
+                    self.apply_execution_resource_fold(resource, source_resource)
+                }
+            })?;
             transition.clear_existential_projection();
             transition
         };
@@ -3285,6 +3285,25 @@ impl<'a> Proof<'a> {
                 Arc::new(step.clone()),
             ),
         })
+    }
+
+    /// An unfold or match names its witnesses in the proof's locals.
+    /// Use those same names for body facts and for opening a resource
+    /// supplied by a witness, including a matched enum payload.
+    fn with_resource_value_names<R>(&self, operation: impl FnOnce() -> R) -> R {
+        let names = self
+            .state()
+            .locals()
+            .values
+            .iter()
+            .filter_map(|(name, value)| match value {
+                SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+                    Some((value.clone(), name.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        crate::surface::proof::surface_synthesis::with_proof_local_value_names(names, operation)
     }
 
     pub(super) fn apply_execution_resource_fold(

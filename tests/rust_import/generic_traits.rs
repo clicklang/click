@@ -364,6 +364,65 @@ fn charon_references_to_type_parameter_values_are_verified_once() {
     }
 }
 
+// A store of a `T` writes all of its bytes. Taking it for eight bytes proved
+// that a wider value keeps its ninth.
+#[test]
+fn charon_a_store_through_a_type_parameter_reference_writes_the_whole_value() {
+    let p = Project::from_fixture("design/charon-trial/generic-refs");
+    let kept = "    ensures (slot as (uint8 *))[8] == old((slot as (uint8 *))[8]);\n";
+    let sidecar = format!(
+        "verifying \"refs.rs\";\nfn generic_refs::put<T: Copy>(slot: &mut T, value: T) {{\n    \
+         owns *slot;\n    requires 8u64 < sizeof(T);\n    ensures *slot == value;\n{kept}}}\n"
+    );
+    let valid = sidecar.replace(kept, "");
+    fs::write(p.root.join("borrow.click"), &valid).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(&valid, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let error = ProgramVerificationSession::new_program_prepared(&sidecar, &prepared)
+        .err()
+        .expect("the store may change the ninth byte");
+    let rendered = format!("{error:?} {error}");
+    let expected = claims::named_in_failure(&sidecar, &prepared, kept.trim());
+    assert!(rendered.contains(&expected), "{rendered}");
+}
+
+// A value of a `Copy` parameter owns nothing, so `produces T(x)` is free in
+// the body and gives a caller at `Box<u32>` a box nothing holds. The bound is
+// the source's to give: a head writes `Copy` only where the source does.
+#[test]
+fn charon_a_copy_bound_the_source_lacks_is_refused() {
+    let refused = |fixture: &str, sidecar: &str, function: &str| {
+        let p = Project::from_fixture(fixture);
+        fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+        let error =
+            ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
+                .err()
+                .unwrap_or_else(|| panic!("accepted:\n{sidecar}"));
+        let rendered = format!("{error:?} {error}");
+        let rendered = click::languages::rust::names::display_rust_names(&rendered);
+        let expected = format!("`T: Copy` is not a bound of `{function}` in the Rust source");
+        assert!(rendered.contains(&expected), "{rendered}");
+    };
+    for head in [
+        "fn owned_generics::discard<T: Copy>",
+        "fn owned_generics::discard<T: Clone + Copy>",
+        "extern fn owned_generics::discard<T: Copy>",
+    ] {
+        refused(
+            "design/charon-trial/owned-generics",
+            &format!("verifying \"owned.rs\";\n{head}(x: T) {{\n    produces T(x);\n}}\n"),
+            "owned_generics::discard",
+        );
+    }
+    refused(
+        "design/charon-trial/generic-stack",
+        "verifying \"stack.rs\";\nimpl<T: Copy> generic_stack::Stack<T> {\n    \
+         fn size(&self) -> usize {\n        ensures result == self.len;\n    }\n}\n",
+        "generic_stack::Stack<T>::size",
+    );
+}
+
 // Both native use_refs bodies retain the original two field-reference calls.
 // This is a search refusal, so bound deterministic work rather than wall time.
 #[test]

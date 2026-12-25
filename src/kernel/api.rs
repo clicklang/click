@@ -1847,21 +1847,31 @@ pub fn program_execution_environment_with_recursion_anchor_reporting(
 ) -> Result<ExecutionEnvironment, TerminationError> {
     // The body's calls name what they produce by the function's own
     // binders; see `ExecutionEnvironment::with_function_instance_binders`.
-    let environment = environment.with_function_instance_binders(function);
-    if !function.contract_interface().has_call_ranked_recursion() {
+    let root = environment.proved_function.is_none();
+    let mut environment = environment.with_function_instance_binders(function);
+    let interface = function.contract_interface();
+    let raw_outputs = &interface.resource_transfer_rule.raw_outputs;
+    let bind_raw_outputs = root && !raw_outputs.is_empty();
+    if !bind_raw_outputs && !interface.has_call_ranked_recursion() {
         return Ok(environment);
     }
     let entry_state =
         program_function_entry_state(caller_state, function, arguments).ok_or_else(|| {
             TerminationError {
                 message: format!(
-                    "could not bind `{}`'s arguments to read its `decreases` measure at entry",
+                    "could not bind `{}`'s arguments to read its contract at entry",
                     function.name()
                 ),
                 function: Some(function.name().to_owned()),
                 kind: TerminationErrorKind::Internal,
             }
         })?;
+    if bind_raw_outputs {
+        crate::kernel::functions::bind_raw_outputs(&mut environment, interface, &entry_state);
+    }
+    if !interface.has_call_ranked_recursion() {
+        return Ok(environment);
+    }
     let anchor = crate::kernel::termination::program_function_recursion_anchor(
         function,
         &entry_state,
@@ -5096,6 +5106,7 @@ pub fn program_function_return_resources_definitionally_established(
                 assumptions,
                 None,
             )
+            .is_ok()
         },
     )
 }
@@ -9258,81 +9269,6 @@ fn uint16_field_bound(format: MachineIntegerType, operand: &KernelTerm) -> Propo
     )
 }
 
-/// Observe unsigned machine division in Integer arithmetic. Both domains
-/// explicitly exclude a zero divisor; no no-wrap premise is needed.
-pub fn prove_uint32_divide_to_integer(
-    left: MachineOperandView<'_>,
-    right: MachineOperandView<'_>,
-) -> Theorem {
-    prove_unsigned_integer_division_bridge(MachineIntegerType::UInt32, left, right, false)
-}
-
-/// Observe unsigned machine remainder in nonnegative Integer arithmetic.
-pub fn prove_uint32_remainder_to_integer(
-    left: MachineOperandView<'_>,
-    right: MachineOperandView<'_>,
-) -> Theorem {
-    prove_unsigned_integer_division_bridge(MachineIntegerType::UInt32, left, right, true)
-}
-
-/// `left / right` (or `%`) at an unsigned word format, observed exactly.
-/// The 32-bit operation is built as C arithmetic builds it; the 64-bit one
-/// is its written node.
-fn prove_unsigned_integer_division_bridge(
-    format: MachineIntegerType,
-    left: MachineOperandView<'_>,
-    right: MachineOperandView<'_>,
-    remainder: bool,
-) -> Theorem {
-    let dividend = law_observation(format, left);
-    let divisor = law_observation(format, right);
-    let zero = KernelTerm::machine_word(format, 0);
-    let zero = MachineOperandView::Shared(&zero);
-    let native_nonzero = Proposition::condition_is(
-        match format {
-            MachineIntegerType::UInt64 => StoredConditionTerm::word64_equal_views([right, zero]),
-            _ => StoredConditionTerm::word32_compare_views(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [right, zero],
-            ),
-        },
-        false,
-    );
-    let integer_nonzero = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::NotEqual
-            .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
-        true,
-    );
-    let op = if remainder {
-        MachineBinaryOp::Remainder
-    } else {
-        MachineBinaryOp::Divide
-    };
-    let machine = match format {
-        MachineIntegerType::UInt64 => law_node(
-            format,
-            op,
-            &law_operand(format, left),
-            &law_operand(format, right),
-        ),
-        _ => KernelTerm::machine_binary_folded(format, op, [left, right]),
-    };
-    let exact = if remainder {
-        IntegerTerm::TruncatingRemainder(dividend.into(), divisor.into())
-    } else {
-        IntegerTerm::TruncatingQuotient(dividend.into(), divisor.into())
-    };
-    let conclusion = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::Equal.written(
-            law_observation(format, MachineOperandView::Shared(&machine)).into(),
-            exact.into(),
-        ),
-        true,
-    );
-    implication([native_nonzero, integer_nonzero], conclusion)
-}
-
 /// Exact mathematical observation of two unsigned 16-bit fields packed
 /// into a 32- or 64-bit word. Both bounds are necessary: the fields must be
 /// disjoint, and the high shift must preserve all bits.
@@ -9523,9 +9459,7 @@ fn prove_unsigned_unpack_uint16_word(
     )
 }
 
-/// The `uint64` kernel laws: 16-bit packing and unpacking, and exact
-/// division and remainder observations. Division and remainder exclude zero
-/// in both evaluation domains, but impose no bound on the dividend.
+/// The `uint64` kernel laws for 16-bit packing and unpacking.
 pub fn prove_uint64_integer_bridge(
     name: &str,
     left: MachineOperandView<'_>,
@@ -9543,15 +9477,6 @@ pub fn prove_uint64_integer_bridge(
             right,
             name == "click::integer::uint64_unpack_uint16_high",
         )),
-        "click::integer::uint64_divide_to_integer"
-        | "click::integer::uint64_remainder_to_integer" => {
-            Some(prove_unsigned_integer_division_bridge(
-                uint64,
-                left,
-                right,
-                name == "click::integer::uint64_remainder_to_integer",
-            ))
-        }
         _ => None,
     }
 }

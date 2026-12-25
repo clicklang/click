@@ -980,7 +980,7 @@ void inspect(struct cell *slot, struct cell *replacement) {
         assert!(
             distance
                 .iter()
-                .all(|row| row[0] == "same" && row[7].contains("e - p")),
+                .all(|row| row[0] == "same" && row[7].contains("address(e) - address(p)")),
             "{distance:#?}"
         );
     }
@@ -4607,10 +4607,105 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    fn a_range_and_a_cell_past_a_pointer_field_round_trip() {
+        let records = round_trip_records(
+            "field_pointer_range.md",
+            r#"# A range and a cell through a pointer a resource field holds
+
+```c filename=field_pointer_range.c
+struct slice { int start; int end; int *data; };
+void put(struct slice *s, int value) { s->data[s->start] = value; }
+```
+
+```click
+resource slice(s: struct slice*) {
+    field data: int32*;
+    field start: int32;
+    field end: int32;
+    owns *s;
+    owns data[start..end];
+    fact s->start == start;
+    fact s->end == end;
+    fact s->data == data;
+    fact 0 <= start;
+    fact start < end;
+}
+
+verifying "field_pointer_range.c";
+
+void put(struct slice* s, int32 value) {
+    owns r: slice(s);
+    ensures r.data == old(r.data);
+} by {
+    let { data: d, start: a, end: e } = unfold(r);
+    step();
+    have d[a] == value by { close(); }
+    let r = fold(slice(s), { data: d, start: a, end: e });
+    step_until(function.exit);
+    close();
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        for spelling in ["r.data[a..e]", "r.data + a", "r.data + old(s->start)"] {
+            assert!(
+                records.iter().any(|fields| fields[7].contains(spelling)),
+                "{spelling}: {records:#?}"
+            );
+        }
+        assert!(
+            records.iter().all(|fields| fields[0] == "same"),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_saved_pointer_range_round_trips_with_its_symbolic_endpoints() {
         let records = round_trip_records(
-            "arena_prefix_free_reads_region_arena.md",
-            include_str!("../../../mdtests/arena_prefix_free_reads_region_arena.md"),
+            "saved_pointer_range.md",
+            r#"# A range through a pointer its resource owns
+
+```c filename=saved_pointer_range.c
+struct arena { int* data; };
+struct region { struct arena* arena; int start; int end; };
+int idle(struct region* region) { return 0; }
+```
+
+```click
+resource region_body(region: struct region*) {
+    field start: int32;
+    field end: int32;
+    owns *region;
+    owns region->arena->data;
+    owns region->arena->data[start..end];
+    fact region->start == start;
+    fact region->end == end;
+    fact 0 <= start;
+    fact start < end;
+}
+
+verifying "saved_pointer_range.c";
+
+int32 idle(struct region* region) {
+    owns r: region_body(region);
+    ensures result == 0;
+} by {
+    let { start: s, end: e } = unfold(r);
+    have region->start == s;
+    step();
+    let r = fold(region_body(region), { start: s, end: e });
+    close();
+}
+```
+
+```expect
+pass
+```
+"#,
         );
         let range = records.iter().find(|fields| {
             fields[2] == "MemoryLoadable"
@@ -5369,10 +5464,40 @@ int32 keep(int32* p) {
     }
 
     #[test]
-    fn viewability_over_a_recorded_call_result_round_trips() {
+    fn viewability_of_an_opened_pointer_field_uses_its_binder() {
         let records = round_trip_records(
-            "result.md",
+            "point.md",
             r#"
+```c filename=point.c
+void consume(int32 x) {}
+```
+
+```click
+verifying "point.c";
+resource buffer(x: int32) {
+    field cell: int32*;
+    owns cell[0..1];
+}
+void consume(int32 x) {
+    consumes b: buffer(x);
+} by {
+    unfold(b);
+    step_until(function.exit);
+}
+```
+"#,
+        );
+        let view = records.iter().find(|fields| {
+            fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "unfold"
+        });
+        let view = view.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(view[0], "same", "{view:#?}");
+        assert!(view[7].contains("b.cell"), "{view:#?}");
+    }
+
+    #[test]
+    fn viewability_over_a_recorded_call_result_round_trips() {
+        let source = r#"
 ```c filename=result.c
 int32* echo(int32 *p) { return p; }
 void caller(int32 *p) {
@@ -5392,15 +5517,19 @@ void caller(int32 *p) {
     close();
 }
 ```
-"#,
-        );
-        let view = records.iter().find(|fields| {
-            fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "step"
-        });
-        let view = view.unwrap_or_else(|| panic!("{records:#?}"));
-        assert_eq!(view[0], "same", "{view:#?}");
-        assert!(view[7].contains("memory(at("), "{view:#?}");
-        assert!(view[7].contains(".result)[0..1]"), "{view:#?}");
+"#;
+        // A pointer to a pointer has an eight-byte cell. It must still
+        // name one element of the returned type.
+        for source in [source.to_owned(), source.replace("int32", "int32*")] {
+            let records = round_trip_records("result.md", &source);
+            let view = records.iter().find(|fields| {
+                fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "step"
+            });
+            let view = view.unwrap_or_else(|| panic!("{records:#?}"));
+            assert_eq!(view[0], "same", "{view:#?}");
+            assert!(view[7].contains("memory(at("), "{view:#?}");
+            assert!(view[7].contains(".result)[0..1]"), "{view:#?}");
+        }
     }
 
     #[test]

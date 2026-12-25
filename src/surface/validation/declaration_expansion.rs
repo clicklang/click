@@ -1103,6 +1103,7 @@ fn expand_declarations(
     locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     crate::surface::clear_ambient_proof_source();
+    bounds::resolve(&mut file, imports)?;
     // The library itself has neither a parent library nor family rules.
     let family_rules = library.is_some();
     let inherited = library.into_iter().chain(imports);
@@ -3491,7 +3492,8 @@ fn expand_declared_resource_value(
         expression,
         resource_definitions,
         expected_integer,
-    );
+    )
+    .and_then(|term| resource_definitions.constructors.unsigned_operation(term));
     if let Some(scope) = outer {
         resource_definitions.constructors.restore(scope);
     }
@@ -3901,7 +3903,12 @@ fn expand_declared_resource_expression_children(
                     p.name()
                 )));
             }
-            SyntaxTerm::MachineContext(ty, Box::new(recurse(*value)?))
+            let inner = recurse(*value)?;
+            if matches!(&inner, SyntaxTerm::MachineContext(t, _) if *t == ty) {
+                inner
+            } else {
+                SyntaxTerm::MachineContext(ty, Box::new(inner))
+            }
         }
         SyntaxTerm::IntegerContext(value) => {
             // Explicit and inferred domains observe the same result positions

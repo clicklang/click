@@ -806,6 +806,7 @@ fn aggregate_read_refusal(
         state.path_link(),
         source.address(),
         layout,
+        Some(state.resources()),
         assumptions,
     )
     .then_some(FunctionOutcome::UndefinedBehavior(
@@ -1069,6 +1070,7 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked_at(
         destination,
         layout,
         naming,
+        Some(state.resources()),
         assumptions,
     )
 }
@@ -1087,8 +1089,59 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked(
         destination,
         layout,
         None,
+        None,
         &PureFactContext::new(),
     )
+}
+
+/// Record as written each member of `source` that a fact, such as a callee's
+/// `ensures defined(p->x)`, says is `defined` in `memory` at `site`. The copy
+/// then carries the member's value, as it does for one this function wrote.
+///
+/// This relies on written bytes staying written: a fact is held only for the
+/// memory it names, and a call that may give storage back unwritten ends it.
+pub(super) fn record_defined_members(
+    mut memory: SymbolicMemory,
+    site: &ProgramPoint,
+    source: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> SymbolicMemory {
+    if !assumptions.has_memory_read_defined_facts() {
+        return memory;
+    }
+    // The facts are about the memory the copy reads, not one with marks.
+    let read = memory.clone();
+    for field in layout.fields() {
+        let Some((element, count)) = aggregate_copy_elements(field.program_type()) else {
+            continue;
+        };
+        let (start, width) = (
+            source.offset_by_layout(field.offset()),
+            element.byte_width(),
+        );
+        // A written member needs no fact, and a large array is decided by its
+        // initialization record alone, as for a call's inputs.
+        if count > super::call_initialization::DEFINED_EVIDENCE_ELEMENT_LIMIT
+            || read.has_initialized_bytes_under(&start, width * count, &PureFactContext::new())
+        {
+            continue;
+        }
+        for index in 0..count {
+            let member = start.offset_by_bytes(index * width);
+            if uninitialized_aggregate_copy_source_cell(&read, &member, element)
+                && assumptions.has_memory_read_defined_evidence(
+                    &read,
+                    site.path_link(),
+                    &member,
+                    element,
+                )
+            {
+                memory = memory.with_initialized_object(&member, width);
+            }
+        }
+    }
+    memory
 }
 
 fn copy_aggregate_fields_checked_from(
@@ -1098,6 +1151,7 @@ fn copy_aggregate_fields_checked_from(
     destination: &Address,
     layout: &AggregateLayout,
     naming: Option<&ProgramPoint>,
+    resources: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     if let Some(bytes) = layout.bit_field_bytes.as_deref() {
@@ -1109,12 +1163,14 @@ fn copy_aggregate_fields_checked_from(
             layout.fields(),
         );
     }
+    let memory = record_defined_members(memory, site, source, layout, assumptions);
     if aggregate_copy_reads_uninitialized(&memory, source, layout)
         || aggregate_copy_meets_unwritten_storage(
             &memory,
             site.path_link(),
             source,
             layout,
+            resources,
             assumptions,
         )
     {
