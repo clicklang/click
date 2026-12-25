@@ -9741,7 +9741,7 @@ fn produced_places_by_contract(
         interface,
         interface
             .contract_ensures_with_identities()
-            .filter(|marked| memory_coordinate_ensure(marked.ensure)),
+            .filter(|marked| ensure_reads_no_resource(marked.ensure)),
         EnsureLowering::Whole,
         assumptions,
         budget,
@@ -11323,39 +11323,38 @@ fn add_verified_function_ensure_facts(
     Ok(())
 }
 
-/// An ensure that places memory and reads no field of a named resource, so it
-/// can be stated before the call's outputs exist: a coordinate ensure, or an
-/// equality of whole values such as `result == old(*slot)`, whose payload
-/// pointers place the memory a value owns. A record's equality is the
-/// conjunction of its fields' equalities. An implication places memory only
-/// where its premise is known.
-fn memory_coordinate_ensure(ensure: &SpecProposition) -> bool {
+/// An ensure about the caller's values and memory alone, so it can be stated
+/// before the call's outputs exist. One that observes a named resource, a
+/// count or a lock cannot. An implication places memory only where its premise
+/// is known.
+fn ensure_reads_no_resource(ensure: &SpecProposition) -> bool {
     spec_tree_all(SpecNode::Proposition(ensure), |node| {
         crate::instrumentation::record_deterministic_work(1);
-        let allowed = match node {
+        let observes_resource = match node {
             SpecNode::Proposition(proposition) => matches!(
                 proposition,
-                SpecProposition::Comparison { .. }
-                    | SpecProposition::ResourceSeparate { .. }
-                    | SpecProposition::AlgebraicComparison { equal: true, .. }
-                    | SpecProposition::And(..)
-                    | SpecProposition::Implies(..)
+                SpecProposition::MutexHeld(_)
+                    | SpecProposition::ResourceViewable { .. }
+                    | SpecProposition::ResourceContains { .. }
+                    | SpecProposition::Predicate {
+                        resource_state_dependent: true,
+                        ..
+                    }
             ),
-            SpecNode::Expression(expression) => {
-                memory_coordinate(expression)
-                    || matches!(expression, SpecExpression::AggregateFieldValue { .. })
+            SpecNode::Expression(expression) => matches!(
+                expression,
+                SpecExpression::ResourceField { .. } | SpecExpression::CountedResourceCount { .. }
+            ),
+            SpecNode::Integer(value) => matches!(value, SpecIntegerExpression::ResourceField(_)),
+            SpecNode::Algebraic(value) => {
+                matches!(value.node, SpecAlgebraicExpressionNode::ResourceField(_))
             }
-            SpecNode::Algebraic(value) => matches!(
-                value.node,
-                SpecAlgebraicExpressionNode::ProgramValue(_)
-                    | SpecAlgebraicExpressionNode::Constructor { .. }
-            ),
-            _ => true,
+            _ => false,
         };
-        if allowed {
-            Visit::Descend
-        } else {
+        if observes_resource {
             Visit::Stop(())
+        } else {
+            Visit::Descend
         }
     })
 }
@@ -11406,26 +11405,6 @@ fn unchanged_field_ensure(ensure: &SpecProposition) -> Option<(InstanceRef, usiz
     .then_some((left.identity, left.field_index))
 }
 
-/// An expression that spells an address or an offset from the caller's
-/// values and its memory.
-fn memory_coordinate(expression: &SpecExpression) -> bool {
-    matches!(
-        expression,
-        SpecExpression::Value(_)
-            | SpecExpression::ProgramExpression(_)
-            | SpecExpression::MemoryLoad { .. }
-            | SpecExpression::LoopEntryState(_)
-            | SpecExpression::Cast(..)
-            | SpecExpression::PointerCoercion(..)
-            | SpecExpression::Subobject { .. }
-            | SpecExpression::PointerOffset { .. }
-            | SpecExpression::ObjectAddress(_)
-            | SpecExpression::Add(..)
-            | SpecExpression::Subtract(..)
-            | SpecExpression::Multiply(..)
-    )
-}
-
 fn return_coordinate_ensure(ensure: &SpecProposition) -> bool {
     matches!(
         ensure,
@@ -11438,7 +11417,21 @@ fn return_coordinate_ensure(ensure: &SpecProposition) -> bool {
             SpecNode::Expression(SpecExpression::ResourceField { projection, .. }) => {
                 projection.children.is_empty()
             }
-            SpecNode::Expression(expression) => memory_coordinate(expression),
+            SpecNode::Expression(expression) => matches!(
+                expression,
+                SpecExpression::Value(_)
+                    | SpecExpression::ProgramExpression(_)
+                    | SpecExpression::MemoryLoad { .. }
+                    | SpecExpression::LoopEntryState(_)
+                    | SpecExpression::Cast(..)
+                    | SpecExpression::PointerCoercion(..)
+                    | SpecExpression::Subobject { .. }
+                    | SpecExpression::PointerOffset { .. }
+                    | SpecExpression::ObjectAddress(_)
+                    | SpecExpression::Add(..)
+                    | SpecExpression::Subtract(..)
+                    | SpecExpression::Multiply(..)
+            ),
             _ => true,
         };
         if allowed {
