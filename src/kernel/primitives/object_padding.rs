@@ -542,6 +542,21 @@ fn intersection(left: &[(i64, i64)], right: &[(i64, i64)]) -> Arc<[(i64, i64)]> 
 }
 
 impl ExecutionState {
+    /// This entry with the padding of the objects each clause names unwritten,
+    /// under every name `assumptions` gives them.
+    pub fn with_clause_padding(
+        self,
+        clauses: &[(MemoryRange, ObjectPadding)],
+        assumptions: &PureFactContext,
+    ) -> Self {
+        if clauses.is_empty() {
+            return self;
+        }
+        self.opening_object_padding(clauses.iter().flat_map(|(range, padding)| {
+            crate::kernel::functions::opened_padding(range, padding, assumptions)
+        }))
+    }
+
     /// Opens clauses over padded objects a rewrite exposes here. No program
     /// memory changes, so the state stays at its point.
     pub(in crate::kernel) fn opening_object_padding(
