@@ -1,0 +1,432 @@
+=== lo_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== lo34_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[3..4]); }
+
+=== hi_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 2, 4); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[2..4]; produces uninitialized(p[2..4]); owns uninitialized(p[0..2]); }
+
+=== ov_ul F
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 0, 3); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..4]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== all_ul F
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {    owns p[0..2]; owns uninitialized(p[2..4]); }
+
+=== own_ul F
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 2, 4); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); consumes p[2..4]; produces p[2..4]; }
+
+=== mid_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 2, 4); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[2..4]; produces uninitialized(p[2..4]); owns uninitialized(p[0..2]); owns uninitialized(p[4..6]); }
+
+=== two_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 0, 2); rn(p, 4, 6); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2];consumes p[4..6]; produces uninitialized(p[0..2]);produces uninitialized(p[4..6]); owns uninitialized(p[2..4]); }
+
+=== two1_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 0, 1); rn(p, 1, 2); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== var_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p, unsigned long k) { rn(p, 0, k); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint64 k) { requires k <= 4; consumes p[0..k]; produces uninitialized(p[0..k]); owns uninitialized(p[k..4]); }
+
+=== var2_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p, unsigned long k) { rn(p, 0, k); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint64 k) { requires k <= 2; consumes p[0..k]; produces uninitialized(p[0..k]); owns uninitialized(p[2..4]); }
+
+=== varF_ul F
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p, unsigned char *q, unsigned long k) { rn(q, 0, k); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint8* q, uint64 k) { requires k <= 2; requires q == p;   owns uninitialized(p[0..k]); }
+
+=== sw_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { p[2] = 1; p[3] = 1; rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== nm_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p, unsigned char *q) { rn(q, 0, 2); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint8* q) { requires q == p; consumes q[0..2]; produces uninitialized(q[0..2]); owns uninitialized(p[2..4]); }
+
+=== nmF_ul F
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p, unsigned char *q) { rn(q, 0, 3); }
+
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint8* q) { requires q == p; consumes q[0..2]; consumes p[2..3]; produces uninitialized(q[0..2]); produces p[2..3]; owns uninitialized(p[3..4]); }
+
+=== rd2_ul T
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+int top(void) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 7; a[3] = 8; f(a); return a[2]; }
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+int32 top() { ensures 0 == 0; }
+=== rd1_ul F
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+int top(void) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 7; a[3] = 8; f(a); return a[1]; }
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+int32 top() { ensures 0 == 0; }
+=== rdo_ul F
+void rn(unsigned char *q, unsigned long a, unsigned long b);
+void f(unsigned char *p) { p[2] = 1; rn(p, 0, 3); }
+int top(void) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 7; a[3] = 8; f(a); return a[2]; }
+---
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+int32 top() { ensures 0 == 0; }
+=== lo_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== lo34_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[3..4]); }
+
+=== hi_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 2, 4); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[2..4]; produces uninitialized(p[2..4]); owns uninitialized(p[0..2]); }
+
+=== ov_i F
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 0, 3); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..4]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== all_i F
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {    owns p[0..2]; owns uninitialized(p[2..4]); }
+
+=== own_i F
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 2, 4); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); consumes p[2..4]; produces p[2..4]; }
+
+=== mid_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 2, 4); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[2..4]; produces uninitialized(p[2..4]); owns uninitialized(p[0..2]); owns uninitialized(p[4..6]); }
+
+=== two_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 0, 2); rn(p, 4, 6); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2];consumes p[4..6]; produces uninitialized(p[0..2]);produces uninitialized(p[4..6]); owns uninitialized(p[2..4]); }
+
+=== two1_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 0, 1); rn(p, 1, 2); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== var_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p, int k) { rn(p, 0, k); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, int32 k) { requires 0 <= k; requires k <= 4; consumes p[0..k]; produces uninitialized(p[0..k]); owns uninitialized(p[k..4]); }
+
+=== var2_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p, int k) { rn(p, 0, k); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, int32 k) { requires 0 <= k; requires k <= 2; consumes p[0..k]; produces uninitialized(p[0..k]); owns uninitialized(p[2..4]); }
+
+=== varF_i F
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p, unsigned char *q, int k) { rn(q, 0, k); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint8* q, int32 k) { requires 0 <= k; requires k <= 2; requires q == p;   owns uninitialized(p[0..k]); }
+
+=== sw_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[2] = 1; p[3] = 1; rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== nm_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p, unsigned char *q) { rn(q, 0, 2); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint8* q) { requires q == p; consumes q[0..2]; produces uninitialized(q[0..2]); owns uninitialized(p[2..4]); }
+
+=== nmF_i F
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p, unsigned char *q) { rn(q, 0, 3); }
+
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint8* q) { requires q == p; consumes q[0..2]; consumes p[2..3]; produces uninitialized(q[0..2]); produces p[2..3]; owns uninitialized(p[3..4]); }
+
+=== rd2_i T
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+int top(void) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 7; a[3] = 8; f(a); return a[2]; }
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+int32 top() { ensures 0 == 0; }
+=== rd1_i F
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+int top(void) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 7; a[3] = 8; f(a); return a[1]; }
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+int32 top() { ensures 0 == 0; }
+=== rdo_i F
+void rn(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[2] = 1; rn(p, 0, 3); }
+int top(void) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 7; a[3] = 8; f(a); return a[2]; }
+---
+extern void rn(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+int32 top() { ensures 0 == 0; }
+=== lo_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== lo34_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[3..4]); }
+
+=== hi_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 2, 4); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[2..4]; produces uninitialized(p[2..4]); owns uninitialized(p[0..2]); }
+
+=== ov_ui F
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 0, 3); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..4]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== all_ui F
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {    owns p[0..2]; owns uninitialized(p[2..4]); }
+
+=== own_ui F
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 2, 4); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); consumes p[2..4]; produces p[2..4]; }
+
+=== mid_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 2, 4); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[2..4]; produces uninitialized(p[2..4]); owns uninitialized(p[0..2]); owns uninitialized(p[4..6]); }
+
+=== two_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 0, 2); rn(p, 4, 6); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2];consumes p[4..6]; produces uninitialized(p[0..2]);produces uninitialized(p[4..6]); owns uninitialized(p[2..4]); }
+
+=== two1_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 0, 1); rn(p, 1, 2); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== var_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p, unsigned int k) { rn(p, 0, k); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint32 k) { requires k <= 4; consumes p[0..k]; produces uninitialized(p[0..k]); owns uninitialized(p[k..4]); }
+
+=== var2_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p, unsigned int k) { rn(p, 0, k); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint32 k) { requires k <= 2; consumes p[0..k]; produces uninitialized(p[0..k]); owns uninitialized(p[2..4]); }
+
+=== varF_ui F
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p, unsigned char *q, unsigned int k) { rn(q, 0, k); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint8* q, uint32 k) { requires k <= 2; requires q == p;   owns uninitialized(p[0..k]); }
+
+=== sw_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { p[2] = 1; p[3] = 1; rn(p, 0, 2); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+
+=== nm_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p, unsigned char *q) { rn(q, 0, 2); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint8* q) { requires q == p; consumes q[0..2]; produces uninitialized(q[0..2]); owns uninitialized(p[2..4]); }
+
+=== nmF_ui F
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p, unsigned char *q) { rn(q, 0, 3); }
+
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, uint8* q) { requires q == p; consumes q[0..2]; consumes p[2..3]; produces uninitialized(q[0..2]); produces p[2..3]; owns uninitialized(p[3..4]); }
+
+=== rd2_ui T
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+int top(void) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 7; a[3] = 8; f(a); return a[2]; }
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+int32 top() { ensures 0 == 0; }
+=== rd1_ui F
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { rn(p, 0, 2); }
+int top(void) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 7; a[3] = 8; f(a); return a[1]; }
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+int32 top() { ensures 0 == 0; }
+=== rdo_ui F
+void rn(unsigned char *q, unsigned int a, unsigned int b);
+void f(unsigned char *p) { p[2] = 1; rn(p, 0, 3); }
+int top(void) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 7; a[3] = 8; f(a); return a[2]; }
+---
+extern void rn(uint8* q, uint32 a, uint32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  consumes p[0..2]; produces uninitialized(p[0..2]); owns uninitialized(p[2..4]); }
+int32 top() { ensures 0 == 0; }

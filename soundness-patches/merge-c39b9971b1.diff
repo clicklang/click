@@ -1,0 +1,63 @@
+diff --git a/docs/reference/language/index.md b/docs/reference/language/index.md
+remerge CONFLICT (content): Merge conflict in docs/reference/language/index.md
+index 14afb7c3c4..5d01918e50 100644
+--- a/docs/reference/language/index.md
++++ b/docs/reference/language/index.md
+@@ -2546,8 +2546,11 @@ memory of a recursive resource such as a list. Consuming one takes away every
+ earlier write that may lie in it, except where the caller still knows the value
+ (`mdtests/a_call_forgets_writes_in_a_list_it_consumes.md`). Whichever
+ way the bytes are lost, they are lost under every pointer equal to theirs
+-<<<<<<< cd5498ea40 (Tell a lost half of a buffer from the half beside it)
+-(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). A function
++(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). An equality
++about one address places the bytes beside it too: under `q + 2 == a + 2`, `q[3]`
++is `a[3]`
++(`mdtests/an_unwritten_byte_is_not_read_beside_an_address_a_call_related.md`).
++A function
+ that lends out memory it holds as `owns` and gets it back unwritten must store
+ to it before returning. So must one that holds it as `owns uninitialized`, since
+ its own caller may have written there
+@@ -2559,14 +2562,6 @@ pass that loses such bytes stores to them before it ends
+ function `produces` them written
+ (`mdtests/a_loop_may_lose_bytes_a_later_write_produces.md`). A function that
+ also borrows a raw view may leave them lost.
+-=======
+-(`mdtests/a_raw_copy_forgets_a_write_through_an_equal_pointer.md`). An equality
+-about one address places the bytes beside it too: under `q + 2 == a + 2`, `q[3]`
+-is `a[3]`
+-(`mdtests/an_unwritten_byte_is_not_read_beside_an_address_a_call_related.md`).
+-A function that lends out memory it holds as `owns` and gets it back unwritten must store
+-to it before returning.
+->>>>>>> c39b9971b1 (Merge pull request #7988 from clicklang/claude/soundness-356-struct-vectors)
+ 
+ <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
+ ```click
+diff --git a/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs b/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
+remerge CONFLICT (content): Merge conflict in src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
+index a093055429..edfb393e26 100644
+--- a/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
++++ b/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
+@@ -640,7 +640,6 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
+     }
+ }
+ 
+-<<<<<<< cd5498ea40 (Tell a lost half of a buffer from the half beside it)
+ fn dropped_bytes(size: u32) -> crate::kernel::primitives::DroppedBytes {
+     crate::kernel::primitives::DroppedBytes { size, range: None }
+ }
+@@ -774,7 +773,8 @@ fn a_rewritten_loss_is_asked_about_once_per_value() {
+         values[3] - values[2] <= (values[1] - values[0]) * 6,
+         "{values:?}"
+     );
+-=======
++}
++
+ /// Marking the static objects a call took follows the ranges it took, not the
+ /// other objects or equalities of the program.
+ #[test]
+@@ -943,5 +943,4 @@ fn reading_storage_named_by_a_neighbour_visits_only_its_own_line() {
+         let nearby = work(16 << doublings, 0) - small;
+         assert!(nearby <= (step << doublings) + 16, "{nearby} {step}");
+     }
+->>>>>>> c39b9971b1 (Merge pull request #7988 from clicklang/claude/soundness-356-struct-vectors)
+ }

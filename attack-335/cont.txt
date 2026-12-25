@@ -1,0 +1,200 @@
+=== c0_1 T
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (i == 1) { lose(p); continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== e0_1 T
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (i == 1) { lose(p); } else { p[0] = 1; p[1] = 1;  } } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== c0_3 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (i == 3) { lose(p); continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== e0_3 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (i == 3) { lose(p); } else { p[0] = 1; p[1] = 1;  } } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== cc0 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p, int c) { p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (c == i) { lose(p); continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a, 3); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, int32 c) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== cn0 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p, int c) { p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (c == i) { lose(p); continue; }  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a, 3); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, int32 c) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== cf0 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; int i; for (i = 0; i < 3; i = i + 1) { if (i == 2) { lose(p); continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== cT0 T
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p, int c) { p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (c == i) { lose(p); p[0] = 1; p[1] = 1;  continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a, 3); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, int32 c) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== cp0 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p, int c) { p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (c == i) { lose(p); p[0] = 1; continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a, 3); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, int32 c) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== do0 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; int i = 0; do { i = i + 1; if (i == 3) { lose(p); continue; } p[0] = 1; p[1] = 1;  } while (i < 3); }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== c1_1 T
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; lose(p);p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (i == 1) { lose(p); continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== e1_1 T
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; lose(p);p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (i == 1) { lose(p); } else { p[0] = 1; p[1] = 1;  } } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== c1_3 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; lose(p);p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (i == 3) { lose(p); continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== e1_3 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; lose(p);p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (i == 3) { lose(p); } else { p[0] = 1; p[1] = 1;  } } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== cc1 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p, int c) { p[0] = 1; p[1] = 1; lose(p);p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (c == i) { lose(p); continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a, 3); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, int32 c) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== cn1 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p, int c) { p[0] = 1; p[1] = 1; lose(p);p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (c == i) { lose(p); continue; }  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a, 3); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, int32 c) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== cf1 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; lose(p);p[0] = 1; p[1] = 1; int i; for (i = 0; i < 3; i = i + 1) { if (i == 2) { lose(p); continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== cT1 T
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p, int c) { p[0] = 1; p[1] = 1; lose(p);p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (c == i) { lose(p); p[0] = 1; p[1] = 1;  continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a, 3); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, int32 c) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== cp1 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p, int c) { p[0] = 1; p[1] = 1; lose(p);p[0] = 1; p[1] = 1; int i = 0; while (i < 3) { i = i + 1; if (c == i) { lose(p); p[0] = 1; continue; } p[0] = 1; p[1] = 1;  } }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a, 3); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p, int32 c) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }
+=== do1 F
+void lose(unsigned char *q); void rn(unsigned char *q, unsigned long a, unsigned long b); void rs(unsigned char *q, int a, int b);
+void f(unsigned char *p) { p[0] = 1; p[1] = 1; lose(p);p[0] = 1; p[1] = 1; int i = 0; do { i = i + 1; if (i == 3) { lose(p); continue; } p[0] = 1; p[1] = 1;  } while (i < 3); }
+int top(int c) { unsigned char a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; f(a); return a[1]; }
+---
+extern void lose(uint8* q) { consumes q[0..2]; produces uninitialized(q[0..2]); }
+extern void rn(uint8* q, uint64 a, uint64 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+extern void rs(uint8* q, int32 a, int32 b) { consumes q[a..b]; produces uninitialized(q[a..b]); }
+void f(uint8* p) {  owns uninitialized(p[0..2]); ensures 0 == 0; }
+int32 top(int32 c) { ensures 0 == 0; }

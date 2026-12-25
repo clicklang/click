@@ -1,0 +1,546 @@
+From cd5498ea402f070beee4a126271df3bbca68d0f9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 21:46:28 +0000
+Subject: [PATCH 3/3] Tell a lost half of a buffer from the half beside it
+
+A call that loses `p[0..k]` takes nothing of a borrowed `p[k..n]`. The record
+of what was lost now keeps the range the call named, and a closer bound on its
+length, so the two halves are told apart by their own bounds.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43KQjZ8S7h38ySBg1xz
+---
+ ...lf_is_kept_beside_the_half_a_call_loses.md | 28 ++++++++
+ ...orrowed_half_is_not_lost_with_the_other.md | 28 ++++++++
+ ...st_is_kept_beside_a_prefix_a_call_loses.md | 29 ++++++++
+ ...ed_rest_is_lost_by_a_call_that_takes_it.md | 36 ++++++++++
+ src/kernel/functions.rs                       | 11 ++-
+ src/kernel/functions/call_initialization.rs   | 34 ++++++---
+ src/kernel/functions/unwritten_overlap.rs     | 11 +++
+ src/kernel/primitives.rs                      | 12 ++--
+ src/kernel/primitives/memory_state.rs         | 72 +++++++++++++------
+ src/kernel/reasoning/substitution.rs          | 16 ++++-
+ .../verified_call_initialization_tests.rs     | 52 +++++++++++++-
+ 11 files changed, 288 insertions(+), 41 deletions(-)
+ create mode 100644 mdtests/a_borrowed_half_is_kept_beside_the_half_a_call_loses.md
+ create mode 100644 mdtests/a_borrowed_half_is_not_lost_with_the_other.md
+ create mode 100644 mdtests/a_borrowed_rest_is_kept_beside_a_prefix_a_call_loses.md
+ create mode 100644 mdtests/a_borrowed_rest_is_lost_by_a_call_that_takes_it.md
+
+diff --git a/mdtests/a_borrowed_half_is_kept_beside_the_half_a_call_loses.md b/mdtests/a_borrowed_half_is_kept_beside_the_half_a_call_loses.md
+new file mode 100644
+index 0000000000..487346bb95
+--- /dev/null
++++ b/mdtests/a_borrowed_half_is_kept_beside_the_half_a_call_loses.md
+@@ -0,0 +1,28 @@
++# A borrowed half is kept beside the half a call loses
++
++The call takes `p[0..2]` and leaves it unwritten. The borrowed `p[2..4]` is no
++part of that, though 64-bit bounds give the taken range no constant length.
++
++```c filename=t.c
++void take(unsigned char *q, unsigned long a, unsigned long b);
++void f(unsigned char *p) {
++    take(p, 0, 2);
++}
++```
++
++```click
++verifying "t.c";
++extern void take(uint8* q, uint64 a, uint64 b) {
++    consumes q[a..b];
++    produces uninitialized(q[a..b]);
++}
++void f(uint8* p) {
++    consumes p[0..2];
++    produces uninitialized(p[0..2]);
++    owns uninitialized(p[2..4]);
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_borrowed_half_is_not_lost_with_the_other.md b/mdtests/a_borrowed_half_is_not_lost_with_the_other.md
+new file mode 100644
+index 0000000000..b5d0e4484e
+--- /dev/null
++++ b/mdtests/a_borrowed_half_is_not_lost_with_the_other.md
+@@ -0,0 +1,28 @@
++# A borrowed half is not lost with the other
++
++The call takes `p[0..3]`, so the byte `p[2]` of the borrowed half is lost.
++
++```c filename=t.c
++void take(unsigned char *q, unsigned long a, unsigned long b);
++void f(unsigned char *p) {
++    p[2] = 1;
++    take(p, 0, 3);
++}
++```
++
++```click
++verifying "t.c";
++extern void take(uint8* q, uint64 a, uint64 b) {
++    consumes q[a..b];
++    produces uninitialized(q[a..b]);
++}
++void f(uint8* p) {
++    consumes p[0..2];
++    produces uninitialized(p[0..2]);
++    owns uninitialized(p[2..4]);
++}
++```
++
++```expect
++fail: a call it made returned bytes of it unwritten
++```
+diff --git a/mdtests/a_borrowed_rest_is_kept_beside_a_prefix_a_call_loses.md b/mdtests/a_borrowed_rest_is_kept_beside_a_prefix_a_call_loses.md
+new file mode 100644
+index 0000000000..55b38f535b
+--- /dev/null
++++ b/mdtests/a_borrowed_rest_is_kept_beside_a_prefix_a_call_loses.md
+@@ -0,0 +1,29 @@
++# A borrowed rest is kept beside a prefix a call loses
++
++The two halves meet at `k`, whatever it is: the taken range ends where the
++borrowed one starts.
++
++```c filename=t.c
++void take(unsigned char *q, unsigned long a, unsigned long b);
++void f(unsigned char *p, unsigned long k) {
++    take(p, 0, k);
++}
++```
++
++```click
++verifying "t.c";
++extern void take(uint8* q, uint64 a, uint64 b) {
++    consumes q[a..b];
++    produces uninitialized(q[a..b]);
++}
++void f(uint8* p, uint64 k) {
++    requires k <= 4;
++    consumes p[0..k];
++    produces uninitialized(p[0..k]);
++    owns uninitialized(p[k..4]);
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_borrowed_rest_is_lost_by_a_call_that_takes_it.md b/mdtests/a_borrowed_rest_is_lost_by_a_call_that_takes_it.md
+new file mode 100644
+index 0000000000..6a2e6d724f
+--- /dev/null
++++ b/mdtests/a_borrowed_rest_is_lost_by_a_call_that_takes_it.md
+@@ -0,0 +1,36 @@
++# A borrowed rest is lost by a call that takes it
++
++Losing the prefix `p[0..k]` takes nothing of the borrowed rest. The second loss
++takes the rest itself.
++
++```c filename=t.c
++void fill(unsigned char *q, unsigned long a, unsigned long b);
++void take(unsigned char *q, unsigned long a, unsigned long b);
++void f(unsigned char *p, unsigned long k) {
++    take(p, 0, k);
++    fill(p, k, 4);
++    take(p, k, 4);
++}
++```
++
++```click
++verifying "t.c";
++extern void fill(uint8* q, uint64 a, uint64 b) {
++    consumes uninitialized(q[a..b]);
++    produces q[a..b];
++}
++extern void take(uint8* q, uint64 a, uint64 b) {
++    consumes q[a..b];
++    produces uninitialized(q[a..b]);
++}
++void f(uint8* p, uint64 k) {
++    requires k <= 4;
++    consumes p[0..k];
++    produces uninitialized(p[0..k]);
++    owns uninitialized(p[k..4]);
++}
++```
++
++```expect
++fail: a call it made returned bytes of it unwritten
++```
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index 9f179448b3..e71bcd03be 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -15063,7 +15063,16 @@ fn initialize_produced_memory(
+             {
+                 unwritten_starts.push(start.clone());
+             }
+-            memory = memory.with_dropped_object(start, span);
++            let dropped = DroppedBytes {
++                size: byte_span
++                    .or_else(|| {
++                        let (first, end) = unwritten_overlap::byte_bounds(range, assumptions)?;
++                        u32::try_from(end.checked_sub(first)?).ok()
++                    })
++                    .unwrap_or(span),
++                range: byte_span.is_none().then(|| range.clone()),
++            };
++            memory = memory.with_dropped_object(start, span, dropped);
+             // The call's effect wrote these bytes; leaving them unwritten
+             // changes the value of no others.
+             if let Some(base) = effect
+diff --git a/src/kernel/functions/call_initialization.rs b/src/kernel/functions/call_initialization.rs
+index 170b5ab0ac..47a9288735 100644
+--- a/src/kernel/functions/call_initialization.rs
++++ b/src/kernel/functions/call_initialization.rs
+@@ -653,11 +653,17 @@ pub fn borrowed_range_keeps_initialization(
+     let mut lost = memory
+         .objects_dropped_since(entry.memory())
+         .into_iter()
+-        .filter(|(object, size)| {
+-            !dropped_object_is_written_again(memory, &point, object, *size, assumptions)
++        .filter(|(object, dropped)| {
++            !dropped_object_is_written_again(memory, &point, object, dropped.size, assumptions)
+         })
+-        .filter(|(object, size)| {
+-            let dropped = memory.with_only_unwritten_object(object.clone(), *size);
++        // A call that took `p[0..k]` took nothing of `p[k..n]`.
++        .filter(|(_, dropped)| {
++            !dropped.range.as_ref().is_some_and(|dropped| {
++                super::unwritten_overlap::ends_before(dropped, &range.start_pointer(), assumptions)
++            })
++        })
++        .filter(|(object, dropped)| {
++            let dropped = memory.with_only_unwritten_object(object.clone(), dropped.size);
+             super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+                 &dropped,
+                 held,
+@@ -715,8 +721,14 @@ pub(in crate::kernel) fn without_drops_written_again(
+ ) -> Option<ExecutionState> {
+     let point = state.memory_point();
+     let mut memory = None;
+-    for (object, size) in state.memory().objects_dropped_since(head.memory()) {
+-        if dropped_object_is_written_again(state.memory(), &point, &object, size, assumptions) {
++    for (object, dropped) in state.memory().objects_dropped_since(head.memory()) {
++        if dropped_object_is_written_again(
++            state.memory(),
++            &point,
++            &object,
++            dropped.size,
++            assumptions,
++        ) {
+             let kept = memory.take().unwrap_or_else(|| state.memory().clone());
+             memory = Some(kept.without_dropped_object(&object));
+         }
+@@ -735,8 +747,14 @@ pub(in crate::kernel) fn dropped_memory_is_written_again(
+     end.memory()
+         .objects_dropped_since(head.memory())
+         .into_iter()
+-        .all(|(object, size)| {
+-            dropped_object_is_written_again(end.memory(), &point, &object, size, assumptions)
++        .all(|(object, dropped)| {
++            dropped_object_is_written_again(
++                end.memory(),
++                &point,
++                &object,
++                dropped.size,
++                assumptions,
++            )
+         })
+ }
+ 
+diff --git a/src/kernel/functions/unwritten_overlap.rs b/src/kernel/functions/unwritten_overlap.rs
+index 01bea14dae..ce34a5e977 100644
+--- a/src/kernel/functions/unwritten_overlap.rs
++++ b/src/kernel/functions/unwritten_overlap.rs
+@@ -629,6 +629,17 @@ pub(super) fn spellings_on_its_line(
+     spelled.bases
+ }
+ 
++/// Whether the facts place all of `range` before the address `at`.
++pub(super) fn ends_before(
++    range: &MemoryRange,
++    at: &Address,
++    assumptions: &PureFactContext,
++) -> bool {
++    let unbounded = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
++    same_root(&base_spellings(range.base(), assumptions), at)
++        .any(|base| proven_apart(base, range, at, unbounded, assumptions))
++}
++
+ /// Whether the facts place all of `range` before `object` or after it.
+ fn proven_apart(
+     base: &Address,
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index dc5fb2514f..ea07dfa0db 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -418,8 +418,8 @@ pub(crate) use memory_state::StepResults;
+ pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
+ pub(crate) use memory_state::held_read_fingerprint;
+ pub(in crate::kernel) use memory_state::indexed_byte_bounds;
+-pub(in crate::kernel) use memory_state::join_dropped_objects;
+ pub(crate) use memory_state::placing_kept_range;
++pub(in crate::kernel) use memory_state::{DroppedBytes, join_dropped_objects};
+ pub use memory_state::{
+     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
+ };
+@@ -10068,11 +10068,11 @@ pub(super) struct HeapMemory {
+     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
+     /// allocations these carry neither freshness nor deallocation authority.
+     pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+-    /// How many bytes from the start of an object of `uninitialized_objects`
+-    /// a call handed back unwritten. The object may have been recorded first
+-    /// as an input the function never wrote. Only grows: whether the bytes
+-    /// were written since is asked of `initialized`.
+-    pub(super) dropped_objects: HashedOrdMap<Address, u32>,
++    /// The bytes from the start of an object of `uninitialized_objects` that a
++    /// call handed back unwritten. The object may have been recorded first as
++    /// an input the function never wrote. Only grows: whether the bytes were
++    /// written since is asked of `initialized`.
++    pub(super) dropped_objects: HashedOrdMap<Address, DroppedBytes>,
+     /// The padding of objects a clause names, unwritten until a store meets
+     /// it; see [`object_padding`].
+     pub(super) padded_objects: PaddedObjectMap,
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 805c35a412..64a6796b0c 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -4953,18 +4953,43 @@ fn union_of_unwritten_objects<'a>(
+     Ok(union)
+ }
+ 
++/// Bytes calls handed back unwritten at one address.
++#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
++pub(in crate::kernel) struct DroppedBytes {
++    /// All of them lie in this many bytes from the address.
++    pub(in crate::kernel) size: u32,
++    /// All of them lie in this range too, where one was dropped whose length
++    /// is not a constant.
++    pub(in crate::kernel) range: Option<MemoryRange>,
++}
++
++impl DroppedBytes {
++    /// What either one holds.
++    fn with(&self, other: &Self) -> Self {
++        Self {
++            size: self.size.max(other.size),
++            range: (self.range == other.range)
++                .then(|| self.range.clone())
++                .flatten(),
++        }
++    }
++}
++
+ /// What one path dropped is dropped after a join. Visits only what differs.
+ pub(in crate::kernel) fn join_dropped_objects<'a>(
+-    first: &HashedOrdMap<Address, u32>,
+-    others: impl Iterator<Item = &'a HashedOrdMap<Address, u32>>,
+-) -> HashedOrdMap<Address, u32> {
++    first: &HashedOrdMap<Address, DroppedBytes>,
++    others: impl Iterator<Item = &'a HashedOrdMap<Address, DroppedBytes>>,
++) -> HashedOrdMap<Address, DroppedBytes> {
+     let mut joined = first.clone();
+     for other in others {
+         for change in first.diff(other) {
+             let pointer = change.key();
+-            if let Some(&bytes) = other.get(pointer).max(joined.get(pointer)) {
+-                joined.insert(pointer.clone(), bytes);
+-            }
++            let both = match (other.get(pointer), joined.get(pointer)) {
++                (Some(one), Some(two)) => one.with(two),
++                (Some(one), None) | (None, Some(one)) => one.clone(),
++                (None, None) => continue,
++            };
++            joined.insert(pointer.clone(), both);
+         }
+     }
+     joined
+@@ -5509,12 +5534,18 @@ impl SymbolicMemory {
+ 
+     /// The same for memory a call handed back unwritten, on top of what is
+     /// recorded: a longer object at the address stays as long as it was.
+-    pub(in crate::kernel) fn with_dropped_object(mut self, pointer: Address, size: u32) -> Self {
+-        let covers = |objects: &HashedOrdMap<Address, u32>| {
+-            objects.get(&pointer).is_some_and(|held| *held >= size)
+-        };
+-        let unwritten = covers(&self.heap.uninitialized_objects);
+-        if covers(&self.heap.dropped_objects) {
++    /// `dropped` bounds the bytes at least as closely as `size` does.
++    pub(in crate::kernel) fn with_dropped_object(
++        mut self,
++        pointer: Address,
++        size: u32,
++        dropped: DroppedBytes,
++    ) -> Self {
++        let objects = &self.heap.uninitialized_objects;
++        let unwritten = objects.get(&pointer).is_some_and(|held| *held >= size);
++        let held = self.heap.dropped_objects.get(&pointer);
++        let dropped = held.map_or_else(|| dropped.clone(), |held| held.with(&dropped));
++        if held == Some(&dropped) {
+             return self.with_uninitialized_object(pointer, size);
+         }
+         // Where the bytes were unwritten already, every load reads what it
+@@ -5522,7 +5553,7 @@ impl SymbolicMemory {
+         let base = unwritten.then(|| intern_derivation_base(&mut self));
+         std::sync::Arc::make_mut(&mut self.heap)
+             .dropped_objects
+-            .insert(pointer.clone(), size);
++            .insert(pointer.clone(), dropped);
+         if let Some(base) = base {
+             record_memory_derivation(&mut self, MemoryDerivation::CellsForgotten { base });
+             return self;
+@@ -5538,18 +5569,17 @@ impl SymbolicMemory {
+         self
+     }
+ 
+-    /// The objects of which more was dropped than at `earlier`, each with how
+-    /// much. Visits what differs between the two.
+-    pub(in crate::kernel) fn objects_dropped_since(&self, earlier: &Self) -> Vec<(Address, u32)> {
++    /// The objects of which more was dropped than at `earlier`, each with what
++    /// was. Visits what differs between the two.
++    pub(in crate::kernel) fn objects_dropped_since(
++        &self,
++        earlier: &Self,
++    ) -> Vec<(Address, DroppedBytes)> {
+         let (before, after) = (&earlier.heap.dropped_objects, &self.heap.dropped_objects);
+         let grown = before.diff(after).filter_map(|change| {
+             crate::instrumentation::record_deterministic_work(1);
+             let start = change.key();
+-            let bytes = *after.get(start)?;
+-            before
+-                .get(start)
+-                .is_none_or(|before| *before < bytes)
+-                .then(|| (start.clone(), bytes))
++            Some((start.clone(), after.get(start)?.clone()))
+         });
+         grown.collect()
+     }
+diff --git a/src/kernel/reasoning/substitution.rs b/src/kernel/reasoning/substitution.rs
+index 31a69ddf52..afdbf6e039 100644
+--- a/src/kernel/reasoning/substitution.rs
++++ b/src/kernel/reasoning/substitution.rs
+@@ -7597,7 +7597,13 @@ fn substitute_bitvector_variable_in_memory_contents(
+                 .heap
+                 .dropped_objects
+                 .iter()
+-                .map(|(base, bytes)| (substitution.pointer(base), *bytes))
++                .map(|(base, dropped)| {
++                    let mut dropped = dropped.clone();
++                    dropped.range = dropped
++                        .range
++                        .map(|range| walk_memory_range(&range, &substitution));
++                    (substitution.pointer(base), dropped)
++                })
+                 .collect(),
+             padded_objects: crate::kernel::primitives::map_padded_objects(
+                 &memory.heap.padded_objects,
+@@ -8029,10 +8035,14 @@ pub(crate) fn substitute_pointer_variable_in_memory(
+                 .heap
+                 .dropped_objects
+                 .iter()
+-                .map(|(base, bytes)| {
++                .map(|(base, dropped)| {
++                    let mut dropped = dropped.clone();
++                    dropped.range = dropped
++                        .range
++                        .map(|range| walk_memory_range(&range, &substitution));
+                     (
+                         substitute_pointer_variable_in_pointer(base, from, to),
+-                        *bytes,
++                        dropped,
+                     )
+                 })
+                 .collect(),
+diff --git a/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs b/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
+index e2680a2895..ded354a629 100644
+--- a/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
++++ b/src/scaling_tests/kernel/functions/verified_call_initialization_tests.rs
+@@ -640,6 +640,10 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
+     }
+ }
+ 
++fn dropped_bytes(size: u32) -> crate::kernel::primitives::DroppedBytes {
++    crate::kernel::primitives::DroppedBytes { size, range: None }
++}
++
+ /// Returning a borrowed range asks only about what calls dropped since entry,
+ /// not about the unwritten objects beside it.
+ #[test]
+@@ -661,7 +665,7 @@ fn returning_a_borrowed_range_visits_only_what_was_dropped() {
+         let entry = ExecutionState::new().with_memory(memory.clone());
+         for index in 0..dropped {
+             let object = at(1_100_000, index);
+-            memory = memory.with_dropped_object(object.clone(), 4);
++            memory = memory.with_dropped_object(object.clone(), 4, dropped_bytes(4));
+             owners = owners.unchecked_with_fact(ResourceFact::own_memory(owned(object)));
+         }
+         let state = ExecutionState::new()
+@@ -687,6 +691,50 @@ fn returning_a_borrowed_range_visits_only_what_was_dropped() {
+     );
+ }
+ 
++/// A lost prefix of unknown length is told from the rest it meets by their own
++/// bounds, whatever other equalities the facts hold.
++#[test]
++fn a_lost_prefix_is_told_from_the_rest_whatever_else_is_known() {
++    let work = |unrelated: u32, dropped: u32| {
++        let _session = crate::kernel::VerificationSession::enter();
++        let pointer = parameter_address(990_000);
++        let split = crate::kernel::test_terms::uint64_var(Variable(980_000));
++        let bound = crate::kernel::test_terms::uint64_literal;
++        let prefix = MemoryRange::new_wide(pointer.clone(), &bound(0), &split, 1);
++        let rest = MemoryRange::new_wide(pointer.clone(), &split, &bound(4), 1);
++        let unbounded = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
++        let mut assumptions = PureFactContext::new();
++        for index in 0..unrelated {
++            let at = |start: u64| parameter_address(start + u64::from(index));
++            assumptions = assumptions.assume_condition_field(
++                StoredConditionTerm::address_equal(&at(1_000_000), &at(2_000_000)),
++                true,
++            );
++        }
++        let memory = SymbolicMemory::new().with_uninitialized_object(rest.start_pointer(), 4);
++        let entry = ExecutionState::new().with_memory(memory.clone());
++        let mut memory = memory;
++        // The same prefix is dropped once, however often a call takes it.
++        for _ in 0..dropped {
++            let bytes = crate::kernel::primitives::DroppedBytes {
++                size: unbounded,
++                range: Some(prefix.clone()),
++            };
++            memory = memory.with_dropped_object(pointer.clone(), unbounded, bytes);
++        }
++        let state = ExecutionState::new().with_memory(memory);
++        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
++            borrowed_range_keeps_initialization(&entry, &state, &rest, None, &assumptions)
++        });
++        assert!(kept);
++        work
++    };
++    let known = [8, 32, 128, 512].map(|unrelated| work(unrelated, 1));
++    assert!(known.iter().all(|&work| work <= known[0] * 2), "{known:?}");
++    let again = [1, 8, 64].map(|dropped| work(8, dropped));
++    assert!(again.iter().all(|&work| work == again[0]), "{again:?}");
++}
++
+ /// Asking whether a lost object was written again steps once over each value
+ /// stored in it, whatever else is unwritten beside it.
+ #[test]
+@@ -700,7 +748,7 @@ fn a_rewritten_loss_is_asked_about_once_per_value() {
+                 .with_uninitialized_object(parameter_address(1_000_000 + u64::from(index)), 4);
+         }
+         let head = ExecutionState::new().with_memory(memory.clone());
+-        memory = memory.with_dropped_object(object.clone(), values * 4);
++        memory = memory.with_dropped_object(object.clone(), values * 4, dropped_bytes(values * 4));
+         for index in 0..values {
+             let value = ProgramValue::int32_literal(index);
+             memory = memory.store(object.offset_by_bytes(index * 4), value);
+-- 
+2.43.0
+

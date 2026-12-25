@@ -1,18 +1,13 @@
 # Where row 335 stands
 
-- `row-335.patch`, then `row-335-pair.patch`: tested, on 443d0b9f7a.
-- `row-335-pr.md`: the pull request text for both.
-- `wip/`: both rebased onto lane 5's bbdd8f52d9, a head lane 5 has dropped. Two
-  conflicts are resolved in it. Tried on 13 targeted sets only, no gate.
+- `0001` to `0003`: the change, on lane 5's final 8fafa18727. Apply with `git am`.
+- `merge-c39b9971b1.diff`: how the two conflicts with master c39b9971b1 were
+  resolved (neighbouring additions, both kept).
+- `row-335-pr.md`: the pull request text. Still the one for the old base.
+- `old-443d0b9f7a/`: the first two patches on lane 5's older head, gated there.
 
-To do:
+Done on 8fafa18727: the 18 tests of `verified_call_initialization_tests`, and the
+targeted sets in `attack-335/`. Still to do: the wide sets, lane 2's set, the gate
+with Charon, Clippy, both audits, compiling the merge.
 
-1. Rebase onto lane 5's cad0f7f92e; start from `wip/`.
-2. Accept a function that loses `p[0..2]` in a call and borrows
-   `uninitialized(p[2..4])`. The call's clause is `q[a..b]`, so the loss is
-   probably recorded with no known end, as in `V2T_lb`. Not checked. Add an
-   mdtest for it, and one for a true overlap (`p[0..3]` lost), which must fail.
-3. Run the gate, the audits and the program sets again, and update the PR text.
-
-Both audits with the pair on 443d0b9f7a show the same failures as the base.
 Build each worktree in its own target folder: Cargo mixes up shared ones.
