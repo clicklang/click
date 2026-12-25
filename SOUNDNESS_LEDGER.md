@@ -2560,3 +2560,4 @@ generated in resource bodies. Speed not measured.
 - 09:01 (real, 12-25): lane 25 combined 4bcf0d81c4: Rust 81/81 in gate, Clippy clean, stack margin unchanged (10 KiB). Stack cause: finish_binary_paths frame 21 KB x 256; repair +64/-28, one file, unbuilt -> next USER list.
 - 09:02 (real, 12-25): lane 3 on 443d0b9f7a: 2,811 programs, 0 new false, 60 lost (one-line repair have u == p), 375 gained. Lane 5's timeout is machine only (same work units). Lane 3 starts row 335 locally.
 - 09:04 (real, 12-25): lane 6: #7938 ed28584d6d clean (16+6 lost back, 0 lost vs master, 2 GiB 336 right); gate/audits from lane 9 left -> USER final size. Row 350 filed.
+- 09:05 (real, 12-25): row 337 FINAL f246f8d68c (master 86c7faf888 merged): gate, scaling, Clippy (only master's 5), lane 27's 124 clean. Left: lane 27's last attack, USER Q1.
