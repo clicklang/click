@@ -2083,9 +2083,17 @@ impl PureFactContext {
             return false;
         }
         let in_bounds = if let Some(signed) = wide {
-            // The count is a nonnegative word, so widening keeps it. Bounding
-            // the whole 64-bit index by it also rules out overflow of the
+            // Widening keeps only a nonnegative count: an object of 2 GiB or
+            // more has a negative word here, which would widen past any index.
+            // Bounding the whole 64-bit index also rules out overflow of the
             // product; a bound on the product or on the low word would not.
+            if !holds(
+                MachineOperandView::Shared(&int32_literal_root(0)),
+                element_count.operand_view(),
+                false,
+            ) {
+                return false;
+            }
             let count = KernelTerm::machine_cast_folded(
                 crate::kernel::MachineCastSpelling::UInt64FromInt32,
                 MachineIntegerType::Int32,
