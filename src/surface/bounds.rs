@@ -57,11 +57,22 @@ fn declaration_error(message: impl Into<String>) -> ClickError {
     ClickError::new(message).with_kind(ClickErrorKind::Type)
 }
 
-fn builtin(name: &str) -> bool {
-    matches!(name, "Packable" | "uintn")
+pub(super) fn builtin(name: &str) -> bool {
+    matches!(name, "Packable" | "uintn" | "intn")
+}
+
+// These two operations have no Click body or user binding. A native
+// format supplies its width directly, including before its laws are proved.
+fn native_width(owner: &str, slot: &str) -> bool {
+    matches!(owner, "intn" | "uintn") && slot == "bits"
 }
 
 impl Catalog {
+    #[cfg(test)]
+    pub(super) fn attach_standard_for_test(&mut self, standard: std::sync::Arc<Catalog>) {
+        self.standard = Some(standard);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.standard.is_none() && self.declarations.is_empty() && self.instances.is_empty()
     }
@@ -73,11 +84,6 @@ impl Catalog {
     }
 
     pub fn declare(&mut self, name: String, bound: Bound) -> Result<(), ClickError> {
-        if builtin(&name) {
-            return Err(declaration_error(format!(
-                "cannot redefine built-in bound `{name}`"
-            )));
-        }
         if self.declarations.insert(name.clone(), bound).is_some() {
             return Err(declaration_error(format!(
                 "duplicate bound declaration `{name}`"
@@ -87,11 +93,6 @@ impl Catalog {
     }
 
     pub fn insert(&mut self, name: String, mut instance: Instance) -> Result<(), ClickError> {
-        if builtin(&name) {
-            return Err(declaration_error(format!(
-                "cannot declare an instance of built-in bound `{name}`"
-            )));
-        }
         generics::normalize_argument(&mut instance.ty);
         let key = lowering::click_type_to_algebraic_value_type(&instance.ty)
             .map_err(declaration_error)?;
@@ -206,14 +207,19 @@ pub(super) fn resolve(
     {
         let mut parents = TypeBound::new();
         for name in required.iter() {
-            if name == "uintn" && file.bounds.declaration("IntRange").is_some() {
-                parents.insert("IntRange".to_string());
-            }
             if !builtin(name) {
                 parents.extend(visible(name)?.parents.iter().cloned());
             }
         }
         required.extend(parents);
+        // A user bound may itself extend a native family. Expand that
+        // family's fixed guarantees here, once on the declaration.
+        if required.contains("uintn") || required.contains("intn") {
+            required.insert("Packable".to_owned());
+            if file.bounds.declaration("IntRange").is_some() {
+                required.insert("IntRange".to_owned());
+            }
+        }
     }
     Ok(())
 }
@@ -273,7 +279,7 @@ pub(super) fn select_function(
         let ty = substitution
             .get(&bound.parameter)
             .ok_or_else(|| format!("missing type argument for `{owner}::{slot}`"))?;
-        if generics::forwarded_parameter(ty).is_none() {
+        if !native_width(owner, slot) && generics::forwarded_parameter(ty).is_none() {
             let instance = env.bounds.instance(owner, ty)?;
             let name = instance
                 .functions
@@ -311,6 +317,14 @@ pub(super) fn validate_functions(
             }
             for slot in &class.functions {
                 let qualified = format!("{name}::{slot}");
+                if native_width(name, slot) {
+                    if instance.functions.contains_key(slot) {
+                        return Err(ClickError::new(format!(
+                            "cannot override native operation `{qualified}`"
+                        )));
+                    }
+                    continue;
+                }
                 let actual = instance.functions.get(slot).ok_or_else(|| {
                     ClickError::new(format!(
                         "missing operation `{qualified}` for `{}`",

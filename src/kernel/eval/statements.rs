@@ -4780,10 +4780,55 @@ pub(in crate::kernel) fn execute_statement_paths(
     // are installed together here.
     for path in &mut paths {
         complete_staged_path(path);
+        continue_held_since(state, statement, path);
     }
     #[cfg(test)]
     assert_one_point_per_region(entry, statement, &paths);
     Ok(paths)
+}
+
+/// Extend the record of what `entry` holds through `statement`, for the
+/// statements that write only memory held in raw form or given up in the
+/// step. A loop, or a call that ran the callee's body, has extended the record
+/// itself; after any other statement the record does not name the exit.
+fn continue_held_since(
+    entry: &ExecutionState,
+    statement: &ProgramStatement,
+    path: &mut StatementExecutionPath,
+) {
+    let extends = matches!(
+        statement,
+        ProgramStatement::Declare { .. }
+            | ProgramStatement::DeclareAggregate { .. }
+            | ProgramStatement::CopyAggregate { .. }
+            | ProgramStatement::InitializeScalarArray { .. }
+            | ProgramStatement::Assign { .. }
+            | ProgramStatement::Store { .. }
+            | ProgramStatement::TypedStore { .. }
+            | ProgramStatement::Update { .. }
+            | ProgramStatement::StepValue { .. }
+            | ProgramStatement::HeapAllocate { .. }
+            | ProgramStatement::HeapFree { .. }
+            | ProgramStatement::Call { .. }
+            | ProgramStatement::CallResult { .. }
+            | ProgramStatement::Return(_)
+    );
+    let Some(exit) = path.outcome.state_mut() else {
+        return;
+    };
+    let from = entry.path_link().id();
+    let link = exit.path_link();
+    let one_step = link.id() == from
+        || match &*link.predecessors() {
+            [step] if step.is_call_effect() => {
+                matches!(&*step.predecessors(), [origin] if origin.id() == from)
+            }
+            [origin] => origin.id() == from,
+            _ => false,
+        };
+    if extends && from.is_some() && one_step {
+        exit.continue_held_since(entry);
+    }
 }
 
 /// An atomic region reaches at most one new point: each path's exit is its

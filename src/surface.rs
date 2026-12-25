@@ -357,6 +357,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "type",
     "type_of",
     "uint8",
+    "intn",
     "uintn",
     "unfold",
     "unpack",
@@ -813,10 +814,6 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/cpp/vector_state.click",
         include_str!("../library/cpp/vector_state.click"),
-    ),
-    (
-        "library/cpp/span_state.click",
-        include_str!("../library/cpp/span_state.click"),
     ),
     (
         "library/rust/i8.click",
@@ -6660,6 +6657,23 @@ impl RecordedStates {
             .program_point()
             .names_read_view(point)
             .then_some((selector, state))
+    }
+
+    /// A recorded point in the state a resource is described in: the point it
+    /// was described at, or else where that memory first occurred. Two hash
+    /// lookups.
+    fn point_describing(
+        &self,
+        moment: &crate::kernel::ResourceMoment,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        moment
+            .point_id()
+            .and_then(|id| self.recorded_point_holding(id))
+            .filter(|(_, state)| moment.is_of(state.memory()))
+            .or_else(|| {
+                self.point_holding_shared_memory(moment.shared_memory())
+                    .filter(|(_, state)| moment.is_of(state.memory()))
+            })
     }
 
     /// The recorded point a memory first occurred at, when it has a name.

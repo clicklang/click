@@ -713,6 +713,18 @@ pub(super) fn parse_file_items(source: &str) -> Result<ClickFile, ClickError> {
     parser.parse_file_items(&[])
 }
 
+/// The bare item parser skips declaration expansion. A test that validates
+/// or verifies the resulting file needs the standard bound catalog too.
+#[cfg(test)]
+pub(super) fn parse_file_items_with_library(source: &str) -> Result<ClickFile, ClickError> {
+    let mut file = parse_file_items(source)?;
+    let standard = super::validation::file_library(&file)?
+        .exported_bounds
+        .clone();
+    std::sync::Arc::make_mut(&mut file.bounds).attach_standard_for_test(standard);
+    Ok(file)
+}
+
 /// Parses file items as a library module reads them, for tests that state a
 /// library declaration: its arithmetic keeps its native reading, which is the
 /// one its kernel axiom states.
@@ -4328,20 +4340,29 @@ impl Parser {
                 }
                 Some(body)
             }
-            // An abstract resource may declare fields, and nothing else: its
-            // instances carry them, but it has no body to fold or unfold.
+            // An abstract resource may declare fields and the memory its
+            // instances own, but it has no body to fold or unfold.
             Some(Token::LBrace) => {
                 let body = self.parse_composite_resource_body(&name)?;
                 if body.fields.is_empty()
                     || !body.children.is_empty()
                     || body.matched.is_some()
                     || body.condition.is_some()
-                    || !body.contains.is_empty()
+                    || !body.contains.iter().all(|clause| {
+                        matches!(
+                            clause,
+                            ResourceClause::OwnMemory(_)
+                                | ResourceClause::MemoryAggregate {
+                                    access: ResourceAccessMode::Own,
+                                    ..
+                                }
+                        )
+                    })
                     || !body.facts.is_empty()
                     || !body.witnesses.is_empty()
                 {
                     return Err(self.error(
-                        "an `abstract resource` body declares only fields: it has no clauses of its own",
+                        "an `abstract resource` body declares only fields and the memory its instances own",
                     ));
                 }
                 Some(body)

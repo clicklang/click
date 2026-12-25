@@ -55,6 +55,28 @@ descriptor at that point. It accepts memory, named instances, resource parameter
 and resource constructors using the same grammar. Parentheses only group:
 `at(point, resource)` and `(at(point, resource))` mean the same thing.
 
+A `separate(...)` or `contains(...)` fact about a named resource whose extent
+is read from memory, such as `owns d[0..*n]` or a recursive list, speaks of the
+state it was proved in. The plain spelling keeps proving it while the resource
+stays folded and held, if its body owns every cell the extent is read from:
+writes to other memory, to locals, and by a loop that does not declare the
+resource cannot change what it covers
+(`mdtests/a_separation_of_a_held_resource_survives_writes_to_other_cells.md`).
+The plain spelling stops proving it when:
+
+- a write is made while the resource is unfolded, or a loop or one arm of a
+  branch that may change the resource ends
+  (`mdtests/a_separation_of_a_refolded_resource_does_not_outlive_its_length.md`,
+  `mdtests/a_separation_does_not_outlive_a_branch_that_changes_the_resource.md`,
+  `mdtests/a_separation_does_not_outlive_a_loop_that_changes_the_resource.md`);
+- a call takes the resource and returns it;
+- any memory changes and the body does not own a cell its extent is read from,
+  or has a `match`, a named child, a witness, or a condition that reads memory
+  (`mdtests/a_separation_does_not_outlive_a_write_to_a_length_the_resource_does_not_own.md`).
+
+Then name the earlier state with `at(point, resource)`, or prove the fact again
+(`mdtests/a_separation_of_a_resource_is_kept_at_the_state_it_names.md`).
+
 `at(...)` reads locals as well as memory at the selected point. Inside
 `at(...)`, reassigned parameters and declared scalar, pointer, and array
 locals resolve to their values at that point. Outside `at(...)`,

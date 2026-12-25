@@ -171,11 +171,12 @@ pub(super) fn matched_resource_instance_case_read_projection(
         .filter(|fact| matches!(fact, Proposition::MemoryLoadable { .. }))
         .cloned()
         .collect::<Vec<_>>();
+    let described = state.description();
     for fact in evaluation.resources.facts() {
         if let Some(child) = fact.owned_resource() {
             read_projection.push(Proposition::ResourceContains {
                 parent: Box::new(Resource::Instance(instance.clone())),
-                child: Box::new(child.clone()),
+                child: Box::new(child.described_in(definitions, &described)),
             });
         }
     }
