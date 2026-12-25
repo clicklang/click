@@ -2726,3 +2726,4 @@ generated in resource bodies. Speed not measured.
 - 15:32 (real, 12-25): #7956: C mended (9a9a38f7e5, +25/-17, gate running, to be pushed to claude/soundness-21-taken-globals-join; then move PR head and add E to loss list in body). 319 small rule being tried on lane 13's branch.
 - 15:34 (real, 12-25): A,B,D = lane 5's fix alone; ~10-line repair mends all; new head + gate pending; 388d980d42 superseded.
 - 15:36 (real, 12-25): 319 cad1e82419 NOT ready (lane 29: 16 false accepted via getw/lose/same, 10 correct lost incl. lock pattern); go for small rule on 46/95 branch. 337 examples: 893, only own tests differ.
+- 15:38 (real, 12-25): eleven from Rust (lane 23): 0 false of ~230 new + 862 negated, 0 correct lost, 128 sidecars fine. 359 one-liner breaks design/charon-trial/owned-options/slot.click -> lane 7 to narrow to borrowed locals. Lane 23 next: 46/95 from Rust.
