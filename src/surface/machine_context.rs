@@ -73,6 +73,78 @@ pub(super) fn annotate_parameter(name: &str, expression: T) -> Result<T, ClickEr
     })
 }
 
+/// A literal at an arbitrary signed word must fit every format. Its
+/// representation is the ordinary range operation, including when a
+/// generic body is later specialized at a wider word.
+pub(super) fn signed_parameter(name: &str, value: &mut T) -> Result<(), ClickError> {
+    instrumentation::record_deterministic_work(1);
+    if integer_inference::is_bare_numeral(value) {
+        let text = match value {
+            T::IntegerLiteral(n) => n.clone(),
+            T::Negate(inner) => {
+                let T::IntegerLiteral(n) = &**inner else {
+                    unreachable!()
+                };
+                format!("-{n}")
+            }
+            _ => unreachable!(),
+        };
+        if MachineIntegerConstant::parse_decimal(MachineIntegerType::Int8, &text).is_none() {
+            return Err(ClickError::new(format!("`{text}` is not a value of {name} at every signed width (expected -128 through 127)")).with_kind(ClickErrorKind::Type));
+        }
+        let literal = std::mem::replace(value, T::ResourceWildcard);
+        *value = T::Call {
+            name: "IntRange::clamp".into(),
+            arguments: CallArguments::typed(
+                Box::new([ClickType::Parameter(name.into())]),
+                vec![T::IntegerContext(Box::new(literal))],
+            ),
+        };
+        return Ok(());
+    }
+    // Only result positions receive a type from an outer annotation.
+    // Signed machine arithmetic still has no common overflow policy.
+    match value {
+        T::Old(body)
+        | T::At {
+            expression: body, ..
+        }
+        | T::Let { body, .. } => signed_parameter(name, body)?,
+        T::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            signed_parameter(name, then_branch)?;
+            signed_parameter(name, else_branch)?;
+        }
+        T::AlgebraicMatch { arms, .. } => {
+            for arm in arms {
+                signed_parameter(name, &mut arm.body)?;
+            }
+        }
+        T::Add(..)
+        | T::Subtract(..)
+        | T::Multiply(..)
+        | T::Negate(_)
+        | T::Divide(..)
+        | T::Remainder(..)
+        | T::ShiftLeft(..)
+        | T::ShiftRight(..)
+        | T::BitwiseAnd(..)
+        | T::BitwiseOr(..)
+        | T::BitwiseXor(..)
+        | T::BitwiseNot(..) => {
+            return Err(ClickError::new(format!(
+                "signed arithmetic at `{name}: intn` needs a named operation or an `Integer` result"
+            ))
+            .with_kind(ClickErrorKind::Unsupported));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub(super) fn lexical_type(ty: InterfaceType) -> ClickType {
     match ty {
         InterfaceType::Parameter(p) => ClickType::Parameter(p.name().to_owned()),

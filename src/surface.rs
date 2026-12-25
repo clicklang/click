@@ -785,6 +785,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         "library/integer.click",
         include_str!("../library/integer.click"),
     ),
+    (
+        "library/range.click",
+        include_str!("../library/range.click"),
+    ),
     ("library/utf8.click", include_str!("../library/utf8.click")),
     ("library/fold.click", include_str!("../library/fold.click")),
     (
@@ -11124,12 +11128,15 @@ fn memory_independent_click_functions(
         .collect::<BTreeSet<_>>();
     for definition in definitions {
         // An opaque operation may observe any array passed to it.
-        // With no body, there is no way to prove those inputs unused.
+        // With no body, there is no way to prove those inputs unused,
+        // unless lowering reads the call as the kernel's slice operation,
+        // which computes with the slice's data pointer and length alone.
         let Some(body) = definition.body() else {
-            if definition
-                .parameters()
-                .iter()
-                .any(parameter_carries_click_memory_state)
+            if !lowering::AnnotationLowerer::is_slice_operation(definition.name())
+                && definition
+                    .parameters()
+                    .iter()
+                    .any(parameter_carries_click_memory_state)
             {
                 dependent.push(definition.name());
             } else if mode == MemoryScan::Reads {
