@@ -2310,3 +2310,4 @@ generated in resource bodies. Speed not measured.
 - 02:19 (real, 12-25): row 333 added (lane 13); 327 found, 290 closed. #7922 in queue.
 - 02:19 (real, 12-25): lane 5: A (variable-length CALL) bac8128071 +168/-24, 9 false refused, 9 correct need 1-2 lines; B (308+331) 08b8ef123c +96/-30 +66 scaling test, on top of A, 41 false refused, 18 correct refused (17 recovered by one have line). Ask USER A+B together once lane 26 count (A) and gate+lane 3 (B) are in; two PRs or one combined.
 - 02:20 (real, 12-25): 333 already closed by #7920 (lane 5: both forms refused on 3a600eea09); 327 found, 291 closed. User's #7917 now 60a97fe278, v116, auto-merge on; lane 4 attacks it. VERSION: #7921 is also 116 -> must become 117 if #7917 lands first.
+- 02:19 (real, 12-25): 307 fix ~3 lines (lane 21), standing approval, gate + tests to come. 327 count: ~1 in 150 mdtests so far; C only; wording `views s;` needs USER yes too.
