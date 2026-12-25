@@ -2495,3 +2495,4 @@ generated in resource bodies. Speed not measured.
 - 07:27 (real, 12-25): lane 11: #7710 Rust 584/588 (3 pop + 1 master failure). Master failure charon_generic_trait_instances... suspected #7948 (user's codex PR), bisecting. 338: 141 false C++ refused; full Rust suite running.
 - 07:30 (real, 12-25): row 346 (lane 18), SEVERE, closed. Lane 17 fixes, inside or beside 313. #7710's 'with' repair must not reintroduce it (lane 14 told). #7710 HOLD for Stack::pop on plain 562cab361a (lane 24).
 - 07:30 (real, 12-25): lane 8 expansion fix ready (local 8f1a36467f, +47/-1, publishes from claude/soundness-08-assumption-reasoning) -> ASK USER. Lane 24 withdrew its master runs (shared folder); reruns 3 pop tests on 562cab361a properly.
+- 07:33 (real, 12-25): #7710 repair 1f9d2b88d3: 1,128 programs clean, 458 clean, 'outcomes ensuring' fixed; +~42 lines for nested named child being added (total ~+126).
