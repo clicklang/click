@@ -782,7 +782,9 @@ fn written(
                 .is_some_and(|value| value.byte_width() >= bytes)
             || memory.is_zeroed_heap_address(start, bytes, assumptions)
     };
+    // A store through an equal pointer is kept at the storage it reaches.
     written_at(start)
+        || written_at(&assumptions.equality_graph.storage_address(start))
         || super::unwritten_overlap::spellings_on_its_line(start, assumptions)
             .iter()
             .skip(1)

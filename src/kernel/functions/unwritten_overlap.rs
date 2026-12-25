@@ -8,7 +8,6 @@
 
 use super::*;
 use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
-use crate::kernel::equality_graph::AffineOffset;
 use crate::kernel::primitives::{ReadAuthority, exact_shifted_range, indexed_byte_bounds};
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
@@ -347,12 +346,13 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
 ) -> bool {
     let width = value_type.byte_width();
     // Bytes written through the read's own spelling are written under every
-    // other one.
+    // other one, and so are those kept at the storage a store through it
+    // reaches: `q[i] = 1` is kept under `a + i`.
     let is_written = |at: &Address| {
         written.has_initialized_bytes_under(at, width, assumptions)
             || assumptions.holds_written_cell(written, at, value_type)
     };
-    if is_written(pointer) {
+    if is_written(pointer) || is_written(&assumptions.equality_graph.storage_address(pointer)) {
         return false;
     }
     // `q + 2 == a + 2` places `q + 3` as well.
@@ -363,7 +363,7 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
             // An exact lookup: proving a containment here could evaluate a
             // read, which would ask this question again.
             memory.written_storage_may_be_uninitialized(alias, width)
-                && !is_written(alias)
+                && !written.has_initialized_bytes_under(alias, width, assumptions)
                 && !assumptions
                     .has_memory_read_defined_evidence(written, read_point, alias, value_type)
         })
@@ -481,12 +481,11 @@ pub(super) fn spellings_on_its_line(
     let mut spelled = InnerSpellings::of(base_spellings(pointer, assumptions), assumptions);
     let through_inner = spelled.inner.iter().filter_map(|inner| {
         let displacement = inner.base.offset_from_base(&inner.on_line)?;
-        let offset = AddressOffset::add(inner.alias.offset.clone(), displacement);
-        // `a + (2 + (i - 2))` is `a + i`, the form a store there is kept under.
-        let offset = AffineOffset::of(&offset)
-            .and_then(|sum| sum.to_offset_term())
-            .unwrap_or(offset);
-        Some(inner.alias.with_offset(offset))
+        Some(
+            inner
+                .alias
+                .with_offset(AddressOffset::add(inner.alias.offset.clone(), displacement)),
+        )
     });
     spelled.bases.extend(through_inner.collect::<Vec<_>>());
     spelled.bases
