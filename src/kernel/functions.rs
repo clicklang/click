@@ -23483,6 +23483,24 @@ fn unreturned_allocation_from_projection(
     function: &ProgramFunction,
     assumptions: &PureFactContext,
 ) -> Result<Option<(ResourceFact, Option<ResourceFact>)>, RuntimeError> {
+    // A returned count of units that each hide a block opens to no block that
+    // could answer for a held one. Take off each held unit it returns, one
+    // for one, and look for blocks in the rest.
+    let counted = returned_resources.composite_facts().any(|fact| {
+        fact.owned_quantity_stored().is_some_and(|units| {
+            assumptions.signed_constant_known_equal_view(units.operand_view()) != Some(1)
+        })
+    });
+    if counted {
+        let (kept, returned) = actual_state
+            .resources()
+            .clone()
+            .without_shared_units(returned_resources.clone(), assumptions);
+        if kept.facts().len() != actual_state.resources().facts().len() {
+            let kept = actual_state.clone().with_resource_context(kept);
+            return unreturned_allocation_obligation(&kept, &returned, function, assumptions);
+        }
+    }
     let mut checked_return_frontier = returned_resources.clone();
     {
         for fact in returned_resources.facts() {
