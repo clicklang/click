@@ -6900,3 +6900,67 @@ fn constant_byte_containment_checks_the_complete_child_span() {
         );
     }
 }
+
+/// A value of abstract type `T` covers `[p, p + sizeof(T))`, which no count
+/// of bytes stands for: a separation of its first eight bytes says nothing
+/// about byte 8, and a separation of the whole object clears the value
+/// whatever the size. The caller's ownership of the first eight bytes holds
+/// no `T` either.
+#[test]
+fn a_value_of_abstract_type_is_separate_only_as_a_whole_object() {
+    use crate::kernel::{AccessExtent, TypeParameterName};
+    let value = AccessExtent::Object(TypeParameterName::intern("SeparateT"));
+    let object = Address::new(
+        AddressBase::ExternalArgument,
+        scale_int32(int32_var(Variable(101)), 4),
+    );
+    let bytes = |base: &Address, start, end| {
+        crate::kernel::test_terms::int32_width_range(
+            base.clone(),
+            int32_literal(start),
+            int32_literal(end),
+            1,
+        )
+    };
+    let whole = MemoryRange::of_access(&object, value);
+    let other = Address::new(
+        AddressBase::ExternalArgument,
+        scale_int32(int32_var(Variable(102)), 4),
+    );
+    for (written, held, separate) in [
+        (bytes(&object, 8, 9), bytes(&object, 0, 8), false),
+        (bytes(&other, 0, 1), bytes(&object, 0, 8), false),
+        (bytes(&other, 0, 1), whole.clone(), true),
+    ] {
+        let apart = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(held.clone())),
+            right: Box::new(Resource::Memory(written.clone())),
+        });
+        let written = std::slice::from_ref(&written);
+        assert_eq!(
+            apart.ranges_proven_disjoint_from_access(written, &object, value),
+            separate,
+            "a `T` against {written:?} with {held:?} apart from it"
+        );
+        // Eight bytes at the same address are held by the first eight, and by
+        // no object whose size is unknown.
+        assert_eq!(
+            apart.ranges_proven_disjoint_from_access(written, &object, 8),
+            !separate
+        );
+    }
+    let facts = PureFactContext::new();
+    for (held, holds) in [(bytes(&object, 0, 8), false), (whole, true)] {
+        let kept = ResourceContext::new().unchecked_with_facts([ResourceFact::own_memory(held)]);
+        assert_eq!(
+            facts
+                .readable_member_holding_access(&kept, &object, value)
+                .is_some(),
+            holds
+        );
+        assert_eq!(
+            facts.access_held_by_owned_member(&kept, &object, value),
+            holds
+        );
+    }
+}
