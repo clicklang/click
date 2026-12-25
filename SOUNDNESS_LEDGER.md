@@ -2856,3 +2856,4 @@ generated in resource bodies. Speed not measured.
 - 19:48 (real, 12-25): row 371 added. Lane 14 tip 1c6a1a515f (278 lines total, 367/369/371): ordinary loss gone; false 9 on master ->0; still loses 1 random + lending t from symbolic `n of w3` whose body holds 3 of t.
 - 19:49 (real, 12-25): USER 'Yes' = #7992 w/ extra losses, row 368 choice A, 128-bit if + signed shift (#7993, 6735b45531, auto-merge ON). Number 10 (8fafa18727) gate 11,125 OK (lane 15), audits running.
 - 19:50 (real, 12-25): #7980 MERGED. #7983 nightly clean (lane 7), waits lane 26. Three new nightly rust_import failures on master since 7cd2653e01; lane 7 bisects.
+- 19:51 (real, 12-25): nightly test a_call_result_is_refused_in_a_definition_opened_at_entry fails on master since user's #7973 (enum call result accepted at entry); lane 7 found no hole; loops/branch calls untested. Told user; owner decides (restore refusal or change test).
