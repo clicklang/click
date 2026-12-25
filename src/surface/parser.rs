@@ -17472,7 +17472,7 @@ impl Parser {
                                             SyntaxTerm::Multiply(
                                                 Box::new(expression),
                                                 Box::new(SyntaxTerm::ProgramExpression(
-                                                    crate::kernel::program_expression::int32_literal(stride),
+                                                    crate::kernel::program_expression::stride_literal(stride),
                                                 )),
                                             )
                                         }
@@ -18623,7 +18623,7 @@ impl Parser {
                 }
             };
             return Ok(SyntaxTerm::ProgramExpression(
-                crate::kernel::program_expression::int32_literal(bytes),
+                crate::kernel::program_expression::layout_bytes_literal(bytes),
             ));
         }
         if self.peek_ident() == Some("let") {
@@ -20489,7 +20489,7 @@ pub(in crate::surface) fn flatten_array_indices(
         } else {
             ProgramExpression::Multiply(
                 Box::new(expression),
-                Box::new(crate::kernel::program_expression::int32_literal(stride)),
+                Box::new(crate::kernel::program_expression::stride_literal(stride)),
             )
         });
     }

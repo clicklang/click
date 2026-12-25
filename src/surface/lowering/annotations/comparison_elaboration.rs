@@ -1122,7 +1122,15 @@ impl AnnotationLowerer<'_> {
                     if stride != 1 {
                         term = SpecExpression::Multiply(
                             Box::new(term),
-                            Box::new(SpecExpression::int32_literal(stride)),
+                            Box::new(if i32::try_from(stride).is_ok() {
+                                SpecExpression::int32_literal(stride)
+                            } else {
+                                SpecExpression::ProgramExpression(
+                                    crate::kernel::program_expression::int64_literal(i64::from(
+                                        stride,
+                                    )),
+                                )
+                            }),
                         );
                     }
                     offset = Some(match offset {
