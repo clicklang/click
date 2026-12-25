@@ -2246,3 +2246,4 @@ generated in resource bodies. Speed not measured.
 - 00:48 (real, 12-25): #7902 cJSON 30/30 on 0d77e639: only lane 26 + USER YES left. Lane 8: slice fix uses existing table is_slice_operation; heads 1901687fed (slice), 46feaee130 (expansion) local only, may push only to its designated branch -> patches; tests running.
 - 00:48 (real, 12-25): #7917 IN MERGE QUEUE (user silent) -> lands ~00:57. Lane 21 merges #7902 with it (v115), lane 26 merges the #7880 revert with it, gate; open revert PR ~01:25 if #7902 cannot make 02:00 UTC. Row 320 now +193/-97 and 2 unit test edits -> USER.
 - 00:48 (real, 12-25): 281+311 attack at 44c138a1ca: no hole in fix; viewable(p[0..8]) for borrowed unknown-size param false but unusable (name in PR text or size by sizeof); 2 small losses with &T.
+- 00:49 (real, 12-25): lane 26 FINAL on #7902 dd5dc0e0: clean (1,680 programs); random part undone. Revert branch on #7917 v115, gate ~01:20.
