@@ -420,7 +420,9 @@ pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::held_read_fingerprint;
 pub(in crate::kernel) use memory_state::indexed_byte_bounds;
 pub(crate) use memory_state::placing_kept_range;
-pub(in crate::kernel) use memory_state::{DroppedBytes, join_dropped_objects};
+pub(in crate::kernel) use memory_state::{
+    DroppedBytes, dropped_ranges_entering, join_dropped_objects,
+};
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
 };

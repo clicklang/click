@@ -4980,6 +4980,17 @@ impl DroppedBytes {
     }
 }
 
+/// The ranges `after` records as dropped and `before` does not record so.
+/// Visits only what differs.
+pub(in crate::kernel) fn dropped_ranges_entering<'a>(
+    before: &'a HashedOrdMap<Address, DroppedBytes>,
+    after: &'a HashedOrdMap<Address, DroppedBytes>,
+) -> impl Iterator<Item = &'a MemoryRange> {
+    before
+        .diff(after)
+        .filter_map(|change| after.get(change.key())?.range.as_ref())
+}
+
 /// What one path dropped is dropped after a join. Visits only what differs.
 pub(in crate::kernel) fn join_dropped_objects<'a>(
     first: &HashedOrdMap<Address, DroppedBytes>,
