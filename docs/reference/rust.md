@@ -2631,7 +2631,9 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 A box can hold a record with a `Drop` implementation, as in `latched`
 above. Import refuses a struct that has both its own `Drop` implementation
 and compiler-generated drop glue for its fields
-("destructor of a struct holding a box").
+("destructor of a struct holding a box"). A struct with its own `Drop`
+that holds a vector is refused too ("destructor of a struct holding a
+vector").
 
 ## Option values
 
@@ -2815,6 +2817,16 @@ its owner to the caller. By default, a shared reference grants both
 entry and exit values. An explicit resource clause for a parameter
 replaces its defaults. In particular, `owns *v;` alone covers the vector
 header. Indexing, pushing and popping also require access to the buffer.
+
+A struct owns the vectors in its fields, `Vec<T>`, `Option<Vec<T>>` or a
+`Result` of one: `m::Log(log)` is `Vec<u32>(log.entries)`. A by-value struct
+parameter consumes it, a struct result produces it, and dropping the struct,
+at the end of its scope or by `drop`, is a call of `mem::drop<m::Log>` that consumes it. A struct whose field is
+built as `Some(v)` holds the option's resource, so a proof folds
+`Option<Vec<u32>>(Option<Vec<u32>>::Some(v))` before the drop, and a
+`Result` field's likewise. In
+[`design/charon-trial/struct-vectors`](https://github.com/clicklang/click/blob/master/design/charon-trial/struct-vectors/logs.click),
+`left` moves one vector out of a struct of two and drops the other.
 
 - `Vec::new()` and `Vec::with_capacity(n)` produce an empty vector.
 - `v.push(x)` moves `T(x)` into the vector. The old vector owner is
