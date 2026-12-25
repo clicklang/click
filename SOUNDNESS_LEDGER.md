@@ -2365,3 +2365,4 @@ generated in resource bodies. Speed not measured.
 - 03:43: 327 rule 75e04359: Rust suite no cost (lane 11). Needs lane 21 final C count, then USER.
 - 03:44 (real, 12-25): lane 26 on B: false calls 140->0, in-function 127->6 (one hole left); correct 177 lost/263 gained of 3,787; 153 recoverable by one line, 24 none (22 fake, 2 REAL: uninitialized(buf[len..8]) marks unrelated src). Lane 5 fixing. USER asked "open qs" 03:39: gave list of 5.
 - 03:46 (real, 12-25): 327 count (lane 21): 35 of 8,658 files refused (34 mdtests about globals, 1 example multifile-registry), 27/34 repaired by clauses only, 1 needs separate(two globals) gap, 6 unfinished; spreads to callers; Rust/C++/projects 0; wants better message. ASK USER rule. 307 gate running 239d8317a4.
+- 03:48 (real, 12-25): 139 lane 11 attack no hole; ONE NEW LOSS (non-static _Bool global written by callee through byte pointer) -> lane 29 checks, else USER. 327 narrow rule being sized by lane 21.
