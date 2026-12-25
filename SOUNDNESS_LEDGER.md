@@ -2897,3 +2897,4 @@ generated in resource bodies. Speed not measured.
 - 21:59 (real, 12-25): #7989 CI green: auto-merge ON. #7996 cJSON 33/33. Idle now: 4,5,7(running bisect),12.
 - 22:00 (real, 12-25): #7987 MERGED (355). Check-in re-armed 23:11 (trig_01P79XroTQnJuhpPpC5qUThm).
 - 22:01 (real, 12-25): #7994 projects PASS, no cost; only lane 29's way-round answer + USER left. Lane 19 -> projects on 8fafa18727+master.
+- 22:03 (real, 12-25): 367/369/371 head now 94b15b92b2 (305 lines; 4 losses listed in notification bacb5533; leak not fully closed without #7710, row 228). Audits, 1,400 rerun, text pending -> USER.
