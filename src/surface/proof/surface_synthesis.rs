@@ -8126,6 +8126,14 @@ fn raise_conditional(
                 .iter()
                 .any(|arm| spells_int64_with(arm, unsigned_variable)),
             Node::Call { .. } => false,
+            // An operation is spelled at its own format, `y as uint64` or
+            // `y & 1u64`, whatever format the equality files it at.
+            Node::MachineBinary { format, .. }
+            | Node::MachineUnary { format, .. }
+            | Node::MachineCast {
+                destination: format,
+                ..
+            } => *format == MachineIntegerType::Int64,
             _ => term.ty() == &int64 && !unsigned_variable(term),
         }
     }
