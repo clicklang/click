@@ -5917,6 +5917,35 @@ impl SymbolicMemory {
             || !self.heap.zeroed_prefix_allocations.is_empty()
     }
 
+    /// The part of a `width`-byte read at `pointer` that lies in the unwritten
+    /// object its parameter names, where both are placed, as an offset from
+    /// `pointer` and a length: the bytes beside that object are other memory.
+    /// Otherwise the whole read.
+    pub(in crate::kernel) fn part_in_unwritten_parameter_object(
+        &self,
+        pointer: &Address,
+        width: u32,
+    ) -> (u32, u32) {
+        let object = pointer.object_base();
+        let placed = (pointer.base == AddressBase::ExternalArgument)
+            .then(|| self.heap.uninitialized_objects.get(&object))
+            .flatten()
+            .zip(
+                pointer
+                    .offset_from_base(&object)
+                    .and_then(|at| at.as_const()),
+            );
+        let Some((size, start)) = placed else {
+            return (0, width);
+        };
+        let first = start.saturating_neg().clamp(0, i64::from(width));
+        let end = i64::from(*size)
+            .saturating_sub(start)
+            .clamp(first, i64::from(width));
+        let bytes = |count: i64| u32::try_from(count).expect("at most the read's width");
+        (bytes(first), bytes(end - first))
+    }
+
     /// Check the written storage identity for a possibly uninitialized read.
     /// The address itself chooses the allocation record.
     pub(in crate::kernel) fn written_storage_may_be_uninitialized(
