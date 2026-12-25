@@ -24560,6 +24560,59 @@ fn loop_otherwise_expands_without_by() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay both false-guard count names and check their scope"]
+fn loop_otherwise_names_the_same_count_as_the_invariant_and_exit() {
+    let program = [("loop.c", "int f(int x) { while (x > 0) x--; return x; }")];
+    let source = r#"verifying "loop.c";
+int f(int x) {
+    requires x == 9;
+    ensures result == 0;
+} by {
+    loop {
+        invariant x >= 0;
+        invariant to_integer(x) + iterations == 9;
+        decreases x;
+        otherwise {
+            have iterations == loop(0).iterations by { close(); }
+            have to_integer(x) + loop(0).iterations == 9 by { close(); }
+            have iterations == 9 by { close(); }
+        }
+    }
+    have loop(0).iterations == 9 by { close(); }
+    step();
+}"#;
+    checked_branch_expansion(source, &program, "ensures result == 0;");
+    let false_goal = source.replace("have iterations == 9", "have to_integer(x) == 5");
+    let refusal = verify_c_sources(&false_goal, &program).expect_err("x is zero at the exit");
+    let report = refusal.concise_report();
+    assert!(
+        report.contains("to_integer(x) + iterations == 9") && !report.contains("<unnamed"),
+        "{report}"
+    );
+    for (site, replacement, unknown) in [
+        (
+            "loop {",
+            "have 0 <= loop(0).iterations by { close(); } loop {",
+            "loop(0).iterations",
+        ),
+        (
+            "step();",
+            "have 0 <= iterations by { close(); } step();",
+            "iterations",
+        ),
+    ] {
+        let invalid = source.replace(site, replacement);
+        let refusal = verify_c_sources(&invalid, &program).expect_err("count outside its scope");
+        let report = refusal.concise_report();
+        assert!(
+            report.contains(&format!("unbound variable `{unknown}`")),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn loop_otherwise_proof_steps_export_facts_and_replay() {
     let (source, input) = mdtest_sources("mdtests/loop_otherwise_proof_steps.md");
     let sources = crate::source::source_refs(&input);
