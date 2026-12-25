@@ -65,8 +65,10 @@ On master 86e7443cde:
 - linux-rbtree: all 15 sidecars, `check-insertion.sh` and `check-augmentation.py` pass.
 - Clippy fails on five lines this change does not touch, in `tests/rust_import/generic_layouts.rs` and `src/surface/tests/expansion_tests.rs`.
 - Adversarial programs: the false claims written against each hole, in C, C++ and Rust, are refused, and the true twins written beside them verify, apart from the known limits above.
+- Bitcoin Core: the 15 sidecars that need no generated files verify, as on master.
+- cJSON: 31 of 31 pass on the version before the last one, which differs only in where one field is stored.
 
-Not run: the full expansion audit, the nightly library and command-line tests, and the cJSON, json-c and Bitcoin projects. A C loop inside a `with` scope is untested in the adversarial programs that try it: neither master nor this version accepts any proof script we tried for one.
+Not run: the full expansion audit, the nightly library and command-line tests, the other Bitcoin Core sidecars, and json-c. A C loop inside a `with` scope is untested in the adversarial programs that try it: neither master nor this version accepts any proof script we tried for one.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
