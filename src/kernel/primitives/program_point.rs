@@ -1307,6 +1307,18 @@ impl PathLink {
             .then(|| log.step.clone())
     }
 
+    /// The call step just before the last one, when `after` is the memory it
+    /// produced: a call that hands back memory records its inputs first.
+    pub(in crate::kernel) fn recorded_call_havoc_before(
+        &self,
+        after: &SharedMemory,
+    ) -> Option<Arc<MemoryDerivation>> {
+        let last = self.steps()?;
+        let log = last.previous.as_ref()?;
+        (log.produced == *after && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
+            .then(|| log.step.clone())
+    }
+
     /// Whether this is a contract call's effect point.
     pub(crate) fn is_call_effect(&self) -> bool {
         self.node().is_some_and(|node| node.call_effect)
