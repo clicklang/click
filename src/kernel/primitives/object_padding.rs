@@ -912,15 +912,29 @@ impl SymbolicMemory {
             .then_some(first)
     }
 
-    /// Whether `range` is exactly the objects of one record.
+    /// Whether one record holds every object of `range`. One without a count
+    /// goes on past any end, so the range may start at any object of it.
     pub(in crate::kernel) fn names_padded_objects_as(&self, range: &MemoryRange) -> bool {
         let start = range.start_pointer();
         self.heap
             .padded_objects
             .get(&start.object_base())
             .is_some_and(|held| {
-                held.iter()
-                    .any(|held| held.start == start && held.count == held.padding.count_in(range))
+                held.iter().any(|held| match held.count {
+                    Some(count) => {
+                        held.start == start
+                            && held
+                                .padding
+                                .count_in(range)
+                                .is_some_and(|objects| objects <= count)
+                    }
+                    None => {
+                        held.constant_offset(&start).is_none_or(|at| at >= 0)
+                            && held.placed(&start, None).is_some_and(|(low, high)| {
+                                low == high && low % i64::from(held.padding.stride) == 0
+                            })
+                    }
+                })
             })
     }
 

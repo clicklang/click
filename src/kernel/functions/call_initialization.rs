@@ -314,8 +314,13 @@ fn copied_padding(
         .iter()
         .filter(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)));
     let Some(source) = named.next() else {
-        // Written bytes over the destination's padding write it.
-        let bytes = bytes.filter(|_| memory.names_padded_objects(destination))?;
+        // Written bytes over the destination's padding write it, whichever of
+        // its names the clause that opened it used.
+        let bytes = bytes.filter(|_| {
+            super::unwritten_overlap::base_spellings(destination, assumptions)
+                .iter()
+                .any(|name| memory.names_padded_objects(name))
+        })?;
         let written = source.base == AddressBase::ExternalArgument
             && raw_source.is_written(state, assumptions);
         return written.then(|| {
@@ -331,6 +336,7 @@ fn copied_padding(
     }
     if let Some(bytes) = bytes
         && let Some(unwritten) = memory.unwritten_padding_in(source, bytes)
+        && let unwritten = without_defined_bytes(state, source, unwritten, assumptions)
         && unwritten.iter().all(|&(offset, length)| {
             memory.may_leave_unwritten(&destination.offset_by_bytes(offset), length)
         })
@@ -361,6 +367,39 @@ fn copied_padding(
                 rest: None,
             }),
     )
+}
+
+/// The `gaps` from `source` on, less each byte a fact states `defined`, as a
+/// callee's `ensures` may. A long gap is kept whole.
+fn without_defined_bytes(
+    state: &ExecutionState,
+    source: &Address,
+    gaps: Vec<(u32, u32)>,
+    assumptions: &PureFactContext,
+) -> Vec<(u32, u32)> {
+    const BYTEWISE_LIMIT: u32 = 64;
+    if !assumptions.has_memory_read_defined_facts() {
+        return gaps;
+    }
+    let point = state.memory_point();
+    let mut left = Vec::with_capacity(gaps.len());
+    for (offset, length) in gaps {
+        if length > BYTEWISE_LIMIT {
+            left.push((offset, length));
+            continue;
+        }
+        for byte in offset..offset + length {
+            if !assumptions.has_memory_read_defined_evidence(
+                state.memory(),
+                &point,
+                &source.offset_by_bytes(byte),
+                ProgramType::UInt8,
+            ) {
+                left.push((byte, 1));
+            }
+        }
+    }
+    left
 }
 
 /// The padded objects a call lends out. Its contract promises their fields

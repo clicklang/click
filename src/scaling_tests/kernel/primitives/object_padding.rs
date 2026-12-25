@@ -88,3 +88,47 @@ fn placing_a_written_index_is_bounded() {
         assert_eq!(work(depth), expected, "{depth}");
     }
 }
+
+#[test]
+fn a_store_visits_each_name_of_its_object_once() {
+    let work = |names: u64, unrelated: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (mut memory, start) = opened(None);
+        let equal = |left: Address, right: Address| {
+            Proposition::condition_is(
+                StoredConditionTerm::written_pointer_equal(
+                    &Pointer::new(left, ProgramType::UInt8.ptr()),
+                    &Pointer::new(right, ProgramType::UInt8.ptr()),
+                ),
+                true,
+            )
+        };
+        let mut assumptions = PureFactContext::new();
+        for id in 0..names {
+            assumptions =
+                assumptions.assume_proposition(equal(parameter(75_000 + id), start.clone()));
+        }
+        for id in 0..unrelated {
+            assumptions = assumptions.assume_proposition(equal(
+                parameter(76_000 + 2 * id),
+                parameter(76_001 + 2 * id),
+            ));
+        }
+        let gap = start.offset_by_bytes(1);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            memory.write_padding_under_every_name(&gap, 1, &assumptions);
+        });
+        assert!(!meets(&memory, &gap, 1));
+        work
+    };
+    let (one, two) = (work(1, 1), work(2, 1));
+    for names in [16, 64] {
+        assert!(
+            work(names, 1) <= one + (two - one) * (names as usize - 1),
+            "{names}"
+        );
+    }
+    for unrelated in [16, 256] {
+        assert_eq!(work(4, unrelated), work(4, 1), "{unrelated}");
+    }
+}
