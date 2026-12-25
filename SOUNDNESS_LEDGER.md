@@ -2889,3 +2889,4 @@ generated in resource bodies. Speed not measured.
 - 21:25 (real, 12-25): USER told lane 27 directly it may push; 368 = draft PR #7996 30ae3e931e; waits CI, attack (lane 26 after #7994), cJSON (lane 1). #7992 panic = older master defect exposed; repairs in progress.
 - 21:32 (real, 12-25): #7988 MERGED (356). #7989: lane 4 merge 8c9c00c606 pushed, gate running; then update PR branch+text.
 - 21:40 (real, 12-25): 46/95 head 3a3e48a452 REGRESSION: struct padding lent back counts written -> lane 13 RESUMED to fix; lane 12 idle until lane 17's head. #7996 CI green. 370 go-ahead resent.
+- 21:41 (real, 12-25): #7994 cJSON 33/33, +0.0002%. Lane 1 on #7996.
