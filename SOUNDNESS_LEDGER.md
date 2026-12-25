@@ -460,6 +460,7 @@ local libc++ copy, which is not included.
 | 354 | 27 | a function with `owns uninitialized(p[0..1])` lets an extern take and return the bytes unwritten; it verifies, and its caller still reads `*p` as written | needs an `extern`; lending as uninitialized is assumed to keep initialization | on master f2cd06594b | probably DUPLICATE of 335 (extern form), lane 3 confirms |
 | 355 | 11 | SEVERE, closed safe Rust `0 == 1`: a promise added in an instance's trait block (`trait Keep<i32>`) is never checked against a generic `impl<T> Keep<T> for Echo`, but callers rely on it (static and dyn) | with a concrete impl it is refused | on master 7cd2653e01 and aeb20f2746 | OPEN, lane 11 finding the cause |
 | 356 | 18 | a plain Rust struct holding a `Vec` drops it, but Click treats the struct as owning nothing, so `fn g(v: Vec<u32>) { let w = W { v }; }` verifies with `owns Vec<u32>(v)`: a freed vector is handed back | safe Rust, no extern; no wrong value shown yet | on master 7cd2653e01 (rust_type_resources.rs `owned`, charon.rs `drops_abstractly`) | OPEN, lane 18 fix +64/-40 local -> USER (2 losses) |
+| 357 | 28 | an `unsigned long` struct index of 2^63 or more is cast to int64 before it is multiplied by the size, unchecked, so `(p + (0 - 1ul))->b = 4` is accepted though undefined (`widened_stride`, src/languages/c/syntax.rs:2637) | no wrong value found; undefined behaviour accepted; eight forms | on master 5e1a9ab2 | OPEN, lane 28 design after 337 and 339 |
 
 ## Large findings
 
@@ -2658,3 +2659,4 @@ generated in resource bodies. Speed not measured.
 - 13:05 (real, 12-25): lane 19: six-way 6643b5a4 82/83 nightly Rust (1 is master's), stack repair on top 2,854 KiB free. Lane 19 now builds ALL ELEVEN in landing order and pushes the merged tree.
 - 13:06 (real, 12-25): 351 option A prototype done: ~110 kernel lines, 36->0 false, no existing proof lost, gate ok, json-c 8/8; reverses a unit test; 2 small losses; lands after 350 -> next USER list (notification 7a87fb4f).
 - 13:07 (real, 12-25): lane 17 merge with 443d0b9f7a done: instance-moments-on-lane-5.patch at 88e3357180 (claude/soundness-17-allocation), no soundness problem, 7 combined false refused, Bitcoin 15/15 same as master; no conflict with #7956/#7938. USE THIS PATCH if lane 5 lands first.
+- 13:07 (real, 12-25): row 357 filed (lane 28). 337 new head coming (narrowing casts). 339 gate ok on master, merging with 6908dc0935.
