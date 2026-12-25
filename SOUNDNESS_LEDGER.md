@@ -2688,3 +2688,4 @@ generated in resource bodies. Speed not measured.
 - 13:59 (real, 12-25): C crash fixes READY 1dd6692db9 (claude/soundness-05-narrow-operand-crashes) +77/-50, gate ok -> next USER list. Lane 5 main fix gate running with 388d980d42.
 - 14:00 (real, 12-25): lane 14: follow-up does NOT mend the 9 counted-resource losses; item 8 added to #7710 body. RECOMMEND to user: hold #7710 for lane 10's pairing repair, land the other ten.
 - 14:06 (real, 12-25): row 360 filed (lane 2, found attacking the combination).
+- 14:09 (real, 12-25): row 356 fix READY (lane 18, attacks/lane-18/struct-vector/fix.patch on claude/soundness-18-concurrency) +75/-46, gate 11,124 ok; two losses (Option<Vec>/Result field needs fold; struct with Vec + own Drop refused); lane 23 attacks -> next USER list. #7956 library sweep COMPLETE: 2,290 programs, 1 difference (false claim refused). Row 86 note: after drop(a) new Box address differs from a's, unobservable in Rust.
