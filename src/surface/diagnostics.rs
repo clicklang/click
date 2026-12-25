@@ -6219,7 +6219,11 @@ fn describe_struct_member_from(
 }
 
 fn diagnostic_c_type_byte_width(interface_type: InterfaceType, pointer_width: u32) -> i64 {
-    let width = interface_type.to_kernel_type().byte_width();
+    let ty = interface_type.to_kernel_type();
+    if matches!(ty, ProgramType::Parameter(parameter) if parameter.has_abstract_size()) {
+        return 0;
+    }
+    let width = ty.byte_width();
     i64::from(if width == 0 { pointer_width } else { width })
 }
 
@@ -6230,8 +6234,15 @@ pub(super) fn diagnostic_parameter_element_width(
         return i64::from(width);
     }
     let ty = parameter.interface_type().to_kernel_type();
-    if let Some(element) = ty.pointee_type().filter(|ty| ty.is_pointer()) {
-        return i64::from(element.byte_width());
+    if let Some(element) = ty.pointee_type() {
+        if element.is_pointer() {
+            return i64::from(element.byte_width());
+        }
+        // The size of a type parameter differs between its instances, so an
+        // address inside its object is spelled in bytes.
+        if matches!(element, ProgramType::Parameter(parameter) if parameter.has_abstract_size()) {
+            return 0;
+        }
     }
     // A pointer to (or array of) one scalar type is indexed by that scalar's
     // width, whatever the pointer itself occupies.

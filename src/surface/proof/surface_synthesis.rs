@@ -13818,7 +13818,7 @@ fn synthesize_parameter_indexed_load(
             {
                 return None;
             }
-            let index = synthesis_element_index(pointer, base, value_type.byte_width())?;
+            let index = synthesis_element_index(pointer, base, element_step(value_type))?;
             if !pointer_indices::byte_index_is_load_free(index.operand_view()) {
                 return None;
             }
@@ -13887,7 +13887,7 @@ fn synthesize_local_indexed_load(
         {
             return None;
         }
-        let element_width = element_type.byte_width();
+        let element_width = element_step(element_type);
         let index = synthesis_element_index(pointer, base, element_width)?;
         // This candidate is for ordinary `local[index]` forms. If the
         // derived index itself reads memory, trying to synthesize that load
@@ -14135,7 +14135,7 @@ fn call_result_pointer_expression(
         ) {
             return None;
         }
-        Some((region, result.program_type().pointee_width()?))
+        Some((region, element_step(result.program_type().pointee_type()?)))
     })?;
     let index = synthesis_element_index(pointer, &base, width)?;
     Some(SyntaxTerm::Add(
@@ -14679,8 +14679,29 @@ fn parameter_element_size(parameter: &ImportedParameter) -> Option<crate::kernel
     if element.record_name().is_some() {
         return parameter.struct_layout().map(|layout| layout.size());
     }
+    if has_no_known_step(element) {
+        return Some(crate::kernel::LayoutSize::Bytes(0));
+    }
     let width = element.byte_width();
     (width != 0).then_some(crate::kernel::LayoutSize::Bytes(width))
+}
+
+/// Whether a pointer to `element` has no step an index can count by: the
+/// size of a type parameter differs between its instances, and the width its
+/// values stand in at is not that size. An address inside such an object is
+/// spelled in bytes.
+fn has_no_known_step(element: ProgramType) -> bool {
+    matches!(element, ProgramType::Parameter(parameter) if parameter.has_abstract_size())
+}
+
+/// The bytes a pointer to `element` steps by, or zero when it has no known
+/// step ([`has_no_known_step`]).
+fn element_step(element: ProgramType) -> u32 {
+    if has_no_known_step(element) {
+        0
+    } else {
+        element.byte_width()
+    }
 }
 
 /// A pointer into a parameter's object, `p + k`, at the parameter's element
@@ -14956,9 +14977,9 @@ fn local_element_name(
     // (`design/rust-slice-values.md`, step 4b).
     let slice_element = base.program_type().slice_element();
     let element_width = match slice_element {
-        Some(element) => element.byte_width(),
+        Some(element) => element_step(element),
         None => match base.program_type().pointee_type() {
-            Some(pointee) => pointee.byte_width(),
+            Some(pointee) => element_step(pointee),
             // A `void *` local has no element stride; it names exactly its
             // own value.
             None => {
@@ -17001,7 +17022,7 @@ fn synthesize_surface_pointer_expression_routes(
         if matches!(read.displacement.view(), OffsetView::Constant(0)) {
             return Some(base);
         }
-        let width = value_type.pointee_width()?;
+        let width = element_step(value_type.pointee_type()?);
         return synthesize_element_additions(
             base,
             pointer,
@@ -17019,7 +17040,7 @@ fn synthesize_surface_pointer_expression_routes(
         }
         let origin = pointer.with_offset(AddressOffset::constant(0));
         if matches!(pointer.offset.view(), OffsetView::Add(..)) {
-            let width = spelled_type.pointee_width()?;
+            let width = element_step(spelled_type.pointee_type()?);
             return synthesize_element_additions(
                 base,
                 pointer,
@@ -17030,7 +17051,8 @@ fn synthesize_surface_pointer_expression_routes(
             );
         }
         // Element arithmetic at the declaration's pointee width.
-        if let Some(width) = spelled_type.pointee_width().filter(|width| *width != 0)
+        if let Some(width) = spelled_type.pointee_type().map(element_step)
+            && width != 0
             && let Some(index) = synthesis_element_index(pointer, &origin, width)
         {
             let index = raise_pointer_index(&index, &pointer.offset)?;
