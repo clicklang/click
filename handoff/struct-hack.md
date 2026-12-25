@@ -4,7 +4,10 @@ Row 350 refuses a contract that owns, views or claims part of a member its
 block cuts short. `struct-hack-prototype.patch` tries to keep that code: a
 clause gives, and its caller owes, only the bytes of its range.
 
-- Base: ed28584d6d + `row-350.patch` + the row 351 patch. Not a finished change.
+With row 350 alone the callee still draws the false conclusions below. That is
+sound there, because every caller must show the whole member.
+
+- Base: ed28584d6d + `row-350.patch` + `row-351.patch`. Not a finished change.
 - Known hole: `C_hq` and `C_hqlocal` are accepted. The cause is not known.
 - Newly lost: `requires q == &n->s; requires defined(&n->s)`, then `q->b + 3`.
 - `H_defz` and `H_defzuse` stay refused: a claim about a nested member covers

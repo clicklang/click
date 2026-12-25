@@ -1,0 +1,531 @@
+From 1dec5bd758e57293f94fda54946f44386699aca2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 13:33:41 +0000
+Subject: [PATCH] Ask for evidence before moving a pointer that equals a member
+
+`requires q == n->z` gives `q` the bounds of member z. The clause only names
+z, so nobody has shown that the object at `n` holds it, yet C could move `q`
+up to z's end. C now also needs evidence that the member is there: a claim
+about it or about the position, memory held, or the size of a known block.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43Jy2UvXTEtckuHQe8S
+---
+ ...equal_to_a_shown_member_reaches_its_end.md |  49 +++++++
+ ..._member_does_not_reach_its_end_rejected.md |  26 ++++
+ src/kernel/assumptions/pointer_domains.rs     |   5 +
+ src/kernel/equality_graph.rs                  |  11 ++
+ src/kernel/equality_graph/terms/congruence.rs |  18 ++-
+ src/kernel/eval/operators.rs                  | 136 +++++++++++++++---
+ .../eval/unknown_pointer_formation_tests.rs   |   2 +-
+ .../kernel/eval/operators/pointer_domains.rs  |  70 +++++++--
+ 8 files changed, 277 insertions(+), 40 deletions(-)
+ create mode 100644 mdtests/a_pointer_equal_to_a_shown_member_reaches_its_end.md
+ create mode 100644 mdtests/a_pointer_equal_to_an_unshown_member_does_not_reach_its_end_rejected.md
+
+diff --git a/mdtests/a_pointer_equal_to_a_shown_member_reaches_its_end.md b/mdtests/a_pointer_equal_to_a_shown_member_reaches_its_end.md
+new file mode 100644
+index 0000000000..017e9bf503
+--- /dev/null
++++ b/mdtests/a_pointer_equal_to_a_shown_member_reaches_its_end.md
+@@ -0,0 +1,49 @@
++# A pointer equal to a member the state knows reaches its end
++
++The evidence may be a claim about the member, a claim about the pointer, or
++memory held.
++
++```c filename=run.c
++struct b { int x; int z[6]; int w; };
++
++int claimed(struct b *n, int *q) {
++    int *y = q + 6;
++    return 0;
++}
++
++int positioned(struct b *n, int *q) {
++    int *y = q + 6;
++    return 0;
++}
++
++int held(struct b *n, int *q) {
++    int *y = q + 6;
++    return 0;
++}
++```
++
++```click
++verifying "run.c";
++
++int32 claimed(struct b* n, int32* q) {
++    requires q == n->z;
++    requires defined(n->z);
++    ensures result == 0;
++}
++
++int32 positioned(struct b* n, int32* q) {
++    requires q == n->z;
++    requires defined(q + 6);
++    ensures result == 0;
++}
++
++int32 held(struct b* n, int32* q) {
++    requires q == n->z;
++    views n->z;
++    ensures result == 0;
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_pointer_equal_to_an_unshown_member_does_not_reach_its_end_rejected.md b/mdtests/a_pointer_equal_to_an_unshown_member_does_not_reach_its_end_rejected.md
+new file mode 100644
+index 0000000000..bae58e37b8
+--- /dev/null
++++ b/mdtests/a_pointer_equal_to_an_unshown_member_does_not_reach_its_end_rejected.md
+@@ -0,0 +1,26 @@
++# A pointer equal to a member nobody showed does not reach its end
++
++`q == n->z` says where `q` points and which member it is confined to. It does
++not say that the object at `n` is long enough to hold `z`.
++
++```c filename=run.c
++struct b { int x; int z[6]; int w; };
++
++int f(struct b *n, int *q) {
++    int *y = q + 6;
++    return 0;
++}
++```
++
++```click
++verifying "run.c";
++
++int32 f(struct b* n, int32* q) {
++    requires q == n->z;
++    ensures result == 0;
++}
++```
++
++```expect
++fail: pointer arithmetic left the pointed-to object
++```
+diff --git a/src/kernel/assumptions/pointer_domains.rs b/src/kernel/assumptions/pointer_domains.rs
+index 943f58deb8..f931af6f36 100644
+--- a/src/kernel/assumptions/pointer_domains.rs
++++ b/src/kernel/assumptions/pointer_domains.rs
+@@ -76,6 +76,11 @@ impl PureFactContext {
+         self.equality_graph.opaque_pointer_domain(origin)
+     }
+ 
++    /// The object that the pointer supplying `origin`'s bounds came from.
++    pub(in crate::kernel) fn opaque_bounds_provenance(&self, origin: &Address) -> Option<Address> {
++        self.equality_graph.opaque_bounds_provenance(origin)
++    }
++
+     /// Match the held resource's carrier, or check a particular access against
+     /// an admitted domain for the required pointer. Supplier coverage and
+     /// ownership are checked separately. Callers also accept a holding of the
+diff --git a/src/kernel/equality_graph.rs b/src/kernel/equality_graph.rs
+index a0c4a4073f..cb8ee725cc 100644
+--- a/src/kernel/equality_graph.rs
++++ b/src/kernel/equality_graph.rs
+@@ -968,6 +968,17 @@ impl EqualityGraph {
+             .opaque_pointer_domain(origin)
+     }
+ 
++    /// The object a pointer was selected from, whose bounds an equality gave
++    /// to the opaque domain `origin`.
++    pub(in crate::kernel) fn opaque_bounds_provenance(&self, origin: &Address) -> Option<Address> {
++        self.state
++            .lock()
++            .expect("equality graph")
++            .terms
++            .opaque_bounds_witness(origin)
++            .map(|witness| witness.provenance().clone())
++    }
++
+     #[cfg(test)]
+     pub(in crate::kernel) fn bounds_owner_is_root(&self, origin: &Address) -> bool {
+         let mut state = self.state.lock().expect("equality graph");
+diff --git a/src/kernel/equality_graph/terms/congruence.rs b/src/kernel/equality_graph/terms/congruence.rs
+index 0552fb56cc..04438d8b07 100644
+--- a/src/kernel/equality_graph/terms/congruence.rs
++++ b/src/kernel/equality_graph/terms/congruence.rs
+@@ -2062,15 +2062,19 @@ impl TermClasses {
+         origin: &crate::kernel::Address,
+     ) -> crate::kernel::assumptions::PointerDomain {
+         use crate::kernel::assumptions::PointerDomain;
++        self.opaque_bounds_witness(origin)
++            .map_or(PointerDomain::Unknown, PointerDomain::intrinsic)
++    }
++
++    /// The admitted pointer whose bounds the opaque domain `origin` shares.
++    pub(in crate::kernel::equality_graph) fn opaque_bounds_witness(
++        &self,
++        origin: &crate::kernel::Address,
++    ) -> Option<&crate::kernel::Pointer> {
+         crate::instrumentation::record_deterministic_work(1);
+         let origin = self.read_domains.representative(origin);
+-        let Some(node) = self.bounds_origin_nodes.get(&origin) else {
+-            return PointerDomain::Unknown;
+-        };
+-        let Some(witness) = self.bounds_values.get(&self.root(*node)) else {
+-            return PointerDomain::Unknown;
+-        };
+-        PointerDomain::intrinsic(witness)
++        let node = self.bounds_origin_nodes.get(&origin)?;
++        self.bounds_values.get(&self.root(*node))
+     }
+ 
+     /// Only a complete pointer-value equality can connect an opaque bounds
+diff --git a/src/kernel/eval/operators.rs b/src/kernel/eval/operators.rs
+index b7c4cd2b36..91c5b50aea 100644
+--- a/src/kernel/eval/operators.rs
++++ b/src/kernel/eval/operators.rs
+@@ -4295,14 +4295,7 @@ fn pointer_offset_by_elements_paths(
+     }
+ 
+     // A pointer into a subobject stays in it, one past its end included.
+-    match subobject_formation_guards(
+-        &value,
+-        &checked,
+-        &facts,
+-        &obligations,
+-        assumptions,
+-        state.resources(),
+-    ) {
++    match subobject_formation_guards(&value, &checked, &facts, &obligations, assumptions, state) {
+         Ok(subobject) => guards.extend(subobject),
+         Err(()) => {
+             owed.push(ExpressionPath {
+@@ -4403,14 +4396,7 @@ pub(in crate::kernel) fn pointer_offset_by_bytes_paths(
+     let Some(mut guards) = address_base_bounds(state, &result, 1, assumptions) else {
+         return Vec::new();
+     };
+-    match subobject_formation_guards(
+-        &value,
+-        &result,
+-        &facts,
+-        &obligations,
+-        assumptions,
+-        state.resources(),
+-    ) {
++    match subobject_formation_guards(&value, &result, &facts, &obligations, assumptions, state) {
+         Ok(subobject) => guards.extend(subobject),
+         Err(()) => {
+             return vec![ExpressionPath {
+@@ -7779,7 +7765,7 @@ fn subobject_formation_guards(
+     facts: &ExecutionFacts,
+     obligations: &[ProofObligation],
+     assumptions: &PureFactContext,
+-    resources: &ResourceContext,
++    state: &ExecutionState,
+ ) -> Result<Vec<PointerFormationGuard>, ()> {
+     if assumptions.claims_member_coverage() {
+         // A definedness claim states the position, whether or not this state
+@@ -7817,7 +7803,8 @@ fn subobject_formation_guards(
+         {
+             return Ok(Vec::new());
+         }
+-        return resources
++        return state
++            .resources()
+             .permits_designated_pointer_position(
+                 result,
+                 value.address(),
+@@ -7827,6 +7814,13 @@ fn subobject_formation_guards(
+             .then(Vec::new)
+             .ok_or(());
+     };
++    if result != value.address()
++        && !assumptions.should_assume_entry_clause_spans()
++        && !crate::kernel::eval::SpecificationAccessScope::is_active()
++        && !selected_bounds_are_shown(value, &bounds, result, 0, context, state)
++    {
++        return Err(());
++    }
+     // Address equality establishes position without changing the bounds.
+     if subobject_bounds_proven(result, &bounds, 0, facts, obligations, assumptions) {
+         return Ok(Vec::new());
+@@ -7837,6 +7831,56 @@ fn subobject_formation_guards(
+     }
+ }
+ 
++/// Whether the object holds all of the member `bounds` select, or at least the
++/// `bytes` at `position`. Selecting a member showed it for a pointer that
++/// carries the bounds itself. An equality such as `q == n->z` gives `q` the
++/// bounds of a member that a specification only named, so there the state must
++/// know it: from a claim about `q`, from one about the object the member was
++/// selected from, or from memory held.
++fn selected_bounds_are_shown(
++    value: &Pointer,
++    bounds: &SubobjectBounds,
++    position: &Address,
++    bytes: u32,
++    context: &PureFactContext,
++    state: &ExecutionState,
++) -> bool {
++    if value.bounds().is_some() || context.opaque_pointer_covers(value, position, bytes) {
++        return true;
++    }
++    let start = bounds.start();
++    let block = Address::new(start.base.clone(), AddressOffset::constant(0));
++    bounds
++        .width_operand()
++        .word32_constant()
++        .is_some_and(|width| {
++            value
++                .bounds_owner()
++                .and_then(|owner| context.opaque_bounds_provenance(owner))
++                .is_some_and(|owner| context.opaque_domain_covers(&owner, &owner, start, width))
++                || state
++                    .resources()
++                    .permits_designated_storage_read(start, None, width, context)
++                || state
++                    .memory()
++                    .block_allocation_size(&start.base)
++                    .is_some_and(|size| {
++                        symbolic_field_within_bounds(
++                            start,
++                            &block,
++                            size.byte_operand(),
++                            width.into(),
++                        )
++                    })
++        })
++        || state.resources().permits_designated_pointer_position(
++            position,
++            value.address(),
++            value.access_provenance(),
++            context,
++        )
++}
++
+ /// The conditions that hold exactly when the `bytes` bytes at `pointer` lie in
+ /// `bounds`; no bytes may lie one past their end. An address is an exact integer sum, so the bounds'
+ /// start cancels summand by summand, and one remaining index `x` of stride
+@@ -8006,6 +8050,7 @@ pub(in crate::kernel) fn pointer_position_claims(
+     if result == pointer.address() {
+         return Some(Vec::new());
+     }
++    let mut shown = Vec::new();
+     let guards = match assumptions.pointer_domain(pointer) {
+         PointerDomain::Unknown => {
+             return Some(pointer.opaque_position_fact(result).into_iter().collect());
+@@ -8014,6 +8059,9 @@ pub(in crate::kernel) fn pointer_position_claims(
+             // A block may end inside a member the C program selected from it.
+             let mut guards = subobject_position_guards(result, 0, &bounds)?;
+             guards.extend(address_base_bounds(state, result, byte_width, assumptions)?);
++            if !selected_bounds_are_shown(pointer, &bounds, result, 0, assumptions, state) {
++                shown.extend(pointer.opaque_position_fact(result));
++            }
+             guards
+         }
+         PointerDomain::Root => address_base_bounds(state, result, byte_width, assumptions)?,
+@@ -8022,6 +8070,7 @@ pub(in crate::kernel) fn pointer_position_claims(
+         guards
+             .into_iter()
+             .map(|guard| Proposition::condition_is(guard.condition, guard.value))
++            .chain(shown)
+             .collect(),
+     )
+ }
+@@ -8061,7 +8110,12 @@ pub(in crate::kernel) fn subobject_paths(
+     let path_context = (domain == crate::kernel::assumptions::PointerDomain::Unknown)
+         .then(|| assumptions_with_path_context(assumptions, &facts, &obligations));
+     let context = path_context.as_ref().unwrap_or(assumptions);
+-    if context.pointer_domain(&pointer) == crate::kernel::assumptions::PointerDomain::Unknown
++    let domain = if path_context.is_some() {
++        context.pointer_domain(&pointer)
++    } else {
++        domain
++    };
++    if domain == crate::kernel::assumptions::PointerDomain::Unknown
+         && pointer.bounds_owner().is_some()
+     {
+         if assumptions.claims_member_coverage() {
+@@ -8114,9 +8168,29 @@ pub(in crate::kernel) fn subobject_paths(
+             }
+         }
+     }
++    if let crate::kernel::assumptions::PointerDomain::Selected(bounds) = &domain
++        && !selected_bounds_are_shown(&pointer, bounds, pointer.address(), width, context, state)
++        && let Some(required) = member_coverage(&pointer, width)
++    {
++        if assumptions.claims_member_coverage() {
++            obligations.push(ProofObligation::new(required));
++        } else if assumptions.assumes_clause_places() {
++            facts.push(ExecutionPureFact::new(required));
++        } else if assumptions.owes_clause_places()
++            || !(assumptions.should_assume_entry_clause_spans()
++                || crate::kernel::eval::SpecificationAccessScope::is_active())
++        {
++            return vec![ExpressionPath {
++                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SubobjectAccess {
++                    required: Box::new(required),
++                }),
++                facts,
++                obligations,
++            }];
++        }
++    }
+     if assumptions.claims_member_coverage()
+-        && let crate::kernel::assumptions::PointerDomain::Selected(bounds) =
+-            context.pointer_domain(&pointer)
++        && let crate::kernel::assumptions::PointerDomain::Selected(bounds) = &domain
+     {
+         // Known bounds are claimed as opaque ones are: stated, not decided.
+         if !symbolic_field_within_bounds(
+@@ -8125,7 +8199,7 @@ pub(in crate::kernel) fn subobject_paths(
+             bounds.width_operand(),
+             width.into(),
+         ) {
+-            let Some(guards) = subobject_position_guards(pointer.address(), width, &bounds) else {
++            let Some(guards) = subobject_position_guards(pointer.address(), width, bounds) else {
+                 return vec![ExpressionPath {
+                     outcome: ExpressionOutcome::RuntimeError(
+                         RuntimeError::ElementAddressDefinedness,
+@@ -8158,7 +8232,7 @@ pub(in crate::kernel) fn subobject_paths(
+     let mut guards = Vec::new();
+     let claims = assumptions.claims_member_coverage();
+     if (claims || assumptions.owes_clause_places() && !assumptions.assumes_clause_places())
+-        && context.pointer_domain(&pointer) != crate::kernel::assumptions::PointerDomain::Unknown
++        && domain != crate::kernel::assumptions::PointerDomain::Unknown
+     {
+         let Some(bounds) = block_member_guards(state, pointer.address(), width, context) else {
+             return vec![ExpressionPath {
+@@ -8664,6 +8738,22 @@ mod pointer_domain_tests {
+             true,
+         );
+         let state = ExecutionState::new();
++        // The equality names the bounds. That the object holds them is
++        // separate evidence.
++        let named = pointer_offset_by_bytes_paths(
++            &state,
++            value.clone(),
++            4,
++            ExecutionFacts::new(),
++            Vec::new(),
++            &facts,
++        );
++        assert!(
++            named
++                .iter()
++                .all(|p| !matches!(p.outcome, ExpressionOutcome::Value(_)))
++        );
++        let facts = facts.assume_proposition(member_coverage(&value, 4).unwrap());
+         let next = pointer_offset_by_bytes_paths(
+             &state,
+             value.clone(),
+diff --git a/src/kernel/eval/unknown_pointer_formation_tests.rs b/src/kernel/eval/unknown_pointer_formation_tests.rs
+index cedd3f91d6..2dcc2290d1 100644
+--- a/src/kernel/eval/unknown_pointer_formation_tests.rs
++++ b/src/kernel/eval/unknown_pointer_formation_tests.rs
+@@ -39,7 +39,7 @@ fn permits_at(
+         &ExecutionFacts::new(),
+         &[],
+         facts,
+-        resources,
++        &ExecutionState::new().with_resource_context(resources.clone()),
+     )
+     .is_ok_and(|guards| {
+         guards.iter().all(|guard| {
+diff --git a/src/scaling_tests/kernel/eval/operators/pointer_domains.rs b/src/scaling_tests/kernel/eval/operators/pointer_domains.rs
+index 8d42ac3548..8a2bcf6d33 100644
+--- a/src/scaling_tests/kernel/eval/operators/pointer_domains.rs
++++ b/src/scaling_tests/kernel/eval/operators/pointer_domains.rs
+@@ -21,6 +21,7 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
+                 })
+                 .collect::<Vec<_>>()
+                 .into();
++            let state = ExecutionState::new();
+             let before = crate::kernel::reasoning::path_facts::context_rebuild_entries();
+             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+                 assert!(
+@@ -34,18 +35,11 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
+                         &facts,
+                         &[],
+                         &context,
+-                        &ResourceContext::new()
++                        &state
+                     )
+                     .is_ok()
+                 );
+-                subobject_paths(
+-                    pointer,
+-                    4,
+-                    facts,
+-                    Vec::new(),
+-                    &context,
+-                    &ExecutionState::new(),
+-                )
++                subobject_paths(pointer, 4, facts, Vec::new(), &context, &state)
+             });
+             assert_eq!(
+                 crate::kernel::reasoning::path_facts::context_rebuild_entries() - before,
+@@ -127,3 +121,61 @@ fn member_claims_read_only_their_own_block() {
+         );
+     }
+ }
++
++/// Bounds an equality gave are checked against the evidence of their own
++/// object, however many other objects have claims of their own.
++#[test]
++fn bounds_from_an_equality_read_only_their_own_evidence() {
++    for shown in [true, false] {
++        let samples = [8u64, 32, 128, 512].map(|size| {
++            let _session = crate::kernel::VerificationSession::enter();
++            let object = |index: u64| {
++                Pointer::new(
++                    Address::symbolic(Variable(1_014_000 + index)),
++                    ProgramType::Int32.ptr(),
++                )
++            };
++            let member = |object: &Pointer| {
++                object
++                    .clone()
++                    .with_address(object.address().offset_by_bytes(4))
++            };
++            let mut facts = PureFactContext::new();
++            for index in 2..size + 2 {
++                facts =
++                    facts.assume_proposition(member_coverage(&member(&object(index)), 24).unwrap());
++            }
++            let owner = object(0);
++            let value = object(1);
++            let selected = member(&owner);
++            if shown {
++                facts = facts.assume_proposition(member_coverage(&selected, 24).unwrap());
++            }
++            let bounds = SubobjectBounds::constant(selected.address().clone(), 24);
++            facts = facts.assume_condition_field(
++                StoredConditionTerm::reduced_pointer_equal(
++                    &value.clone(),
++                    &selected.with_bounds(Some(bounds)),
++                ),
++                true,
++            );
++            let state = ExecutionState::new();
++            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
++                subobject_formation_guards(
++                    &value,
++                    &value.address().offset_by_bytes(24),
++                    &ExecutionFacts::new(),
++                    &[],
++                    &facts,
++                    &state,
++                )
++            });
++            assert_eq!(result.is_ok(), shown, "size={size}");
++            work
++        });
++        assert!(
++            samples.iter().all(|work| *work <= samples[0] + 16),
++            "shown={shown}: {samples:?}"
++        );
++    }
++}
+-- 
+2.43.0
+
