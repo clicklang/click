@@ -1158,6 +1158,15 @@ theorem equal_snapshots_decode_alike(p: int32*, q: int32*, u: uint32*, v: uint32
     }
 }
 
+theorem snapshots_hold_equal_bytes(a: uint8[], b: uint8[], n: uint64, i: uint64) {
+    requires i < n;
+    requires representation(a[0..n]) == representation(b[0..n]);
+    ensures a[i] == b[i] by {
+        apply(bytes::representation_byte(a, b, 0u64, n, i));
+        close();
+    }
+}
+
 theorem representation_from(a: uint8[], k: uint64, n: uint64) {
     requires k <= k + n;
     ensures representation(a + k, 0u64, n) == representation(a, k, k + n) by {

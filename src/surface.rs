@@ -779,12 +779,12 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/permutation.click"),
     ),
     (
-        "library/bytes.click",
-        include_str!("../library/bytes.click"),
-    ),
-    (
         "library/integer.click",
         include_str!("../library/integer.click"),
+    ),
+    (
+        "library/bytes.click",
+        include_str!("../library/bytes.click"),
     ),
     (
         "library/range.click",
