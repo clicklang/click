@@ -2427,3 +2427,4 @@ generated in resource bodies. Speed not measured.
 - 05:33 (real, 12-25): USER "Yes to each": #7938 at +294/-58, narrow 327 (three gaps, arr[1]/arr[2] cost), #7950 with audit entry, design D (+35/-19) for the speed test; each once checks clean. #7950 auto-merge ON.
 - 05:36 (real, 12-25): expanded_roundtrip_marginal... flaky on master 23ad8152 (2 of 5, counts vary) -> lane 15 work-count fix. Lane 29 next: attack narrow 327.
 - 05:37 (real, 12-25): lane 11 combined d2f9a34436: 929 programs clean; full Rust ~06:00. Row 335 also: fold(box(q)) over memory handed back unwritten (needs assumed contract) -> lane 3. 327 head fd2b537cda pushed (~60 src); lane 29 attacks it.
+- 05:38 (real, 12-25): lane 11 full Rust suite on combined: 585/588, only the 3 Stack::pop fail; adler2+rust_slice repaired by #7950.
