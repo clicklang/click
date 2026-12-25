@@ -68,8 +68,16 @@ object`, while `p + 4`, `p + 0`, and `p + i` under
 `requires 0 <= i and i <= 4` verify
 (`mdtests/pointer_arithmetic_within_a_viewed_range_is_accepted.md`). When the
 facts leave the bound open, the formation owes it as an obligation, the way a
-local array's bound is owed. A pointer whose object has no held range owes
-nothing at formation; the access through it is what is refused.
+local array's bound is owed. A pointer whose object has no held range cannot
+be displaced: hold a range of it, or state `requires defined(p + i)`, which
+each call shows.
+
+A byte view, `(unsigned char *)(void *)p`, and a `void *`, which steps by one
+byte, designate the whole block and follow the same rule
+(`mdtests/a_byte_view_of_an_unknown_object_owes_its_range_rejected.md`,
+`mdtests/defined_of_a_byte_view_is_shown_at_the_call.md`). Under
+`views p[0..n]` on an `int32 *`, a byte view may step up to `n * 4` bytes
+(`mdtests/a_byte_view_stays_in_a_held_element_range.md`).
 
 Rows of a two-dimensional array are checked for subscripts and row pointers,
 but not for an element pointer: after `int *p = &m[0][0];`, Click lets `p` run
@@ -242,7 +250,8 @@ needs a safety fact:
 - shifts need valid counts and representable results,
 - memory access needs viewable ranges and index bounds.
 - pointer arithmetic on a parameter needs the result inside a held `owns`,
-  `views`, or `viewable` range, its one-past end included.
+  `views`, or `viewable` range, its one-past end included, or a stated
+  `defined(p + i)`.
 - local reads need an assignment on every path that reaches them.
 - pointer comparisons, differences, truth tests, and integer conversions need
   the pointer's allocation to still be live.

@@ -341,11 +341,11 @@ arithmetic that left the object, and when one range is left undecided its
 bounds are owed as an obligation on the path where they fail; the normal path
 does not assume them. Only a range based in the pointer's own object judges
 it, so a range of `p` neither bounds nor refutes `q + i` under an alias
-`p == q`. Displacing by zero owes nothing, and
-a pointer whose object has no held range owes nothing at formation: the access
-through it is what is refused then. Element coordinates are compared with
-the range's own element width, so a byte pointer into an `int32` range is
-not bounded by that range.
+`p == q`. Displacing by zero owes nothing. A pointer whose object has no held
+range is refused any other displacement unless a `defined(p + i)` states it.
+Element coordinates are compared with the range's own element width. A pointer
+that keeps no member's bounds, such as a byte view, is compared in bytes, so
+an `int32` range of `n` elements holds the byte positions `0` to `n * 4`.
 
 Pointers into distinct live objects compare unequal under `==` and `!=`, with one
 exception. C11 6.5.9p6 lets a pointer one past the end of an object equal

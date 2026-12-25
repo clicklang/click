@@ -2288,6 +2288,12 @@ the same pointer does, such as `views q[0..1]`, `owns q->c` or `views p[0..n]`
 with `0 <= i and i <= n`, and so does a pointer to an object the state knows
 (`mdtests/defined_of_a_pointer_sum_claims_the_position.md`,
 `mdtests/a_member_address_requirement_is_shown_at_the_call_rejected.md`).
+For a byte view or a `void *`, as in `defined((y as (uint8 *)) + i)` and
+`defined(q + i)`, the claim is that the position lies in the pointer's block.
+`views y[0..n]` on an `int32 *` shows it for `0 <= i and i <= n * 4`
+(`mdtests/defined_of_a_byte_view_is_shown_at_the_call.md`). It says nothing of
+the bounds of a member the pointer designates
+(`mdtests/a_blocks_position_says_nothing_of_a_members_bounds_rejected.md`).
 Memory held only through a cast to another type does not bound the original
 pointer; state the requirement.
 
