@@ -6942,7 +6942,12 @@ fn a_value_of_abstract_type_is_separate_only_as_a_whole_object() {
             separate,
             "a `T` against {written:?} with {held:?} apart from it"
         );
-        assert!(apart.ranges_proven_disjoint_from_access(written, &object, 8));
+        // Eight bytes at the same address are held by the first eight, and by
+        // no object whose size is unknown.
+        assert_eq!(
+            apart.ranges_proven_disjoint_from_access(written, &object, 8),
+            !separate
+        );
     }
     let facts = PureFactContext::new();
     for (held, holds) in [(bytes(&object, 0, 8), false), (whole, true)] {
