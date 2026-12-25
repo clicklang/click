@@ -2563,3 +2563,4 @@ generated in resource bodies. Speed not measured.
 - 09:05 (real, 12-25): row 337 FINAL f246f8d68c (master 86c7faf888 merged): gate, scaling, Clippy (only master's 5), lane 27's 124 clean. Left: lane 27's last attack, USER Q1.
 - 09:05 (real, 12-25): nightly a_symbolic_sizeof_viewable_range...: stale expectation since #7917 (46a9cffe93), test-only repair ~6 lines (lane 15) -> next USER list; observing_one_composite fixed by design D (lane 2).
 - 09:07 (real, 12-25): lane 5's 443d0b9f7a cJSON 33/33, work units flat (+66 of 273M). Lane 1 next: cJSON on five-branch merge (7956+7710+337+338+lane 5), then ed28584d6d.
+- 09:07 (real, 12-25): row 337 HELD: lane 27: 0 false of ~4,100 but refuses correct struct copies at index +- whole element (a+i-1, a+i+j, p=a+1;p+k, shift-down loop). Lane 28 repairs; Q1 withdrawn from USER until then. Lane 1's merge includes f246f8d68c, fine for cJSON.
