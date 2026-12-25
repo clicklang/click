@@ -2861,6 +2861,27 @@ to show that the allocation is separate from the vector header. That
 [separation](tactics/index.md#preservation) lets the proof identify the
 header at exit with the header returned at the call's effect.
 
+The record examples in the same fixture exercise both kinds of loan.
+`read_right` copies one field through `&v[i]`. In
+`match old(v[i]) { Option::Some(p) => (result == old(p.right)), ... }`,
+the declared result of `vec::get<T>` supplies the element type, so the
+arm reads `right` at its offset in `Pair`. In `write_right`, the binding
+from `&mut v[i]` permits a store to `b.right`. The proof keeps `b.left`,
+the box pointer and every other slot unchanged. Neither field access
+requires `Pair: Copy`.
+
+For the call's separation facts, `memory((&p.left)[0..1])` names the
+bytes of one field value. This also works when `memory(p.left)` includes
+padding up to the next field. The same proof works if Rust reorders
+the fields, since their offsets come from the captured layout.
+
+`replace_marker` calls `inline_read` and then `update` on the same slot.
+The first call reborrows the mutable vector as shared. Its borrow ends
+before the second call, even when the copied argument is a zero-sized
+record. Expansion spells the value of this fieldless record as
+`borrowed_vectors::Marker {}`. A record with fields still requires each
+field exactly once.
+
 The importer saves the evaluated arguments and result of the index
 call. It invokes the library's `on_expiry` contract
 after the last use of the reference or a reborrow on each path. A mutable

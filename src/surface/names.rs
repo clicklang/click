@@ -158,12 +158,11 @@ pub(super) fn library_declarations() -> &'static BTreeMap<&'static str, Vec<TopL
     })
 }
 
-/// The positions of the `Integer` parameters of each Click library function
-/// and theorem that has any, by the name a reference to it resolves to.
+/// Parameter and result positions by the name a reference resolves to.
 /// Read from the library's tokens once per process.
-pub(super) fn library_integer_parameters()
--> &'static BTreeMap<String, super::parser::IntegerParameters> {
-    static POSITIONS: std::sync::OnceLock<BTreeMap<String, super::parser::IntegerParameters>> =
+pub(super) fn library_signature_positions()
+-> &'static BTreeMap<String, super::parser::SignaturePositions> {
+    static POSITIONS: std::sync::OnceLock<BTreeMap<String, super::parser::SignaturePositions>> =
         std::sync::OnceLock::new();
     POSITIONS.get_or_init(|| {
         let mut positions = BTreeMap::new();
@@ -177,10 +176,10 @@ pub(super) fn library_integer_parameters()
                 ) {
                     continue;
                 }
-                if let Some(integers) =
-                    super::parser::written_integer_parameters(tokens, declaration.at + 1)
+                if let Some(signature) =
+                    super::parser::written_signature_positions(tokens, declaration.at + 1)
                 {
-                    positions.insert(resolved_name(identity, &declaration.name), integers);
+                    positions.insert(resolved_name(identity, &declaration.name), signature);
                 }
             }
         }

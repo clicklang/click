@@ -4700,6 +4700,10 @@ pub(super) fn decode_with_interfaces(
             .collect();
         temporaries::substitute_literals(&mut locals, &mut blocks, &temporaries, &parameter_types);
         temporaries::bind_component_places(&mut locals, &mut blocks, &temporaries);
+        // Remove an adjacent transfer to a call's final argument before
+        // folding its earlier arguments. Otherwise the copy in f(&*v, x)
+        // separates the reborrow from its sole read.
+        temporaries::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
         temporaries::substitute_pure_values(
             &mut locals,
             &mut blocks,
@@ -4715,7 +4719,6 @@ pub(super) fn decode_with_interfaces(
         temporaries::bind_range_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_slice_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_copied_slice_elements(&mut locals, &mut blocks, &temporaries);
-        temporaries::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
         temporaries::return_values(&mut locals, &mut blocks, &return_place);
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
         temporaries::fold_try_result_aliases(&mut locals, &mut blocks, &temporaries);

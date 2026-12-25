@@ -2324,7 +2324,13 @@ impl ProgramPoint {
             return None;
         }
         let last = node.steps.as_deref()?;
-        if !last.contiguous || last.first_base != input.memory || last.produced != node.memory {
+        // The caller can already have named cells of the input, e.g. a
+        // vector header supplied at entry. Require the actual view carried
+        // by this path, including its certification, at the start of the log.
+        if !last.contiguous
+            || !previous.matches_indexed_view(&last.first_base)
+            || last.produced != node.memory
+        {
             return None;
         }
         let misses = |ranges: &[MemoryRange]| {
@@ -2342,6 +2348,16 @@ impl ProgramPoint {
                 // bytes beyond its first element.
                 MemoryDerivation::ContractAllocationClaimsChanged { .. } if !node.call_effect => {
                     true
+                }
+                // A call may initialize a returned cell at exit. The
+                // observed range must miss that entire cell as well.
+                MemoryDerivation::ObjectInitializationRecorded { pointer, bytes, .. }
+                    if !node.call_effect =>
+                {
+                    misses(&[MemoryRange::of_access(
+                        pointer,
+                        crate::kernel::AccessExtent::Bytes(*bytes),
+                    )])
                 }
                 MemoryDerivation::HeapFreed {
                     allocation_base,

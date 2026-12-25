@@ -201,12 +201,13 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
     });
     assert_ne!(points[0].read_version_id(), points[1].read_version_id());
     for point in points {
-        let read = ExecutionValue::Native(complete(machine_read(
+        let word = machine_read(
             MachineIntegerType::UInt64,
             point.clone(),
             address.clone(),
             LoadKind::Bits64,
-        )));
+        );
+        let read = ExecutionValue::Native(complete(word.clone()));
         let Some(DiagnosticSourceValue::Read((actual, kind))) = DiagnosticSourceValue::of(&read)
         else {
             panic!("recorded complete-word read");
@@ -215,6 +216,11 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
         assert_eq!(actual.parts().1, address.shared());
         assert_eq!(kind, LoadKind::Bits64);
         assert_eq!(diagnostic_result_variable(&read), None);
+
+        // A comparison with `result` names the numeric read returned
+        // from this point, even without a live name for its pointer.
+        let returned = crate::kernel::StoredExecutionValue::from(read);
+        assert_eq!(synthesis_result_root(&returned), Some(&word));
     }
 }
 

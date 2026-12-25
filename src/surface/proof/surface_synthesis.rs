@@ -12642,9 +12642,8 @@ fn synthesize_spelled_point_read(
             .as_ref()
             == Some(version)
     };
-    // The plain read of the place at `state` is named at the newest point
-    // after which nothing changed the cell; when that is this version, the
-    // plain read lowers back to this load.
+    // The cell walk selects the newest point after which nothing changed
+    // the cell. A materialized read of the same cell can take precedence.
     let unchanged_at = |state: &ExecutionState| {
         // A symbolic typed Bool read uses its observation point, even
         // though its truth test reads a UInt8 carrier.
@@ -12668,6 +12667,15 @@ fn synthesize_spelled_point_read(
     };
     let exact_names = |state: &ExecutionState| {
         version.is_exact_read() && state.program_point().names_exact_read(version)
+    };
+    let holds_other_read = |state: &ExecutionState, ty: ProgramType| {
+        MachineIntegerType::from_program_type(ty)
+            .and_then(|format| {
+                state
+                    .program_point()
+                    .materialized_word_read(pointer, format)
+            })
+            .is_some_and(|held| held != *version)
     };
     let expression = |state: &ExecutionState| {
         let (expression, ty) = place(state)?;
@@ -12693,13 +12701,10 @@ fn synthesize_spelled_point_read(
         // inferred version when that walk selects it: pinning it with exact
         // would prevent a later address rewrite from reselecting the cell.
         if matches!(expression, SyntaxTerm::MemoryLoad { .. })
-            && let Some(format) = MachineIntegerType::from_program_type(ty)
+            && MachineIntegerType::from_program_type(ty).is_some()
             && version.is_cell_version()
             && state.program_point().names_exact_read(version)
-            && (state
-                .program_point()
-                .materialized_word_read(pointer, format)
-                .is_some_and(|held| held != *version)
+            && (holds_other_read(state, ty)
                 || matches!(pointer.base, AddressBase::Load(_))
                     && !selects_at(state, ty)
                     && !unchanged_at(state))
@@ -12741,7 +12746,12 @@ fn synthesize_spelled_point_read(
                     .is_some_and(|(_, ty)| place_names(state, ty) || selects_at(state, ty));
         }
         if unchanged_at(state) {
-            true
+            // A call can leave the cell holding its pre-call read. If
+            // the plain load would return that read, only the version's
+            // own point can spell the later read with `exact`.
+            exact_names(state)
+                || !holds_other_read(state, value_type)
+                || selects_at(state, value_type)
         } else if version.is_exact_read() {
             point.names_exact_read(version)
         } else if untyped {

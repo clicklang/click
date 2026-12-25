@@ -2383,6 +2383,14 @@ reads, `close()` checks that each released allocation's entire byte range
 is separate from the complete cell. This preserves the value only. The
 caller still needs the returned resource to use the vector.
 
+An integer field can also keep its value through a call. In
+[`write_right`](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.click),
+the mutable index call may write the vector header and the slot. Both
+are separate from the boxed record's `left` field. To compare reads across
+one transition (entry to effect, or effect to exit), use the same address
+and integer type at both ends. The full width of the read must be separate
+from every affected range, including any storage initialized at exit.
+
 - Read equality. [`preserve_step_carries_a_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_step_carries_a_fact.md) and [`memcpy_then_terminator_keeps_copied_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_then_terminator_keeps_copied_bytes.md)
 - Interior reads. [Constant bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_an_interior_cell.md), [symbolic bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_cell_with_symbolic_range_bounds.md), and [a read outside the range](https://github.com/clicklang/click/blob/master/mdtests/preserve_refuses_a_cell_outside_the_range.md).
 - A field followed by padding, for equality and definedness. [`preserve_reads_a_field_whose_slot_ends_in_padding.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_field_whose_slot_ends_in_padding.md)

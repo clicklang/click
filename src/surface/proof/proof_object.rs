@@ -2075,6 +2075,23 @@ fn diagnostic_arithmetic_word(
     })
 }
 
+/// The producer that an integer comparison of `result` observes. A
+/// pointer-sized integer can carry a complete word through a return.
+/// Its numeric read retains the point and cell even after the binding
+/// that supplied the address has gone out of scope.
+fn synthesis_result_root(
+    value: &crate::kernel::StoredExecutionValue,
+) -> Option<&crate::kernel::KernelTerm> {
+    if let Some(root) = value.shared() {
+        return Some(root);
+    }
+    let word @ ProgramValue::PointerInteger(_) = value.native_payload()? else {
+        return None;
+    };
+    let (_, root) = word.numeric_value().written_integer_root()?;
+    Some(root)
+}
+
 fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<Variable> {
     if let Some(root) = value.shared() {
         use crate::kernel::{KernelTermNode, KernelType};
@@ -3955,7 +3972,8 @@ impl<'a> Proof<'a> {
                         .result
                         .map(crate::surface::FixedStateResult::to_stored)
                         .as_ref()
-                        .and_then(|value| value.shared().cloned())
+                        .and_then(synthesis_result_root)
+                        .cloned()
                         .map(|term| match term.node() {
                             crate::kernel::KernelTermNode::ProgramParameter { operand } => {
                                 operand.clone()
