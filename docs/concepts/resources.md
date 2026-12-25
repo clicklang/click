@@ -1032,6 +1032,14 @@ population recombines with its own remainder. Without that rule, `produces
 `ensures count(tok(o)) < 0` was provable of a function that had just produced
 four billion units.
 
+`n of r(k)` holds `n` of each thing the body of `r(k)` owns. `fold(n of r(k))`
+takes that many
+([one body is not two](https://github.com/clicklang/click/blob/master/mdtests/fold_takes_the_body_of_each_unit.md)),
+and so does a call that builds the units it needs from their bodies. A body
+count is multiplied where both counts are known, by literal or by a fact
+([example](https://github.com/clicklang/click/blob/master/mdtests/fold_multiplies_by_a_count_a_fact_gives.md)).
+A body that owns memory has no second copy, so only one unit can be built.
+
 A function spec may exist only to consume a resource:
 
 <!-- verified-example: mdtests/callback_resource_complete_once.md -->

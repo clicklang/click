@@ -19821,6 +19821,17 @@ pub(super) fn resource_context_satisfies_definitional_fact(
     if available.satisfies_fact(required, assumptions) {
         return true;
     }
+    // One unit's pieces do not make several.
+    if required.owned_quantity_stored().is_some() && !required.owned_quantity_is_unit() {
+        return consume_resource_fact_definitionally(
+            available,
+            required,
+            definitions,
+            at,
+            assumptions,
+        )
+        .is_some();
+    }
     let Some(expanded_available) =
         expand_all_composite_resource_facts(available, definitions, at, assumptions)
     else {
@@ -20034,8 +20045,16 @@ fn consume_resource_fact_definitionally(
                 return None;
             }
             let mut remaining = available.clone();
+            // The expansion is one unit's body.
+            let units = required
+                .owned_quantity_stored()
+                .filter(|_| !required.owned_quantity_is_unit());
             for child in expanded_required.facts() {
-                remaining = consume(&remaining, child, definitions, at, assumptions, seen)?;
+                let child = match units {
+                    Some(units) => child.in_units(units, assumptions)?,
+                    None => child.clone(),
+                };
+                remaining = consume(&remaining, &child, definitions, at, assumptions, seen)?;
             }
             return Some(remaining);
         }
