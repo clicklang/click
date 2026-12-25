@@ -8428,14 +8428,18 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> ReadAuthority<'_> {
         let lent = ResourceFact::view_memory(range.clone());
-        let candidates = self.memory_fact_candidates(range, false, assumptions);
-        let supplier = candidates.entries.iter().find(|entry| {
-            crate::instrumentation::record_deterministic_work(1);
-            candidates
-                .requirement(*entry, &lent)
-                .is_some_and(|aligned| {
-                    resource_fact_entails(self.fact(*entry), &aligned, assumptions)
-                })
+        // An owner beside a view of it, as a call leaves them, is two entries,
+        // which nominate none. An owner alone supplies its bytes.
+        let supplier = [false, true].into_iter().find_map(|owned| {
+            let candidates = self.memory_fact_candidates(range, owned, assumptions);
+            candidates.entries.iter().find(|entry| {
+                crate::instrumentation::record_deterministic_work(1);
+                candidates
+                    .requirement(*entry, &lent)
+                    .is_some_and(|aligned| {
+                        resource_fact_entails(self.fact(*entry), &aligned, assumptions)
+                    })
+            })
         });
         ReadAuthority {
             supplier: supplier.map(|entry| (self, entry)),
