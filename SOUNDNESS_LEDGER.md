@@ -2708,3 +2708,4 @@ generated in resource bodies. Speed not measured.
 - 14:44 (real, 12-25): ELEVEN-WAY GATE PASSES (e15772ec61): 11,141 tests, 5 fixtures, Clippy ok. Nightly 13 ~15:10, projects/cost ~15:50.
 - 14:47 (real, 12-25): row 356 NOT ready: explicit drop(w) still a hole (25 false of 179); lane 23's small change -> 0, lane 18 folds it in. Lane 23 now attacks e15772ec61 from Rust.
 - 14:48 (real, 12-25): 347 patch closes 342, 345, 347, 352, 353 (NOT 307). Follow-up +11/-3 (a45c77287a followup-stored-padding.patch) recovers w=o[k]+i form; lane 26 attacks.
+- 14:49 (real, 12-25): #7710 repair WORKS (lane 14 db766d8e4d, +82/-97 on top of 9a71784188): 64/64 right, leaks refused incl. row 361, 2,100 random ok; gate etc. running; then lane 10 attacks. Remove item 8 from body if merged in.
