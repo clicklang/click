@@ -2340,3 +2340,5 @@ generated in resource bodies. Speed not measured.
 - 02:59: lane 26 clears lane 5 part A: random false 140->10 (all part B kind), 14 correct lost (one have line each), 62 gained. Now counting B.
 - 02:59 (real, 12-25): opened #7934 (row 334 docs), auto-merge ON; mark 334 closed when merged.
 - 03:00 (real, 12-25): lane 5 part C (claude/soundness-05-returned-by-a-call 1f0d1d06d2, +20/-1 on B): return a variable-length buffer a helper filled. Ask USER for A+B+C together after lane 3 rerun/attack + scaling test + gate.
+- 03:02 (real, 12-25): #7869 slowdown fix HELD despite USER yes: lane 2 described the unit test incompletely (it also checks entry and after-unfold quote SAME memory; option 1 breaks that valid check). Lane 2 tries version 2 (record setup view at entry point). New USER question needed. Next list also: outdated nightly test project_config_selects_pthread... (#7752 refuses earlier; expect error from read_click_project). C++ money-range failures = local clang limits.h digest, no action.
+- 295: lane 23 last run on c2a763d6bd (f2cd06594b), then push+body; I do final merge.
