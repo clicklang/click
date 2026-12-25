@@ -8703,6 +8703,14 @@ fn raise_kernel_term_dispatch(
                 ) {
                     return synthesize_observation_operand(expression, element.ptr());
                 }
+                // An allocation's name has the type its call returned, which
+                // is not the byte type of an argument over its bytes.
+                let expression = match pointer.old_pointer_value() {
+                    Some(ProgramValue::Pointer(value)) => {
+                        spelled_at_character_view(expression, value, selected, element.ptr())?
+                    }
+                    _ => expression,
+                };
                 raise_array_argument_pointer(expression, element)
             };
             match point {
