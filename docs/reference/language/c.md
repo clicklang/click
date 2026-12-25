@@ -1844,14 +1844,17 @@ individual field clause. Views do not contribute to this write footprint.
 <!-- verified-example: mdtests/whole_object_call_effect_combines_global_fields.md -->
 
 A function may read a global its contract does not mention. Once a call has
-consumed bytes of the global, under any name the facts state equal to it, the
-caller must own or view the bytes it reads there, because the call may have left
-them unwritten (`mdtests/a_global_a_call_took_is_not_read_without_an_owner.md`,
-`mdtests/a_global_a_call_took_under_an_equal_name_is_not_read.md`). A call that
-gives the global back is enough
+consumed bytes of the global, under any name or address the facts at the call
+state equal to its own, the caller must own or view the bytes it reads there,
+because the call may have left them unwritten
+(`mdtests/a_global_a_call_took_is_not_read_without_an_owner.md`,
+`mdtests/a_global_a_call_took_under_an_equal_name_is_not_read.md`,
+`mdtests/a_global_a_call_took_at_a_compared_address_is_not_read.md`). A call
+that gives the global back is enough
 (`mdtests/a_global_given_back_by_a_call_is_read.md`). The caller is not asked for
 an owner when the read is in a function it calls, or when the call took the
-global through a pointer not known to be its address or inside a list.
+global inside a list or through a pointer not known, at that call, to be its
+address.
 
 A file-scope `static int32 counter = 0;` is a separate object in each source
 file that defines it. The owning source file's functions can name it in

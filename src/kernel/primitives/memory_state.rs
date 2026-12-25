@@ -5442,20 +5442,16 @@ impl SymbolicMemory {
     /// Makes a program read of the writable static object `pointer` lies in
     /// find an owner or a view from now on: a call took bytes of it, and may
     /// have left them unwritten.
-    pub(in crate::kernel) fn requiring_read_authority_for_static(
-        mut self,
-        pointer: &Address,
-    ) -> Self {
+    pub(in crate::kernel) fn require_read_authority_for_static(&mut self, pointer: &Address) {
         crate::instrumentation::record_deterministic_work(1);
         if !pointer.base.is_static_storage_block() {
-            return self;
+            return;
         }
         let taken = |block: &&MemoryBlock| !block.read_only && !block.shared;
         if let Some(mut block) = self.blocks.get(&pointer.base).filter(taken).cloned() {
             block.shared = true;
             std::sync::Arc::make_mut(&mut self.blocks).insert(pointer.base.clone(), block);
         }
-        self
     }
 
     /// The same for memory a call consumed that no range names, such as a

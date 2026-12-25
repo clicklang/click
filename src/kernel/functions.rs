@@ -14854,20 +14854,28 @@ fn prepare_contract_resource_transfer_unexplained(
 }
 
 /// A program may read a global it holds nothing of. Once a call has taken bytes
-/// of one, under any name stated equal to it, the caller needs an owner or a
-/// view: nothing says that the call left them written.
+/// of one, under any name or address stated equal to it, the caller needs an
+/// owner or a view: nothing says that the call left them written.
 fn requiring_owners_of_taken_statics(
-    memory: SymbolicMemory,
+    mut memory: SymbolicMemory,
     taken: &[MemoryRange],
     assumptions: &PureFactContext,
 ) -> SymbolicMemory {
-    taken.iter().fold(memory, |memory, range| {
+    let names = taken.iter().flat_map(|range| {
         unwritten_overlap::spellings_on_its_line(&range.start_pointer(), assumptions)
-            .iter()
-            .fold(memory, |memory, name| {
-                memory.requiring_read_authority_for_static(name)
-            })
-    })
+    });
+    for name in names {
+        // The address without its index too: `p` is the array `p + i` is in.
+        for start in [name.object_base(), name] {
+            assumptions
+                .equality_graph
+                .visit_alias_objects(&start, |object| {
+                    memory.require_read_authority_for_static(object);
+                    Some(())
+                });
+        }
+    }
+    memory
 }
 
 /// Whether the contract hands the caller bytes it says nothing about.

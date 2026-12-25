@@ -506,3 +506,55 @@ fn marking_taken_statics_ignores_other_objects_and_equalities() {
         assert!(work(0, taken) <= one * taken as usize, "{taken}");
     }
 }
+
+/// Following compared addresses from a taken pointer to a static object visits
+/// that pointer's own comparisons only.
+#[test]
+fn marking_statics_at_compared_addresses_follows_their_own_chain() {
+    let object = |index: u32| {
+        let name = format!("global:object-{index}");
+        Address::new(name.as_str().into(), AddressOffset::constant(0))
+    };
+    let compared = crate::kernel::eval::program_pointer_comparison_condition;
+    let work = |others: u32, chain: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        let mut assumptions = PureFactContext::new();
+        let parameter = |index: u32| parameter_address(1_200_000 + u64::from(index));
+        for index in 0..=others {
+            memory = memory.with_block(format!("global:object-{index}"), 4);
+        }
+        for index in 1..=others {
+            let condition = compared(parameter(10_000 + index), object(index));
+            assumptions = assumptions.assume_condition_field(condition, true);
+        }
+        for index in 0..chain {
+            let next = if index + 1 == chain {
+                object(0)
+            } else {
+                parameter(index + 1)
+            };
+            let condition = compared(parameter(index), next);
+            assumptions = assumptions.assume_condition_field(condition, true);
+        }
+        let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+        let range = MemoryRange::new_with_element_width(parameter(0), &first, &end, 4);
+        let (memory, work) = crate::instrumentation::measure_deterministic_work(|| {
+            requiring_owners_of_taken_statics(memory, &[range], &assumptions)
+        });
+        for index in 0..=others {
+            assert_eq!(
+                memory.requires_explicit_read_authority(&object(index)),
+                index == 0
+            );
+        }
+        work
+    };
+    let one = work(0, 1);
+    for others in [16, 128, 1024] {
+        assert_eq!(work(others, 1), one, "{others}");
+    }
+    for chain in [16, 128] {
+        assert!(work(0, chain) <= one * chain as usize, "{chain}");
+    }
+}
