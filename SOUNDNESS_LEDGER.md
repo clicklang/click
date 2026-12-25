@@ -2896,3 +2896,4 @@ generated in resource bodies. Speed not measured.
 - 21:52 (real, 12-25): lane 21 on 3a3e48a452: row 335's hole via resource body (Raw) = new path, needs 335 + lane 13 together; shape 2 = row 335 itself (also C++ throw) -> lane 3. ~150 other programs 0 false. So 46/95 must land AFTER 335.
 - 21:59 (real, 12-25): #7989 CI green: auto-merge ON. #7996 cJSON 33/33. Idle now: 4,5,7(running bisect),12.
 - 22:00 (real, 12-25): #7987 MERGED (355). Check-in re-armed 23:11 (trig_01P79XroTQnJuhpPpC5qUThm).
+- 22:01 (real, 12-25): #7994 projects PASS, no cost; only lane 29's way-round answer + USER left. Lane 19 -> projects on 8fafa18727+master.
