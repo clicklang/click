@@ -14838,7 +14838,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
-                    element_type: None,
+                    element_type: Some(ProgramType::Parameter(parameter)),
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: (**carrier).clone(),
@@ -14916,7 +14916,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
-                    element_type: None,
+                    element_type: Some(ProgramType::Parameter(parameter)),
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -15099,6 +15099,15 @@ impl Parser {
         // struct's word count invents a signed-overflow obligation for a
         // perfectly valid pointer range; the kernel range carries its stride.
         let range_layout = self.record_range_layout(place_type)?;
+        if let Some(layout) = range_layout
+            .as_ref()
+            .and_then(|layout| layout.layout.symbolic_layout())
+        {
+            let name = layout.value_type().name();
+            return Err(self.error(format!(
+                "a range cannot step over `{name}`, whose size depends on a type argument; for the whole object at `p`, write `*p`"
+            )));
+        }
         self.expect(Token::LBracket)?;
         let start_expression = self.parse_contract_expression()?;
         let mut start = resource_body_program_expression(&start_expression).ok_or_else(|| {
@@ -15122,7 +15131,7 @@ impl Parser {
         let constant = super::validation::constant_program_expression_i64;
         let element_type = boolean_referent(place_type)
             .filter(|_| constant(&start) == Some(0) && constant(&end) == Some(1));
-        Ok(vec![ContractSegment {
+        let segment = ContractSegment {
             element_type,
             uninitialized: false,
             state: ContractSegmentState::Current,
@@ -15142,7 +15151,22 @@ impl Parser {
                     end: end_expression,
                 },
             },
-        }])
+        };
+        // An instance reads the clause at its own types, where a range counts
+        // the elements its base points to. A range up to `sizeof(T)` counts
+        // bytes at every instance only from a pointer to bytes.
+        let counts_bytes = place_type
+            .and_then(|ty| ty.pointee().or_else(|| ty.indexed_leaf_type()))
+            .is_some_and(|ty| {
+                let ty = ty.to_kernel_type();
+                !matches!(ty, ProgramType::Parameter(_)) && ty.byte_width() == 1
+            });
+        if segment.spans_symbolic_object() && !counts_bytes {
+            return Err(self.error(
+                "a range up to a type argument's `sizeof` counts bytes, but its base does not point to bytes; for the whole object at `p`, write `*p`, or cast the base, as in `(p as (uint8 *))`",
+            ));
+        }
+        Ok(vec![segment])
     }
 
     fn record_range_layout(
@@ -15188,7 +15212,7 @@ impl Parser {
             // The range is in bytes, as its `sizeof` end says; the base keeps
             // the pointer's own bounds.
             return ContractSegment {
-                element_type: None,
+                element_type: Some(ProgramType::Parameter(symbolic.value_type())),
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,

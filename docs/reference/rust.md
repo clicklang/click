@@ -1064,7 +1064,7 @@ resource may own a value of an abstract type in its own allocation through
 a raw pointer to it: `resource owned_box<T>(p: *mut T) { ...; owns
 allocation(p, sizeof(T)); owns *p; }`. There `sizeof(T)` is the number of
 bytes a value of `T` takes, a term that is the type argument's own size at
-each instance, and `*p` is `p[0u64..sizeof(T)]`
+each instance, and `*p` owns that many bytes
 (`charon_generic_resource_owns_a_value_of_any_type_in_its_allocation`). A
 generic struct holding a `T`, `Wrap<T>`, has a symbolic layout: rustc may
 reorder its fields, so each field lies at `offsetof(Wrap<T>, value)` and the
