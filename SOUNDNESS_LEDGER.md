@@ -2305,3 +2305,4 @@ generated in resource bodies. Speed not measured.
 - 02:07 (real, 12-25): #7923 and #7924 MERGED. 281+311 HOLD: cross-crate proof import (#7752) does not compare enum layouts (lane 11, false claim confirmed); lane 7 fixes on same branch, tell USER new size. 325 no cost on cJSON. #321 cJSON due 02:18.
 - 02:10 (real, 12-25): opened #7926 (executes order, lane 16 216569f5ac), auto-merge ON. 322 prototype wider than expected (memory already inside abstract owner at entry); lane 16 measuring cost.
 - 02:10 (real, 12-25): USER YES to slice/Adler repair (lane 8, 1901687fed): open + merge once raise-lower and fact-stability audits and CI are clean.
+- 02:18 (real, 12-25): #7922 clean (lane 11 565/577, 12 known), auto-merge ON; #7926 in queue.
