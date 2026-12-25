@@ -324,6 +324,7 @@ const QUALIFIED_MODULES: &[&str] = &[
     "library/nat.click",
     "library/list.click",
     "library/bytes.click",
+    "library/int_range.click",
     "library/utf8.click",
     "library/c/string.interface.click",
     "library/permutation.click",
@@ -352,6 +353,10 @@ const QUALIFIED_MODULES: &[&str] = &[
 /// Whether the library declaration `name` in module `identity` is known to
 /// the verifier by its qualified identity.
 pub(in crate::surface) fn is_qualified_declaration(identity: &str, name: &str) -> bool {
+    // Operations and laws already have their declaring bound's qualifier.
+    if name.contains("::") {
+        return false;
+    }
     library_theorem_names()
         .get(identity)
         .is_some_and(|names| names.contains(name))
