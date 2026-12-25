@@ -21233,7 +21233,7 @@ mod integer_quantifier_parser_tests {
 /// the source's widened byte stride and restore the record pointer. As in
 /// the source, scaling only retypes the pointer: it is no conversion to a
 /// character pointer, which would forget the bounds of `p`.
-fn record_element_address(
+pub(in crate::surface) fn record_element_address(
     base: ProgramExpression,
     index: ProgramExpression,
     tag: &str,

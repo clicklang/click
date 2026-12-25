@@ -28937,17 +28937,23 @@ test_batches! {
     ],
 }
 
-/// A call argument `&s.b`, where `s` is a struct object, expands as that
-/// member, whose bounds a typed load's address does not keep.
+/// A call argument `&s.b` or `&s.r[1]`, where `s` is a struct object or an
+/// element of a struct array, expands as that member, whose bounds a typed
+/// load's address does not keep.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_88")]
 fn a_struct_member_address_argument_expands_as_the_member() {
-    let types = "struct inner { int c; int d; }; struct outer { int a; int b; struct inner n; };";
+    let types =
+        "struct inner { int c; int d; }; struct outer { int a; int b; struct inner n; int r[3]; };";
     for (object, member) in [
         ("struct outer gs;", "gs.b"),
         ("struct outer gs;", "gs.a"),
         ("struct outer gs;", "gs.n.d"),
         ("static struct outer gs;", "gs.b"),
+        ("struct outer gs;", "gs.r[1]"),
+        ("struct outer ga[3];", "ga[0].b"),
+        ("struct outer ga[3];", "ga[1].b"),
+        ("struct outer ga[3];", "ga[1].r[2]"),
     ] {
         let c = format!(
             "{types} {object}
