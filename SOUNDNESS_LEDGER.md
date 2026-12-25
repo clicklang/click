@@ -2512,3 +2512,4 @@ generated in resource bodies. Speed not measured.
 - 07:48 (real, 12-25): lane 3's malloc-in-a-resource program = rows 46/95 (simplest statement so far: mk returns unwritten malloc in box(), g reads it); lane 13 to confirm on 0538cdc431. Lane 5's 3a0006b256: 1,160 + 2,293 of lane 3's: 0 false, 0 lost, 63 gained; 557+752 sets running.
 - 07:49 (real, 12-25): lane 13: malloc program IS 46/95 and refused on its branch; BUT its branch has a hole: guarded body (if p != 0 { uninitialized }) settled later loses the marks -> NOT READY; fixing (folded_unwritten_ranges None). User told 'ready soon' -> corrected.
 - 07:51 (real, 12-25): #7710 last audit CLEAN; docs commit 9a71784188 + full text being pushed; waits USER only. Six losses listed; no way round for: folded into a parent with a field (repair ready), except keeping it outside.
+- 07:51 (real, 12-25): #7959 MERGED (user's). #7710 head 9a71784188 pushed, CI running, subscribed.
