@@ -2821,3 +2821,4 @@ generated in resource bodies. Speed not measured.
 - 18:16 (real, 12-25): 53ef493dd (calls beside views speed, 55 lines) gate 11,040 ok, 69 false refused, 141,058->29,976 at 64 params; owed lane 26 attack, audits, cJSON -> next list (needs yes).
 - 18:27 (real, 12-25): #7980 head now dc01bfbd55 (C++ import added; first CI failed only on that).
 - 18:27 (real, 12-25): lane 26: 53ef493dd clean, 0 of 1,725 false, 4,292 verdicts = master. 359: master takes 53 of 156 false; build of 10ea5a5762 pending.
+- 18:31 (real, 12-25): #7956 auto-merge ON (lane 19: rbtree 13/13, json-c 8/8, bitcoin 15/18=master, cost <0.4%).
