@@ -202,6 +202,95 @@ index 00000000..d54c087c
 +```expect
 +pass
 +```
+diff --git a/mdtests/padding_owned_through_an_indexed_pointer_reads_what_was_written.md b/mdtests/padding_owned_through_an_indexed_pointer_reads_what_was_written.md
+new file mode 100644
+index 00000000..efd4180d
+--- /dev/null
++++ b/mdtests/padding_owned_through_an_indexed_pointer_reads_what_was_written.md
+@@ -0,0 +1,39 @@
++# Padding owned through an indexed pointer reads what was written
++
++The function writes the padding byte before it reads it.
++
++```c filename=padding.c
++struct s { char a; int b; };
++
++int f(struct s **o, unsigned long k) {
++    unsigned char *w = (unsigned char *)(void *)o[k];
++    w[1] = 7;
++    return w[1];
++}
++
++int g(struct s *v, struct s **o) {
++    v->a = 1;
++    v->b = 2;
++    o[0] = v;
++    o[1] = v;
++    return f(o, 0);
++}
++```
++
++```click
++verifying "padding.c";
++int32 f(struct s** o, uint64 k) {
++    owns o[0..2];
++    requires k < 2;
++    owns o[k][0..1];
++    ensures result == 7;
++}
++int32 g(struct s* v, struct s** o) {
++    owns v[0..1];
++    owns o[0..2];
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/padding_owned_through_an_indexed_pointer_starts_unwritten.md b/mdtests/padding_owned_through_an_indexed_pointer_starts_unwritten.md
+new file mode 100644
+index 00000000..88568ff6
+--- /dev/null
++++ b/mdtests/padding_owned_through_an_indexed_pointer_starts_unwritten.md
+@@ -0,0 +1,38 @@
++# Padding owned through an indexed pointer starts unwritten
++
++`k < 2` is what lets the clause read `o[k]`, so its struct has no place until
++the facts of the entry are known. The caller writes the fields alone.
++
++```c filename=padding.c
++struct s { char a; int b; };
++
++int f(struct s **o, unsigned long k) {
++    unsigned char *w = (unsigned char *)(void *)o[k];
++    return w[1];
++}
++
++int g(struct s *v, struct s **o) {
++    v->a = 1;
++    v->b = 2;
++    o[0] = v;
++    o[1] = v;
++    return f(o, 0);
++}
++```
++
++```click
++verifying "padding.c";
++int32 f(struct s** o, uint64 k) {
++    owns o[0..2];
++    requires k < 2;
++    owns o[k][0..1];
++}
++int32 g(struct s* v, struct s** o) {
++    owns v[0..1];
++    owns o[0..2];
++}
++```
++
++```expect
++fail: undefined behavior: read of uninitialized storage
++```
 diff --git a/mdtests/padding_written_through_an_equal_pointer_reads_through_one_loaded_twice.md b/mdtests/padding_written_through_an_equal_pointer_reads_through_one_loaded_twice.md
 new file mode 100644
 index 00000000..191ed06d
@@ -701,10 +790,32 @@ index 969569f4..f25323d4 100644
          for name in &names {
              self.open_padding(name, Some(1), padding);
 diff --git a/src/kernel/primitives/object_padding.rs b/src/kernel/primitives/object_padding.rs
-index 7f4ddc94..8ccb37b3 100644
+index 7f4ddc94..d7f39ac2 100644
 --- a/src/kernel/primitives/object_padding.rs
 +++ b/src/kernel/primitives/object_padding.rs
-@@ -862,7 +862,7 @@ impl SymbolicMemory {
+@@ -542,6 +542,21 @@ fn intersection(left: &[(i64, i64)], right: &[(i64, i64)]) -> Arc<[(i64, i64)]>
+ }
+ 
+ impl ExecutionState {
++    /// This entry with the padding of the objects each clause names unwritten,
++    /// under every name `assumptions` gives them.
++    pub fn with_clause_padding(
++        self,
++        clauses: &[(MemoryRange, ObjectPadding)],
++        assumptions: &PureFactContext,
++    ) -> Self {
++        if clauses.is_empty() {
++            return self;
++        }
++        self.opening_object_padding(clauses.iter().flat_map(|(range, padding)| {
++            crate::kernel::functions::opened_padding(range, padding, assumptions)
++        }))
++    }
++
+     /// Opens clauses over padded objects a rewrite exposes here. No program
+     /// memory changes, so the state stays at its point.
+     pub(in crate::kernel) fn opening_object_padding(
+@@ -862,7 +877,7 @@ impl SymbolicMemory {
          if self.heap.padded_objects.is_empty() {
              return;
          }
@@ -772,3 +883,187 @@ index 9ced6b76..7448e703 100644
 +        "growing a class moved its larger side: {merges:?}"
 +    );
 +}
+diff --git a/src/surface/lowering/resource_lowering.rs b/src/surface/lowering/resource_lowering.rs
+index 3653c264..ffce2c76 100644
+--- a/src/surface/lowering/resource_lowering.rs
++++ b/src/surface/lowering/resource_lowering.rs
+@@ -501,7 +501,8 @@ pub(in crate::surface) fn initial_call_state(
+     // a second pointer from the raw memory-load term for the pointer slot.
+     let memory =
+         materialize_symbolic_access_resource_cells(memory, &state, requires, parameter_binding)?;
+-    let memory = mark_uninitialized_resource_memory(memory, &state, requires, parameter_binding)?;
++    let (memory, unplaced_padding) =
++        mark_uninitialized_resource_memory(memory, &state, requires, parameter_binding)?;
+     let state = state.with_function_entry_memory(memory);
+     // Resource endpoints are named under the entry's declared pure premises.
+     // Calls still discharge these requirements before transferring ownership.
+@@ -513,13 +514,26 @@ pub(in crate::surface) fn initial_call_state(
+     );
+     let entry_assumptions =
+         crate::surface::verification::assumptions_from_propositions(&entry_propositions);
+-    let resources = resource_context_from_requirements(
++    let mut opened_padding = Vec::new();
++    let resources = resource_context_visiting_clauses(
+         requires,
+         parameter_binding,
+         &state,
+         &entry_assumptions,
+         Some(spec_definitions),
++        |index, facts| {
++            // One fact for each segment of a memory clause.
++            for (fact, padding) in facts
++                .iter()
++                .zip(unplaced_padding.get(&index).into_iter().flatten())
++            {
++                if let (Some(range), Some(padding)) = (fact.memory_range(), padding) {
++                    opened_padding.push((range.clone(), padding.clone()));
++                }
++            }
++        },
+     )?;
++    let state = state.with_clause_padding(&opened_padding, &entry_assumptions);
+     let mut state = crate::kernel::execution_state_with_assumed_mutex_inputs(
+         state.with_resource_context(resources),
+     );
+@@ -870,18 +884,27 @@ fn materialize_symbolic_access_resource_cells(
+     Ok(memory)
+ }
+ 
++/// The padding of each requirement's segments whose objects have no place yet.
++type UnplacedPadding = BTreeMap<usize, Vec<Option<crate::kernel::ObjectPadding>>>;
++
+ /// An uninitialized ownership clause or view holds bytes the caller makes no claim to have
+ /// initialized, so the proof starts with them unwritten: a read needs a store
+ /// or `defined` evidence first, as for a fresh local.
++///
++/// A clause such as `owns o[k][0..1]` names its object by a cell only the
++/// entry's facts allow it to read, so its place is not known yet. Its padding
++/// is returned by the requirement's index, one entry for each segment, to be
++/// marked where the clause itself is lowered.
+ fn mark_uninitialized_resource_memory(
+     mut memory: SymbolicMemory,
+     state: &ExecutionState,
+     requires: &[Requirement],
+     parameter_binding: ParameterBinding<'_>,
+-) -> Result<SymbolicMemory, ClickError> {
++) -> Result<(SymbolicMemory, UnplacedPadding), ClickError> {
+     let mut entry_frame = ExecutionState::new();
+     entry_frame.keep_memory_of(state);
+-    for requirement in requires {
++    let mut unplaced = UnplacedPadding::new();
++    for (index, requirement) in requires.iter().enumerate() {
+         let Requirement::Resource(resource) = requirement else {
+             continue;
+         };
+@@ -892,7 +915,7 @@ fn mark_uninitialized_resource_memory(
+             ResourceClause::MemoryAggregate { segments, .. } => segments,
+             _ => continue,
+         };
+-        for segment in segments {
++        for (position, segment) in segments.iter().enumerate() {
+             if !segment.is_uninitialized() {
+                 let Some(padding) = contract_segment_padding(segment) else {
+                     continue;
+@@ -902,13 +925,18 @@ fn mark_uninitialized_resource_memory(
+                     .with_function_entry_memory(memory.clone());
+                 memory = match evaluate_requirement_segment(parameter_binding, &state, segment) {
+                     Ok(evaluated) => memory.with_range_padding(&evaluated.range, &padding),
+-                    // Wide bounds: every object from the base on. A clause
+-                    // whose base has no value here is refused below.
++                    // Wide bounds: every object from the base on.
+                     Err(_) => {
+                         match evaluate_requirement_segment_base(parameter_binding, &state, segment)
+                         {
+                             Ok(base) => memory.with_object_padding(&base, None, &padding),
+-                            Err(_) => continue,
++                            Err(_) => {
++                                unplaced
++                                    .entry(index)
++                                    .or_insert_with(|| vec![None; segments.len()])[position] =
++                                    Some(padding);
++                                continue;
++                            }
+                         }
+                     }
+                 };
+@@ -962,7 +990,7 @@ fn mark_uninitialized_resource_memory(
+             memory = memory.with_uninitialized_object(start, span);
+         }
+     }
+-    Ok(memory)
++    Ok((memory, unplaced))
+ }
+ 
+ /// Refuses a resource clause whose segment is addressed through a cell the
+@@ -1685,12 +1713,33 @@ pub(in crate::surface) fn requirement_definedness_propositions(
+     Ok(result)
+ }
+ 
++#[cfg(test)]
+ pub(in crate::surface) fn resource_context_from_requirements(
+     requires: &[Requirement],
+     parameter_binding: ParameterBinding<'_>,
+     state: &ExecutionState,
+     base_assumptions: &PureFactContext,
+     definitions: Option<SpecDefinitions<'_>>,
++) -> Result<ResourceContext, ClickError> {
++    resource_context_visiting_clauses(
++        requires,
++        parameter_binding,
++        state,
++        base_assumptions,
++        definitions,
++        |_, _| {},
++    )
++}
++
++/// The resources `requires` supplies at entry, showing `visit` each resource
++/// requirement's index and the facts it lowered to.
++fn resource_context_visiting_clauses(
++    requires: &[Requirement],
++    parameter_binding: ParameterBinding<'_>,
++    state: &ExecutionState,
++    base_assumptions: &PureFactContext,
++    definitions: Option<SpecDefinitions<'_>>,
++    mut visit: impl FnMut(usize, &[ResourceFact]),
+ ) -> Result<ResourceContext, ClickError> {
+     let mut context = state.resources().clone();
+     // One section-local state, moved forward after each owning requirement.
+@@ -1704,7 +1753,7 @@ pub(in crate::surface) fn resource_context_from_requirements(
+     let clause_parameters = ClauseParameters::new(parameter_binding.parameters, &values, state)
+         .with_index(parameter_binding.index)
+         .with_definitions(definitions);
+-    for requirement in requires {
++    for (index, requirement) in requires.iter().enumerate() {
+         // A resource consumed under a condition, `if sizeof(T) != 0 {
+         // consumes allocation(b, sizeof(T)); }`, is not held at entry: the
+         // call takes it only where its guard holds, and an entry that holds
+@@ -1719,17 +1768,17 @@ pub(in crate::surface) fn resource_context_from_requirements(
+             // those arguments symbolic here.  The entry context is checked by
+             // the kernel section evaluator once all pure requirements and
+             // clause supplies are available.
+-            context = context.unchecked_with_facts(
+-                ClauseLowering {
+-                    parameters: &clause_parameters,
+-                    entry_state: &lowering_state,
+-                    state: &lowering_state,
+-                    result: None,
+-                    allow_symbolic_resource_arguments: true,
+-                    base_assumptions,
+-                }
+-                .facts(resource)?,
+-            );
++            let facts = ClauseLowering {
++                parameters: &clause_parameters,
++                entry_state: &lowering_state,
++                state: &lowering_state,
++                result: None,
++                allow_symbolic_resource_arguments: true,
++                base_assumptions,
++            }
++            .facts(resource)?;
++            visit(index, &facts);
++            context = context.unchecked_with_facts(facts);
+             lowering_state = lowering_state.with_resource_context(context.clone());
+         }
+     }
