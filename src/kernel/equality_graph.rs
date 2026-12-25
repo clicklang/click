@@ -1560,6 +1560,20 @@ impl EqualityGraph {
                             rest.clone(),
                         )));
                     }
+                    // A base at a constant distance from the supplier's, as
+                    // `p` is when `p == z + 10`. The two constants are one
+                    // displacement, so no index is hidden from the bounds.
+                    if let Some(rest) = rest.as_const()
+                        && let Some(near) = AffineOffset::of(&aligned.offset)
+                        && let Some(origin) = AffineOffset::of(&base.offset)
+                        && let Some(distance) = near.constant_difference(&origin)
+                        && let Ok(bytes) = i64::try_from(distance + i128::from(rest))
+                    {
+                        return Some(base.with_offset(AddressOffset::add(
+                            base.offset.clone(),
+                            AddressOffset::constant(bytes),
+                        )));
+                    }
                 }
             }
             // Keep an explicit additive query in its original coordinates when

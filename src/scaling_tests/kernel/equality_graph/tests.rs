@@ -59,6 +59,53 @@ fn wide_borrow_alignment_retains_both_index_widths_without_alias_scans() {
     );
 }
 
+#[test]
+fn a_displaced_alias_at_a_constant_distance_is_aligned_without_a_scan() {
+    let external = |id| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            crate::kernel::test_terms::scale_int32_root(index(id), 1),
+        )
+    };
+    let mut samples = Vec::new();
+    for size in [16_u64, 64, 256, 1024] {
+        let mut graph = EqualityGraph::default();
+        // p == z + 40, q == z + n, beside other names of p and of z, and
+        // equalities about neither.
+        let (z, p, q) = (external(999_301), external(999_302), external(999_303));
+        let symbolic_place = z.offset_by_elements(
+            crate::kernel::MachineOperandView::Shared(&index(999_304)),
+            1,
+        );
+        assert!(graph.add_offset_equality(&p.offset, &z.offset_by_bytes(40).offset));
+        assert!(graph.add_offset_equality(&q.offset, &symbolic_place.offset));
+        for item in 0..size {
+            let other = |family: u64| external(1_200_000 + family * 10_000 + item);
+            assert!(graph.add_offset_equality(&other(0).offset, &p.offset));
+            assert!(graph.add_offset_equality(&other(1).offset, &z.offset));
+            assert!(graph.add_offset_equality(&other(2).offset, &other(3).offset));
+        }
+        let (answers, work) = crate::instrumentation::measure_deterministic_work(|| {
+            (
+                graph.pointer_at_base(&p.offset_by_bytes(4), &z),
+                graph.pointer_at_base(&q.offset_by_bytes(4), &z),
+            )
+        });
+        assert_eq!(answers.0, Some(z.offset_by_bytes(44)));
+        // A symbolic distance leaves the query in its own coordinates.
+        let symbolic = answers.1.expect("same block");
+        assert_eq!(
+            AffineOffset::of(&symbolic.offset),
+            AffineOffset::of(&q.offset_by_bytes(4).offset)
+        );
+        samples.push((size, work));
+    }
+    assert!(
+        samples.iter().all(|sample| sample.1 <= samples[0].1 + 16),
+        "aligning a displaced alias scanned a class: {samples:?}"
+    );
+}
+
 // Every pointer equality query registers both addresses. Repeating a
 // query reuses the registered address nodes: it neither grows the graph
 // nor renormalizes and recloses the offsets, so its work is a fraction of
