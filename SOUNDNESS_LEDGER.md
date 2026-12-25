@@ -2797,3 +2797,4 @@ generated in resource bodies. Speed not measured.
 - 17:46 (real, 12-25): lane 3 PAUSED 5368b43d0f (soundness-patches/README.md). 335 owed: half-buffer shape, rebase onto cad0f7f92e (wip/ on bbdd8f52d9 resolved), gate, text. Lane 21 b44a0039a6 backed up.
 - 17:46 (real, 12-25): row 367 NEW SEVERE (364 found, 305 fixed). Lane 14: own fix on master. #7710 loop repair: 72 of 100 correct loops now (was 6), local.
 - 17:46 (real, 12-25): cad0f7f92e WITHDRAWN (scaling test reading_beside_unwritten_objects_asks_the_facts_once fails; owns p + consumes y wiped by call lost). Lanes 1, 4, 15 wait for next hash.
+- 17:47 (real, 12-25): #7970 MERGED, master 0c01454451.
