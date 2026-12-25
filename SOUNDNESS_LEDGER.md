@@ -2447,3 +2447,4 @@ generated in resource bodies. Speed not measured.
 - 06:08 (real, 12-25): #7956 head now 654a672cbc (master merge only); projects pass, nothing newly refused (lane 19). Left: p == &s shape (lane 21), audit (lane 25), CI, text with both losses.
 - 06:08 (real, 12-25): URGENT lane 4: #7959 b8289851 NEW hole (r == &g + 1, caller passes &h). Told owner; not touched. TELL USER.
 - 06:09 (real, 12-25): #7938 HELD: lane 9 found it introduces a false accept (member array >= 2 GiB: n->z + 1 from defined(&n->x)). New head coming; lane 6 reruns with 2/4 GiB weight.
+- 06:12 (real, 12-25): #7959 owner turned auto-merge off, fixed at 2023f144a9; lanes 4, 28 recheck.
