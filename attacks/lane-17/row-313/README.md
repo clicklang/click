@@ -35,3 +35,10 @@ with bytes a call left unwritten. All are refused. `c_l_mem` is true and verifie
 point from the state it names. It still refuses true claims about a resource
 that was open while something else was written, so it is not ready to merge. Only
 the related scaling tests have been run on it, not the full checks.
+
+## Complete series
+
+`series-on-master-758d79d459.patch` is six commits for master `758d79d459`, tree
+`920fae01c7`. It has the struct fix, claims about earlier points, and writes made
+while a resource is open. It replaces every patch above and
+`../shape-a/prototype.patch`. The full checks are still running.
