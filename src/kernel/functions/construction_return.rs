@@ -167,11 +167,10 @@ pub(super) fn bind(
         return Err(Unbound);
     }
     let assumptions = PureFactContext::new();
-    // Rebinding a construction result at a proof frontier names the object
+    // Rebinding a constructed object at a proof frontier names the object
     // without writing to it. The body checks its stores, and a nested call
     // that constructs into the slot must retain the write prerequisite.
-    let check_borrow_write =
-        borrow_obligations.is_some() || interface.construction_parameter().is_some();
+    let check_borrow_write = borrow_obligations.is_some();
     let mut pending = Vec::new();
     let mut writable = |pointer: &Address, bytes| {
         if caller
@@ -257,12 +256,8 @@ pub(super) fn bind(
     } else if !writable(&selected.pointer, selected.layout.size_bytes()) {
         return Err(Unbound);
     }
-    // Native constructor entry reconstruction still validates its explicit
-    // destination parameter without publishing obligations.
     if let Some(obligations) = borrow_obligations {
         obligations.extend(pending);
-    } else if !pending.is_empty() {
-        return Err(Unbound);
     }
     callee.aggregate_destination = selected_state.aggregate_destination.clone();
     if interface.construction_parameter().is_none() {

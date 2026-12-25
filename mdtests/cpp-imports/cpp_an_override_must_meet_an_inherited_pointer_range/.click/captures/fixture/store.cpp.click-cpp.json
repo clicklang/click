@@ -1,0 +1,546 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "initializer": {
+            "kind": "uninitialized"
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:store.cpp@176@F@f#&$@S@One#@x",
+            "name": "x",
+            "span": {
+              "end_column": 10,
+              "end_line": 9,
+              "file": "store.cpp",
+              "start_column": 5,
+              "start_line": 9
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          },
+          "span": {
+            "end_column": 11,
+            "end_line": 9,
+            "file": "store.cpp",
+            "start_column": 5,
+            "start_line": 9
+          }
+        },
+        {
+          "arguments": [
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:store.cpp@149@F@f#&$@S@One#@store",
+                "name": "store",
+                "span": {
+                  "end_column": 10,
+                  "end_line": 10,
+                  "file": "store.cpp",
+                  "start_column": 5,
+                  "start_line": 10
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "address_of",
+                "place": {
+                  "declaration_id": "c:store.cpp@176@F@f#&$@S@One#@x",
+                  "name": "x",
+                  "span": {
+                    "end_column": 17,
+                    "end_line": 10,
+                    "file": "store.cpp",
+                    "start_column": 16,
+                    "start_line": 10
+                  }
+                },
+                "span": {
+                  "end_column": 17,
+                  "end_line": 10,
+                  "file": "store.cpp",
+                  "start_column": 15,
+                  "start_line": 10
+                },
+                "value_type": {
+                  "kind": "pointer",
+                  "pointee": {
+                    "bits": 32,
+                    "is_const": false,
+                    "kind": "integer",
+                    "signed": true,
+                    "source_aliases": []
+                  }
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@S@One@F@put#*I#",
+            "name": "One_put",
+            "span": {
+              "end_column": 14,
+              "end_line": 10,
+              "file": "store.cpp",
+              "start_column": 5,
+              "start_line": 10
+            }
+          },
+          "kind": "call",
+          "span": {
+            "end_column": 18,
+            "end_line": 10,
+            "file": "store.cpp",
+            "start_column": 5,
+            "start_line": 10
+          }
+        },
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 13,
+            "end_line": 11,
+            "file": "store.cpp",
+            "start_column": 5,
+            "start_line": 11
+          },
+          "value": {
+            "kind": "load",
+            "place": {
+              "declaration_id": "c:store.cpp@176@F@f#&$@S@One#@x",
+              "name": "x",
+              "span": {
+                "end_column": 13,
+                "end_line": 11,
+                "file": "store.cpp",
+                "start_column": 12,
+                "start_line": 11
+              }
+            },
+            "span": {
+              "end_column": 13,
+              "end_line": 11,
+              "file": "store.cpp",
+              "start_column": 12,
+              "start_line": 11
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@f#&$@S@One#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z1fR3One",
+      "name": "f",
+      "parameter_type_spellings": [
+        "One &"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:store.cpp@149@F@f#&$@S@One#@store",
+          "name": "store",
+          "span": {
+            "end_column": 17,
+            "end_line": 8,
+            "file": "store.cpp",
+            "start_column": 7,
+            "start_line": 8
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@One",
+              "is_const": false,
+              "kind": "record",
+              "name": "One"
+            }
+          }
+        }
+      ],
+      "path": [
+        "f"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 12,
+        "file": "store.cpp",
+        "start_column": 1,
+        "start_line": 8
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "store.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/store.cpp",
+      "canonical_path": "$unit/store.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "store.cpp",
+      "-o",
+      "store.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "store.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "body": [
+        {
+          "kind": "store",
+          "pointer": {
+            "kind": "load",
+            "place": {
+              "declaration_id": "c:store.cpp@101@S@One@F@put#*I#@p",
+              "name": "p",
+              "span": {
+                "end_column": 44,
+                "end_line": 5,
+                "file": "store.cpp",
+                "start_column": 43,
+                "start_line": 5
+              }
+            },
+            "span": {
+              "end_column": 44,
+              "end_line": 5,
+              "file": "store.cpp",
+              "start_column": 43,
+              "start_line": 5
+            },
+            "value_type": {
+              "kind": "pointer",
+              "pointee": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            }
+          },
+          "span": {
+            "end_column": 48,
+            "end_line": 5,
+            "file": "store.cpp",
+            "start_column": 42,
+            "start_line": 5
+          },
+          "value": {
+            "kind": "integer_literal",
+            "span": {
+              "end_column": 48,
+              "end_line": 5,
+              "file": "store.cpp",
+              "start_column": 47,
+              "start_line": 5
+            },
+            "value": "2",
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@S@One@F@put#*I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@One",
+        "record_name": "One"
+      },
+      "link_symbol": "_ZN3One3putEPi",
+      "name": "One_put",
+      "parameter_type_spellings": [
+        "int *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@One@F@put#*I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 13,
+            "end_line": 5,
+            "file": "store.cpp",
+            "start_column": 10,
+            "start_line": 5
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@One",
+              "is_const": false,
+              "kind": "record",
+              "name": "One"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:store.cpp@101@S@One@F@put#*I#@p",
+          "name": "p",
+          "span": {
+            "end_column": 20,
+            "end_line": 5,
+            "file": "store.cpp",
+            "start_column": 14,
+            "start_line": 5
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "One",
+        "put"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 51,
+        "end_line": 5,
+        "file": "store.cpp",
+        "start_column": 5,
+        "start_line": 5
+      },
+      "virtual": {
+        "overridden_by": [],
+        "overrides": [
+          {
+            "declaration_id": "c:@S@Store@F@put#*I#",
+            "name": "Store_put",
+            "span": {
+              "end_column": 21,
+              "end_line": 2,
+              "file": "store.cpp",
+              "start_column": 18,
+              "start_line": 2
+            }
+          }
+        ],
+        "pure": false
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@S@Store@F@put#*I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Store",
+        "record_name": "Store"
+      },
+      "link_symbol": "_ZN5Store3putEPi",
+      "name": "Store_put",
+      "parameter_type_spellings": [
+        "int *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Store@F@put#*I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 21,
+            "end_line": 2,
+            "file": "store.cpp",
+            "start_column": 18,
+            "start_line": 2
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Store",
+              "is_const": false,
+              "kind": "record",
+              "name": "Store"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:store.cpp@36@S@Store@F@put#*I#@p",
+          "name": "p",
+          "span": {
+            "end_column": 28,
+            "end_line": 2,
+            "file": "store.cpp",
+            "start_column": 22,
+            "start_line": 2
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "Store",
+        "put"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 42,
+        "end_line": 2,
+        "file": "store.cpp",
+        "start_column": 5,
+        "start_line": 2
+      },
+      "virtual": {
+        "overridden_by": [
+          {
+            "declaration_id": "c:@S@One@F@put#*I#",
+            "name": "One_put",
+            "span": {
+              "end_column": 13,
+              "end_line": 5,
+              "file": "store.cpp",
+              "start_column": 10,
+              "start_line": 5
+            }
+          }
+        ],
+        "overrides": [],
+        "pure": true
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Store",
+      "destructor": null,
+      "fields": [],
+      "name": "Store",
+      "path": [
+        "Store"
+      ],
+      "polymorphic": true,
+      "size_bytes": 8,
+      "span": {
+        "end_column": 2,
+        "end_line": 3,
+        "file": "store.cpp",
+        "start_column": 1,
+        "start_line": 1
+      },
+      "virtual_methods": [
+        "virtual void put(int *p) noexcept = 0 // de7b777f421e89e5d908395aa340ea0fceb4f79faa852964545c6a9d1703b418"
+      ]
+    },
+    {
+      "alignment_bytes": 8,
+      "base": {
+        "offset_bytes": 0,
+        "size_bytes": 8,
+        "span": {
+          "end_column": 25,
+          "end_line": 4,
+          "file": "store.cpp",
+          "start_column": 20,
+          "start_line": 4
+        },
+        "value_type": {
+          "declaration_id": "c:@S@Store",
+          "is_const": false,
+          "kind": "record",
+          "name": "Store"
+        }
+      },
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@One",
+      "destructor": null,
+      "fields": [],
+      "name": "One",
+      "path": [
+        "One"
+      ],
+      "polymorphic": true,
+      "size_bytes": 8,
+      "span": {
+        "end_column": 2,
+        "end_line": 6,
+        "file": "store.cpp",
+        "start_column": 1,
+        "start_line": 4
+      },
+      "virtual_methods": [
+        "void put(int *p) noexcept override {\n    *p = 2;\n}\n // eca28ba24b0af9aa75c5f53539197319eb765b660e3feedde5bc7d38d243b477"
+      ]
+    }
+  ],
+  "schema": 62
+}

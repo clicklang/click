@@ -3025,6 +3025,7 @@ pub(in crate::surface) fn elaborate_contract_range_types(
         .chain(
             file.contract_definitions
                 .iter_mut()
+                .chain(file.override_contracts.values_mut())
                 .map(|definition| (definition.function_block_mut(), true)),
         );
     for (block, named_contract) in blocks {
