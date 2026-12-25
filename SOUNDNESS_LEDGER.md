@@ -2705,3 +2705,4 @@ generated in resource bodies. Speed not measured.
 - 14:41 (real, 12-25): #7949 rerun: 64 false -> 0, but 6 correct lost (3 shapes, listed in body) -> NOT standing approval, asked USER as part of the list. 335: 6f9003e3bc, waits combined gate.
 - 14:42 (real, 12-25): lane 22: 46/95 branch from C++ clean (3871d01981); 328 branch refuses a correct program with an internal error + narrow kernel gap, lane 24 mends. 5 correct-C++-refused oddities; lane 22 repairs #1 (ctor views p[0..1]) and #3 (try starting with if).
 - 14:43 (real, 12-25): row 337 attacked by lane 29 at c06c9e81ab: 114 -> 0 false, ~55 gained, 3 unusual lost (struct index with i&2 or i>>1 beside another term); lane 27 still to confirm. 347 patch: 849 examples unchanged.
+- 14:44 (real, 12-25): ELEVEN-WAY GATE PASSES (e15772ec61): 11,141 tests, 5 fixtures, Clippy ok. Nightly 13 ~15:10, projects/cost ~15:50.
