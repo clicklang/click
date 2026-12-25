@@ -2742,3 +2742,4 @@ generated in resource bodies. Speed not measured.
 - 16:08 (real, 12-25): #7956 head 8bfeae75a7 (C mended), body has loss E; lane 2 rechecks. 319 small rule +40/-16 on lane 13's branch works: 0 false of all sets, 1 shape lost; lands after 46/95.
 - 16:08 (real, 12-25): row 360 fix done: attacks/lane-17/row-360/open-views.patch at c0308a1e28, 98 src lines, no loss, 14 false refused; STANDING APPROVAL after 11; final reruns + PR text owed.
 - 16:10 (real, 12-25): 46/95 from Rust (lane 23, 5eded74e99): 16 false->0 of 70; loses folds after a write at an index known from facts; symbolic lengths int32 only; padding folded into a resource (by(p as uint8*)) accepted on master 7cd2653e01, check against 347 group.
+- 16:10 (real, 12-25): 347 group mended 4f5215a0b, gate 11,122; HOLD for merged gate with lane 5, audits, cJSON; extra loss 21 memcpy.
