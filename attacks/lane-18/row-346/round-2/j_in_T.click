@@ -1,0 +1,3 @@
+verifying "j_in_T.c";
+resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+void f(int32* n, int32* d, int32* slot, int32 c) { owns vec(n, d); consumes d[1..2]; requires *n == 1; requires slot == &d[1]; requires separate(vec(n, d), memory(*slot));  } by { step(); step(); with (vec(n, d)) { if c != 0 { step(); step(); have *n == 2 by close(); } else { step(); step(); have *n == 2 by close(); } have *n == 2 by close(); }  step_until(function.exit); close(); }

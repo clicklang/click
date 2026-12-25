@@ -1,0 +1,3 @@
+verifying "j_out_F.c";
+resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; }
+void f(int32* n, int32* d, int32* slot, int32 c) { owns vec(n, d); consumes d[1..2]; requires *n == 1; requires slot == &d[1]; requires separate(vec(n, d), memory(*slot));  } by { step(); step(); if c != 0 { with (vec(n, d)) { step(); step(); have *n == 2 by close(); } } else { with (vec(n, d)) { step(); step(); have *n == 2 by close(); } } have separate(vec(n, d), memory(*slot)) by close(); step_until(function.exit); close(); }

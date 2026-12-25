@@ -1,0 +1,10 @@
+{
+  "units": {
+    "v": {
+      "language": "rust",
+      "sources": {
+        "v.rs": {}
+      }
+    }
+  }
+}
