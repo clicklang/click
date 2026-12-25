@@ -2223,3 +2223,4 @@ generated in resource bodies. Speed not measured.
 - 00:06 (real, 12-25): row 320 READY claude/soundness-28-stale-facts 40a88ff59b +147/-72, gate 11,047 ok, cJSON/json-c/rbtree ok (lane 28); one UNIT TEST changed (16-byte access separate with 8-byte facts) -> ASK USER; text pr320.md. Left: lane 3 attack, lane 11 rust.
 - 00:07 (real, 12-25): #7902 dd5dc0e0 lane 3 CLEAN (~100 new on the entry rule). 327 NEW. Holes found 321.
 - 00:08 (real, 12-25): #7902 cf77016e: lane 21 checked interplay with #7910 (72 programs, only 323 family accepted); gate ~00:35. Trial merge with #7917: 7 conflicts, in progress.
+- 00:12 (real, 12-25): #7902 cf77016e: GitHub CI green; lane 16 interplay with #7910 CLEAN (309 programs, 4 verdicts differ = 301 refused); cJSON 30/30 on dd5dc0e0. Left: gate (21, 00:35), 24, 26, 11, 1+19 on cf77016e, USER YES. #7918 CI green; with #7902 no false/true diffs (29).
