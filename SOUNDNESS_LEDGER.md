@@ -2321,3 +2321,4 @@ generated in resource bodies. Speed not measured.
 - 02:30 (real, 12-25): lane 2: #7869 slowdown option 1 passes full nightly (15,246/15,265; only new failure = the test it contradicts by design a_seeded_entry_and_its_unfold_quote_the_same_loadability_state; 17 on master too). ASK USER. fact-stability before/after running; lane 2 then looks at project_config_selects_pthread and money-range import failures.
 - 02:31 (real, 12-25): lane 4 on #7917: no regression; row 155 leftovers A (loops with other name/start), B (local array, symbolic index), C (struct assignment) also on master; 1 true program lost (s[8*i+4]). Follow-up: lane 4 branch claude/soundness-04-padding-leftovers -> USER.
 - 02:32 (real, 12-25): opened #7930 (row 320, de1dd5c683, v118), auto-merge ON. Row 72 -> v119 or next.
+- 02:34 (real, 12-25): #7917 lands at v117; its own session builds the padding follow-up (lane 4 only supplies mdtests, then attacks).
