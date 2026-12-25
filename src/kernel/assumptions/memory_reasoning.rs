@@ -467,6 +467,16 @@ impl PureFactContext {
         if self.has_memory_read_defined_evidence(memory, point, pointer, value_type) {
             return true;
         }
+        // A cell or an initialization record may be older than the clause
+        // whose padding it covers.
+        if crate::kernel::functions::read_may_meet_unwritten_padding(
+            memory,
+            pointer,
+            value_type.byte_width(),
+            self,
+        ) {
+            return false;
+        }
         if self.holds_written_cell(memory, pointer, value_type) {
             return true;
         }

@@ -5,11 +5,55 @@ use crate::kernel::{MachineIntegerType, TypeParameterName};
 use UnsignedOp as Op;
 
 impl Elaborator<'_> {
-    pub(super) fn unsigned_primitive(
+    /// The prelude's native instances bind the observation directly to
+    /// `to_integer`. A user instance retains its ordinary operation.
+    pub(super) fn range_observation(
         &self,
         term: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<SurfaceTerm> {
+        let SyntaxTerm::Call { name, arguments } = term else {
+            return None;
+        };
+        if name != "IntRange::value" || arguments.len() != 1 {
+            return None;
+        }
+        let definition = self.definitions.functions.get(name)?;
+        let substitution = match self.function_substitution(definition, arguments, typing) {
+            Ok(substitution) => substitution,
+            Err(message) => return Some(SurfaceTerm::Refused { message }),
+        };
+        let ty = substitution.values().next()?;
+        if let Some(parameter) = generics::forwarded_parameter(ty) {
+            if !self
+                .definitions
+                .type_bounds
+                .get(parameter)
+                .is_some_and(|bounds| bounds.contains("uintn"))
+            {
+                return None;
+            }
+        } else if !matches!(ty,ClickType::Program(p) if integer_conversions::machine_integer_source_type(*p))
+        {
+            return None;
+        }
+        Some(self.integer_surface_term(
+            SyntaxTerm::Call {
+                name: "to_integer".into(),
+                arguments: arguments.values.clone().into(),
+            },
+            typing,
+        ))
+    }
+
+    pub(super) fn word_primitive(
+        &self,
+        term: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceTerm> {
+        if let Some(value) = self.range_observation(term, typing) {
+            return Some(value);
+        }
         let SyntaxTerm::Call { name, arguments } = term else {
             return None;
         };

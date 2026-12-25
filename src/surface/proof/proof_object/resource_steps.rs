@@ -1878,8 +1878,8 @@ impl<'a> Proof<'a> {
                 && spec_definitions
                     .functions
                     .bounds
-                    .declarations
-                    .contains_key(owner)
+                    .declaration(owner)
+                    .is_some()
             {
                 return Err(self.step_error(format!(
                     "`{tactic}` cannot open the abstract operation `{}` on a type parameter",

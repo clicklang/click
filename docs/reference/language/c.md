@@ -3024,10 +3024,14 @@ own local. Build C that returns one with
 An object may be read or written only through its own type, up to signedness
 and qualifiers, or through a character type (C11 6.5p7). GCC at `-O2` assumes
 nothing else happens, so Click refuses such an access even when a `void *`
-round trip hides the conversion from the frontend. The object's type comes
-from its declaration: a local or local array, or a pointer parameter's
-pointee type. A pointer read from memory designates an object of its own
-pointee type unless it carries the declaration that formed it. `long` and
+variable hides the conversion from the frontend. A `void *` that a function
+returns carries no type, so an access through it is not checked against the
+object the pointer came from; optimizing builds pass `-fno-strict-aliasing`
+and do not rely on this check
+([optimization level](../cli/capture.md#optimization-level)). The object's
+type comes from its declaration: a local or local array, or a pointer
+parameter's pointee type. A pointer read from memory designates an object of
+its own pointee type unless it carries the declaration that formed it. `long` and
 `long long` are distinct, and so are pointer types with different pointees,
 signedness included: `unsigned long **` may not read a `long *` cell. `void *`
 cells may be read through any pointer type and the reverse. The diagnostic
