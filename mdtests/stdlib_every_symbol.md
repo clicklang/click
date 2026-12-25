@@ -51,6 +51,15 @@ The sealed [signed](intn_endpoints.md) and [unsigned](uintn_endpoints.md) famili
 A signed [literal](intn_literal.md) reads back as its mathematical integer at every native signed width.
 `int_range::half_range_minimum`, `range::signed_byte`.
 
+The [shared range arithmetic fixtures](range_add.md) exercise the addition policies and the library proves the following results.
+`range::observed`, `range::mod_euclid`, `range::div_euclid`, `range::mod_range`,
+`range::div_reconstruct`, `range::residue_cancel`, `range::shift_range`,
+`range::shift_cancel`, `range::exact_clamp`, `range::injective`,
+`range::checked_add`, `range::saturating_add`, `range::exact_add`,
+`range::saturating_read`, `range::outside`, `range::rotate`,
+`range::wrapping_add`, `range::wrapping_sub`, `range::rotate_read`,
+`range::add_sub_cancel`.
+
 The unsigned arithmetic laws `integer::increment_gt`,
 `integer::add_to_integer`, `integer::add_with_carry`,
 `integer::carry_of_add_lt`, `integer::subtract_to_integer`,
