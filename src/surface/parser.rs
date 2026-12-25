@@ -1318,6 +1318,8 @@ struct Parser {
     c_library_globals: std::sync::Arc<BTreeMap<String, (syntax::CGlobal, u64)>>,
     c_library_values: BTreeMap<String, CLibraryValue>,
     in_pure_theorem: bool,
+    /// While parsing laws, short calls name operations of this bound.
+    bound_members: Option<bound_items::Members>,
     /// The type parameters `T` whose `sizeof(T)` the clause being read may
     /// name: those a pure theorem has a `T*` parameter for, in its statement.
     theorem_element_types: BTreeSet<String>,
@@ -2566,6 +2568,7 @@ impl Parser {
             c_library_globals: Default::default(),
             c_library_values: BTreeMap::new(),
             in_pure_theorem: false,
+            bound_members: None,
             theorem_element_types: BTreeSet::new(),
             recursion_peers_by_function: BTreeMap::new(),
             implied_library_modules: path_library_modules,
@@ -2909,7 +2912,11 @@ impl Parser {
                 self.record_runtime_resource_binders(runtime);
                 thread_runtime = Some(runtime);
             } else if self.peek_ident() == Some("bound") {
-                self.parse_bound(&mut bounds, &mut click_function_definitions)?;
+                self.parse_bound(
+                    &mut bounds,
+                    &mut click_function_definitions,
+                    &mut theorem_definitions,
+                )?;
             } else if self.peek_ident() == Some("instance") {
                 self.parse_instance(&mut bounds)?;
             } else if self.peek_ident() == Some("spec") {
@@ -3250,7 +3257,7 @@ impl Parser {
         let end = self.position;
         for position in deferred_theorems {
             self.position = position;
-            theorem_definitions.push(self.parse_theorem_definition()?);
+            theorem_definitions.push(self.parse_theorem_definition(None)?);
         }
         self.position = end;
         let mut program_function_names = self
@@ -5118,7 +5125,10 @@ impl Parser {
         }
     }
 
-    fn parse_theorem_definition(&mut self) -> Result<TheoremDefinition, ClickError> {
+    fn parse_theorem_definition(
+        &mut self,
+        law: Option<(&str, &str)>,
+    ) -> Result<TheoremDefinition, ClickError> {
         let interface = self.in_interface_file();
         // `axiom` states a trusted fact about the library's primitive
         // operations; it has the shape of a theorem without proofs.
@@ -5131,11 +5141,19 @@ impl Parser {
             }
             self.position += 1;
         } else {
-            self.expect_ident_spelling("theorem")?;
+            self.expect_ident_spelling(if law.is_some() { "law" } else { "theorem" })?;
         }
         let name_position = self.here();
-        let name = self.expect_ident("theorem name")?;
-        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
+        let mut name = self.expect_ident("theorem name")?;
+        let (type_parameters, type_bounds) = if let Some((owner, parameter)) = law {
+            if name.contains("::") {
+                return Err(self.error("a bound declares an unqualified law name"));
+            }
+            name = format!("{owner}::{name}");
+            bound_items::member_parameters(owner, parameter)
+        } else {
+            self.parse_click_type_parameters()?
+        };
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -5436,7 +5454,30 @@ impl Parser {
                 )));
             }
         }
-        let kind = if axiom {
+        let kind = if law.is_some() {
+            if executes.is_some()
+                || parameters.iter().any(|p| {
+                    !bound_items::value_type(p.click_type())
+                        || parameter_carries_click_memory_state(p)
+                })
+                || ensure_kinds
+                    .iter()
+                    .any(|kind| *kind != ClaimClauseKind::Ensures)
+                || requires
+                    .iter()
+                    .any(|r| !matches!(r, Requirement::Proposition(_)))
+                || ensures.iter().any(|e| {
+                    !matches!(e.ensure(), Ensure::Proposition(_))
+                        || !matches!(e.proof, SourceProof::Default)
+                        || e.condition.is_some()
+                })
+            {
+                return Err(self.error(format!(
+                    "law `{name}` requires a pure statement without a proof"
+                )));
+            }
+            TheoremKind::BoundLaw
+        } else if axiom {
             TheoremKind::Axiom
         } else if interface
             && ensures
@@ -5833,6 +5874,10 @@ impl Parser {
                                 binding.name
                             ))),
                         };
+                        // A contract value parameter remains in scope in the
+                        // grouped proof, including loop initialization.
+                        self.names
+                            .set_scoped(NameKind::ContractBinding, &binding.name, true);
                         self.contract_value_parameters.push(FunctionParameter {
                             click_type,
                             name: binding.name.clone(),
@@ -10966,8 +11011,8 @@ impl Parser {
                 "ambiguous comparison or generic call `{name}<{value}>(...)`"
             )));
         }
-        let name = self.expect_reference_name(expected_name)?;
-        let types = if self.peek() == Some(&Token::LessThan) {
+        let mut name = self.expect_reference_name(expected_name)?;
+        let mut types = if self.peek() == Some(&Token::LessThan) {
             if self.peek_next() == Some(&Token::GreaterThan) {
                 return Err(self.error(format!("empty type argument list for `{name}`")));
             }
@@ -10994,6 +11039,14 @@ impl Parser {
         } else {
             self.parse_call_argument_list()?
         };
+        if let Some(scope) = &self.bound_members
+            && scope.operations.contains(&name)
+        {
+            name = format!("{}::{name}", scope.owner);
+            if types.is_empty() {
+                types = Box::new([ClickType::Parameter(scope.parameter.clone())]);
+            }
+        }
         let arguments = self.observe_integer_arguments(&name, types, arguments)?;
         Ok((name, arguments))
     }
@@ -12841,6 +12894,7 @@ impl Parser {
                     otherwise_proof,
                     ensuring,
                     scope: BinderMap::new(),
+                    algebraic_scope: Default::default(),
                 },
             )));
         }

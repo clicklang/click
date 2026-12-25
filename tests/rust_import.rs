@@ -11168,3 +11168,46 @@ fn m::beside() -> i32 {{ ensures {beside}; }}
     assert!(verify("result == 7", "result == 7").is_err());
     assert!(verify("result == 5", "result == 5").is_err());
 }
+
+// `T` has a size, so the generic contract may view it as bytes. At a box the
+// operand is a pointer to a pointer, which has no byte view: the caller's
+// refusal is an ordinary one, not an internal error.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_byte_view_refused_at_a_type_argument_is_unsupported() {
+    let p = Project::new(
+        "pub fn g<T>(b: Box<T>) -> Box<T> { b }\n\
+         pub fn f(b: Box<Box<u32>>) -> Box<Box<u32>> { g(b) }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(b: Box<T>) -> Box<T> {
+    ensures representation((b as (uint8*)), 0u64, 4u64)
+        == representation((b as (uint8*)), 0u64, 4u64);
+}
+fn borrow::f(b: Box<Box<u32>>) -> Box<Box<u32>> { ensures true; }
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let error = ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .err()
+        .expect("a pointer has no byte view");
+    let report = error.report();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Unsupported,
+        "{report}"
+    );
+    assert!(
+        report.contains("byte-view cast expects a scalar object pointer"),
+        "{report}"
+    );
+}

@@ -7451,6 +7451,11 @@ impl SymbolicMemory {
                     copy,
                 );
             }
+            Some(CallInitialization::Written { destination, bytes }) => {
+                std::sync::Arc::make_mut(&mut self.heap)
+                    .initialized
+                    .record(destination, *bytes);
+            }
             Some(CallInitialization::Forget(spans)) => {
                 for (start, bytes) in spans {
                     self.forget_initialized_bytes(start, *bytes);
@@ -9158,12 +9163,24 @@ impl SymbolicMemory {
         value_type: ProgramType,
     ) -> bool {
         crate::instrumentation::record_deterministic_work(1);
-        if !self.heap.deallocated_allocations.is_empty()
-            || !self.heap.uninitialized_allocations.is_empty()
-            || !self.heap.zeroed_prefix_allocations.is_empty()
-            || self.is_ended_local_address(pointer)
-        {
+        if !self.heap.deallocated_allocations.is_empty() || self.is_ended_local_address(pointer) {
             return false;
+        }
+        if !self.heap.uninitialized_allocations.is_empty()
+            || !self.heap.zeroed_prefix_allocations.is_empty()
+        {
+            // The allocation can still have an unwritten tail. Require the
+            // exact stored type and initialization of the entire selected
+            // cell on a live heap block, without consulting other blocks.
+            return matches!(pointer.base, AddressBase::Heap(_))
+                && self
+                    .heap
+                    .live_allocations
+                    .contains_key(&pointer.with_offset(AddressOffset::constant(0)))
+                && self.cells.concrete().get(pointer).is_some_and(|stored| {
+                    stored.program_type() == value_type
+                        && self.has_initialized_bytes_at(pointer, stored.byte_width())
+                });
         }
         if let Some(value) = self.cells.concrete().get(pointer) {
             if let Some(stored) = MachineIntegerType::from_program_type(value.program_type())
