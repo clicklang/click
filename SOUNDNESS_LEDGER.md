@@ -2786,3 +2786,4 @@ generated in resource bodies. Speed not measured.
 - 17:35 (real, 12-25): lane 8 PAUSED at af473e0e89 (all pushed); owed on it: gate, nightly expansion, Clippy, 3 audits, PR text; as one PR +269 net.
 - 17:36 (real, 12-25): lane 25 PAUSED 3ef610c439. cffab89f6d+60eaa4225d ready (text owed). WIP d90d852685 by-value entry (50 lines, 32s->0.1s), b3d9708834 iterative drop (35 lines; master: 60,000-element const table verifies, then segfaults at exit).
 - 17:37 (real, 12-25): #7970 green, auto-merge ON (behind #7938).
+- 17:38 (real, 12-25): lane 22 PAUSED. NEXT list: 5740a66097 (C++ constructors/overrides, +16/-20, gate ok, pr-cpp-constructors.md), 418ba00ddf (try starts with if, 145 lines, step counts change, pr-cpp-try-first.md, gate rerun owed). 328 head 4b038b5e5d confirmed by lane 22.
