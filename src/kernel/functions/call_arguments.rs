@@ -1251,23 +1251,21 @@ fn bind_program_function_arguments_impl(
                 register_aggregate_argument_source(&slot.base, &source);
                 source
             };
-            // Preserve the caller's memory state for symbolic source
-            // loads. Declaring the destination first would make an unknown
-            // external field load depend on the callee's fresh block and
-            // prevent entry facts from relating it to the caller's value.
-            callee_state.set_memory(copy_aggregate_fields(
-                callee_state.memory().clone(),
-                &callee_state.program_point(),
-                &source,
-                &slot,
-                layout,
-            ));
-            callee_state.set_memory(
-                callee_state
-                    .memory()
-                    .clone()
-                    .with_block(slot.base.clone(), layout.size()),
-            );
+            // Read the source at the point before the slot is declared.
+            // Otherwise an unknown external field load would depend on the
+            // callee's fresh block and prevent entry facts from relating it
+            // to the caller's value. A slot that is its own source holds its
+            // entry reads, which are not reads of a declared, unwritten
+            // object, so it is declared once they are stored.
+            let point = callee_state.program_point();
+            let reads_itself = source == slot;
+            let declare = |memory: SymbolicMemory, now: bool| match now {
+                true => memory.with_block(slot.base.clone(), layout.size()),
+                false => memory,
+            };
+            let memory = declare(callee_state.memory().clone(), !reads_itself);
+            let memory = copy_aggregate_fields(memory, &point, &source, &slot, layout);
+            callee_state.set_memory(declare(memory, reads_itself));
             callee_state.locals.set_aggregate_object_at(
                 parameter.binding_name().clone(),
                 layout.clone(),

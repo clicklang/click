@@ -1376,6 +1376,28 @@ pub(super) fn copy_aggregate_fields_from(
         let ty = field.program_type();
         let (element_type, element_count) = aggregate_copy_elements(ty)
             .expect("a struct field's type, or its array's element type, has values");
+        // A proof's by-value input is copied from its own undeclared storage:
+        // each element is its read at entry, and one run holds them all.
+        if element_count > 1
+            && element_type.is_numeric_scalar()
+            && source == destination
+            && destination.base.is_local_block()
+            && !source_memory.has_block(&destination.base)
+        {
+            let array = destination.offset_by_layout(field.offset());
+            let width = element_type.byte_width();
+            memory = memory
+                .with_seeded_cells_at(
+                    array.clone(),
+                    width,
+                    element_type,
+                    0,
+                    element_count,
+                    source_point.clone(),
+                )
+                .with_initialized_object(&array, element_count * width);
+            continue;
+        }
         for index in 0..element_count {
             // A scalar field is at its offset, a symbolic layout's term
             // included; an array's elements are at byte offsets.

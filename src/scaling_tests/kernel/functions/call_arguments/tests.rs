@@ -355,3 +355,55 @@ fn proof_input_rebinding_retains_storage_without_reusing_it_for_calls() {
     }
     assert_eq!(samples, [samples[0]; 3]);
 }
+
+/// A by-value struct parameter's array is entered as one range, both when a
+/// proof introduces its own input and when it copies an external argument.
+#[test]
+fn binding_a_by_value_array_member_does_not_grow_with_the_array() {
+    for element in [ProgramType::UInt8, ProgramType::Int32] {
+        let mut samples = Vec::new();
+        for count in [16u32, 4096, 1 << 18] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let bytes = count * element.byte_width();
+            let layout = AggregateLayout::new(
+                bytes,
+                element.byte_width(),
+                vec![AggregateField::new("items", 0, element.array(count))],
+            );
+            let function = program_function(
+                ProgramType::Void,
+                "by_value",
+                vec![
+                    ProgramParameter::new("parameter", layout.address_type())
+                        .with_aggregate_layout(layout.clone()),
+                ],
+                crate::kernel::program_skip(),
+            );
+            let argument = Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::variable(Variable(925_103)),
+            );
+            let argument = ProgramValue::typed_pointer(argument, layout.address_type());
+            for introduces_inputs in [true, false] {
+                let (entry, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    bind_program_function_arguments_with(
+                        &ExecutionState::new(),
+                        &function,
+                        std::slice::from_ref(&argument),
+                        introduces_inputs,
+                    )
+                    .unwrap()
+                });
+                let slot = entry.locals.slot("parameter").unwrap();
+                let last = slot.offset_by_bytes(bytes - element.byte_width());
+                assert!(entry.memory().known_value(&last).is_some());
+                assert!(entry.memory().has_initialized_bytes_at(slot, bytes));
+                samples.push((introduces_inputs, work));
+            }
+        }
+        assert!(
+            samples.iter().skip(2).zip(&samples).all(|(a, b)| a == b),
+            "{element:?}: {samples:?}"
+        );
+    }
+}

@@ -9378,6 +9378,43 @@ pub(crate) struct MemoryConstruction {
     pub(crate) kind: MemoryConstructionKind,
 }
 
+thread_local! {
+    /// Constructions waiting to be dropped, while one is being dropped. It
+    /// has no destructor of its own, so the arena's can still use it when
+    /// the thread ends.
+    static DROPPED_CONSTRUCTIONS: std::cell::RefCell<
+        Option<std::mem::ManuallyDrop<Vec<MemoryConstructionKind>>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// A state holds the construction that holds the state before it, so a
+/// history as long as the program would otherwise drop by recursing once for
+/// each state. The outermost drop takes the rest one at a time.
+impl Drop for MemoryConstruction {
+    fn drop(&mut self) {
+        let nothing = MemoryConstructionKind::Transform {
+            operation: "",
+            sources: Vec::new(),
+            arguments: Vec::new(),
+        };
+        let kind = std::mem::replace(&mut self.kind, nothing);
+        DROPPED_CONSTRUCTIONS.with(|waiting| {
+            if let Some(waiting) = waiting.borrow_mut().as_mut() {
+                waiting.push(kind);
+                return;
+            }
+            *waiting.borrow_mut() = Some(std::mem::ManuallyDrop::new(Vec::new()));
+            let mut next = Some(kind);
+            while let Some(kind) = next {
+                drop(kind);
+                next = waiting.borrow_mut().as_mut().and_then(|all| all.pop());
+            }
+            let finished = waiting.borrow_mut().take();
+            finished.map(std::mem::ManuallyDrop::into_inner);
+        });
+    }
+}
+
 // Avoid recursively dumping the entire construction history in an assertion.
 impl std::fmt::Debug for MemoryConstruction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
