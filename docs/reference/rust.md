@@ -2850,6 +2850,10 @@ arm drops the old payload and puts `x` in the same box. The `None`
 arm drops the unused `x`. Both arms preserve the option in the slot.
 When the Rust expression leaves the reference unnamed, the proof can
 bind the index call's result with `let { result: slot } = step();`.
+In the `Some` arm of `update`, `call(2)` returns the loan. The proof
+uses `have at(call(2).effect, exact(*p)) == x;` to name the payload
+read in the final `match`. A plain `*p` can already reduce to `x`,
+leaving only `x == x` for the match to use.
 
 The importer saves the evaluated arguments and result of the index
 call. It invokes the library's `on_expiry` contract

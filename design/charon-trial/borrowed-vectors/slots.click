@@ -372,7 +372,9 @@ fn borrowed_vectors::update<T>(v: &mut Vec<Option<Box<T>>>, i: usize, x: T) {
             fold(Box<T>(p));
             fold(Option<Box<T>>(*slot));
             step_until(function.exit);
-            have *p == x;
+            // The final match reads through its bound pointer at loan expiry.
+            // Name that read even when the ordinary load already reduces to x.
+            have at(call(2).effect, exact(*p)) == x;
         },
     }
 }
