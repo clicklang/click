@@ -413,9 +413,20 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
             // read, which would ask this question again.
             memory.written_storage_may_be_uninitialized(alias, width)
                 && !written.has_initialized_bytes_under(alias, width, assumptions)
+                && !holds_a_stored_cell(written, alias, width)
                 && !assumptions
                     .has_memory_read_defined_evidence(written, read_point, alias, value_type)
         })
+}
+
+/// Whether a store left its value at exactly this spelling, which writes the
+/// bytes at an index no interval of the record can place. A cell holding what
+/// a read of it gives was only observed.
+fn holds_a_stored_cell(memory: &SymbolicMemory, pointer: &Address, width: u32) -> bool {
+    memory.known_retained_value(pointer).is_some_and(|value| {
+        value.byte_width() >= width
+            && !crate::kernel::eval::retained_cell_holds_its_own_read(&value, pointer)
+    })
 }
 
 /// Whether a stated equality places the cell at `pointer` in storage not known

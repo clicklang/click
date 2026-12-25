@@ -1265,7 +1265,10 @@ fn holds_its_own_read(stored: &ProgramValue, pointer: &Address) -> bool {
         .is_some_and(|read| read.written_read_parts().1 == pointer)
 }
 
-fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -> bool {
+pub(in crate::kernel) fn retained_cell_holds_its_own_read(
+    value: &ExecutionValue,
+    pointer: &Address,
+) -> bool {
     use crate::kernel::execution_value::storage_keys::AddressKey;
     let own_address = |read: WrittenMachineRead| read.written_read_parts().1 == pointer;
     let Some(root) = value.shared() else {
