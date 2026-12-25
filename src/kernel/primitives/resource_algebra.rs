@@ -1832,6 +1832,9 @@ pub(in crate::kernel) struct ReadAuthority<'a> {
     /// Contract text is read without asking for permission. It names a value
     /// and never makes an unwritten byte readable in the program.
     pub(in crate::kernel) is_contract_text: bool,
+    /// The whole symbolic object that permits a field's read is an
+    /// `uninitialized(...)` clause.
+    object_has_no_value: bool,
 }
 
 impl From<bool> for ReadAuthority<'_> {
@@ -1840,6 +1843,7 @@ impl From<bool> for ReadAuthority<'_> {
             held,
             supplier: None,
             is_contract_text: false,
+            object_has_no_value: false,
         }
     }
 }
@@ -1880,6 +1884,21 @@ impl ReadAuthority<'_> {
                         }),
                     })
             })
+    }
+
+    /// Whether the permitting entry is an `uninitialized(...)` clause. Its
+    /// bytes are read only on evidence of a write, however it came to be held:
+    /// a body opened once its guard is settled was never marked before.
+    pub(in crate::kernel) fn promises_no_value(self) -> bool {
+        self.held
+            && !self.is_contract_text
+            && (self.object_has_no_value
+                || self.supplier.is_some_and(|(resources, entry)| {
+                    resources
+                        .fact(entry)
+                        .memory_range()
+                        .is_some_and(|range| range.promises_no_value)
+                }))
     }
 
     pub(in crate::kernel) fn contract_text() -> Self {
@@ -8486,8 +8505,13 @@ impl ResourceContext {
         byte_width: u32,
         assumptions: &PureFactContext,
     ) -> ReadAuthority<'_> {
-        if self.symbolic_object_holds_field(pointer, provenance, byte_width, assumptions) {
-            return true.into();
+        if let Some(object) =
+            self.symbolic_object_holding_field(pointer, provenance, byte_width, false, assumptions)
+        {
+            return ReadAuthority {
+                object_has_no_value: object.promises_no_value,
+                ..true.into()
+            };
         }
         let Some(entries) = self.read_access(pointer, byte_width, assumptions) else {
             return false.into();
@@ -8509,6 +8533,7 @@ impl ResourceContext {
             held: memory_resource_fact_permits_read(resource, &address, byte_width, assumptions),
             supplier: Some((self, entry)),
             is_contract_text: false,
+            object_has_no_value: false,
         }
     }
 
@@ -15327,6 +15352,19 @@ impl ResourceFact {
             Self::Own(_, _) => None,
             Self::View(resource) => Some(Self::View(resource.clone())),
         }
+    }
+
+    /// Whether the part of this range claimed written covers `required`.
+    pub(in crate::kernel) fn claims_written(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.memory_range()
+            .and_then(MemoryRange::written_part)
+            .is_some_and(|part| {
+                resource_fact_entails(&Self::view_memory(part), required, assumptions)
+            })
     }
 
     /// This fact without a claim that its bytes are written.

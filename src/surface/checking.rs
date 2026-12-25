@@ -93,6 +93,7 @@ fn produced_range_left_uninitialized(
     expected: &[ResourceFact],
     parameter_binding: ParameterBinding<'_>,
     [entry_state, post_state]: [&ExecutionState; 2],
+    definitions: &[crate::kernel::CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let segments = match resource {
@@ -120,6 +121,7 @@ fn produced_range_left_uninitialized(
             post_state,
             range,
             runs.as_deref(),
+            definitions,
             assumptions,
         ) && !crate::kernel::held_range_is_written(post_state, range, assumptions)
             && !crate::kernel::range_is_stated_defined(post_state, range, assumptions))
@@ -297,6 +299,9 @@ pub(super) fn prove_ensure_resource<'e>(
                 &expected,
                 parameter_binding,
                 [entry_state, post_state],
+                checked_execution
+                    .function()
+                    .composite_resource_definitions(),
                 &assumptions,
             ) {
                 requirement = Some(uninitialized.clone());

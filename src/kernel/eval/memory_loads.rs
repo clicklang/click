@@ -1845,6 +1845,51 @@ fn owe_initialized_read(
         add_proof_obligation_with_context(obligations, assumptions, proposition, Some(&context));
 }
 
+/// What a program read of a cell unchanged since entry owes: the value comes
+/// from the entry point, and whether anything wrote it is asked of the memory
+/// and the clause that permits the read. Costs nothing where neither holds
+/// unwritten bytes.
+pub(in crate::kernel) fn owe_entry_cell_read(
+    state: &ExecutionState,
+    pointer: &Address,
+    value_type: ProgramType,
+    authority: ReadAuthority<'_>,
+    assumptions: &PureFactContext,
+    obligations: &mut Vec<ProofObligation>,
+) {
+    let (memory, width) = (state.memory(), value_type.byte_width());
+    if !authority.promises_no_value() && !memory.has_unwritten_objects() {
+        return;
+    }
+    let point = state.memory_point();
+    if crate::kernel::functions::read_may_meet_unwritten_object(
+        memory,
+        pointer,
+        width,
+        authority,
+        assumptions,
+    ) && !memory.has_initialized_bytes_under(pointer, width, assumptions)
+        && !authority.reads_claimed_bytes(memory, pointer, width, assumptions)
+        && !assumptions.has_memory_read_defined_evidence(memory, &point, pointer, value_type)
+        && !crate::kernel::functions::bytes_are_written_through_an_alias(
+            memory,
+            pointer,
+            width,
+            assumptions,
+        )
+    {
+        owe_initialized_read(
+            LoadPurpose::Program,
+            obligations,
+            assumptions,
+            memory,
+            &point,
+            pointer,
+            value_type,
+        );
+    }
+}
+
 /// One turn of [`evaluate_memory_load_paths_with_alias_cache`]: the paths
 /// this memory decides, with the distinct case of an undecided cell left in
 /// `distinct_case` for the caller. `written` is the memory the load was read

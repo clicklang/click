@@ -227,7 +227,7 @@ pub(super) fn call_input_initialization<'a>(
     state: &ExecutionState,
     // The state that still holds what the call lends or gives away.
     holder: &ExecutionState,
-    caller: Option<&ResourceContext>,
+    caller: Option<&Lender<'_>>,
     interface: &FunctionContractInterface,
     inputs: impl Iterator<Item = &'a CheckedResourceFact>,
     assumptions: &PureFactContext,
@@ -324,9 +324,11 @@ pub(in crate::kernel) fn unwritten_body_range<'a>(
     state: &ExecutionState,
     names: &ExecutionState,
     clauses: &[ResourceSpec],
+    definitions: &[CompositeResourceDefinition],
     children: impl IntoIterator<Item = (usize, &'a MemoryRange)>,
     assumptions: &PureFactContext,
 ) -> Option<&'a MemoryRange> {
+    let lender = Lender::new(state, definitions);
     children.into_iter().find_map(|(index, range)| {
         let segment = clauses
             .get(index)
@@ -339,7 +341,7 @@ pub(in crate::kernel) fn unwritten_body_range<'a>(
                 range,
                 segment.and_then(MemorySegment::value_runs),
                 assumptions,
-                Asked::Lent(Some(state.resources())),
+                Asked::Lent(Some(&lender)),
             )
             && !segment.is_some_and(|segment| {
                 symbolic_range_is_defined(state, names, segment, range, assumptions)
@@ -490,10 +492,13 @@ pub(in crate::kernel) fn with_evaluated_body_clause(
     child: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> ExecutionState {
-    if !state.holds_unwritten_objects() {
+    let segment = clause.term().memory_segment().zip(child.memory_range());
+    // The first unwritten clause of a body marks memory that held no mark.
+    if !state.holds_unwritten_objects()
+        && !segment.is_some_and(|(segment, _)| segment.is_uninitialized())
+    {
         return state;
     }
-    let segment = clause.term().memory_segment().zip(child.memory_range());
     open_body_initialization(state, segment.into_iter(), false, assumptions)
 }
 
@@ -661,7 +666,10 @@ pub(in crate::kernel) fn without_hidden_written_records(
 }
 
 /// The ranges the bodies of the folded `owners` hold as `uninitialized(...)`,
-/// one level deep.
+/// one level deep, where the facts decide those bodies. An answer without a
+/// range does not say its bytes are written: an undecided body gives none, and
+/// a read or a lend of what it holds asks the clause that supplies it
+/// ([`ReadAuthority::promises_no_value`], [`Lender`]).
 fn folded_unwritten_ranges<'a>(
     state: &ExecutionState,
     owners: impl Iterator<Item = &'a ResourceFact>,
@@ -939,6 +947,7 @@ pub fn returned_range_is_initialized(
     state: &ExecutionState,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> bool {
     check_range_initialization(
@@ -947,18 +956,120 @@ pub fn returned_range_is_initialized(
         range,
         value_runs,
         assumptions,
-        Asked::Returned([state.resources(), entry.resources()]),
+        Asked::Returned(
+            [state.resources(), entry.resources()],
+            &Lender::new(state, definitions),
+        ),
     )
+}
+
+/// What the holder of a range to be lent, folded or returned holds, with the
+/// bodies of its folded resources opened when a range came out of one.
+pub(in crate::kernel) struct Lender<'a> {
+    resources: &'a ResourceContext,
+    memory: &'a SymbolicMemory,
+    definitions: &'a [CompositeResourceDefinition],
+    point: ProgramPoint,
+    opened: std::cell::OnceCell<Option<OpenedBodies>>,
+}
+
+/// The resources of a [`Lender`] with every body its facts decide opened.
+struct OpenedBodies {
+    resources: ResourceContext,
+    /// Whether some unwritten bytes in them may have no clause here: a body
+    /// that stayed folded, or one that could not be opened.
+    hides_unwritten: bool,
+}
+
+impl<'a> Lender<'a> {
+    pub(in crate::kernel) fn new(
+        state: &'a ExecutionState,
+        definitions: &'a [CompositeResourceDefinition],
+    ) -> Self {
+        Self {
+            resources: state.resources(),
+            memory: state.memory(),
+            definitions,
+            point: state.program_point(),
+            opened: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// Whether `range` comes from an `uninitialized(...)` clause, or from a
+    /// folded resource not known to supply it otherwise. A range held as it
+    /// is costs one lookup, and nothing where no body may hold such bytes.
+    fn supplies_without_a_value(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+        let required = ResourceFact::view_memory(range.clone());
+        let no_value = |resources: &ResourceContext| {
+            let supplier = resources.directly_supporting_fact(&required, assumptions)?;
+            // Two abutting clauses compose to one range; the one that claims
+            // written bytes still supplies its own part as such.
+            let claimed = || {
+                !self.memory.holds_copied_unwritten()
+                    && supplier.claims_written(&required, assumptions)
+            };
+            Some(composite_expansion::promises_no_value(supplier) && !claimed())
+        };
+        if range.base().base.is_local_block() || !self.resources.has_folded_composites() {
+            return false;
+        }
+        if let Some(answer) = no_value(self.resources) {
+            return answer;
+        }
+        let Some(opened) = self.opened.get_or_init(|| self.open(assumptions)) else {
+            return false;
+        };
+        no_value(&opened.resources).unwrap_or(opened.hides_unwritten)
+    }
+
+    /// `None` where no folded resource may hold unwritten bytes. The transfer
+    /// that took a range from a folded resource opened the same bodies.
+    fn open(&self, assumptions: &PureFactContext) -> Option<OpenedBodies> {
+        let hides = |resources: &ResourceContext| {
+            resources
+                .composite_facts()
+                .any(|fact| match fact.resource() {
+                    Resource::Composite { name, .. } => {
+                        family_may_hold_unwritten(name, self.definitions)
+                    }
+                    _ => false,
+                })
+        };
+        if !hides(self.resources) {
+            return None;
+        }
+        Some(
+            match expand_all_composite_resource_facts(
+                self.resources,
+                self.definitions,
+                &self.point,
+                assumptions,
+            ) {
+                Some(resources) => OpenedBodies {
+                    hides_unwritten: hides(&resources)
+                        || resources
+                            .facts()
+                            .iter()
+                            .any(composite_expansion::promises_no_value),
+                    resources,
+                },
+                None => OpenedBodies {
+                    resources: self.resources.clone(),
+                    hides_unwritten: true,
+                },
+            },
+        )
+    }
 }
 
 /// What a range is asked about for.
 #[derive(Clone, Copy)]
 enum Asked<'a> {
     /// A call's input, with what the caller holds where that is known.
-    Lent(Option<&'a ResourceContext>),
+    Lent(Option<&'a Lender<'a>>),
     /// Handed back by a function that holds the first resources and held the
     /// second at its entry.
-    Returned([&'a ResourceContext; 2]),
+    Returned([&'a ResourceContext; 2], &'a Lender<'a>),
     /// The source of a copy, unwritten bytes included.
     Copied,
 }
@@ -1023,7 +1134,8 @@ fn check_range_initialization(
     // A call's input is apart from unwritten bytes as a read of it would be:
     // by the caller's clause that supplies it.
     let meets_unwritten = || {
-        let (Some(bytes @ 1..), Asked::Lent(Some(resources))) = (bytes, asked) else {
+        let (Some(bytes @ 1..), Asked::Lent(Some(Lender { resources, .. }))) = (bytes, asked)
+        else {
             return if bytes.is_none() && start.base == AddressBase::ExternalArgument {
                 // The range question below places the objects of this block.
                 memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
@@ -1048,12 +1160,19 @@ fn check_range_initialization(
             && value_runs.is_none_or(|runs| runs.iter().any(meets))
     };
     let returned_by = match asked {
-        Asked::Returned(held) => Some(held),
+        Asked::Returned(held, _) => Some(held),
         Asked::Lent(_) | Asked::Copied => None,
     };
-    let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
+    let came_without_a_value = match asked {
+        Asked::Lent(Some(lender)) | Asked::Returned(_, lender) => {
+            lender.supplies_without_a_value(range, assumptions)
+        }
+        Asked::Lent(None) | Asked::Copied => false,
+    };
+    let tracked = came_without_a_value
+        || (start.base.is_local_block() && memory.has_block(&start.base))
         || match asked {
-            Asked::Returned(resources) => {
+            Asked::Returned(resources, _) => {
                 super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                     memory,
                     resources,
@@ -1239,7 +1358,6 @@ pub(super) fn aggregate_copy_meets_unwritten_storage(
     let is_contract_text = assumptions.should_allow_symbolic_contract_loads()
         && !assumptions.should_require_owned_expression_loads();
     let authority = |at: &Address, bytes: u32| match resources {
-        _ if !memory.has_unwritten_objects() => false.into(),
         _ if is_contract_text => ReadAuthority::contract_text(),
         Some(resources) => resources.designated_memory_read(at, None, bytes, assumptions),
         None => false.into(),

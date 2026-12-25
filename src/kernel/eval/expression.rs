@@ -3641,6 +3641,8 @@ pub(super) fn prepare_indexed_read_requirements(
     let plan = indexed_access_plan(state, target, IndexedAccess::Read)?;
     let (base, wide) = match plan.storage {
         IndexedStorage::LocalArray(slot) => (slot, false),
+        // The read itself says what these bytes owe.
+        IndexedStorage::HeldRange { range, .. } if range.promises_no_value => return None,
         IndexedStorage::HeldRange { base, wide, .. } => (base.address(), wide),
     };
     let address = base.offset_by_typed_elements(
@@ -3897,7 +3899,10 @@ pub(super) fn prepare_indexed_entry_value(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<ExecutionValuePath>> {
-    if range.has_holes() || base.access_provenance() != range.access_provenance() {
+    if range.has_holes()
+        || range.promises_no_value
+        || base.access_provenance() != range.access_provenance()
+    {
         return Ok(None);
     }
     let width = value_type.byte_width();
@@ -4452,7 +4457,20 @@ fn read_retained_lvalue_paths_without_ranges(
                     }?;
                     Some((entry, point))
                 });
+                let mut obligations = obligations;
                 let mut paths = if let Some((entry, point)) = entry_read {
+                    // Bytes nothing changed since entry may never have been
+                    // written: the entry did not know of a body opened since.
+                    if !SpecificationAccessScope::is_active() {
+                        super::memory_loads::owe_entry_cell_read(
+                            state,
+                            pointer,
+                            lvalue.value_type,
+                            read_authority,
+                            &effective_assumptions,
+                            &mut obligations,
+                        );
+                    }
                     let evaluate = if SpecificationAccessScope::is_active() {
                         super::memory_loads::evaluate_retained_indexed_read
                     } else {

@@ -263,6 +263,9 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     authority: ReadAuthority<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
+    if authority.promises_no_value() {
+        return true;
+    }
     let mut read = None;
     memory.any_unwritten_object_meets(pointer, width, |object, size, by_spelling| {
         let (inner, range) = read.get_or_insert_with(|| {

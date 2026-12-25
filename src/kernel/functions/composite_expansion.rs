@@ -1074,6 +1074,7 @@ pub fn composite_body_unwritten_range<'a>(
         state,
         &names,
         definition.contains(),
+        definitions,
         memory_children(children),
         assumptions,
     ))

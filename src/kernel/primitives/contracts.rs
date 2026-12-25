@@ -3514,6 +3514,7 @@ impl MemoryRange {
         second: &Self,
         meets: impl Fn(&Self, &Self) -> bool,
     ) -> Self {
+        self.promises_no_value = first.promises_no_value || second.promises_no_value;
         self.written = match (&first.written, &second.written) {
             (WrittenPart::All, WrittenPart::All) => WrittenPart::All,
             _ => match (first.written_part(), second.written_part()) {
