@@ -2694,3 +2694,4 @@ generated in resource bodies. Speed not measured.
 - 14:15 (real, 12-25): row 351 handed over (handoff/row-351.patch at d5d08857ab, after 350); gate ok; pr351.md; only cJSON left -> next USER list.
 - 14:18 (real, 12-25): row 359 (lane 23): no relatives; only borrowed enum PARAMETERS assigned; one-line fix refuses 114/114, true twins 267->383, none lost; sent to lane 7 for gate -> standing approval.
 - 14:20 (real, 12-25): row 361 filed; #7710 STAYS ON HOLD: exit check both loses 9 correct and accepts new leaks; lane 14 builds pairing repair in it, lane 10 attacks.
+- 14:21 (real, 12-25): row 358: lane 27 recommends (B) convert to common type, e772f7b1 ~85 lines; 1 mdtest (closed_word_equality_conditionals.md mixed_type_control) states the unsound reading, needs edit = USER; loss: 128-bit branch beside other type refused. -> next USER list.
