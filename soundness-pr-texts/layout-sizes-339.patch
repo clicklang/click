@@ -1,0 +1,391 @@
+diff --git a/mdtests/a_clause_past_four_gibibytes_is_refused_rejected.md b/mdtests/a_clause_past_four_gibibytes_is_refused_rejected.md
+new file mode 100644
+index 0000000000..c2124fdb96
+--- /dev/null
++++ b/mdtests/a_clause_past_four_gibibytes_is_refused_rejected.md
+@@ -0,0 +1,19 @@
++# A memory clause past 4 GiB is refused, not a crash
++
++```c filename=run.c
++struct b { int x; int z[600000000]; int w; };
++int f(struct b *p) { return 0; }
++```
++
++```click
++verifying "run.c";
++
++int32 f(struct b* p) {
++    owns p[0..2];
++    ensures result == 0;
++}
++```
++
++```expect
++fail: segment overflows byte count
++```
+diff --git a/mdtests/a_function_returning_a_size_of_two_gibibytes_returns_sizeof_rejected.md b/mdtests/a_function_returning_a_size_of_two_gibibytes_returns_sizeof_rejected.md
+new file mode 100644
+index 0000000000..08979a96c4
+--- /dev/null
++++ b/mdtests/a_function_returning_a_size_of_two_gibibytes_returns_sizeof_rejected.md
+@@ -0,0 +1,20 @@
++# A returned size of 2 GiB or more is not different from `sizeof`
++
++The contract's `sizeof` is the number the C computes, at any size.
++
++```c filename=run.c
++struct b { int x; int z[600000000]; int w; };
++unsigned long f(void) { return sizeof(struct b); }
++```
++
++```click
++verifying "run.c";
++
++uint64 f() {
++    ensures result != sizeof(struct b);
++}
++```
++
++```expect
++fail: unclosed goal
++```
+diff --git a/mdtests/an_array_row_of_two_gibibytes_comes_after_the_one_before_rejected.md b/mdtests/an_array_row_of_two_gibibytes_comes_after_the_one_before_rejected.md
+new file mode 100644
+index 0000000000..16c26b301a
+--- /dev/null
++++ b/mdtests/an_array_row_of_two_gibibytes_comes_after_the_one_before_rejected.md
+@@ -0,0 +1,18 @@
++# A row of 2 GiB or more is not a negative step
++
++```c filename=run.c
++struct s { signed char a[1][2200000000UL]; };
++int f(struct s *n) { return 0; }
++```
++
++```click
++verifying "run.c";
++
++int32 f(struct s* n) {
++    ensures &n->a[1][0] < &n->a[0][0];
++}
++```
++
++```expect
++fail: unclosed goal
++```
+diff --git a/mdtests/an_element_of_an_array_row_of_two_gibibytes.md b/mdtests/an_element_of_an_array_row_of_two_gibibytes.md
+new file mode 100644
+index 0000000000..5aefef75ae
+--- /dev/null
++++ b/mdtests/an_element_of_an_array_row_of_two_gibibytes.md
+@@ -0,0 +1,20 @@
++# An element of a row of 2 GiB or more has its own address
++
++```c filename=run.c
++struct s { signed char a[1][2200000000UL]; };
++int f(struct s *n, long i) { return 0; }
++```
++
++```click
++verifying "run.c";
++
++int32 f(struct s* n, int64 i) {
++    requires i == 1;
++    ensures &n->a[0][5] == &n->a[0][5];
++    ensures address(&n->a[i][0]) == address(&n->a[0][0]) + 2200000000;
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/cpp_sizeof_a_class_of_two_gibibytes_agrees_with_cpp.md b/mdtests/cpp_sizeof_a_class_of_two_gibibytes_agrees_with_cpp.md
+new file mode 100644
+index 0000000000..8291a8e11e
+--- /dev/null
++++ b/mdtests/cpp_sizeof_a_class_of_two_gibibytes_agrees_with_cpp.md
+@@ -0,0 +1,18 @@
++# A C++ `sizeof` of 2 GiB or more is its size
++
++```cpp filename=a.cpp function=f profile=normal_only
++struct B { int x; unsigned char z[1100000000]; unsigned char y[1100000000]; int w; };
++unsigned long f(B* b) noexcept { return sizeof(B); }
++```
++
++```click
++verifying "a.cpp";
++unsigned long f(B* b) {
++    ensures result == sizeof(B);
++    ensures sizeof(B) == 2200000008u64;
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/the_size_of_a_struct_of_two_gibibytes_agrees_with_c.md b/mdtests/the_size_of_a_struct_of_two_gibibytes_agrees_with_c.md
+new file mode 100644
+index 0000000000..39c3451e8a
+--- /dev/null
++++ b/mdtests/the_size_of_a_struct_of_two_gibibytes_agrees_with_c.md
+@@ -0,0 +1,24 @@
++# A contract's `sizeof` of 2 GiB or more is C's
++
++```c filename=run.c
++struct b { int x; int z[600000000]; int w; };
++unsigned long f(void) { return sizeof(struct b); }
++long g(long n) { if (n == (long)sizeof(struct b)) return 0; return 1; }
++```
++
++```click
++verifying "run.c";
++
++uint64 f() {
++    ensures result == sizeof(struct b);
++    ensures result == 2400000008u64;
++}
++int64 g(int64 n) {
++    requires n == 2400000008i64;
++    ensures result == 0;
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/the_size_of_a_struct_of_two_gibibytes_is_not_negative_rejected.md b/mdtests/the_size_of_a_struct_of_two_gibibytes_is_not_negative_rejected.md
+new file mode 100644
+index 0000000000..dfef34a421
+--- /dev/null
++++ b/mdtests/the_size_of_a_struct_of_two_gibibytes_is_not_negative_rejected.md
+@@ -0,0 +1,20 @@
++# The size of a struct of 2 GiB or more is not negative
++
++`sizeof` in a contract is C's `size_t` value.
++
++```c filename=run.c
++struct b { int x; int z[600000000]; int w; };
++int f(void) { return 0; }
++```
++
++```click
++verifying "run.c";
++
++int32 f() {
++    ensures sizeof(struct b) < 0;
++}
++```
++
++```expect
++fail: 2400000008u64 < 0
++```
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index 83f17c3160..d6783fadb6 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -22139,7 +22139,11 @@ fn resolve_retained_aggregate_fields(
+                     name,
+                     SpecExpression::PointerOffset {
+                         pointer: Box::new(pointer),
+-                        elements: Box::new(SpecExpression::value(int32(bytes))),
++                        elements: Box::new(if i32::try_from(bytes).is_ok() {
++                            SpecExpression::value(int32(bytes))
++                        } else {
++                            SpecExpression::uint64_literal(u64::from(bytes))
++                        }),
+                         byte_width: 1,
+                     },
+                 ))
+diff --git a/src/kernel/program_expression.rs b/src/kernel/program_expression.rs
+index 49a6ae69b2..3e56d4a884 100644
+--- a/src/kernel/program_expression.rs
++++ b/src/kernel/program_expression.rs
+@@ -328,6 +328,26 @@ pub fn int32_literal(value: u32) -> ProgramExpression {
+     machine_literal(MachineIntegerType::Int32, u128::from(value))
+ }
+ 
++/// A layout's size or offset in bytes. One of 2 GiB or more has C's own type
++/// for a size, `size_t`: an `int32` literal would read it as negative.
++pub fn layout_bytes_literal(bytes: u32) -> ProgramExpression {
++    if i32::try_from(bytes).is_ok() {
++        int32_literal(bytes)
++    } else {
++        uint64_literal(u64::from(bytes))
++    }
++}
++
++/// An array's stride in cells, which a signed index multiplies. One of 2^31
++/// or more is an `int64`: an `int32` literal would read it as negative.
++pub fn stride_literal(cells: u32) -> ProgramExpression {
++    if i32::try_from(cells).is_ok() {
++        int32_literal(cells)
++    } else {
++        int64_literal(i64::from(cells))
++    }
++}
++
+ pub fn uint8_literal(value: u8) -> ProgramExpression {
+     machine_literal(MachineIntegerType::UInt8, u128::from(value))
+ }
+diff --git a/src/languages/c/syntax.rs b/src/languages/c/syntax.rs
+index a9acc6cf31..56581925c4 100644
+--- a/src/languages/c/syntax.rs
++++ b/src/languages/c/syntax.rs
+@@ -16365,7 +16365,7 @@ impl Parser {
+                 );
+                 let upper = CExpression::LessThan(
+                     Box::new(index.clone()),
+-                    Box::new(CExpression::Int32Literal(length)),
++                    Box::new(cell_count_literal(length)),
+                 );
+                 prefix.push(CStatement::Assert {
+                     condition: CExpression::And(Box::new(lower), Box::new(upper)),
+@@ -19460,6 +19460,16 @@ fn static_integer_value(expression: &CExpression) -> Option<u32> {
+     }
+ }
+ 
++/// An array's length or stride, which a signed index is compared with or
++/// multiplies. An `int32` would read 2^31 cells or more as negative.
++fn cell_count_literal(cells: u32) -> CExpression {
++    if i32::try_from(cells).is_ok() {
++        CExpression::Int32Literal(cells)
++    } else {
++        CExpression::Int64Literal(i64::from(cells), LongRank::Long)
++    }
++}
++
+ fn flatten_array_indices(
+     indexes: Vec<CExpression>,
+     mut ty: crate::kernel::ProgramType,
+@@ -19485,10 +19495,7 @@ fn flatten_array_indices(
+         terms.push(if stride == 1 {
+             expression
+         } else {
+-            CExpression::Multiply(
+-                Box::new(expression),
+-                Box::new(CExpression::Int32Literal(stride)),
+-            )
++            CExpression::Multiply(Box::new(expression), Box::new(cell_count_literal(stride)))
+         });
+     }
+     let mut terms = terms.into_iter();
+diff --git a/src/languages/cpp/lowering.rs b/src/languages/cpp/lowering.rs
+index 26cb9930c1..570684a448 100644
+--- a/src/languages/cpp/lowering.rs
++++ b/src/languages/cpp/lowering.rs
+@@ -1247,7 +1247,7 @@ impl LoweringContext<'_> {
+                 // 64-bit size.
+                 let bytes = match self.layouts.get(name.as_str()).map(|layout| layout.size()) {
+                     Some(crate::kernel::LayoutSize::Of(layout)) => layout.size_expression(),
+-                    _ => crate::kernel::program_expression::int32_literal(source.size_bytes),
++                    _ => crate::kernel::program_expression::layout_bytes_literal(source.size_bytes),
+                 };
+                 // The allocation comes first and each field's value after it,
+                 // as C++17 sequences a new-expression.
+diff --git a/src/surface/lowering/annotations/comparison_elaboration.rs b/src/surface/lowering/annotations/comparison_elaboration.rs
+index 7dcb0c38ce..8899b2b576 100644
+--- a/src/surface/lowering/annotations/comparison_elaboration.rs
++++ b/src/surface/lowering/annotations/comparison_elaboration.rs
+@@ -1122,7 +1122,15 @@ impl AnnotationLowerer<'_> {
+                     if stride != 1 {
+                         term = SpecExpression::Multiply(
+                             Box::new(term),
+-                            Box::new(SpecExpression::int32_literal(stride)),
++                            Box::new(if i32::try_from(stride).is_ok() {
++                                SpecExpression::int32_literal(stride)
++                            } else {
++                                SpecExpression::ProgramExpression(
++                                    crate::kernel::program_expression::int64_literal(i64::from(
++                                        stride,
++                                    )),
++                                )
++                            }),
+                         );
+                     }
+                     offset = Some(match offset {
+diff --git a/src/surface/lowering/resource_lowering.rs b/src/surface/lowering/resource_lowering.rs
+index 8fec0b2378..905628bd1a 100644
+--- a/src/surface/lowering/resource_lowering.rs
++++ b/src/surface/lowering/resource_lowering.rs
+@@ -3397,6 +3397,8 @@ pub(in crate::surface) fn contract_segment_value_runs(
+     }
+     let fields = layout.value_byte_runs();
+     let size = layout.size_bytes();
++    // A range past 4 GiB is refused where its bytes are counted.
++    count.checked_mul(size)?;
+     Some(
+         (0..count)
+             .flat_map(|index| {
+diff --git a/src/surface/parser.rs b/src/surface/parser.rs
+index b9a40b1f1f..321b07ba4e 100644
+--- a/src/surface/parser.rs
++++ b/src/surface/parser.rs
+@@ -17472,7 +17472,7 @@ impl Parser {
+                                             SyntaxTerm::Multiply(
+                                                 Box::new(expression),
+                                                 Box::new(SyntaxTerm::ProgramExpression(
+-                                                    crate::kernel::program_expression::int32_literal(stride),
++                                                    crate::kernel::program_expression::stride_literal(stride),
+                                                 )),
+                                             )
+                                         }
+@@ -18623,7 +18623,7 @@ impl Parser {
+                 }
+             };
+             return Ok(SyntaxTerm::ProgramExpression(
+-                crate::kernel::program_expression::int32_literal(bytes),
++                crate::kernel::program_expression::layout_bytes_literal(bytes),
+             ));
+         }
+         if self.peek_ident() == Some("let") {
+@@ -20489,7 +20489,7 @@ pub(in crate::surface) fn flatten_array_indices(
+         } else {
+             ProgramExpression::Multiply(
+                 Box::new(expression),
+-                Box::new(crate::kernel::program_expression::int32_literal(stride)),
++                Box::new(crate::kernel::program_expression::stride_literal(stride)),
+             )
+         });
+     }
+diff --git a/tests/rust_import.rs b/tests/rust_import.rs
+index 02fcc3ff87..7c60a5f4ff 100644
+--- a/tests/rust_import.rs
++++ b/tests/rust_import.rs
+@@ -286,6 +286,37 @@ impl Drop for Project {
+     }
+ }
+ 
++/// `sizeof` of a struct of 2 GiB or more is its size. An `int32` literal read
++/// it as negative.
++#[test]
++fn a_struct_of_two_gibibytes_has_its_own_size() {
++    let project = Project::new(
++        "#[repr(C)] pub struct B { pub x: i32, pub y: [u8; 1100000000], pub z: [u8; 1100000000], pub w: i32 }
++pub fn f(b: &B) -> i32 { 1 }",
++    );
++    let unit = serde_json::json!({"units": {"borrow": {
++        "language": "rust",
++        "sources": {"borrow.rs": {}},
++        "crate": {"name": "borrow", "edition": "2024", "features": [],
++            "roots": ["borrow::f"], "files": ["borrow.rs"]},
++    }}});
++    fs::write(project.project_file(), unit.to_string()).unwrap();
++    project.refresh().unwrap();
++    let import = project.prepared().unwrap();
++    let path = project.root.join("borrow.click");
++    let verify = |claim: &str| {
++        let sidecar = format!("verifying \"borrow.rs\";\ntheorem size() {{ ensures {claim}; }}\n");
++        fs::write(&path, &sidecar).unwrap();
++        let sidecar = click::cli::read_click_project(&path, &sidecar).unwrap();
++        click::surface::verify_program_prepared_project(&sidecar, &import)
++            .map(|_| ())
++            .map_err(|error| error.message().to_string())
++    };
++    verify("sizeof(borrow::B) == 2200000008u64").unwrap();
++    let error = verify("sizeof(borrow::B) < 0").unwrap_err();
++    assert!(error.contains("`2200000008u64 < 0`"), "{error}");
++}
++
+ /// Two crates of one project can each have a `Packet`, or a `count`. What is
+ /// proved for one is used in the other only when the captures agree.
+ #[test]

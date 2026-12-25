@@ -2816,3 +2816,4 @@ generated in resource bodies. Speed not measured.
 - 18:06 (real, 12-25): struct-extents alone eff9a44276 (+12/-6): 211 more of lane 12's 1,795 verify, none lost; gate+audits running -> USER when done. Shape A via link record->old record read by checking only (<200 lines), local prototype.
 - 18:10 (real, 12-25): lane 28 PAUSED; 339 local b1fdb9c5c7 (+52/-11, none lost; owed gate on exact commit, rbtree, one attack) -> patch asked, I land it under standing approval. 357 prototype. rows-339-357-notes.md. Lane 11 PAUSED; match repair 351f0e2b60 local, patch asked. Lane 5 local 8fafa18727.
 - 18:10 (real, 12-25): match-names.patch saved (lane 11, base 7cd2653e01; gate owed).
+- 18:12 (real, 12-25): row 339 = draft PR #7980, 2c9344d095 on master 5daf36fb52; auto-merge off till lane 26 attack + CI clean (standing approval).
