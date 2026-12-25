@@ -436,6 +436,7 @@ local libc++ copy, which is not included.
 | 330 | 3 | a C body may form a byte pointer any distance outside an object of unknown size with no requirement: `(unsigned char *)(void *)y + i`, also `- 1000`; undefined pointer arithmetic only, no wrong value or bad access found; `int *q = y + i` is refused | old, also 1c5aa7f82e | OPEN, lane 9 with 326 |
 | 331 | 3, 11 | unwritten memory of VARIABLE length reached through two stored names or a 64-bit signed index still counts as written when returned or read: `oo == o; o[0] == p; q == oo[0]; consumes uninitialized(p[0..n]); produces q[0..n]` with an empty body (also q[0..1]) | old, on master 56e7021f; left over from 305/323 | OPEN, lane 5's change "117" refuses it, but also four correct twins; with 308 |
 | 332 | 9 | `address_base_bounds` claims no bound when the offset or the block is not a whole number of elements: `char gc[6];` `requires i == 100; ensures defined((gc as (int32*)) + i);` accepted; likely real C too: `int *p = (int*)(void*)(gs + i); int *q = p + j;` with j == 100, struct of three shorts | old, also 1c5aa7f82e | OPEN, lane 9 with 326 and 330 |
+| 333 | 13 | a pointer that equals an unwritten one only through a loaded cell (`requires pp[0] == p; requires qq == pp; requires z == qq[0]; owns uninitialized(p[0..1])`) may be lent (`owns *z`) or returned (`produces z[0..1]`) as written memory, so the callee reads bytes nobody wrote; reading `*z` directly is refused | small | on 0d77e639a1 (= #7902 as merged); older master not checked | OPEN, call-input and return questions do not ask which held entry supplies the range; lane 13 tries it, lanes 5 and 21 told |
 
 ## Large findings
 
@@ -2306,3 +2307,4 @@ generated in resource bodies. Speed not measured.
 - 02:10 (real, 12-25): opened #7926 (executes order, lane 16 216569f5ac), auto-merge ON. 322 prototype wider than expected (memory already inside abstract owner at entry); lane 16 measuring cost.
 - 02:10 (real, 12-25): USER YES to slice/Adler repair (lane 8, 1901687fed): open + merge once raise-lower and fact-stability audits and CI are clean.
 - 02:18 (real, 12-25): #7922 clean (lane 11 565/577, 12 known), auto-merge ON; #7926 in queue.
+- 02:19 (real, 12-25): row 333 added (lane 13); 327 found, 290 closed. #7922 in queue.
