@@ -52,6 +52,33 @@ impl PartialEq for LocalTypes {
 
 impl Eq for LocalTypes {}
 
+impl ImportedFunction {
+    /// Whether two C functions have the same linkage name, signature and
+    /// lowered body, so that a proof about one is a proof about the other.
+    /// The declarations of the rest of their translation units, which each
+    /// function carries, take no part, nor do source positions.
+    pub fn same_c_definition(&self, other: &Self) -> bool {
+        let own = |function: &Self| {
+            Self {
+                program_entry_state: None,
+                callee_static_storage: Vec::new(),
+                globals: Default::default(),
+                global_arrays: Default::default(),
+                global_aggregates: Default::default(),
+                global_aggregate_arrays: Default::default(),
+                storage_types: Default::default(),
+                file_literals: Default::default(),
+                ..function.clone()
+            }
+            .to_kernel_function()
+        };
+        self.return_type == other.return_type
+            && self.return_pointee_constant == other.return_pointee_constant
+            && self.parameters == other.parameters
+            && own(self) == own(other)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportedFunction {
     pub(super) program_entry_state: Option<std::sync::Arc<crate::kernel::ExecutionState>>,
@@ -1264,7 +1291,7 @@ impl ImportedFunction {
     /// Whether `self` and `other` are the same definition apart from how
     /// their callers use them: whether a caller observes a call inside an
     /// expression, which requires a read-only contract.
-    pub(crate) fn same_definition_apart_from_uses(&self, other: &Self) -> bool {
+    pub fn same_definition_apart_from_uses(&self, other: &Self) -> bool {
         let mut other = other.clone();
         other.requires_read_only_contract = self.requires_read_only_contract;
         other.cpp_virtual = self.cpp_virtual;
@@ -1280,7 +1307,7 @@ impl ImportedFunction {
     /// Whether `self` and `other` are one C++ function of a linked program: a
     /// function with internal linkage is its own source's, whatever another
     /// source declares under its name.
-    pub(crate) fn declares_same_cpp_function(&self, other: &Self) -> bool {
+    pub fn declares_same_cpp_function(&self, other: &Self) -> bool {
         self.shares_cpp_declaration(other) && self.cpp_link_symbol == other.cpp_link_symbol
     }
 
@@ -1300,7 +1327,7 @@ impl ImportedFunction {
     /// through either binds, whatever each names its parameters. Two
     /// translation units of one project may each declare a function in
     /// their own words.
-    pub(crate) fn declares_same_interface(&self, other: &Self) -> bool {
+    pub fn declares_same_interface(&self, other: &Self) -> bool {
         let unnamed = |parameters: &[ImportedParameter]| {
             parameters
                 .iter()
