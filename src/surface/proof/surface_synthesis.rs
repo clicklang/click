@@ -518,20 +518,57 @@ pub(in crate::surface) fn source_c_argument(argument: &ProgramExpression) -> Pro
     })
 }
 
-/// A call argument `&s.f` or `&s.f[i]`, where `s` is a struct object or an
-/// element of a struct array, written as that member. The member keeps its
-/// own bounds; the typed load the C retains prints without them and would
-/// read back as another pointer.
+/// A call argument `&s.f`, `&a[i].f[j][k]` or any other selection of a
+/// struct object's member, written as that member. The member keeps its own
+/// bounds; the typed load the C retains prints without them and would read
+/// back as another pointer.
 pub(in crate::surface) fn source_member_address(
     argument: &ProgramExpression,
 ) -> Option<SyntaxTerm> {
     let ProgramExpression::AddressOf(place) = argument else {
         return None;
     };
-    let (place, index) = match place.as_ref() {
-        ProgramExpression::Index(array, index) => (array.as_ref(), Some(index.as_ref())),
-        place => (place, None),
+    // The C frontend loads a 64-bit element at `array + index`.
+    let element = match place.as_ref() {
+        ProgramExpression::Index(array, index) => Some((array, index, None)),
+        ProgramExpression::TypedLoad {
+            pointer,
+            value_type,
+            volatile: false,
+            ..
+        } => match pointer.as_ref() {
+            ProgramExpression::Add(array, index) => Some((array, index, Some(*value_type))),
+            _ => None,
+        },
+        _ => None,
     };
+    let member = match element {
+        Some((array, index, value_type)) => {
+            let (base, lowered, array_type) = source_member_array(array)?;
+            if value_type.is_some_and(|ty| Some(ty) != array_type.indexed_leaf_type()) {
+                return None;
+            }
+            let mut indexes = source_subscripts(index, array_type)?;
+            if indexes.len() == 1 {
+                let index = program_operand(indexes.pop()?);
+                SyntaxTerm::Index(Box::new(base), Box::new(index))
+            } else {
+                shaped_element(base, lowered, array_type, indexes)?
+            }
+        }
+        None => source_member(place)?.0,
+    };
+    Some(SyntaxTerm::CUnary {
+        operand: Box::new(member),
+        op: CUnaryOp::split(argument)?.0,
+    })
+}
+
+/// The member a C typed load selects from a struct object: the term that
+/// names it, the C fragment that term lowers to, and its declared type.
+fn source_member(
+    place: &ProgramExpression,
+) -> Option<(SyntaxTerm, ProgramExpression, ProgramType)> {
     let ProgramExpression::TypedLoad {
         pointer,
         value_type,
@@ -554,34 +591,93 @@ pub(in crate::surface) fn source_member_address(
         };
     }
     let (object, object_surface, layout) = source_struct_object(root)?;
-    let mut member = if index.is_some() {
-        let (name, field) = layout.fields().iter().find(|(_, field)| {
-            field.offset().bytes() == Some(offset)
-                && field.interface_type().to_kernel_type() == *value_type
-                && scalar_array_field_element_type(field).is_some()
-        })?;
-        scalar_array_member_place(&object, name, field, field.offset()).1
+    let (mut member, member_type) = if value_type.array_length().is_some() {
+        let (name, field) = source_array_field(&layout, offset, *value_type)?;
+        let (_, member) = scalar_array_member_place(&object, &name, &field, offset.into());
+        (member, *value_type)
     } else {
-        scalar_field_read_at_offset(&layout, object, offset, *value_type)?.0
+        scalar_field_read_at_offset(&layout, object, offset, *value_type)?
     };
-    if let SyntaxTerm::Field { base, .. } = &mut member {
-        **base = object_surface;
+    let SyntaxTerm::Field { base, lowered, .. } = &mut member else {
+        return None;
+    };
+    **base = object_surface;
+    let lowered = lowered.clone();
+    Some((member, lowered, member_type))
+}
+
+/// An array member, or the pointer to its innermost elements the C frontend
+/// indexes a multidimensional one through. A cast to another type is not
+/// the member.
+fn source_member_array(
+    array: &ProgramExpression,
+) -> Option<(SyntaxTerm, ProgramExpression, ProgramType)> {
+    let ProgramExpression::Cast {
+        expression,
+        target_type,
+        ..
+    } = array
+    else {
+        return source_member(array);
+    };
+    let member = source_member(expression)?;
+    (*target_type == member.2.indexed_leaf_type()?.ptr()).then_some(member)
+}
+
+/// The array member at `offset`, by its path through embedded structs.
+fn source_array_field(
+    layout: &crate::languages::interface::RecordLayout,
+    offset: u32,
+    array_type: ProgramType,
+) -> Option<(String, crate::languages::interface::RecordField)> {
+    if let Some((name, embedded)) = layout.embedded_struct_at(offset) {
+        let nested = source_struct_layout(embedded.struct_name()?)?;
+        let offset = offset.checked_sub(embedded.offset().bytes()?)?;
+        let (path, field) = source_array_field(&nested, offset, array_type)?;
+        return Some((format!("{name}.{path}"), field));
     }
-    if let Some(index) = index {
-        member = SyntaxTerm::Index(
-            Box::new(member),
-            Box::new(program_operand(source_c_argument(index))),
-        );
+    let (name, field) = layout.fields_from_byte_offset(offset).next()?;
+    (field.offset().bytes() == Some(offset)
+        && field.interface_type().to_kernel_type() == array_type)
+        .then(|| (name.to_owned(), field.clone()))
+}
+
+fn source_struct_layout(tag: &str) -> Option<crate::languages::interface::RecordLayout> {
+    SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.borrow().as_ref()?.structs.get(tag).cloned())
+}
+
+/// The subscripts the C frontend flattened to `index`, one per dimension.
+fn source_subscripts(
+    index: &ProgramExpression,
+    array_type: ProgramType,
+) -> Option<Vec<ProgramExpression>> {
+    let strides = array_type.index_strides()?;
+    let mut rest = index;
+    let mut terms = Vec::with_capacity(strides.len());
+    for _ in 1..strides.len() {
+        let ProgramExpression::Add(left, last) = rest else {
+            return None;
+        };
+        terms.push(last.as_ref());
+        rest = left;
     }
-    Some(SyntaxTerm::CUnary {
-        operand: Box::new(member),
-        op: CUnaryOp::split(argument)?.0,
-    })
+    terms.push(rest);
+    terms
+        .into_iter()
+        .rev()
+        .zip(strides)
+        .map(|(term, stride)| match term {
+            _ if stride == 1 => Some(source_c_argument(term)),
+            ProgramExpression::Multiply(index, _) => Some(source_c_argument(index)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The struct object a C argument's member is selected from, as the C
-/// fragment and the term that name it, with its layout: a variable, or the
-/// element `a[i]` the C frontend addresses by its byte stride.
+/// fragment and the term that name it, with its layout: a variable, or an
+/// element of a struct array, itself a variable or a member, that the C
+/// frontend addresses by its byte stride.
 fn source_struct_object(
     root: &ProgramExpression,
 ) -> Option<(
@@ -589,60 +685,73 @@ fn source_struct_object(
     SyntaxTerm,
     crate::languages::interface::RecordLayout,
 )> {
-    let struct_layout = |tag: &str| {
-        SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.borrow().as_ref()?.structs.get(tag).cloned())
-    };
     if let ProgramExpression::Variable(object) = root {
         let layout = SYNTHESIS_STRUCT_OWNERS
             .with(|slot| slot.borrow().as_ref()?.storage_layouts.get(object).cloned())
-            .or_else(|| struct_layout(object.program_type()?.struct_name()?))?;
+            .or_else(|| source_struct_layout(object.program_type()?.struct_name()?))?;
         let object = source_c_argument(root);
         return Some((object.clone(), program_operand(object), layout));
     }
-    let ProgramExpression::Cast {
-        expression: element,
-        target_type,
-        ..
-    } = root
-    else {
-        return None;
+    let (array, element) = match root {
+        ProgramExpression::Cast { expression, .. } => {
+            let ProgramExpression::Add(bytes, stride) = expression.as_ref() else {
+                return None;
+            };
+            let (
+                ProgramExpression::Cast {
+                    expression: array, ..
+                },
+                ProgramExpression::Multiply(index, scale),
+            ) = (bytes.as_ref(), stride.as_ref())
+            else {
+                return None;
+            };
+            let ProgramExpression::Cast {
+                expression: index, ..
+            } = index.as_ref()
+            else {
+                return None;
+            };
+            (array.as_ref(), Some((index.as_ref(), scale.as_ref())))
+        }
+        // The C frontend addresses a first element as its array.
+        array => (array, None),
     };
-    let array_type = *target_type;
-    let tag = array_type.pointee()?.struct_name()?;
-    let layout = struct_layout(tag)?;
-    let width = layout.size().bytes()?;
-    let ProgramExpression::Add(bytes, stride) = element.as_ref() else {
-        return None;
+    let (surface, lowered, array_type) = match (array, root) {
+        (ProgramExpression::Variable(_), ProgramExpression::Cast { target_type, .. }) => {
+            let array = source_c_argument(array);
+            (program_operand(array.clone()), array, *target_type)
+        }
+        _ => source_member_array(array)?,
     };
-    let (
-        ProgramExpression::Cast {
-            expression: array, ..
-        },
-        ProgramExpression::Multiply(index, scale),
-    ) = (bytes.as_ref(), stride.as_ref())
-    else {
-        return None;
-    };
-    let (
-        ProgramExpression::Variable(_),
-        ProgramExpression::Cast {
-            expression: index, ..
-        },
-    ) = (array.as_ref(), index.as_ref())
-    else {
-        return None;
-    };
-    let stride = ProgramExpression::value(ProgramValue::int64_literal(i64::from(width)));
-    if **scale != stride {
+    let record = array_type.indexed_leaf_type()?;
+    if matches!(root, ProgramExpression::Cast { target_type, .. } if *target_type != record.ptr()) {
         return None;
     }
-    let array = source_c_argument(array);
-    let index = source_c_argument(index);
-    let lowered =
-        crate::surface::parser::record_element_address(array.clone(), index.clone(), tag, width);
+    let tag = record.struct_name()?;
+    let layout = source_struct_layout(tag)?;
+    let width = layout.size().bytes()?;
+    let indexes = match element {
+        Some((index, scale)) => {
+            let stride = ProgramExpression::value(ProgramValue::int64_literal(i64::from(width)));
+            if *scale != stride {
+                return None;
+            }
+            source_subscripts(index, array_type)?
+        }
+        None => {
+            let zero = crate::kernel::program_expression::int32_literal(0);
+            vec![zero; array_type.index_strides()?.len()]
+        }
+    };
+    let offset = crate::surface::parser::flatten_array_indices(
+        indexes.clone(),
+        &array_type.index_strides()?,
+    );
+    let lowered = crate::surface::parser::record_element_address(lowered, offset, tag, width);
     let surface = SyntaxTerm::ArrayIndex {
-        base: Box::new(program_operand(array)),
-        indexes: vec![program_operand(index)],
+        base: Box::new(surface),
+        indexes: indexes.into_iter().map(program_operand).collect(),
         array_type,
         lowered: lowered.clone(),
     };
@@ -13862,6 +13971,16 @@ fn synthesize_shaped_element(
     if index != 0 {
         return None;
     }
+    shaped_element(base, lowered_base, array_type, indexes)
+}
+
+/// The scalar the parser reads `base[i][j]` as.
+fn shaped_element(
+    base: SyntaxTerm,
+    lowered_base: ProgramExpression,
+    array_type: ProgramType,
+    indexes: Vec<ProgramExpression>,
+) -> Option<SyntaxTerm> {
     let offset = crate::surface::parser::flatten_array_indices(
         indexes.clone(),
         &array_type.index_strides()?,

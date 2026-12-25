@@ -17045,7 +17045,7 @@ impl Parser {
                     },
                 ));
             }
-            if matches!(&expression, SyntaxTerm::Index(base, _)
+            if matches!(&expression, SyntaxTerm::Index(base, _) | SyntaxTerm::ArrayIndex { base, .. }
                 if matches!(base.as_ref(), SyntaxTerm::Field { .. }))
             {
                 return Ok(SyntaxTerm::CUnary {

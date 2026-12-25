@@ -28937,14 +28937,15 @@ test_batches! {
     ],
 }
 
-/// A call argument `&s.b` or `&s.r[1]`, where `s` is a struct object or an
-/// element of a struct array, expands as that member, whose bounds a typed
-/// load's address does not keep.
+/// A call argument such as `&s.b` or `&s.m[1][2]`, where `s` is a struct
+/// object or an element of a struct array, expands as that member, whose
+/// bounds a typed load's address does not keep.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_88")]
 fn a_struct_member_address_argument_expands_as_the_member() {
     let types =
-        "struct inner { int c; int d; }; struct outer { int a; int b; struct inner n; int r[3]; };";
+        "struct inner { int c; int d; int e[2]; }; struct outer { int a; int b; struct inner n;
+         int r[3]; int m[2][3]; struct inner q[2]; struct inner s[2][2]; long w[2][2]; };";
     for (object, member) in [
         ("struct outer gs;", "gs.b"),
         ("struct outer gs;", "gs.a"),
@@ -28954,16 +28955,30 @@ fn a_struct_member_address_argument_expands_as_the_member() {
         ("struct outer ga[3];", "ga[0].b"),
         ("struct outer ga[3];", "ga[1].b"),
         ("struct outer ga[3];", "ga[1].r[2]"),
+        ("struct outer gs;", "gs.n.e[1]"),
+        ("struct outer gs;", "gs.m[0][0]"),
+        ("struct outer gs;", "gs.m[1][2]"),
+        ("struct outer gs;", "gs.q[0].d"),
+        ("struct outer gs;", "gs.q[1].d"),
+        ("struct outer gs;", "gs.s[1][1].e[1]"),
+        ("struct outer ga[3];", "ga[1].m[1][2]"),
+        ("struct outer ga[3];", "ga[1].w[1][1]"),
+        ("struct outer ga[3];", "ga[2].q[1].e[1]"),
     ] {
+        let (c_type, click_type) = if member.contains(".w") {
+            ("long", "int64")
+        } else {
+            ("int", "int32")
+        };
         let c = format!(
             "{types} {object}
-            int fetch(int *y, int i) {{ return y[i]; }}
+            int fetch({c_type} *y, int i) {{ return y[i] != 0; }}
             int caller(void) {{ return fetch(&{member}, 0); }}"
         );
         let sources = [("f.c", c.as_str())];
         let source = format!(
             r#"verifying "f.c";
-        int32 fetch(int32* y, int32 i) {{
+        int32 fetch({click_type}* y, int32 i) {{
             owns {member};
             requires {member} == 0;
             requires i == 0;
