@@ -17,8 +17,15 @@ keys even when two records have different payloads.
 | --- | --- |
 | [C](search.click) | `ByKey` relates the sign of the callback result to the order. The caller borrows both key fields and supplies a separate writable comparison counter. A negative result excludes the earlier key. |
 | [C++](boolean.click) | `LessKey` gives both directions of a Boolean comparison. `caller` excludes each earlier key and `tied_keys` derives equality when both directions are false. |
+| [Rust](compare.click) | The crate trait `Compare` models a counter and relates a signed result to the same key order. `Counted` inherits `before` and `Direct` overrides it. The `dyn` call retains its count and proves prefix exclusion without knowing the implementer. |
 
 The order lives on projected keys. No comparison acquires permission to
 read the records from an order law. Each call needs its own contract and
 resources. Run the full directory check to include the imported law
 proofs. Checking a client in isolation assumes its imported statements.
+
+The Rust check reports `ordered_keys::Compare::cmp` as an external
+assumption at the trait interface. This is the contract seen by a caller
+with an abstract receiver. The two concrete implementations are checked
+separately. In each concrete caller the binding step names the returned
+object resource so that its initial count can discharge the precondition.
