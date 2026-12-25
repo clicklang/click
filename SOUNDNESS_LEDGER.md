@@ -2284,3 +2284,4 @@ generated in resource bodies. Speed not measured.
 - 01:29 (real, 12-25): #7920 CI GREEN, auto-merge ON v115 (standing approval, 149 lines).
 - 01:29 (real, 12-25): #7920 IN QUEUE 01:29:22. 325 final confirmed = 633a4dd789 (not the exact-ranges branch); lane 9 audits + merge + v116 + body.
 - 01:30 (real, 12-25): #7919 (294) rbtree ok on master merge; auto-merge ON.
+- 01:30 (real, 12-25): random work count = depends on thread interleaving (shared ids?), not hash seed/ASLR; lane 15 checks whether VERDICTS can vary. 48aa0247e9 goes on its own branch (7913 merged), no PR yet.
