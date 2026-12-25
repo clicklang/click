@@ -2273,3 +2273,4 @@ generated in resource bodies. Speed not measured.
 - 01:13 (real, 12-25): 305+323 3a600eea09 cJSON 30/30. Left: lane 11 attack+Rust (01:30), lane 19 (01:20), lane 5 head on master.
 - 01:14 (real, 12-25): #294 PR #7919 OPEN head 4335ce49 (191 src, 307 total, approved 21:14). Auto-merge after lane 4 reruns rbtree on it + master.
 - 01:16 (real, 12-25): 305+323 PR #7920 OPEN head 6c7b0700f5 v115, no auto-merge yet (needs lane 5 gate, 11, 19). Row 308 + variable-length leftovers closed only by lane 5 "117" change.
+- 01:23 (real, 12-25): lane 26: all 22 of the #7880 false programs (+6 variants, 176 hand set) REFUSED on 56e7021f, no crash. Random generators running.
