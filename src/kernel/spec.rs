@@ -10753,11 +10753,16 @@ fn evaluate_spec_range_fold_body_path_in(
             if !body_paths.is_empty() {
                 return Ok(None);
             }
+            let Some((body_facts, body_obligations)) =
+                int32_fold_step_conditions(&body_path, [&start, &end], binders, budget)?
+            else {
+                return Ok(None);
+            };
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
                 &facts,
                 &obligations,
-                &body_path.facts,
-                &body_path.obligations,
+                &body_facts,
+                &body_obligations,
                 assumptions,
             ) else {
                 return Ok(None);
@@ -10781,6 +10786,88 @@ fn evaluate_spec_range_fold_body_path_in(
             }))
         }
     }
+}
+
+/// What one symbolic step contributes outside the fold's binders. Its facts
+/// about the binders describe the step's value and stay inside. A condition
+/// it owes is owed for every item of the range, or where the range has one if
+/// it does not mention the item: a fold that runs no step owes nothing of it.
+/// That is exact when the condition does not mention the accumulator. One that
+/// does is owed for every accumulator:
+/// enough where it is proved, but more than an evaluation of the fold needs,
+/// so `defined(..)`, which a premise may also state, refuses it.
+fn int32_fold_step_conditions(
+    step: &SpecExpressionPath,
+    [start, end]: [&SpecValue; 2],
+    [accumulator, item]: [Variable; 2],
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Option<(ExecutionFacts, Vec<ProofObligation>)>> {
+    let mentions = |proposition: &Proposition| {
+        let mut variables = BTreeSet::new();
+        crate::kernel::reasoning::collect_proposition_capture_variables(
+            proposition,
+            &mut variables,
+        );
+        [accumulator, item].map(|binder| variables.contains(&binder))
+    };
+    // Every condition is guarded by the range, so these are needed only with one.
+    let index = || -> Option<IntegerFoldIndexResult> {
+        Some(IntegerFoldIndexResult {
+            kind: KernelFoldIndex::Int32,
+            bounds: [int32_fold_operand(start)?, int32_fold_operand(end)?],
+        })
+    };
+    let mut facts = Vec::new();
+    for fact in &step.facts {
+        if mentions(fact.proposition()) == [false, false] {
+            facts.push(fact.clone());
+        } else if !fact.is_certified()
+            && !fact.is_logical_read_equation()
+            && !is_verified_load_variable_defining_fact(fact.proposition())
+        {
+            budget.record_dropped_fold_body(1, Some(fact.proposition().clone()), item);
+            return Ok(None);
+        }
+    }
+    let mut obligations = Vec::new();
+    for obligation in &step.obligations {
+        let [of_accumulator, of_item] = mentions(obligation.proposition());
+        if of_accumulator && budget.program_definedness {
+            budget.drop_unevaluated_spec_path(RuntimeError::FoldStepDefinedness);
+            return Ok(None);
+        }
+        let Some(index) = index() else {
+            return Ok(None);
+        };
+        if !of_accumulator && !of_item {
+            let runs = index.int32_runs();
+            obligations.push(
+                obligation
+                    .clone()
+                    .map_proposition(|owed| Proposition::Implies(Box::new(runs), Box::new(owed))),
+            );
+            continue;
+        }
+        let (sort, guard) = index.item_domain(item);
+        let mut scoped = crate::kernel::quantifiers::close_forall(
+            Default::default(),
+            item,
+            sort.clone(),
+            &Proposition::Implies(Box::new(guard), Box::new(obligation.proposition().clone())),
+        )
+        .ok_or(ExecutionLimit::QuantifierDoesNotClose)?;
+        if of_accumulator {
+            scoped = crate::kernel::quantifiers::close_forall(
+                Default::default(),
+                accumulator,
+                sort,
+                &scoped,
+            )
+            .ok_or(ExecutionLimit::QuantifierDoesNotClose)?;
+        }
+        obligations.push(obligation.clone().map_proposition(|_| scoped));
+    }
+    Ok(Some((facts.into(), obligations)))
 }
 
 /// The scope of one symbolic iteration, and the two variables it binds.

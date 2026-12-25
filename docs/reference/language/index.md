@@ -1328,6 +1328,14 @@ C and Rust division keep their undefined-behavior and panic checks: a C
 function whose contract says `result == a / b` is still refused where `b`
 may be zero
 (`mdtests/a_total_specification_quotient_does_not_define_the_c_division.md`).
+A range fold with an `int32` accumulator owes its step's conditions. A constant
+range owes them one iteration at a time. Any other range owes them for every
+item of the range, so an empty one owes nothing of its step, and, where a
+condition mentions the accumulator, for every accumulator; `defined(..)` refuses such a condition, since it would claim more
+than an evaluation of the fold needs
+(`mdtests/a_machine_fold_step_is_owed_for_every_item.md`,
+`mdtests/a_machine_fold_step_is_owed_where_its_range_runs.md`,
+`mdtests/defined_of_one_fold_does_not_prove_another_defined.md`).
 `truncating_quotient` and `truncating_remainder` still require a nonzero
 divisor.
 
