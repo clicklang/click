@@ -2252,3 +2252,4 @@ generated in resource bodies. Speed not measured.
 - 00:50 (real, 12-25): 328 NEW. Holes found 322.
 - 00:53 (real, 12-25): 329 NEW (323 found). Row 155 leftover: source two stored names away. 305+323+chain head 3a600eea09 (+149/-29), conflicts with #7917 in 6 files.
 - 00:56 (real, 12-25): 313 now ~+164/-15, 1 moved line in 1 mdtest, tests running (lane 17). 325 cJSON 30/30.
+- 00:57 (real, 12-25): #7917 REMOVED FROM QUEUE 00:51:58 (author session, for 329). #7902 0d77e639 again FIRST, all checks done, only USER YES (by ~01:45). Lane 21 told not to push; lane 26 revert back to plain master.
