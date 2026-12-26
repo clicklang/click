@@ -3278,3 +3278,4 @@ generated in resource bodies. Speed not measured.
 - 19:36 (real, 12-26): #7710 f77cc14e08 WITHDRAWN (accepted a UAF master refuses; its row 391 lines); now depends on lane 23's 391 fix landing first; PR head ac1a453129 fine. 5th #8051 witness of row 228 (named storage).
 - 19:37 (real, 12-26): 393 bdee77ffd8 cJSON 33/33; work soon. Lane 1 order: 392, 391, 372, 383 full.
 - 19:38 (real, 12-26): #7710 draft page saved (page7710-draft.md, blanks until rerun after 391); local 8f948851e8 = master 072c195e39 merged without 391 lines.
+- 19:41 (real, 12-26): 397 also at ENTRY (owns a: uninitialized(*p) readable at once); fix 6d2ddc471c local on eb3275631c +47/-21 src, 5 mdtests, no test edited; gate running; aaa175a865 (#8051) introduced it.
