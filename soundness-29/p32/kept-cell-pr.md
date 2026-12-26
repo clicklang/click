@@ -60,7 +60,7 @@ On master 38480096d4:
 - `scripts/check.sh` passes: 11,278 tests, then 5 more, including all mdtests.
 - Clippy fails on master already, with 10 errors in `equality_graph.rs`,
   `equality_graph/inputs.rs` and `memory_equality_index.rs`, nine of them unused code left by #8046.
-  It reports nothing in the lines this PR changes in the kernel, and stopped before the verifier.
+  With those two lints allowed, the whole workspace passes.
 - It doesn't repair `rbtree_erase_color_flips_red_all.click`, which reaches the 2,000,000 limit at
   the `close()` on 3363:57 with and without this PR.
 - cJSON: 33 of 33 proofs pass, with 0.63% less work (163,172,897 to 162,142,957 units).
