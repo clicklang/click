@@ -1,0 +1,2018 @@
+From afb3d99d73a2888e18aef8337be42541b0a3e32b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 16:55:06 +0000
+Subject: [PATCH 1/3] Do not count an open resource beside its own body
+
+Inside `with (R)`, R stays listed beside its exposed body, and a separation
+counted both as members of one partition. So R was proved separate from its
+own bytes, and a false contract verified. Separation is now read from the held
+resources without the open ones. What stood beside R when its body opened is
+separate from it only until the next step that writes memory.
+
+Such a step also starts the record of what R has covered again, so a
+separation stated earlier does not outlive a store that grows R. Writing a
+local whose address is never taken changes no resource and ends nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ docs/concepts/resources.md                    |   6 +-
+ ...lock_leaves_no_separation_from_the_body.md |  33 +++++
+ ..._hold_in_an_open_resource_a_loop_writes.md |  59 +++++++++
+ ...oes_not_outlive_a_store_in_an_open_body.md |  39 ++++++
+ ...survives_a_scope_that_changes_no_memory.md |  52 ++++++++
+ ...an_reach_what_stood_beside_the_resource.md |  41 ++++++
+ ...urce_is_not_separate_from_a_nested_body.md |  33 +++++
+ ...ource_is_not_separate_from_its_own_body.md |  33 +++++
+ ...e_is_separate_from_what_stood_beside_it.md |  53 ++++++++
+ src/kernel/eval/statements.rs                 |   5 +-
+ src/kernel/functions.rs                       |   4 +-
+ src/kernel/functions/heap_retirement.rs       |   1 -
+ src/kernel/population_access.rs               |  81 ++++++++++--
+ src/kernel/primitives/held_since.rs           |  54 +++++++-
+ src/kernel/proof/execution.rs                 |  12 +-
+ .../population_authority_rewrite_tests.rs     |   2 +-
+ src/kernel/proof/facts.rs                     |  26 ++--
+ .../kernel/population_access/tests.rs         | 118 +++++++++++++++++-
+ .../kernel/primitives/held_since.rs           |  25 ++++
+ .../proof/facts/held_separation_tests.rs      |   7 +-
+ .../proof/checked_drivers/statement_step.rs   |   5 +-
+ .../fixed_state_proofs/theorem_application.rs |   1 -
+ .../proof/proof_object/step_application.rs    |   6 +-
+ src/surface/proof/resources.rs                |  19 +--
+ 24 files changed, 653 insertions(+), 62 deletions(-)
+ create mode 100644 mdtests/a_closed_with_block_leaves_no_separation_from_the_body.md
+ create mode 100644 mdtests/a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md
+ create mode 100644 mdtests/a_separation_does_not_outlive_a_store_in_an_open_body.md
+ create mode 100644 mdtests/a_separation_survives_a_scope_that_changes_no_memory.md
+ create mode 100644 mdtests/a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md
+ create mode 100644 mdtests/an_open_resource_is_not_separate_from_a_nested_body.md
+ create mode 100644 mdtests/an_open_resource_is_not_separate_from_its_own_body.md
+ create mode 100644 mdtests/an_open_resource_is_separate_from_what_stood_beside_it.md
+
+diff --git a/docs/concepts/resources.md b/docs/concepts/resources.md
+index 990370b324..a106403d72 100644
+--- a/docs/concepts/resources.md
++++ b/docs/concepts/resources.md
+@@ -1935,7 +1935,11 @@ Click implements:
+   a resource instance the proof just folded and a cell owned beside it;
+   only a memory operand may instead lie inside a larger owned range. A
+   viewed field or two references to the same owned field cannot justify
+-  that separation,
++  that separation. Inside `with(R(p))` the open resource and what its body
++  exposes describe the same bytes, so neither is separate from the other;
++  `R(p)` stays separate from what was held beside it when the block began,
++  until a step writes memory: the body may then cover more. State a separation
++  from a neighbour that the block folds or unfolds before that change,
+ - composite resources project direct `contains(parent, child)` facts for owned
+   contained resources and direct `separate(child1, child2)` facts for owned
+   sibling resources without exposing the hidden owned resource facts,
+diff --git a/mdtests/a_closed_with_block_leaves_no_separation_from_the_body.md b/mdtests/a_closed_with_block_leaves_no_separation_from_the_body.md
+new file mode 100644
+index 0000000000..1b22cfe361
+--- /dev/null
++++ b/mdtests/a_closed_with_block_leaves_no_separation_from_the_body.md
+@@ -0,0 +1,33 @@
++# A closed `with` block leaves no separation from the body
++
++The block does nothing. After it, `cell(p)` still owns `*p`, and what was
++observed while its body was open does not make the two separate.
++
++```c filename=closed_body.c
++int differ(int *p, int *q) { if (p == q) { return 1; } return 0; }
++int f(int *p) { return differ(p, p); }
++```
++
++```click
++verifying "closed_body.c";
++resource cell(p: int32*) { owns *p; }
++
++int32 differ(int32* p, int32* q) {
++    requires separate(memory(*p), memory(*q));
++    ensures result == 0;
++}
++
++int32 f(int32* p) {
++    owns cell(p);
++    ensures result == 0;
++} by {
++    with(cell(p)) { }
++    have separate(cell(p), memory(*p));
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: could not establish `separate(cell(p), memory(p[0..1]))`
++```
+diff --git a/mdtests/a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md b/mdtests/a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md
+new file mode 100644
+index 0000000000..19ffc760ba
+--- /dev/null
++++ b/mdtests/a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md
+@@ -0,0 +1,59 @@
++# A separation does not hold in an open resource a loop writes
++
++The first write in the scope puts `d[1]` in what the resource covers, so it is
++not separate from `*slot` there, although the second takes it out again.
++
++```c filename=a_separation_does_not_hold_in_an_open_resource_a_loop_writes.c
++void f(int *n, int *d, int *slot) {
++    int i;
++    i = 0;
++    while (i < 1) {
++        *n = 2;
++        *n = 1;
++        i = i + 1;
++    }
++}
++```
++
++```click
++verifying "a_separation_does_not_hold_in_an_open_resource_a_loop_writes.c";
++
++resource vec(n: int32*, d: int32*) {
++    owns *n;
++    owns d[0..*n];
++}
++
++void f(int32* n, int32* d, int32* slot) {
++    owns vec(n, d);
++    owns d[1..2];
++    requires *n == 1;
++    requires slot == &d[1];
++    requires separate(vec(n, d), memory(*slot));
++} by {
++    step();
++    step();
++    loop {
++        decreases 1 - i;
++        invariant 0 <= i;
++        invariant i <= 1;
++        invariant *n == 1;
++        owns vec(n, d);
++        owns d[1..2];
++        maintain by {
++            with (vec(n, d)) {
++                step();
++                have separate(vec(n, d), memory(*slot)) by close();
++                step();
++            }
++            step();
++            close();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: could not establish `separate(vec(n, d), memory(slot[0..1]))`
++```
+diff --git a/mdtests/a_separation_does_not_outlive_a_store_in_an_open_body.md b/mdtests/a_separation_does_not_outlive_a_store_in_an_open_body.md
+new file mode 100644
+index 0000000000..8563b8d816
+--- /dev/null
++++ b/mdtests/a_separation_does_not_outlive_a_store_in_an_open_body.md
+@@ -0,0 +1,39 @@
++# A separation does not outlive a store in an open body
++
++`vec(n, d)` and `d[1]` are separate before the block. The store in the block
++grows `vec(n, d)` over `d[1]`, so the earlier separation says nothing of it.
++
++```c filename=outlive.c
++int differ(int *p, int *q) { if (p == q) { return 1; } return 0; }
++int f(int *n, int *d) { *n = 2; return differ(d + 1, d + 1); }
++```
++
++```click
++verifying "outlive.c";
++resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; fact *n >= 0; }
++
++int32 differ(int32* p, int32* q) {
++    requires separate(memory(*p), memory(*q));
++    ensures result == 0;
++}
++
++int32 f(int32* n, int32* d) {
++    owns vec(n, d);
++    consumes d[1..2];
++    requires *n == 1;
++    ensures result == 0;
++} by {
++    have separate(vec(n, d), memory(d[1..2]));
++    with(vec(n, d)) { step(); }
++    have separate(vec(n, d), memory(d[1..2]));
++    unfold(vec(n, d));
++    have separate(memory(d[1..2]), memory(d[1..2]));
++    fold(vec(n, d));
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: could not establish `separate(vec(n, d), memory(d[1..2]))`
++```
+diff --git a/mdtests/a_separation_survives_a_scope_that_changes_no_memory.md b/mdtests/a_separation_survives_a_scope_that_changes_no_memory.md
+new file mode 100644
+index 0000000000..6bcc90ef18
+--- /dev/null
++++ b/mdtests/a_separation_survives_a_scope_that_changes_no_memory.md
+@@ -0,0 +1,52 @@
++# A separation survives a scope that changes no memory
++
++Opening a resource and closing it around a read leaves it covering what it did.
++The other resources held beside an open one keep what was known of them across
++a write in the scope, and are separate from its body.
++
++```c filename=a_separation_survives_a_scope_that_changes_no_memory.c
++void f(int *n, int *d, int *m, int *e, int *slot) {
++    int x;
++    x = *n;
++    *n = x + 1;
++}
++```
++
++```click
++verifying "a_separation_survives_a_scope_that_changes_no_memory.c";
++
++resource vec(n: int32*, d: int32*) {
++    owns *n;
++    owns d[0..*n];
++}
++
++void f(int32* n, int32* d, int32* m, int32* e, int32* slot) {
++    consumes vec(n, d);
++    owns vec(m, e);
++    produces *n;
++    produces d[0..1];
++    requires *n == 1;
++    requires separate(vec(n, d), memory(*slot));
++    requires separate(vec(m, e), memory(*slot));
++    ensures separate(vec(m, e), memory(*slot));
++} by {
++    step();
++    with (vec(n, d)) {
++        step();
++    }
++    have separate(vec(n, d), memory(*slot)) by close();
++    unfold(vec(n, d));
++    with (vec(m, e)) {
++        have separate(memory(*n), memory(*m)) by close();
++        have separate(vec(m, e), memory(*slot)) by close();
++    }
++    step();
++    have separate(vec(m, e), memory(*slot)) by close();
++    step();
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md b/mdtests/a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md
+new file mode 100644
+index 0000000000..3f350134cc
+--- /dev/null
++++ b/mdtests/a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md
+@@ -0,0 +1,41 @@
++# A store in an open body can reach what stood beside the resource
++
++`vec(n, d)` owns `d[0..*n]`. The store grows it over `d[1]`, which was held
++beside it when the block began. Inside the block nothing then separates the two.
++
++```c filename=grow.c
++int differ(int *p, int *q) { if (p == q) { return 1; } return 0; }
++int f(int *n, int *d, int *slot) { *n = 2; return differ(slot, slot); }
++```
++
++```click
++verifying "grow.c";
++resource vec(n: int32*, d: int32*) { owns *n; owns d[0..*n]; fact *n >= 0; }
++
++int32 differ(int32* p, int32* q) {
++    requires separate(memory(*p), memory(*q));
++    ensures result == 0;
++}
++
++int32 f(int32* n, int32* d, int32* slot) {
++    owns vec(n, d);
++    consumes d[1..2];
++    requires *n == 1;
++    requires slot == &d[1];
++    ensures result == 0;
++} by {
++    with(vec(n, d)) {
++        step();
++        have separate(vec(n, d), memory(*slot));
++    }
++    unfold(vec(n, d));
++    have separate(memory(d[1..2]), memory(d[1..2]));
++    fold(vec(n, d));
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: could not establish `separate(vec(n, d), memory(slot[0..1]))`
++```
+diff --git a/mdtests/an_open_resource_is_not_separate_from_a_nested_body.md b/mdtests/an_open_resource_is_not_separate_from_a_nested_body.md
+new file mode 100644
+index 0000000000..2860d4120e
+--- /dev/null
++++ b/mdtests/an_open_resource_is_not_separate_from_a_nested_body.md
+@@ -0,0 +1,33 @@
++# An open resource is not separate from a nested body
++
++`outer(p)` owns `*p` through `inner(p)`. With both open, neither is separate
++from the bytes they share.
++
++```c filename=nested_body.c
++int differ(int *p, int *q) { if (p == q) { return 1; } return 0; }
++int f(int *p) { return differ(p, p); }
++```
++
++```click
++verifying "nested_body.c";
++resource inner(p: int32*) { owns *p; }
++resource outer(p: int32*) { owns inner(p); }
++
++int32 differ(int32* p, int32* q) {
++    requires separate(memory(*p), memory(*q));
++    ensures result == 0;
++}
++
++int32 f(int32* p) {
++    owns outer(p);
++    ensures result == 0;
++} by {
++    with(outer(p)) { with(inner(p)) { have separate(outer(p), memory(*p)); } }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: could not establish `separate(outer(p), memory(p[0..1]))`
++```
+diff --git a/mdtests/an_open_resource_is_not_separate_from_its_own_body.md b/mdtests/an_open_resource_is_not_separate_from_its_own_body.md
+new file mode 100644
+index 0000000000..a6b89c89e5
+--- /dev/null
++++ b/mdtests/an_open_resource_is_not_separate_from_its_own_body.md
+@@ -0,0 +1,33 @@
++# An open resource is not separate from its own body
++
++`with(cell(p))` exposes `*p` and keeps `cell(p)` listed until the block ends.
++Those are two descriptions of the same bytes, never two owners, so the block
++gives no separation between them. `differ(p, p)` returns 1.
++
++```c filename=open_body.c
++int differ(int *p, int *q) { if (p == q) { return 1; } return 0; }
++int f(int *p) { return differ(p, p); }
++```
++
++```click
++verifying "open_body.c";
++resource cell(p: int32*) { owns *p; }
++
++int32 differ(int32* p, int32* q) {
++    requires separate(memory(*p), memory(*q));
++    ensures result == 0;
++}
++
++int32 f(int32* p) {
++    owns cell(p);
++    ensures result == 0;
++} by {
++    with(cell(p)) { have separate(cell(p), memory(*p)); }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: could not establish `separate(cell(p), memory(p[0..1]))`
++```
+diff --git a/mdtests/an_open_resource_is_separate_from_what_stood_beside_it.md b/mdtests/an_open_resource_is_separate_from_what_stood_beside_it.md
+new file mode 100644
+index 0000000000..32e84badce
+--- /dev/null
++++ b/mdtests/an_open_resource_is_separate_from_what_stood_beside_it.md
+@@ -0,0 +1,53 @@
++# An open resource is separate from what stood beside it
++
++`cell(p)` and what the state held beside it were separate before `with` opened
++the cell, and stay so in the block. A neighbour opened in the block has its bytes
++separated through the neighbour itself.
++
++```c filename=beside.c
++int differ(int *p, int *q) { if (p == q) { return 1; } return 0; }
++int memory_beside(int *p, int *q) { return differ(p, q); }
++int folded_beside(int *p, int *q) { return differ(p, q); }
++```
++
++```click
++verifying "beside.c";
++resource cell(p: int32*) { owns *p; }
++
++int32 differ(int32* p, int32* q) {
++    requires separate(memory(*p), memory(*q));
++    ensures result == 0;
++}
++
++int32 memory_beside(int32* p, int32* q) {
++    owns cell(p);
++    owns *q;
++    ensures result == 0;
++} by {
++    with(cell(p)) { have separate(cell(p), memory(*q)); }
++    have separate(memory(*p), memory(*q));
++    step_until(function.exit);
++    close();
++}
++
++int32 folded_beside(int32* p, int32* q) {
++    owns cell(p);
++    owns cell(q);
++    ensures result == 0;
++} by {
++    with(cell(p)) {
++        have separate(cell(p), cell(q));
++        with(cell(q)) {
++            have separate(cell(p), cell(q));
++            have separate(cell(p), memory(*q));
++        }
++    }
++    have separate(memory(*p), memory(*q));
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/eval/statements.rs b/src/kernel/eval/statements.rs
+index fa96a22410..37315dced1 100644
+--- a/src/kernel/eval/statements.rs
++++ b/src/kernel/eval/statements.rs
+@@ -1852,7 +1852,9 @@ fn aggregate_copy_overlap_duty(
+     let apart = layout.size().bytes().is_some_and(|size| {
+         whole_objects_by_position(to, from, size, assumptions)
+             || assumptions.proves_stated_byte_separation(to, size, from, size)
+-    }) || assumptions.proves_held_resources_separate(state.resources(), &left, &right);
++    }) || state.separates_held_members(assumptions, |resources| {
++        assumptions.proves_held_resources_separate(resources, &left, &right)
++    });
+     (!apart).then(|| {
+         Proposition::Or(
+             Box::new(Proposition::condition_is(
+@@ -2172,7 +2174,6 @@ fn current_store_owner(
+     assumptions: &PureFactContext,
+ ) -> Option<ResourceContext> {
+     state
+-        .resources()
+         .observable_facts_assuming_valid(assumptions)
+         .into_iter()
+         .find_map(|fact| match fact {
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index 7b9063be31..8d7df0ba90 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -7357,7 +7357,7 @@ fn prepare_verified_function_call<'a>(
+             });
+         if original_flat_partition {
+             facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
+-                caller_state.resources().clone(),
++                caller_state.held_partition(assumptions),
+             )));
+         }
+     }
+@@ -18740,7 +18740,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+         // composition alone cannot express separation from the outer frame.
+         // Publish only after lowering the body: temporary body assumptions
+         // must not prepare indexes over the unrelated caller frame.
+-        facts.extend(next.resources.observable_facts_assuming_valid(assumptions));
++        facts.extend(next.observable_facts_assuming_valid(assumptions));
+     }
+     let mut seen = BTreeSet::new();
+     let semantic_facts = if unfold {
+diff --git a/src/kernel/functions/heap_retirement.rs b/src/kernel/functions/heap_retirement.rs
+index f71e8281d4..2dee349e09 100644
+--- a/src/kernel/functions/heap_retirement.rs
++++ b/src/kernel/functions/heap_retirement.rs
+@@ -92,7 +92,6 @@ fn first_stale_resource<'a>(
+             element_width,
+         } => {
+             projected = entry
+-                .resources()
+                 .observable_facts_assuming_valid(assumptions)
+                 .into_iter()
+                 .fold(assumptions.clone(), |facts, fact| {
+diff --git a/src/kernel/population_access.rs b/src/kernel/population_access.rs
+index 4dfa852148..2c013082a2 100644
+--- a/src/kernel/population_access.rs
++++ b/src/kernel/population_access.rs
+@@ -2,6 +2,7 @@
+ //! resource context, but cannot independently reopen a suspended body.
+ use super::{
+     ExecutionState, PureFactContext, Resource, ResourceArguments, ResourceContext, ResourceFact,
++    ResourceMoment, SharedMemory, program_point::ProgramPointId,
+ };
+ use crate::persistent::PersistentSet;
+ use std::sync::{
+@@ -20,11 +21,17 @@ pub(in crate::kernel) const OPEN_MEMBER_REFUSAL: &str =
+ 
+ #[derive(Clone, Default)]
+ pub(super) struct PopulationAccess(Option<Arc<Frame>>);
++type Place = (SharedMemory, Option<ProgramPointId>);
+ struct Frame {
+     id: u64,
+     key: Key,
+     active: PersistentSet<Key>,
+     parent: PopulationAccess,
++    /// The partition the member stood in when its body was opened, without
++    /// the heads already open then, and the place it was opened at. The
++    /// member's own body is no part of it. A step in the body can change what
++    /// the member covers, so it says nothing at any other place.
++    beside: Option<(ResourceContext, Place)>,
+ }
+ impl PopulationAccess {
+     fn id(&self) -> u64 {
+@@ -35,7 +42,11 @@ impl PopulationAccess {
+             .as_ref()
+             .is_some_and(|frame| frame.active.contains(key))
+     }
+-    fn open(&self, key: Key) -> Result<Self, &'static str> {
++    fn open(
++        &self,
++        key: Key,
++        beside: Option<(ResourceContext, Place)>,
++    ) -> Result<Self, &'static str> {
+         if self.contains(&key) {
+             return Err("population body is already open");
+         }
+@@ -52,6 +63,7 @@ impl PopulationAccess {
+             key,
+             active,
+             parent: self.clone(),
++            beside,
+         }))))
+     }
+     fn close(&self, key: &Key) -> Result<Self, &'static str> {
+@@ -160,7 +172,7 @@ impl ExecutionState {
+     }
+     /// The heads of this state's open members, innermost scope first. An
+     /// open instance is not among them: opening it consumed it.
+-    fn open_population_members(&self) -> impl Iterator<Item = ResourceFact> + '_ {
++    pub(super) fn open_population_members(&self) -> impl Iterator<Item = ResourceFact> + '_ {
+         std::iter::successors(self.population_access.0.as_deref(), |frame| {
+             frame.parent.0.as_deref()
+         })
+@@ -204,6 +216,51 @@ impl ExecutionState {
+         kept
+     }
+ 
++    /// The held resources that are members of one partition: what is held,
++    /// without the open heads, whose bytes their exposed bodies account for.
++    pub(in crate::kernel) fn held_partition(
++        &self,
++        assumptions: &PureFactContext,
++    ) -> ResourceContext {
++        if self.population_access.0.is_none() {
++            return self.resources.clone();
++        }
++        self.owners_kept_outside_open_members(&self.resources, assumptions)
++    }
++
++    /// The facts that holding this state's partition supports.
++    pub fn observable_facts_assuming_valid(
++        &self,
++        assumptions: &PureFactContext,
++    ) -> Vec<super::Proposition> {
++        self.held_partition(assumptions)
++            .observable_facts_assuming_valid(assumptions)
++    }
++
++    /// Whether two held resources are separate members, by `separates` asked
++    /// of a partition.
++    ///
++    /// An open member's head stays listed beside its exposed body, so the
++    /// held resources are a partition only without the open heads. Until the
++    /// next step, a head is also separate from what stood beside it when its
++    /// body was opened, which holds nothing that came out of that body.
++    pub(in crate::kernel) fn separates_held_members(
++        &self,
++        assumptions: &PureFactContext,
++        separates: impl Fn(&ResourceContext) -> bool,
++    ) -> bool {
++        separates(&self.resources)
++            && (self.population_access.0.is_none()
++                || separates(&self.held_partition(assumptions))
++                || std::iter::successors(self.population_access.0.as_deref(), |frame| {
++                    frame.parent.0.as_deref()
++                })
++                .filter_map(|frame| frame.beside.as_ref())
++                .any(|(beside, opened)| {
++                    *opened == ResourceMoment::current(self).place() && separates(beside)
++                }))
++    }
++
+     pub fn has_open_resource_bodies(&self) -> bool {
+         self.population_access.0.is_some()
+     }
+@@ -282,7 +339,8 @@ impl ExecutionState {
+     ) -> Result<(), &'static str> {
+         let key = Key::Instance(Arc::new(instance.clone()));
+         self.population_access = if opening {
+-            self.population_access.open(key)?
++            // Opening an instance consumed its head: nothing is asked beside it.
++            self.population_access.open(key, None)?
+         } else {
+             self.population_access.close(&key)?
+         };
+@@ -295,12 +353,19 @@ impl ExecutionState {
+         let key = Key::Family(name.to_owned(), arguments.clone());
+         self.population_access.contains(&key)
+     }
++    /// Opens the body of a member that `before` holds folded.
+     pub fn open_population_body(
+         mut self,
+         name: String,
+         arguments: ResourceArguments,
++        before: &ExecutionState,
++        assumptions: &PureFactContext,
+     ) -> Result<Self, &'static str> {
+-        self.population_access = self.population_access.open(Key::Family(name, arguments))?;
++        let beside = before.owners_kept_outside_open_members(&before.resources, assumptions);
++        let opened = ResourceMoment::current(&self).place();
++        self.population_access = self
++            .population_access
++            .open(Key::Family(name, arguments), Some((beside, opened)))?;
+         Ok(self)
+     }
+     pub fn close_population_body(
+@@ -327,13 +392,13 @@ mod tests {
+     #[test]
+     fn scopes_are_exclusive_ordered_and_cannot_reuse_an_old_epoch() {
+         let closed = PopulationAccess::default();
+-        let outer = closed.open(key(1)).unwrap();
+-        assert!(outer.open(key(1)).is_err());
+-        let inner = outer.open(key(2)).unwrap();
++        let outer = closed.open(key(1), None).unwrap();
++        assert!(outer.open(key(1), None).is_err());
++        let inner = outer.open(key(2), None).unwrap();
+         assert!(inner.close(&key(1)).is_err());
+         assert_eq!(inner.close(&key(2)).unwrap(), outer);
+         assert_eq!(outer.close(&key(1)).unwrap(), closed);
+-        let reopened = closed.open(key(1)).unwrap();
++        let reopened = closed.open(key(1), None).unwrap();
+         assert_ne!(outer, reopened);
+         assert!(!outer.checks_key(&reopened, &key(1)));
+         assert!(!closed.checks_key(&inner, &key(2)));
+diff --git a/src/kernel/primitives/held_since.rs b/src/kernel/primitives/held_since.rs
+index 102811e193..7bffc5bbd7 100644
+--- a/src/kernel/primitives/held_since.rs
++++ b/src/kernel/primitives/held_since.rs
+@@ -15,8 +15,9 @@
+ //! one.
+ use super::program_point::ProgramPointId;
+ use super::{
+-    CompositeResourceDefinition, ExecutionState, ProgramPoint, Resource, ResourceContext,
+-    ResourceFact, ResourceMoment, ResourceOccurrenceId, SharedMemory, SpecPoint, intern_memory_ref,
++    CompositeResourceDefinition, ExecutionState, MemoryDerivation, ProgramPoint, Resource,
++    ResourceContext, ResourceFact, ResourceMoment, ResourceOccurrenceId, SharedMemory, SpecPoint,
++    block_is_never_address_taken_local, intern_memory_ref,
+ };
+ use crate::persistent::PersistentMap;
+ use std::sync::Arc;
+@@ -115,8 +116,42 @@ impl HeldSince {
+     }
+ }
+ 
++/// Whether the step from `before` to `after` changed only locals whose address
++/// is never taken, which no resource covers or is read from. Reads the step's
++/// own writes and gives up after a constant number.
++fn writes_only_private_locals(before: &SharedMemory, after: &SharedMemory) -> bool {
++    const STEP_WRITES: usize = 8;
++    let mut memory = after.clone();
++    for _ in 0..STEP_WRITES {
++        crate::instrumentation::record_deterministic_work(1);
++        let Some(derivation) = memory.derivation() else {
++            return false;
++        };
++        let (base, block) = match derivation.as_ref() {
++            MemoryDerivation::Store { base, pointer, .. }
++            | MemoryDerivation::ObjectInitializationRecorded { base, pointer, .. } => {
++                (base, Some(&pointer.base))
++            }
++            MemoryDerivation::BlockDeclared { base, block } => (base, Some(block)),
++            // The same state in another form.
++            MemoryDerivation::CellsForgotten { base } | MemoryDerivation::CellObserved { base } => {
++                (base, None)
++            }
++            _ => return false,
++        };
++        if block.is_some_and(|block| !block_is_never_address_taken_local(block)) {
++            return false;
++        }
++        if base == before {
++            return true;
++        }
++        memory = base.clone();
++    }
++    false
++}
++
+ impl ResourceMoment {
+-    fn place(&self) -> (SharedMemory, Option<ProgramPointId>) {
++    pub(in crate::kernel) fn place(&self) -> (SharedMemory, Option<ProgramPointId>) {
+         (self.memory.clone(), self.point.id())
+     }
+ 
+@@ -342,6 +377,19 @@ impl ExecutionState {
+         let after = ResourceMoment::current(self);
+         let same_memory = after.memory == record.reached.0;
+         record.see(self.resources(), &after, same_memory);
++        if self.has_open_resource_bodies()
++            && !same_memory
++            && !writes_only_private_locals(&record.reached.0, &after.memory)
++        {
++            // The step may have written an open member's exposed body, and so
++            // changed what its head covers. The cost is the open scopes.
++            for head in self.open_population_members() {
++                crate::instrumentation::record_deterministic_work(1);
++                if let Some(occurrence) = record.seen.holding_occurrence(head.resource()) {
++                    record.produced.insert(occurrence, after.clone());
++                }
++            }
++        }
+         record.reached = after.place();
+         self.held_since = Some(Arc::new(record));
+     }
+diff --git a/src/kernel/proof/execution.rs b/src/kernel/proof/execution.rs
+index 03cdbfa370..2920d1b80a 100644
+--- a/src/kernel/proof/execution.rs
++++ b/src/kernel/proof/execution.rs
+@@ -1345,7 +1345,12 @@ impl PreparedResourceOpening {
+             let Resource::Composite { name, arguments } = self.selected.resource() else {
+                 unreachable!()
+             };
+-            next = next.open_population_body(name.clone(), arguments.clone())?;
++            next = next.open_population_body(
++                name.clone(),
++                arguments.clone(),
++                &self.before,
++                before_facts.assumptions(),
++            )?;
+         }
+         CheckedResourceRewrite::check_with_children_recording(
+             function,
+@@ -7015,10 +7020,7 @@ fn retain_return_context(
+             *executed_under = retain_completed_path_fact(std::mem::take(executed_under), fact);
+         }
+         let published = context.published_state()?;
+-        for fact in published
+-            .resources()
+-            .observable_facts_assuming_valid(executed_under)
+-        {
++        for fact in published.observable_facts_assuming_valid(executed_under) {
+             *executed_under = std::mem::take(executed_under).assume_proposition(fact);
+         }
+         // Relations describe the definition's footprint, not an
+diff --git a/src/kernel/proof/execution/population_authority_rewrite_tests.rs b/src/kernel/proof/execution/population_authority_rewrite_tests.rs
+index a30929c7d0..b2f5c707f9 100644
+--- a/src/kernel/proof/execution/population_authority_rewrite_tests.rs
++++ b/src/kernel/proof/execution/population_authority_rewrite_tests.rs
+@@ -757,7 +757,7 @@ fn checked_member_events_exchange_private_memory_and_reject_duplicate_birth() {
+                 )
+                 .unwrap(),
+         )
+-        .open_population_body(name.clone(), arguments.clone())
++        .open_population_body(name.clone(), arguments.clone(), &one, facts.assumptions())
+         .unwrap();
+     let opening = PreparedResourceOpening::prepare(&function, &one, &member, &facts, true)
+         .unwrap()
+diff --git a/src/kernel/proof/facts.rs b/src/kernel/proof/facts.rs
+index 3c550e2164..a5822ccbfe 100644
+--- a/src/kernel/proof/facts.rs
++++ b/src/kernel/proof/facts.rs
+@@ -1446,9 +1446,9 @@ impl PureFactStore {
+     pub fn with_exact_partition_separation(
+         &self,
+         goal: &Proposition,
+-        resources: &ResourceContext,
+-        state: &crate::kernel::StateDescription,
++        state: &crate::kernel::ExecutionState,
+     ) -> Self {
++        let described = state.description();
+         let mut facts = self.clone();
+         let mut pending = vec![goal];
+         while let Some(part) = pending.pop() {
+@@ -1456,10 +1456,12 @@ impl PureFactStore {
+                 Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+                 Proposition::ResourceSeparate { left, right }
+                     if !facts.contains(part)
+-                        && resources.proves_exact_partition_separation(
+-                            &left.held_in(state),
+-                            &right.held_in(state),
+-                        ) =>
++                        && state.separates_held_members(&self.assumptions, |resources| {
++                            resources.proves_exact_partition_separation(
++                                &left.held_in(&described),
++                                &right.held_in(&described),
++                            )
++                        }) =>
+                 {
+                     facts = facts.with_fact(part.clone());
+                 }
+@@ -1483,11 +1485,13 @@ impl PureFactStore {
+         };
+         let described = state.description();
+         if !self.contains(goal)
+-            && self.assumptions.proves_held_resources_separate(
+-                state.resources(),
+-                &left.held_in(&described),
+-                &right.held_in(&described),
+-            )
++            && state.separates_held_members(&self.assumptions, |resources| {
++                self.assumptions.proves_held_resources_separate(
++                    resources,
++                    &left.held_in(&described),
++                    &right.held_in(&described),
++                )
++            })
+         {
+             self.with_fact(goal.clone())
+         } else {
+diff --git a/src/scaling_tests/kernel/population_access/tests.rs b/src/scaling_tests/kernel/population_access/tests.rs
+index 2f800eca38..3aae563f93 100644
+--- a/src/scaling_tests/kernel/population_access/tests.rs
++++ b/src/scaling_tests/kernel/population_access/tests.rs
+@@ -9,10 +9,10 @@ fn selected_scope_work_is_logarithmic_and_close_restores_the_same_root() {
+     for size in [8usize, 32, 128, 512] {
+         let mut access = PopulationAccess::default();
+         for index in 0..size {
+-            access = access.open(key(index)).unwrap();
++            access = access.open(key(index), None).unwrap();
+         }
+         let (next, work) =
+-            crate::persistent::measure_persistent_work(|| access.open(key(size)).unwrap());
++            crate::persistent::measure_persistent_work(|| access.open(key(size), None).unwrap());
+         assert!(
+             work > 0 && work < 20 * (size.ilog2() as usize + 1),
+             "size {size}: {work}"
+@@ -39,7 +39,7 @@ fn checking_open_members_ignores_unrelated_resources() {
+     for unrelated in [8usize, 32, 128, 512] {
+         let resources = ResourceContext::new().unchecked_with_facts((0..=unrelated).map(member));
+         let mut state = ExecutionState::new().with_resource_context(resources.clone());
+-        state.population_access = state.population_access.open(key(0)).unwrap();
++        state.population_access = state.population_access.open(key(0), None).unwrap();
+         let without = |index| {
+             resources
+                 .clone()
+@@ -76,9 +76,15 @@ fn an_open_member_leaves_the_kept_frame_without_a_scan() {
+     let assumptions = PureFactContext::new();
+     let samples = [16, 64, 256, 1024].map(|size| {
+         let resources = ResourceContext::new().unchecked_with_facts((0..size).map(head));
+-        let state = ExecutionState::new()
+-            .with_resource_context(resources)
+-            .open_population_body("population-00000001".into(), ResourceArguments::default())
++        let folded = ExecutionState::new().with_resource_context(resources);
++        let state = folded
++            .clone()
++            .open_population_body(
++                "population-00000001".into(),
++                ResourceArguments::default(),
++                &folded,
++                &assumptions,
++            )
+             .unwrap();
+         let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+             state.owners_kept_outside_open_members(state.resources(), &assumptions)
+@@ -93,3 +99,103 @@ fn an_open_member_leaves_the_kept_frame_without_a_scan() {
+         "{samples:?}"
+     );
+ }
++
++/// Separating an open member's head from what stood beside it asks once per
++/// open scope, however many other owners are held, and refuses what came out
++/// of its own body.
++#[test]
++fn an_open_head_is_separate_from_its_siblings_without_a_scan() {
++    let head = |index: usize| Resource::Composite {
++        name: format!("population-{index:08}"),
++        arguments: ResourceArguments::default(),
++    };
++    let assumptions = PureFactContext::new();
++    let samples = [16usize, 64, 256, 1024].map(|size| {
++        let mut state = ExecutionState::new().with_resource_context(
++            ResourceContext::new()
++                .unchecked_with_facts((0..size).map(|index| ResourceFact::own(head(index)))),
++        );
++        // Each scope exposes one piece, which the next scope opens.
++        let mut open = head(0);
++        for level in 0..3 {
++            let Resource::Composite { name, arguments } = open.clone() else {
++                unreachable!()
++            };
++            let piece = head(size + level);
++            let exposed = state
++                .resources()
++                .clone()
++                .unchecked_with_fact(ResourceFact::own(piece.clone()));
++            state = state
++                .clone()
++                .with_resource_context(exposed)
++                .open_population_body(name, arguments, &state, &assumptions)
++                .unwrap();
++            open = piece;
++        }
++        let separate = |left: usize, right: usize| {
++            state.separates_held_members(&assumptions, |resources| {
++                resources.proves_exact_partition_separation(&head(left), &head(right))
++            })
++        };
++        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
++            assert!(separate(0, 1));
++            assert!(separate(size, 1));
++            assert!(separate(size + 2, 1));
++            for (outer, inner) in [(0, size), (0, size + 2), (size, size + 2)] {
++                assert!(!separate(outer, inner));
++                assert!(!separate(inner, outer));
++            }
++        });
++        (size, work)
++    });
++    assert!(
++        samples.iter().all(|(_, work)| *work <= samples[0].1 + 200),
++        "{samples:?}"
++    );
++}
++
++/// A step inside an open body publishes the partition without the open head.
++/// Observing and assuming it again after one change costs the change, not the
++/// owners held beside the body.
++#[test]
++fn a_step_inside_an_open_body_publishes_its_change_only() {
++    let member = |index: usize| {
++        let Key::Family(name, arguments) = key(index) else {
++            unreachable!()
++        };
++        ResourceFact::own(Resource::Composite { name, arguments })
++    };
++    let assumptions = PureFactContext::new();
++    let mut samples = Vec::new();
++    for size in [8usize, 32, 128, 512] {
++        let held = ResourceContext::new().unchecked_with_facts((0..=size).map(member));
++        let mut state = ExecutionState::new().with_resource_context(held.clone());
++        state.population_access = state.population_access.open(key(0), None).unwrap();
++        let publish = |state: &ExecutionState, facts: PureFactContext| {
++            state
++                .observable_facts_assuming_valid(&facts)
++                .into_iter()
++                .fold(facts.clone(), |facts, fact| facts.assume_proposition(fact))
++        };
++        let published = publish(&state, assumptions.clone());
++        assert!(!published.proves_resource_separate(member(0).resource(), member(1).resource()));
++        assert!(published.proves_resource_separate(member(1).resource(), member(2).resource()));
++        let changed = state
++            .resources()
++            .clone()
++            .unchecked_with_fact(member(size + 1));
++        let next = state.clone().with_resource_context(changed);
++        let ((_, persistent), work) = crate::instrumentation::measure_deterministic_work(|| {
++            crate::persistent::measure_persistent_work(|| publish(&next, published.clone()))
++        });
++        samples.push((work, persistent));
++    }
++    assert!(
++        samples
++            .iter()
++            .all(|(work, persistent)| *work <= 2 * samples[0].0 + 40
++                && *persistent <= 4 * samples[0].1 + 40),
++        "{samples:?}"
++    );
++}
+diff --git a/src/scaling_tests/kernel/primitives/held_since.rs b/src/scaling_tests/kernel/primitives/held_since.rs
+index 29f278fe70..26cf9e5dbd 100644
+--- a/src/scaling_tests/kernel/primitives/held_since.rs
++++ b/src/scaling_tests/kernel/primitives/held_since.rs
+@@ -195,3 +195,28 @@ fn loop_entry_and_a_join_visit_only_what_changed() {
+         assert_logarithmic(what, &right);
+     }
+ }
++
++/// A write starts an open member again, since it may have reached the exposed
++/// body, and visits no resource held beside it.
++#[test]
++fn a_write_in_an_open_body_restarts_only_the_open_member() {
++    let _session = crate::kernel::VerificationSession::enter();
++    let samples = SIZES.map(|size| {
++        let closed = holding(size);
++        let Resource::Composite { name, arguments } = folded(1) else {
++            unreachable!()
++        };
++        let open = closed
++            .clone()
++            .open_population_body(name, arguments, &closed, &PureFactContext::new())
++            .unwrap();
++        let since =
++            |state: &ExecutionState, index| state.description().moment_of(&folded(index), true);
++        let (after, work) =
++            crate::instrumentation::measure_deterministic_work(|| write(&open, size));
++        assert_ne!(since(&after, 1), since(&open, 1));
++        assert_eq!(since(&after, 2), since(&open, 2));
++        work
++    });
++    assert_logarithmic("a write in an open body", &samples);
++}
+diff --git a/src/scaling_tests/kernel/proof/facts/held_separation_tests.rs b/src/scaling_tests/kernel/proof/facts/held_separation_tests.rs
+index f83858d8ee..1e651c7e3b 100644
+--- a/src/scaling_tests/kernel/proof/facts/held_separation_tests.rs
++++ b/src/scaling_tests/kernel/proof/facts/held_separation_tests.rs
+@@ -116,13 +116,10 @@ fn exact_partition_known_ignores_unselected_members_and_refuses_two_views() {
+                 .chain((2..count).map(|i| ResourceFact::View(cell(i)))),
+         );
+         let goal = separation(owned.clone(), viewed.clone());
++        let state = ExecutionState::new().with_resource_context(resources.clone());
+         let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
+             let _guard = crate::kernel::search::FastOperationScope::enter("exact partition known");
+-            let facts = PureFactStore::default().with_exact_partition_separation(
+-                &goal,
+-                &resources,
+-                &ExecutionState::new().description(),
+-            );
++            let facts = PureFactStore::default().with_exact_partition_separation(&goal, &state);
+             assert!(facts.contains(&goal));
+             assert!(resources.proves_exact_partition_separation(&viewed, &owned));
+             assert!(!resources.proves_exact_partition_separation(&viewed, &cell(2)));
+diff --git a/src/surface/proof/checked_drivers/statement_step.rs b/src/surface/proof/checked_drivers/statement_step.rs
+index 4568bf9c2a..f4da01ea7d 100644
+--- a/src/surface/proof/checked_drivers/statement_step.rs
++++ b/src/surface/proof/checked_drivers/statement_step.rs
+@@ -99,10 +99,7 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
+             step_facts.push(branch_fact);
+         }
+     }
+-    for resource_fact in state
+-        .resources()
+-        .observable_facts_assuming_valid(assumptions)
+-    {
++    for resource_fact in state.observable_facts_assuming_valid(assumptions) {
+         if listed.insert(resource_fact.clone()) {
+             step_facts.push(resource_fact);
+         }
+diff --git a/src/surface/proof/fixed_state_proofs/theorem_application.rs b/src/surface/proof/fixed_state_proofs/theorem_application.rs
+index 0d9fe9d74d..00bcf5a684 100644
+--- a/src/surface/proof/fixed_state_proofs/theorem_application.rs
++++ b/src/surface/proof/fixed_state_proofs/theorem_application.rs
+@@ -29,7 +29,6 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
+ ) -> Result<CheckedFixedStateTheoremApplication, ClickError> {
+     let resource_facts = fixed_state
+         .state
+-        .resources()
+         .observable_facts_assuming_valid(available.assumptions());
+     let mut lowering_assumptions = available.assumptions().clone();
+     for fact in resource_facts {
+diff --git a/src/surface/proof/proof_object/step_application.rs b/src/surface/proof/proof_object/step_application.rs
+index d69a4c9839..02b7843cbd 100644
+--- a/src/surface/proof/proof_object/step_application.rs
++++ b/src/surface/proof/proof_object/step_application.rs
+@@ -805,11 +805,7 @@ impl<'a> Proof<'a> {
+             },
+         };
+         let state = if let (Some(goal), Some(held)) = (self.goal(), resources) {
+-            let facts = self.facts().with_exact_partition_separation(
+-                goal,
+-                held.resources(),
+-                &held.description(),
+-            );
++            let facts = self.facts().with_exact_partition_separation(goal, held);
+             self.state
+                 .replace_focused_obligation_and_facts(
+                     self.focused_obligation()
+diff --git a/src/surface/proof/resources.rs b/src/surface/proof/resources.rs
+index c76619b87e..4d4dda5553 100644
+--- a/src/surface/proof/resources.rs
++++ b/src/surface/proof/resources.rs
+@@ -1132,10 +1132,7 @@ fn append_state_resource_context_observable_facts_with_store<F: ResourcePureFact
+ ) {
+     // Entry admission and subsequent proof operations construct the partition.
+     // Observe its retained composition, without admitting the held owners again.
+-    for fact in state
+-        .resources()
+-        .observable_facts_assuming_valid(available_pure_facts.assumptions())
+-    {
++    for fact in state.observable_facts_assuming_valid(available_pure_facts.assumptions()) {
+         available_pure_facts.insert(fact);
+     }
+ }
+@@ -2683,6 +2680,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
+     witness_names: &[(String, String)],
+     materialize_memory: bool,
+ ) -> Result<UnfoldedCompositeResource, ClickError> {
++    let folded_state = state.clone();
+     let definition = composite_resource_law_definition(
+         resource_environment,
+         resource,
+@@ -3500,18 +3498,25 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
+         &state,
+     );
+ 
+-    append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);
+-
+     // `unfold` changes the proof representation of the final visible unit;
+     // it does not itself perform the function contract's logical consumption.
+     // Keep the population identity/count so execution certification and the
+     // eventual resource effect can check that transition exactly.
+     if access == ResourceBodyAccess::Open {
+         state = state
+-            .open_population_body(population_name, population_arguments)
++            .open_population_body(
++                population_name,
++                population_arguments,
++                &folded_state,
++                available_pure_facts.assumptions(),
++            )
+             .map_err(ClickError::new)?;
+     }
+ 
++    // Published once the body counts as open, so that its head is not observed
++    // as a member beside it.
++    append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);
++
+     Ok(UnfoldedCompositeResource {
+         witnesses,
+         opening,
+-- 
+2.43.0
+
+
+From 2c291573a8d881d60d0408cb39f31a88e33978a0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 16:55:06 +0000
+Subject: [PATCH 2/3] Publish what a resource contains when its scope closes
+
+Opening a resource publishes that it contains each part of its body. A step in
+the scope ends those facts, even a call that is given none of the resource, and
+nothing published them again, so `contains(R, part)` could not be proved after
+the scope. Closing the scope now publishes them for the resource it folds, as
+an opening does. The cost is the body the close just folded.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...d_scope_says_what_its_resource_contains.md |  46 ++++++++
+ ...scope_contains_ends_with_the_next_write.md |  33 ++++++
+ src/surface/proof/resources.rs                | 107 ++++++++++++------
+ 3 files changed, 152 insertions(+), 34 deletions(-)
+ create mode 100644 mdtests/a_closed_scope_says_what_its_resource_contains.md
+ create mode 100644 mdtests/what_a_closed_scope_contains_ends_with_the_next_write.md
+
+diff --git a/mdtests/a_closed_scope_says_what_its_resource_contains.md b/mdtests/a_closed_scope_says_what_its_resource_contains.md
+new file mode 100644
+index 0000000000..719ed1f14b
+--- /dev/null
++++ b/mdtests/a_closed_scope_says_what_its_resource_contains.md
+@@ -0,0 +1,46 @@
++# A closed scope says what its resource contains
++
++Opening a resource publishes that it contains each part of its body, and a
++step in the scope can end those facts. Closing the scope publishes them again
++for the resource it folds, so an unrelated call or a write in the scope does
++not lose them.
++
++```c filename=a_closed_scope_says_what_its_resource_contains.c
++void use(int *r);
++void call(int *p, int *q, int *r) { use(r); }
++void write(int *p, int *q) { *p = 0; }
++```
++
++```click
++verifying "a_closed_scope_says_what_its_resource_contains.c";
++
++resource cell(x: int32*) { owns x[0..1]; }
++resource vec(p: int32*, q: int32*) { owns *p; owns q[0..*p]; }
++
++extern void use(int32* r) { owns cell(r); ensures 0 == 0; }
++
++void call(int32* p, int32* q, int32* r) {
++  owns vec(p, q);
++  owns cell(r);
++} by {
++  with (vec(p, q)) { step(); }
++  have contains(vec(p, q), memory(q[0..*p])) by { close(); }
++  have contains(vec(p, q), memory(*p)) by { close(); }
++  step_until(function.exit);
++  close();
++}
++
++void write(int32* p, int32* q) {
++  consumes vec(p, q);
++  ensures 0 == 0;
++} by {
++  with (vec(p, q)) { step(); }
++  have contains(vec(p, q), memory(*p)) by { close(); }
++  step_until(function.exit);
++  close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/what_a_closed_scope_contains_ends_with_the_next_write.md b/mdtests/what_a_closed_scope_contains_ends_with_the_next_write.md
+new file mode 100644
+index 0000000000..2884d60b88
+--- /dev/null
++++ b/mdtests/what_a_closed_scope_contains_ends_with_the_next_write.md
+@@ -0,0 +1,33 @@
++# What a closed scope contains ends with the next write
++
++The first scope closes over two cells of `q`. The second shrinks the resource
++to one, so it no longer contains both.
++
++```c filename=what_a_closed_scope_contains_ends_with_the_next_write.c
++void shrink(int *p, int *q) { *p = 2; *p = 1; }
++```
++
++```click
++verifying "what_a_closed_scope_contains_ends_with_the_next_write.c";
++
++resource vec(p: int32*, q: int32*) { owns *p; owns q[0..*p]; }
++
++void shrink(int32* p, int32* q) {
++  requires *p == 2;
++  consumes vec(p, q);
++  ensures 0 == 0;
++} by {
++  with (vec(p, q)) { step(); have *p == 2 by { close(); } }
++  have contains(vec(p, q), memory(q[0..2])) by { close(); }
++  unfold(vec(p, q));
++  step();
++  fold(vec(p, q));
++  have contains(vec(p, q), memory(q[0..2])) by { close(); }
++  step_until(function.exit);
++  close();
++}
++```
++
++```expect
++fail: could not establish `contains(vec(p, q), memory(q[0..2]))`
++```
+diff --git a/src/surface/proof/resources.rs b/src/surface/proof/resources.rs
+index 4d4dda5553..a96f5a7895 100644
+--- a/src/surface/proof/resources.rs
++++ b/src/surface/proof/resources.rs
+@@ -2268,6 +2268,24 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
+     Ok(())
+ }
+ 
++/// That `parent` contains each owner in `body`, its body at `state`.
++fn body_containment_facts(
++    parent: &Resource,
++    body: &[ResourceFact],
++    definitions: &[CompositeResourceDefinition],
++    state: &ExecutionState,
++) -> Vec<Proposition> {
++    let state = state.description();
++    let described = |resource: &Resource| Box::new(resource.described_in(definitions, &state));
++    body.iter()
++        .filter_map(ResourceFact::owned_resource)
++        .map(|child| Proposition::ResourceContains {
++            parent: described(parent),
++            child: described(child),
++        })
++        .collect()
++}
++
+ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
+     parent_resource: &Resource,
+     contained_resources: &ResourceContext,
+@@ -2276,27 +2294,27 @@ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
+     definitions: &[CompositeResourceDefinition],
+     state: &ExecutionState,
+ ) {
+-    let state = state.description();
+-    let described = |resource: &Resource| Box::new(resource.described_in(definitions, &state));
+-    let owned_children = contained_resources
+-        .facts()
+-        .iter()
+-        .filter_map(ResourceFact::owned_resource)
+-        .cloned()
+-        .collect::<Vec<_>>();
+     if let Some(observation) = observation {
+         for containment in observation.containment_facts() {
+             propositions.insert(containment.clone());
+         }
+     } else {
+-        for child in &owned_children {
+-            propositions.insert(Proposition::ResourceContains {
+-                parent: described(parent_resource),
+-                child: described(child),
+-            });
++        for containment in body_containment_facts(
++            parent_resource,
++            contained_resources.facts(),
++            definitions,
++            state,
++        ) {
++            propositions.insert(containment);
+         }
+     }
+-    if owned_children.len() >= 2 {
++    if contained_resources
++        .facts()
++        .iter()
++        .filter(|fact| fact.is_own())
++        .nth(1)
++        .is_some()
++    {
+         // Keep ownership-derived separation lazy. The compact carrier is
+         // checked by the kernel when a particular member pair is requested;
+         // publishing every pair here makes one composite unfold quadratic.
+@@ -3544,6 +3562,7 @@ fn fold_composite_resources_on_outcome_with_facts(
+ ) -> Result<FoldedOutcome, ClickError> {
+     let mut selections = Vec::with_capacity(resource_folds.len());
+     let mut borrow_holds = Vec::new();
++    let mut contained = Vec::new();
+     for resource in resource_folds {
+         let definition = composite_resource_law_definition(
+             resource_environment,
+@@ -4633,6 +4652,18 @@ fn fold_composite_resources_on_outcome_with_facts(
+                         .map_err(ClickError::new)?,
+                 );
+             }
++            // A step in the scope can end what its opening published.
++            if !selected.is_view() {
++                contained.extend(body_containment_facts(
++                    selected.resource(),
++                    &lowered_contained,
++                    crate::surface::verification::compiled_composite_resource_definitions(
++                        resource_environment,
++                        spec_definitions,
++                    )?,
++                    &post_state,
++                ));
++            }
+         }
+         // The checker must name exactly the resource whose captured arguments
+         // were used for this exchange, rather than reevaluating the source
+@@ -4648,7 +4679,7 @@ fn fold_composite_resources_on_outcome_with_facts(
+         *current = post_state;
+     }
+ 
+-    Ok((outcome, selections, borrow_holds))
++    Ok((outcome, selections, borrow_holds, contained))
+ }
+ 
+ pub(super) struct CheckedResourceFold {
+@@ -4660,12 +4691,13 @@ pub(super) struct CheckedResourceFold {
+     pub(super) borrow_holds: Vec<crate::kernel::CheckedBorrowTransition>,
+ }
+ 
+-/// A folded outcome, the resources it selected, and the borrow holds its
+-/// borrowing folds placed.
++/// A folded outcome, the resources it selected, the borrow holds its
++/// borrowing folds placed, and what the resources of closed scopes contain.
+ type FoldedOutcome = (
+     FunctionOutcome,
+     Vec<ResourceFact>,
+     Vec<crate::kernel::CheckedBorrowTransition>,
++    Vec<Proposition>,
+ );
+ 
+ pub(super) struct CheckedOutcomeResourceFold {
+@@ -4729,7 +4761,7 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
+     let mut facts = ProofResourcePureFacts::new(facts);
+     // A return fold's ledger change, if any, is not presented to the kernel
+     // as a hold: the return rewrite check keeps refusing it.
+-    let (outcome, mut selections, _) = fold_composite_resources_on_outcome_with_facts(
++    let (outcome, mut selections, _, contained) = fold_composite_resources_on_outcome_with_facts(
+         resource_environment,
+         std::slice::from_ref(resource),
+         None,
+@@ -4747,6 +4779,9 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
+     let selected = selections
+         .pop()
+         .expect("one fold has one selected resource");
++    for fact in contained {
++        facts.insert(fact);
++    }
+     // A scope close exposes only its restored composite's observations.
+     // Unrelated resources and their observation laws are unchanged; do not
+     // scan/reproject the whole outcome for each closed scope.
+@@ -4834,29 +4869,33 @@ fn fold_composite_resource_for_proof_with_closure(
+     closure: ResourceBodyClosure,
+     family_reaches_population: bool,
+ ) -> Result<CheckedResourceFold, ClickError> {
+-    let facts = ProofResourcePureFacts::new(facts);
++    let mut facts = ProofResourcePureFacts::new(facts);
+     let outcome = FunctionOutcome::Return {
+         value: crate::kernel::int32(0).into(),
+         state: Box::new(state),
+     };
+-    let (outcome, mut selections, borrow_holds) = fold_composite_resources_on_outcome_with_facts(
+-        resource_environment,
+-        std::slice::from_ref(resource),
+-        Some(source_resource),
+-        claim_label,
+-        tactic_index,
+-        &[],
+-        &facts,
+-        parameter_binding,
+-        pre_state,
+-        outcome,
+-        spec_definitions,
+-        closure,
+-        family_reaches_population,
+-    )?;
++    let (outcome, mut selections, borrow_holds, contained) =
++        fold_composite_resources_on_outcome_with_facts(
++            resource_environment,
++            std::slice::from_ref(resource),
++            Some(source_resource),
++            claim_label,
++            tactic_index,
++            &[],
++            &facts,
++            parameter_binding,
++            pre_state,
++            outcome,
++            spec_definitions,
++            closure,
++            family_reaches_population,
++        )?;
+     let FunctionOutcome::Return { state, .. } = outcome else {
+         unreachable!("folding a synthetic return outcome preserves its outcome kind")
+     };
++    for fact in contained {
++        facts.insert(fact);
++    }
+     Ok(CheckedResourceFold {
+         selected: selections
+             .pop()
+-- 
+2.43.0
+
+
+From 16d6266476e53472a495b5536425f162e7d4ea81 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 11:18:01 +0000
+Subject: [PATCH 3/3] Return resources to the caller as it was at entry
+
+A function's exit put the returned resources beside what the caller kept,
+taken from the state the body's execution began in. When a proof opened a
+resource before the first step, that state listed the open body too, so the
+caller seemed to keep the body beside the resource given back. Two owners of
+the same cells looked separate, and a false `ensures separate(...)` was
+accepted. The exit now uses the state the function was entered in.
+
+A `have` or `close()` inside a scope still open at the exit handed the
+resources back early, and closing the scope then folded that leftover body a
+second time. Both now wait until the scopes opened before the exit have
+closed. A `have` also waits for a `fold` written after it: between two folds
+it handed the resources back, and the outer fold found nothing to take.
+
+The exit now also walks the cells such an opening recorded. That walk judged
+every cell of a recorded run against each guarded fact it reaches. It stops
+once no fact is left to judge, which drops the same facts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...comes_before_the_resources_are_returned.md | 73 ++++++++++++++++
+ ...t_the_exit_gives_its_resource_back_once.md | 63 ++++++++++++++
+ ...eep_a_body_opened_before_the_first_step.md | 44 ++++++++++
+ .../contract_claims/closing.rs                | 22 ++---
+ src/kernel/primitives/resource_algebra.rs     | 84 ++++++++++---------
+ .../kernel/tests/iterated_ownership_tests.rs  | 30 +++++++
+ src/surface/proof/driver/claims.rs            | 36 +++++++-
+ 7 files changed, 296 insertions(+), 56 deletions(-)
+ create mode 100644 mdtests/a_fold_after_the_exit_comes_before_the_resources_are_returned.md
+ create mode 100644 mdtests/a_scope_open_at_the_exit_gives_its_resource_back_once.md
+ create mode 100644 mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md
+
+diff --git a/mdtests/a_fold_after_the_exit_comes_before_the_resources_are_returned.md b/mdtests/a_fold_after_the_exit_comes_before_the_resources_are_returned.md
+new file mode 100644
+index 0000000000..8a83649baa
+--- /dev/null
++++ b/mdtests/a_fold_after_the_exit_comes_before_the_resources_are_returned.md
+@@ -0,0 +1,73 @@
++# A fold after the exit comes before the resources are returned
++
++A proof can put back what it unfolded after the function's exit. A `have`
++between the two folds does not return the resources to the caller early: the
++outer fold still finds the inner resource. A `close()` before a fold still
++reads the returned resources.
++
++```c filename=a_fold_after_the_exit_comes_before_the_resources_are_returned.c
++void set_second(int *p, int *a, int x) { a[1] = x; }
++void set_first(int *p, int x) { p[0] = x; }
++void closed_first(int *p, int x) { p[0] = x; }
++```
++
++```click
++verifying "a_fold_after_the_exit_comes_before_the_resources_are_returned.c";
++
++resource slot(o: int32*, a: int32*, n: int32) {
++  owns o[0..n];
++  forall (k: int32) where 0 <= k and k < n { if o[k] == 0 { owns a[k..k + 1]; } }
++}
++
++resource cell(p: int32*) { owns p[0..1]; }
++resource two(p: int32*) { owns cell(p); owns p[1..2]; }
++
++void set_second(int32* p, int32* a, int32 x) {
++  requires x > 0;
++  requires p[1] == 0;
++  owns slot(p, a, 4);
++  ensures x > 0;
++} by {
++  unfold(slot(p, a, 4));
++  unfold(slot(p, a, 4)[1]);
++  step();
++  step_until(function.exit);
++  fold(slot(p, a, 4)[1]);
++  have x > 0 by { close(); }
++  fold(slot(p, a, 4));
++  close();
++}
++
++void set_first(int32* p, int32 x) {
++  requires x > 0;
++  owns two(p);
++  ensures x > 0;
++} by {
++  unfold(two(p));
++  unfold(cell(p));
++  step();
++  step_until(function.exit);
++  fold(cell(p));
++  have x > 0 by { close(); }
++  fold(two(p));
++  close();
++}
++
++void closed_first(int32* p, int32 x) {
++  requires x > 0;
++  owns cell(p);
++  ensures x > 0;
++} by {
++  unfold(cell(p));
++  step();
++  step_until(function.exit);
++  close();
++  have x > 0 by { close(); }
++  fold(cell(p));
++  close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_scope_open_at_the_exit_gives_its_resource_back_once.md b/mdtests/a_scope_open_at_the_exit_gives_its_resource_back_once.md
+new file mode 100644
+index 0000000000..f600664d95
+--- /dev/null
++++ b/mdtests/a_scope_open_at_the_exit_gives_its_resource_back_once.md
+@@ -0,0 +1,63 @@
++# A scope open at the exit gives its resource back once
++
++Each scope is still open when the function returns, so the exit hands the
++resources to the caller only after the scopes have folded them. The first
++function opens its scope after a step, the second closes its claims inside
++the scope, and the third has two scopes open.
++
++```c filename=t.c
++void nop(void);
++void late(int *p, int x) { nop(); p[0] = x; }
++void inside(int *p, int x) { p[0] = x; }
++void nested(int *p, int x) { p[0] = x; }
++```
++
++```click
++verifying "t.c";
++
++resource cell(p: int32*) { owns p[0..1]; fact p[0] > 0 or p[0] < -1; }
++resource two(p: int32*) { owns cell(p); owns p[1..2]; }
++
++extern void nop() { ensures 0 == 0; }
++
++void late(int32* p, int32 x) {
++    requires x > 0;
++    owns cell(p);
++} by {
++    step();
++    with (cell(p)) {
++        step_until(function.exit);
++        have p[0] > 0 or p[0] < -1 by { close(); }
++    }
++    close();
++}
++
++void inside(int32* p, int32 x) {
++    requires x > 0;
++    owns cell(p);
++} by {
++    with (cell(p)) {
++        step_until(function.exit);
++        have p[0] > 0 or p[0] < -1 by { close(); }
++        close();
++    }
++}
++
++void nested(int32* p, int32 x) {
++    requires x > 0;
++    owns two(p);
++} by {
++    with (two(p)) {
++        with (cell(p)) {
++            step_until(function.exit);
++            have p[0] > 0 or p[0] < -1 by { close(); }
++        }
++        have x > 0 by { close(); }
++    }
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md b/mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md
+new file mode 100644
+index 0000000000..0b38240944
+--- /dev/null
++++ b/mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md
+@@ -0,0 +1,44 @@
++# An exit does not keep a body opened before the first step
++
++`buf(p)` owns `a[0]`, so the two are not separate. The proof opens `buf(p)`
++before the function's first step and gives it back. The caller held `buf(p)`,
++not its body, so the exit returns one owner of `a[0]`, not two.
++
++```c filename=t.c
++struct s { int *d; int n; };
++void nop(void);
++void f(struct s *p, int *a) {
++    nop();
++    while (1) { nop(); break; }
++    nop();
++}
++```
++
++```click
++verifying "t.c";
++
++resource buf(p: struct s*) { owns *p; owns p->d[0..p->n]; }
++
++extern void nop() { ensures 0 == 0; }
++
++void f(struct s* p, int32* a) {
++    owns buf(p);
++    requires aligned(p, 8);
++    requires p->d == a;
++    requires p->n == 1;
++    ensures separate(buf(p), memory(a[0]));
++} by {
++    with (buf(p)) { step(); }
++    loop {
++        decreases 0;
++        owns buf(p);
++        maintain by { with (buf(p)) { step(); } step(); }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: `ensures separate(buf(p), memory(a[0]))` failed
++```
+diff --git a/src/kernel/api/contract_certification/contract_claims/closing.rs b/src/kernel/api/contract_certification/contract_claims/closing.rs
+index 7d44df8cbc..2cd85f23af 100644
+--- a/src/kernel/api/contract_certification/contract_claims/closing.rs
++++ b/src/kernel/api/contract_certification/contract_claims/closing.rs
+@@ -21,20 +21,15 @@ pub struct ContractClosingContext {
+     effect_claims: Vec<FunctionContractClaim>,
+     retained_entry: Option<Arc<PreparedContractEntryCases>>,
+     entry: OnceLock<Result<RetainedClosingFootprint, ContractClosingRefusal>>,
+-    // Both bindings use the exact caller snapshot captured at completion.
+-    // A retry still checks the current outcome and its current assumptions.
+-    transition_caller: ExecutionState,
++    // Bound to `caller` once. A retry still checks the current outcome and
++    // its current assumptions.
+     transition_entry: OnceLock<Option<crate::kernel::functions::ReturnResourceEntry>>,
+ }
+ 
+ impl ContractClosingContext {
+     #[cfg(test)]
+     pub(crate) fn new(execution: &CheckedFunctionExecution) -> Arc<Self> {
+-        Self::for_resource_prefix(
+-            execution,
+-            execution.function.resource_ensures().len(),
+-            execution.allocation_entry_state(),
+-        )
++        Self::for_resource_prefix(execution, execution.function.resource_ensures().len())
+     }
+ 
+     /// A clause-specific proof owes its jointly returned prefix, not clauses
+@@ -42,7 +37,6 @@ impl ContractClosingContext {
+     pub fn for_resource_prefix(
+         execution: &CheckedFunctionExecution,
+         resource_prefix: usize,
+-        transition_caller: &ExecutionState,
+     ) -> Arc<Self> {
+         crate::instrumentation::record_deterministic_work(execution.arguments.len() + 1);
+         let complete_boundary = resource_prefix >= execution.function.resource_ensures().len();
+@@ -73,6 +67,9 @@ impl ContractClosingContext {
+         Arc::new(Self {
+             completion_keys: completion_keys.into(),
+             function: execution.function.clone(),
++            // Not the state execution began in: a resource opened before the
++            // first step lists its body there, and the caller would seem to
++            // keep that body beside the resource the function returns.
+             caller: execution.allocation_entry_state().clone(),
+             arguments: execution.function_arguments().to_vec(),
+             entry_assumptions: execution.assumptions.clone(),
+@@ -86,7 +83,6 @@ impl ContractClosingContext {
+                 .as_ref()
+                 .map(|authority| authority.cases().clone()),
+             entry: OnceLock::new(),
+-            transition_caller: transition_caller.clone(),
+             transition_entry: OnceLock::new(),
+         })
+     }
+@@ -315,7 +311,7 @@ impl ContractExitObligations {
+         outcome: FunctionOutcome,
+         assumptions: &PureFactContext,
+     ) -> Result<(Self, FunctionOutcome), String> {
+-        let caller_state = &self.context.transition_caller;
++        let caller_state = &self.context.caller;
+         let function = &self.context.function;
+         let arguments = &self.context.arguments;
+         // The transition replaces the body's resources with the ones the
+@@ -414,7 +410,7 @@ impl ContractExitObligations {
+         let context = &self.context;
+         let entry = context.transition_entry.get_or_init(|| {
+             crate::kernel::functions::ReturnResourceEntry::bind(
+-                &context.transition_caller,
++                &context.caller,
+                 &context.function,
+                 &context.arguments,
+             )
+@@ -425,7 +421,7 @@ impl ContractExitObligations {
+             "return resources: clause meaning",
+             || {
+                 crate::kernel::functions::undefined_return_resource_clause(
+-                    &context.transition_caller,
++                    &context.caller,
+                     &context.function,
+                     &context.arguments,
+                     outcome,
+diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
+index 0242f489d4..1ad9c14c2a 100644
+--- a/src/kernel/primitives/resource_algebra.rs
++++ b/src/kernel/primitives/resource_algebra.rs
+@@ -5504,51 +5504,55 @@ impl ResourceContext {
+             let Some(derivation) = direct.clone().or_else(|| current.derivation()) else {
+                 break;
+             };
+-            // A seeded run is the stores it stands for, each judged as one.
+-            let seeded = derivation.seeded_stores();
+-            let stores: Vec<(&Address, &ProgramValue)> = match (&*derivation, &seeded) {
+-                (MemoryDerivation::Store { pointer, value, .. }, _) => {
+-                    vec![(pointer, value.native())]
+-                }
+-                (MemoryDerivation::CellsSeeded { .. }, Some(stores)) => stores
+-                    .iter()
+-                    .map(|(pointer, value)| (pointer, value))
+-                    .collect(),
+-                _ => Vec::new(),
++            // Whether a store that did not pass the store rule keeps the fact:
++            // only when it provably misses the guard cells.
++            let keeps = |fact: &ResourceFact, pointer: &Address, width: u32| {
++                let Resource::Iterated(iterated) = fact.resource() else {
++                    return true;
++                };
++                let guard = iterated.guard();
++                pointer.base.proven_distinct(&guard.base.base)
++                    || (pointer.base == guard.base.base
++                        && width == guard.cell_width
++                        && pointer
++                            .shared_element_index_from_base_with_width(
++                                &guard.base,
++                                guard.cell_width,
++                            )
++                            .is_some_and(|index| {
++                                iterated.holes().iter().any(|hole| {
++                                    hole.operand_view().retain(MachineIntegerType::Int32) == index
++                                })
++                            }))
+             };
+             match &*derivation {
+                 MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. }
+                     if stores_checked => {}
+-                MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. } => {
+-                    for (pointer, value) in stores {
+-                        if unchanged_cell(pointer) {
+-                            continue;
++                MemoryDerivation::Store { pointer, value, .. } => {
++                    if !unchanged_cell(pointer) {
++                        let width = value.native().byte_width();
++                        dropped.extend(
++                            self.iterated_facts_possibly_in_block(&pointer.base)
++                                .into_iter()
++                                .filter(|fact| !keeps(fact, pointer, width)),
++                        );
++                    }
++                }
++                MemoryDerivation::CellsSeeded { run, .. } => {
++                    // A seeded run is the stores it stands for, each judged as
++                    // one. They lie in one block, and a fact one of them drops
++                    // needs no other, so the run is read only while a fact is
++                    // left to judge.
++                    let mut facts = self.iterated_facts_possibly_in_block(&run.base().base);
++                    for index in run.live_indexes() {
++                        if facts.is_empty() {
++                            break;
+                         }
+-                        for fact in self.iterated_facts_possibly_in_block(&pointer.base) {
+-                            let Resource::Iterated(iterated) = fact.resource() else {
+-                                continue;
+-                            };
+-                            let guard = iterated.guard();
+-                            // A store that did not pass the store rule keeps the
+-                            // fact only when it provably misses the guard cells.
+-                            let keeps = pointer.base.proven_distinct(&guard.base.base)
+-                                || (pointer.base == guard.base.base
+-                                    && value.byte_width() == guard.cell_width
+-                                    && pointer
+-                                        .shared_element_index_from_base_with_width(
+-                                            &guard.base,
+-                                            guard.cell_width,
+-                                        )
+-                                        .is_some_and(|index| {
+-                                            iterated.holes().iter().any(|hole| {
+-                                                hole.operand_view()
+-                                                    .retain(MachineIntegerType::Int32)
+-                                                    == index
+-                                            })
+-                                        }));
+-                            if !keeps {
+-                                dropped.push(fact);
+-                            }
++                        let pointer = run.slot_pointer(index);
++                        if !unchanged_cell(&pointer) {
++                            let width = run.value(index).byte_width();
++                            dropped
++                                .extend(facts.extract_if(.., |fact| !keeps(fact, &pointer, width)));
+                         }
+                     }
+                 }
+diff --git a/src/scaling_tests/kernel/tests/iterated_ownership_tests.rs b/src/scaling_tests/kernel/tests/iterated_ownership_tests.rs
+index e6fc6ea54e..81a3a52779 100644
+--- a/src/scaling_tests/kernel/tests/iterated_ownership_tests.rs
++++ b/src/scaling_tests/kernel/tests/iterated_ownership_tests.rs
+@@ -218,3 +218,33 @@ fn a_guard_store_skips_facts_of_other_declared_objects() {
+     }
+     assert_constant_plus_log("a store beside unrelated facts", &samples, 4.0);
+ }
++
++/// The cells an opened range seeds are one run. A run over the guard cells
++/// drops the fact at its first changed cell, and a run elsewhere has no fact
++/// to judge, so neither reads the rest of the run.
++#[test]
++fn seeded_guard_cells_are_read_only_while_a_fact_is_left_to_judge() {
++    let source = crate::kernel::intern_memory(SymbolicMemory::new());
++    for (written, keeps) in [(OCCUPIED, false), (UNRELATED, true)] {
++        let mut samples = Vec::new();
++        for size in SIZES {
++            let resources = ResourceContext::new()
++                .unchecked_with_fact(ResourceFact::own(Resource::iterated(cells_fact(size))));
++            let before = SymbolicMemory::new();
++            let after = before.clone().with_seeded_cells(
++                heap_base(written),
++                4,
++                ProgramType::Int32,
++                0,
++                size,
++                source.clone(),
++            );
++            let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
++                resources.invalidate_iterated_facts(&before, &after, false, None, None)
++            });
++            assert_eq!(kept.has_iterated_facts(), keeps);
++            samples.push((size, work));
++        }
++        assert_constant_plus_log("a seeded run", &samples, 4.0);
++    }
++}
+diff --git a/src/surface/proof/driver/claims.rs b/src/surface/proof/driver/claims.rs
+index 2a6ed37af5..c4ddaf1ce1 100644
+--- a/src/surface/proof/driver/claims.rs
++++ b/src/surface/proof/driver/claims.rs
+@@ -4118,6 +4118,8 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
+     opened_claim: &mut Option<OpenedClaimProof<'a>>,
+     closures: &mut Vec<ClaimClosure<'e>>,
+     resource_transition_applied: &mut bool,
++    // A scope opened before the exit still has to give its resource back.
++    resource_scope_open: bool,
+     pending_resource_transition_error: &mut Option<String>,
+     path_surface_post_tactics: &mut Vec<ProofTactic>,
+     path_grouped_surface_closers: &mut Vec<ProofTactic>,
+@@ -4264,7 +4266,10 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
+     // already; a transition that does not apply yet
+     // (an open composite still to fold) leaves the
+     // body's own context in place.
+-    if !*resource_transition_applied
++    if resource_scope_open {
++        // The exit still holds the scope's body. A closer after the scope
++        // reads the returned resources.
++    } else if !*resource_transition_applied
+         && matches!(
+             outcome,
+             FunctionOutcome::Return { .. } | FunctionOutcome::Throw { .. }
+@@ -5540,7 +5545,6 @@ fn finish_ordered_proof<'a>(
+         let closing_context = crate::kernel::ContractClosingContext::for_resource_prefix(
+             &completed_execution,
+             resource_prefix,
+-            pre_state,
+         );
+         let mut contract_owner = outcome_substrate.open_contract_execution(
+             completed_execution.clone(),
+@@ -6018,6 +6022,25 @@ fn finish_ordered_proof<'a>(
+                     // have the same binder as the root. Only the full slot
+                     // path identifies the scope that the fold can restore.
+                     let mut named_open_templates = BTreeMap::new();
++                    // The last close of a scope that execution left open, and
++                    // the last written `fold`. No closer reads the returned
++                    // resources before that scope has closed. A `have` also
++                    // leaves them to the fold; a `close()` asks for them.
++                    let mut last_scope_close = post_execution_tactics.iter().rfind(|deferred| {
++                        matches!(
++                            deferred.tactic,
++                            PostExecutionTactic::CloseOpen {
++                                restoration: Some(_),
++                                ..
++                            }
++                        )
++                    });
++                    let mut last_fold = post_execution_tactics.iter().rfind(|deferred| {
++                        matches!(
++                            deferred.tactic,
++                            PostExecutionTactic::Leaf(ProofTactic::FoldResource(_))
++                        )
++                    });
+                     for deferred in post_execution_tactics.iter() {
+                         if let PostExecutionTactic::CloseOpen {
+                             resource: OpenTarget::Composite(ResourceClause::Named { binding, .. }),
+@@ -6091,6 +6114,9 @@ fn finish_ordered_proof<'a>(
+                     } {
+                         let post_execution_index = post_execution_count;
+                         post_execution_count += 1;
++                        for last in [&mut last_scope_close, &mut last_fold] {
++                            last.take_if(|last| std::ptr::eq(*last, deferred));
++                        }
+                         visits_selected_capture |= path_capture.is_some_and(|capture| {
+                             deferred.tactic_index == capture.tactic_index
+                                 && deferred.source_index == capture.source_index
+@@ -6304,6 +6330,7 @@ fn finish_ordered_proof<'a>(
+                                     &mut opened_claim,
+                                     &mut closures,
+                                     &mut resource_transition_applied,
++                                    last_scope_close.is_some(),
+                                     &mut pending_resource_transition_error,
+                                     &mut path_surface_post_tactics,
+                                     &mut path_grouped_surface_closers,
+@@ -6755,7 +6782,9 @@ fn finish_ordered_proof<'a>(
+                                 // count arguments read the returned population.
+                                 // Keep the selected resource's open body until
+                                 // the enclosing scope restores it.
+-                                if !return_sequence.has_open_scopes()
++                                if last_scope_close.is_none()
++                                    && last_fold.is_none()
++                                    && !return_sequence.has_open_scopes()
+                                     && !opened_claim
+                                         .as_ref()
+                                         .is_some_and(|opened| opened.introduces_scope)
+@@ -6972,6 +7001,7 @@ fn finish_ordered_proof<'a>(
+                                 // it an expanded `close()` cannot reproduce the
+                                 // claim its own certificate reports closed.
+                                 if is_known
++                                    && last_scope_close.is_none()
+                                     && !resource_transition_applied
+                                     && !known_transition_attempted
+                                     && matches!(
+-- 
+2.43.0
+
