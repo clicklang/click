@@ -28,7 +28,7 @@ int use(Box<int>& b, int& v, unsigned char* raw) noexcept {
 verifying "box.cpp";
 
 extern void poke(uint8* p) {
-    owns p[0..1];
+    owns uninitialized(p[0..1]);
     ensures p[0] == 7u8;
 }
 
