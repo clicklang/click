@@ -3349,3 +3349,4 @@ generated in resource bodies. Speed not measured.
 - 22:06 (real, 12-26): lane 17 six rows as one change on 31f1eb2458: 210/211 back, swap/resize 15/68 back (53 stay), 0/372 false (master 191); gate/audits/page ~3 h (~01:10). Lane 12 stops own repair, attacks lane 17's head, prepares loop-in-with.
 - 22:10 (real, 12-26): read32 nightly failures: #7973 (user's) stopped giving extern contracts termination steps; refusal right, saved proof stale; repair = 2 fixture files +2/-14 (lane 21) -> ASK USER as 4th item. Lane 21 next: 2 charon generic nightly failures.
 - 22:10 (real, 12-26): speed fix 8f22891d8f gate PASSED (11,278+5); text soundness-pr-texts/pr-kept-cell.md. Asked user 4 items (393, Clippy, speed, read32).
+- 22:12 (real, 12-26): lend repair 5cacb8b66f lane 26 PASS (0/3,424 false; 5,959/6,245 true, +1,554); lands after the six-row change (its base). Lane 26 -> #8061, #8064.
