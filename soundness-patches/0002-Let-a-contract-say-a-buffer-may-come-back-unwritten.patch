@@ -1,7 +1,7 @@
 From 0f1156ec0cc1dcf0f3da7d2af7126a7a4f5c50c0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 15:22:43 +0000
-Subject: [PATCH 2/3] Let a contract say a buffer may come back unwritten
+Subject: [PATCH 2/5] Let a contract say a buffer may come back unwritten
 
 `consumes uninitialized(r); produces uninitialized(r)` was refused as a second
 spelling of `owns uninitialized(r)`. The two differ: `owns` promises the caller

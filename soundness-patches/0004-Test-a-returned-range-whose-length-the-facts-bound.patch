@@ -1,0 +1,77 @@
+From d9c392e8175ab83993fbd6d17524efcf46720c0c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 23:08:19 +0000
+Subject: [PATCH 4/5] Test a returned range whose length the facts bound
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43KQjZ8S7h38ySBg1xz
+---
+ ...ts_bound_is_not_returned_partly_written.md | 24 +++++++++++++++++++
+ ...ound_is_returned_written_value_by_value.md | 24 +++++++++++++++++++
+ 2 files changed, 48 insertions(+)
+ create mode 100644 mdtests/a_range_the_facts_bound_is_not_returned_partly_written.md
+ create mode 100644 mdtests/a_range_the_facts_bound_is_returned_written_value_by_value.md
+
+diff --git a/mdtests/a_range_the_facts_bound_is_not_returned_partly_written.md b/mdtests/a_range_the_facts_bound_is_not_returned_partly_written.md
+new file mode 100644
+index 0000000000..bad1f799e6
+--- /dev/null
++++ b/mdtests/a_range_the_facts_bound_is_not_returned_partly_written.md
+@@ -0,0 +1,24 @@
++# A range the facts bound is not returned partly written
++
++The facts allow `n == 3`, and the third value was never written.
++
++```c filename=t.c
++void f(int *p, unsigned long n) {
++    p[0] = 1;
++    p[1] = 1;
++}
++```
++
++```click
++verifying "t.c";
++void f(int32* p, uint64 n) {
++    requires n <= 3;
++    consumes uninitialized(p[0..4]);
++    produces p[0..n];
++    produces uninitialized(p[n..4]);
++}
++```
++
++```expect
++fail: has not initialized every byte of it
++```
+diff --git a/mdtests/a_range_the_facts_bound_is_returned_written_value_by_value.md b/mdtests/a_range_the_facts_bound_is_returned_written_value_by_value.md
+new file mode 100644
+index 0000000000..a7209656ea
+--- /dev/null
++++ b/mdtests/a_range_the_facts_bound_is_returned_written_value_by_value.md
+@@ -0,0 +1,24 @@
++# A range the facts bound is returned written value by value
++
++The facts say `n <= 2`, so the two stores fill the longest range `p[0..n]` can be.
++
++```c filename=t.c
++void f(int *p, unsigned long n) {
++    p[0] = 1;
++    p[1] = 1;
++}
++```
++
++```click
++verifying "t.c";
++void f(int32* p, uint64 n) {
++    requires n <= 2;
++    consumes uninitialized(p[0..4]);
++    produces p[0..n];
++    produces uninitialized(p[n..4]);
++}
++```
++
++```expect
++pass
++```
+-- 
+2.43.0
+

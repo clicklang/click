@@ -1,7 +1,7 @@
 From cd5498ea402f070beee4a126271df3bbca68d0f9 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 21:46:28 +0000
-Subject: [PATCH 3/3] Tell a lost half of a buffer from the half beside it
+Subject: [PATCH 3/5] Tell a lost half of a buffer from the half beside it
 
 A call that loses `p[0..k]` takes nothing of a borrowed `p[k..n]`. The record
 of what was lost now keeps the range the call named, and a closer bound on its

@@ -1,0 +1,232 @@
+From 6143efb2026d694c676ee104cb522992274d3f92 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 23:50:51 +0000
+Subject: [PATCH 5/5] Reserve the variables of a range a call dropped
+
+The record of a dropped range can be all that still names its length, so the
+collectors that keep fresh variables apart have to visit it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43KQjZ8S7h38ySBg1xz
+---
+ src/kernel/primitives.rs                      |  4 +-
+ src/kernel/primitives/memory_state.rs         | 11 ++++++
+ src/kernel/reasoning/substitution.rs          |  8 ++++
+ src/kernel/reasoning/variable_collection.rs   | 38 ++++++++++++++++++-
+ .../shared_machine_collector_tests.rs         | 33 ++++++++++++++++
+ 5 files changed, 92 insertions(+), 2 deletions(-)
+
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index ea07dfa0db..08346af295 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -419,7 +419,9 @@ pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
+ pub(crate) use memory_state::held_read_fingerprint;
+ pub(in crate::kernel) use memory_state::indexed_byte_bounds;
+ pub(crate) use memory_state::placing_kept_range;
+-pub(in crate::kernel) use memory_state::{DroppedBytes, join_dropped_objects};
++pub(in crate::kernel) use memory_state::{
++    DroppedBytes, dropped_ranges_entering, join_dropped_objects,
++};
+ pub use memory_state::{
+     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
+ };
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 64a6796b0c..7ebcbe7589 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -4975,6 +4975,17 @@ impl DroppedBytes {
+     }
+ }
+ 
++/// The ranges `after` records as dropped and `before` does not record so.
++/// Visits only what differs.
++pub(in crate::kernel) fn dropped_ranges_entering<'a>(
++    before: &'a HashedOrdMap<Address, DroppedBytes>,
++    after: &'a HashedOrdMap<Address, DroppedBytes>,
++) -> impl Iterator<Item = &'a MemoryRange> {
++    before
++        .diff(after)
++        .filter_map(|change| after.get(change.key())?.range.as_ref())
++}
++
+ /// What one path dropped is dropped after a join. Visits only what differs.
+ pub(in crate::kernel) fn join_dropped_objects<'a>(
+     first: &HashedOrdMap<Address, DroppedBytes>,
+diff --git a/src/kernel/reasoning/substitution.rs b/src/kernel/reasoning/substitution.rs
+index afdbf6e039..aa1ef3afda 100644
+--- a/src/kernel/reasoning/substitution.rs
++++ b/src/kernel/reasoning/substitution.rs
+@@ -3990,6 +3990,10 @@ fn collect_memory_bound_variables(memory: &SymbolicMemory, variables: &mut BTree
+     for start in crate::kernel::primitives::padded_starts(&memory.heap.padded_objects) {
+         collect_pointer_bound_variables(start, variables);
+     }
++    let dropped = memory.heap.dropped_objects.values();
++    for range in dropped.filter_map(|dropped| dropped.range.as_ref()) {
++        collect_memory_range_bound_variables(range, variables);
++    }
+     for (pointer, byte) in memory.heap.initialized.partial_map().iter() {
+         collect_pointer_bound_variables(pointer, variables);
+         if let Some(value) = &byte.value {
+@@ -4047,6 +4051,10 @@ fn collect_memory_bound_variables_entering(
+     for start in memory.padded_starts_entering(base) {
+         collect_pointer_bound_variables(start, variables);
+     }
++    let (before, after) = (&base.heap.dropped_objects, &memory.heap.dropped_objects);
++    for range in crate::kernel::primitives::dropped_ranges_entering(before, after) {
++        collect_memory_range_bound_variables(range, variables);
++    }
+     let before = base.heap.initialized.partial_map();
+     let after = memory.heap.initialized.partial_map();
+     for change in before.diff(after) {
+diff --git a/src/kernel/reasoning/variable_collection.rs b/src/kernel/reasoning/variable_collection.rs
+index 50ff81d5a2..5e9415c1e6 100644
+--- a/src/kernel/reasoning/variable_collection.rs
++++ b/src/kernel/reasoning/variable_collection.rs
+@@ -1,7 +1,7 @@
+ use super::*;
+ use crate::kernel::BooleanOperandView;
+ use crate::kernel::primitives::ApplicationArgumentView;
+-use crate::kernel::primitives::{padded_starts, padded_starts_entering};
++use crate::kernel::primitives::{dropped_ranges_entering, padded_starts, padded_starts_entering};
+ mod retained_folds;
+ pub(super) use retained_folds::union as union_variables;
+ mod retained_matches;
+@@ -5929,6 +5929,10 @@ fn variables_entering(base: &SymbolicMemory, memory: &SymbolicMemory) -> BTreeSe
+     for start in memory.padded_starts_entering(base) {
+         variables.extend(object_address_variables(start));
+     }
++    let (before, after) = (&base.heap.dropped_objects, &memory.heap.dropped_objects);
++    for range in dropped_ranges_entering(before, after) {
++        collect_memory_range_bitvector_variables(range, &mut variables);
++    }
+     let before = base.heap.initialized.partial_map();
+     let after = memory.heap.initialized.partial_map();
+     for change in before.diff(after) {
+@@ -6133,6 +6137,7 @@ fn memory_entry_count(memory: &SymbolicMemory) -> usize {
+         + memory.cells.representation_len()
+         + memory.union_cells.len()
+         + memory.heap.uninitialized_objects.len()
++        + memory.heap.dropped_objects.len()
+         + memory.heap.padded_objects.len()
+         + memory.heap.initialized.as_map().len()
+         + memory.heap.initialized.partial_map().len()
+@@ -6216,6 +6221,12 @@ fn object_address_variables(pointer: &Address) -> BTreeSet<Variable> {
+     variables
+ }
+ 
++fn memory_range_variables(range: &MemoryRange) -> BTreeSet<Variable> {
++    let mut variables = BTreeSet::new();
++    collect_memory_range_bitvector_variables(range, &mut variables);
++    variables
++}
++
+ fn partial_byte_variables(pointer: &Address, value: Option<&ProgramValue>) -> BTreeSet<Variable> {
+     match value {
+         Some(value) => {
+@@ -6357,12 +6368,19 @@ fn heap_variable_counts(
+         for start in padded_starts_entering(&base.padded_objects, &heap.padded_objects) {
+             add_counts(&mut counts, object_address_variables(start), 1);
+         }
++        for range in dropped_ranges_entering(&heap.dropped_objects, &base.dropped_objects) {
++            add_counts(&mut counts, memory_range_variables(range), -1);
++        }
++        for range in dropped_ranges_entering(&base.dropped_objects, &heap.dropped_objects) {
++            add_counts(&mut counts, memory_range_variables(range), 1);
++        }
+         add_partial_byte_changes(&base.initialized, &heap.initialized, &mut counts);
+         counts
+     } else {
+         if whole == WholeCount::Charged {
+             crate::instrumentation::record_deterministic_work(
+                 heap.uninitialized_objects.len()
++                    + heap.dropped_objects.len()
+                     + heap.padded_objects.len()
+                     + heap.initialized.as_map().len()
+                     + heap.initialized.partial_map().len(),
+@@ -6379,6 +6397,13 @@ fn heap_variable_counts(
+         for start in padded_starts(&heap.padded_objects) {
+             add_counts(&mut counts, object_address_variables(start), 1);
+         }
++        for range in heap
++            .dropped_objects
++            .values()
++            .filter_map(|dropped| dropped.range.as_ref())
++        {
++            add_counts(&mut counts, memory_range_variables(range), 1);
++        }
+         for (pointer, byte) in heap.initialized.partial_map().iter() {
+             add_counts(
+                 &mut counts,
+@@ -6459,6 +6484,13 @@ fn counts_from_base(
+     for start in memory.padded_starts_entering(base) {
+         add_counts(&mut counts, object_address_variables(start), 1);
+     }
++    let (before, after) = (&base.heap.dropped_objects, &memory.heap.dropped_objects);
++    for range in dropped_ranges_entering(after, before) {
++        add_counts(&mut counts, memory_range_variables(range), -1);
++    }
++    for range in dropped_ranges_entering(before, after) {
++        add_counts(&mut counts, memory_range_variables(range), 1);
++    }
+     add_partial_byte_changes(
+         &base.heap.initialized,
+         &memory.heap.initialized,
+@@ -6563,6 +6595,10 @@ pub(in crate::kernel) fn collect_memory_bitvector_variables_whole(
+     for start in padded_starts(&memory.heap.padded_objects) {
+         collect_pointer_bitvector_variables(start, variables);
+     }
++    let dropped = memory.heap.dropped_objects.values();
++    for range in dropped.filter_map(|dropped| dropped.range.as_ref()) {
++        collect_memory_range_bitvector_variables(range, variables);
++    }
+     for (pointer, byte) in memory.heap.initialized.partial_map().iter() {
+         collect_pointer_bitvector_variables(pointer, variables);
+         if let Some(value) = &byte.value {
+diff --git a/src/kernel/reasoning/variable_collection/shared_machine_collector_tests.rs b/src/kernel/reasoning/variable_collection/shared_machine_collector_tests.rs
+index ae90c27b5f..5d9e7b0dfe 100644
+--- a/src/kernel/reasoning/variable_collection/shared_machine_collector_tests.rs
++++ b/src/kernel/reasoning/variable_collection/shared_machine_collector_tests.rs
+@@ -457,6 +457,39 @@ fn cell_variable_counts_and_deltas_traverse_the_retained_value() {
+     }
+ }
+ 
++/// The range a call dropped can be all that still names its length, which a
++/// fresh variable must not reuse.
++#[test]
++fn a_dropped_ranges_bounds_are_collected_whole_and_by_difference() {
++    let _session = VerificationSession::enter();
++    let [pointer, length, other] = [989_990, 989_991, 989_992].map(Variable);
++    let start = Address::symbolic(pointer);
++    let dropping = |memory: SymbolicMemory, length: Variable| {
++        let (zero, end) = (terms::uint64_literal(0), terms::uint64_var(length));
++        let range = MemoryRange::new_wide(start.clone(), &zero, &end, 1);
++        let size = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
++        let range = Some(range);
++        let dropped = crate::kernel::primitives::DroppedBytes { size, range };
++        memory.with_dropped_object(start.clone(), size, dropped)
++    };
++    let base = SymbolicMemory::new();
++    let memory = dropping(base.clone(), length);
++    let mut whole = BTreeSet::new();
++    collect_memory_bitvector_variables_whole(&memory, &mut whole);
++    assert_eq!(whole, BTreeSet::from([pointer, length]));
++    assert_eq!(variables_entering(&base, &memory), whole);
++    let counts = counts_from_base(counts_whole(&base, WholeCount::Uncharged), &base, &memory);
++    assert_eq!(counts, counts_whole(&memory, WholeCount::Uncharged));
++    let removed = counts_from_base(counts, &memory, &base);
++    assert!(removed.get(&length).is_none());
++
++    // A second, different range at the address leaves neither on record.
++    let both = dropping(memory.clone(), other);
++    let counts = counts_whole(&memory, WholeCount::Uncharged);
++    let counts = counts_from_base(counts, &memory, &both);
++    assert!(counts.get(&length).is_none() && counts.get(&other).is_none());
++}
++
+ #[test]
+ fn address_conversion_scope_reads_the_retained_address() {
+     let _session = VerificationSession::enter();
+-- 
+2.43.0
+

@@ -1,3 +1,9 @@
+# Conflicts git shows (both sides kept)
+## 1e277c1853 Trial merge: the variables of a dropped range
+## d9429ba5fb Trial merge with master 0395733bd6
+## 5e2c491e10 Trial merge: the last test
+## 98f9fe64bc Trial merge with master
+
 diff --git a/docs/reference/language/index.md b/docs/reference/language/index.md
 remerge CONFLICT (content): Merge conflict in docs/reference/language/index.md
 index 14afb7c3c4..5d01918e50 100644
@@ -61,3 +67,18 @@ index a093055429..edfb393e26 100644
      }
 ->>>>>>> c39b9971b1 (Merge pull request #7988 from clicklang/claude/soundness-356-struct-vectors)
  }
+# The one it does not show
+## 0ae96616eb Trial merge: a join merges what calls dropped
+
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index b68d43e931..fdbd8e2915 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -10200,6 +10200,7 @@ impl HeapMemory {
+             pending_object_classes,
+             uninitialized_allocations,
+             uninitialized_objects,
++            dropped_objects: _,
+             padded_objects: _,
+             initialized: _,
+             zeroed_allocations: _,

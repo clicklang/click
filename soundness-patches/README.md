@@ -1,13 +1,13 @@
 # Where row 335 stands
 
-- `0001` to `0003`: the change, on lane 5's final 8fafa18727. Apply with `git am`.
-- `merge-c39b9971b1.diff`: how the two conflicts with master c39b9971b1 were
-  resolved (neighbouring additions, both kept).
-- `row-335-pr.md`: the pull request text. Still the one for the old base.
+- `0001` to `0005`: the change, on lane 5's final 8fafa18727. Apply with `git am`.
+- `merge-with-master.diff`: how conflicts with master 0395733bd6 were resolved,
+  and one line the merged tree needs that git does not report.
+- `row-335-pr.md`: title and text of the pull request.
 - `old-443d0b9f7a/`: the first two patches on lane 5's older head, gated there.
 
-Done on 8fafa18727: the 18 tests of `verified_call_initialization_tests`, and the
-targeted sets in `attack-335/`. Still to do: the wide sets, lane 2's set, the gate
-with Charon, Clippy, both audits, compiling the merge.
+`../attack-335/` holds the program sets. Lane 2's set is in `attacks/lane-02/` at
+e16bc126da.
 
-Build each worktree in its own target folder: Cargo mixes up shared ones.
+Build each worktree in its own target folder: Cargo mixes up shared ones. The gate
+needs `CARGO_BUILD_JOBS=2` on a 16 GB machine.
