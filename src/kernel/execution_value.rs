@@ -872,6 +872,11 @@ impl StoredMemoryValue {
         }
         Self::labeled(self.into_value(), observed)
     }
+    /// Whether the two cells hold one value, written in one and observed in
+    /// the other.
+    pub(in crate::kernel) fn differs_only_in_label(&self, other: &Self) -> bool {
+        self.0.observed != other.0.observed && self.identity() == other.identity()
+    }
     /// The cell owns the defining load and the selected read spelling.
     pub(in crate::kernel) fn written_machine_read(
         &self,
