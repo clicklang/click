@@ -752,6 +752,12 @@ theorem erase_parent_word_matches_neither(word: uint64, first: uint64, second: u
     }
 }
 
+resource rotation_saved_color(p: struct rb_node*) {
+    field word: uint64;
+    owns p->__rb_parent_color;
+    fact p->__rb_parent_color == word;
+}
+
 void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
 struct rb_root* root, int32 color) {
     consumes c: ctx_at(old, root);
@@ -807,7 +813,9 @@ struct rb_root* root, int32 color) {
             }
             have ctx_node_is(d.model, parent) == 1;
             let { links: incoming, frame: outer_frame } = detach_erase_links(old, parent, root, { before: d });
+            let saved = fold(rotation_saved_color(old), { word: old->__rb_parent_color });
             let { updated: linked } = step(__rb_change_child, { links: incoming });
+            unfold(saved);
             have linked.model == outer_frame.model;
             have linked.sibling_ptr == outer_frame.sibling_ptr;
             have linked.tag == outer_frame.tag;
@@ -866,7 +874,9 @@ struct rb_root* root, int32 color) {
             }
             have ctx_node_is(d.model, parent) == 1;
             let { links: incoming, frame: outer_frame } = detach_erase_links(old, parent, root, { before: d });
+            let saved = fold(rotation_saved_color(old), { word: old->__rb_parent_color });
             let { updated: linked } = step(__rb_change_child, { links: incoming });
+            unfold(saved);
             have linked.model == outer_frame.model;
             have linked.sibling_ptr == outer_frame.sibling_ptr;
             have linked.tag == outer_frame.tag;
@@ -925,7 +935,9 @@ struct rb_root* root, int32 color) {
             }
             have ctx_node_is(d.model, parent) == 1;
             let { links: incoming, frame: outer_frame } = detach_erase_links(old, parent, root, { before: d });
+            let saved = fold(rotation_saved_color(old), { word: old->__rb_parent_color });
             let { updated: linked } = step(__rb_change_child, { links: incoming });
+            unfold(saved);
             have linked.model == outer_frame.model;
             have linked.sibling_ptr == outer_frame.sibling_ptr;
             have linked.tag == outer_frame.tag;
