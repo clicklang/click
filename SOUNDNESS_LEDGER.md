@@ -502,6 +502,7 @@ local libc++ copy, which is not included.
 | 396 | 21 | an uncaptured C++-named source (.cpp, .cc, .cxx, .hpp, .C) is silently read as C: `sizeof('a')` proved 4, g++ gives 1; also `#ifdef __cplusplus` | `SourceLanguage::of_source_path`, src/languages.rs:78 | open (to confirm on plain master) | FIXED, PR #8063 merged |
 | 397 | 13 | a memory clause with a proof name (`consumes a: *p; produces b: *p`) skips the exit checks: unwritten bytes come back as written; a borrowed place is read at exit instead of entry | exit check matches clauses by shape and misses the name (new with #8051) | open on 072c195e39 | FIXED, PR #8066 merged |
 | 398 | 20 | Rust: `mem::swap(&mut a, &mut b)` on two `iter_mut()` cursors, then a write through `a`: Click proves `*w == old(*w)` though w is written; also through a helper returning `a` | loan analysis (rust/lowering/moves/loans.rs) ties a local to its first loan; a call given `&mut a` can replace it | open on 9dd102bbc4 | fix: lane 14 |
+| 399 | 3/20 | a pointer into a freed block learned from a comparison (`if (a == p + 1) { free(p); return a; }`, or a stored test `q == p`) is still usable after the free | the branch records only integer equality of the addresses | open on 38480096d4 | fix: lane 29 fc85278213, gate running |
 
 ## Large findings
 
@@ -3380,3 +3381,4 @@ generated in resource bodies. Speed not measured.
 - 22:57 (real, 12-26): check-in; next 23:53. User opened #8073 (fork memory indexes with caller's graph): may unblock 322's scaling test (lane 16 checks). #8072 in queue behind user's #8071.
 - 22:59 (real, 12-26): 322 local on #8070: r[i] after calls 32 OK / 40 not (master 128), quadratic search; C seed 13 back; gate running. #8073 conflicts with #8069 (told user: take theirs).
 - 23:00 (real, 12-26): #8072 merged. Lane 29 follow-up fc85278213 (46 lines, on 1c95464bd5, independent of 372): stored tests vs freed p, q==p+1; loses live neighbour q==p+1 unmentioned (way round views q[0..1]) -> USER after gate.
+- 23:02 (real, 12-26): row 399 (lanes 3+20). 391 head 78c19a59d0 lane 20: 0 of 925 true lost, distance map holds; open kinds: constant+variable step, two variable distances. Total 397 confirmed, 343 fixed.
