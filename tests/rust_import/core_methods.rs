@@ -2,17 +2,20 @@ use super::*;
 
 const SIDECAR: &str = include_str!("../../design/charon-trial/core-methods/methods.click");
 
+fn core_methods() -> click::languages::rust::PreparedRustImport {
+    let p = Project::from_fixture("design/charon-trial/core-methods");
+    fs::write(p.root.join("borrow.click"), SIDECAR).unwrap();
+    p.prepared().unwrap()
+}
+
 /// A call of a Rust core method calls an external function whose contract
 /// the library supplies, stating an integer method's result with the
 /// library's function of the same path and `swap`'s effect on its slice:
-/// claims written with `u32::min(a, b)` verify, a wrong claim about one is
-/// refused, a `swap` index not shown in bounds is refused, and each
-/// definition is Rust's at the edge of its type.
+/// claims written with `u32::min(a, b)` verify, and each definition is
+/// Rust's at the edge of its type.
 #[test]
 fn charon_core_methods_verify_against_their_library_contracts() {
-    let p = Project::from_fixture("design/charon-trial/core-methods");
-    fs::write(p.root.join("borrow.click"), SIDECAR).unwrap();
-    let prepared = p.prepared().unwrap();
+    let prepared = core_methods();
     ProgramVerificationSession::new_program_prepared(SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
     // Reject `min` returning `max` on distinct concrete inputs, rather than
@@ -50,13 +53,15 @@ fn smaller(a: u32, b: u32) -> u32 {
         !rendered.contains("budget exhausted") && !rendered.contains("work budget"),
         "{rendered}"
     );
+    // A sidecar names the library function only after importing its module.
+    let unimported = SIDECAR.replacen("import click::rust::u32;\n", "", 1);
+    assert!(ProgramVerificationSession::new_program_prepared(&unimported, &prepared).is_err());
+}
 
-    let imports = SIDECAR
-        .lines()
-        .take_while(|line| line.starts_with("import "))
-        .collect::<Vec<_>>()
-        .join("\n");
-    for (before, after, expected) in [
+/// A wrong claim about an integer or `Option` method's result is refused.
+#[test]
+fn charon_core_methods_refuse_wrong_results() {
+    refuse_mutations(&[
         // The product of two u32 values can overflow.
         (
             "    ensures result == u32::checked_mul(a, b);\n",
@@ -75,6 +80,20 @@ fn smaller(a: u32, b: u32) -> u32 {
             "    ensures o == Option<u32>::None implies result == 0u32;\n",
             "or_default",
         ),
+        // `i8::wrapping_add` wraps to the minimum, not to the maximum.
+        (
+            "    ensures i8::wrapping_add(127i8, 1i8) == -128i8 by {\n",
+            "    ensures i8::wrapping_add(127i8, 1i8) == 127i8 by {\n",
+            "i8_wrapping_add_wraps",
+        ),
+    ]);
+}
+
+/// A `swap` index not shown in bounds is refused, and so is a wrong claim
+/// about the element it moves.
+#[test]
+fn charon_core_methods_refuse_wrong_swaps() {
+    refuse_mutations(&[
         // `swap` requires its second index in bounds.
         ("    requires b < xs.len();\n", "", "precondition clause 3"),
         // The second element receives the first, not itself.
@@ -83,13 +102,19 @@ fn smaller(a: u32, b: u32) -> u32 {
             "    ensures xs[b] == old(xs[b]);\n",
             "exchange",
         ),
-        // `i8::wrapping_add` wraps to the minimum, not to the maximum.
-        (
-            "    ensures i8::wrapping_add(127i8, 1i8) == -128i8 by {\n",
-            "    ensures i8::wrapping_add(127i8, 1i8) == 127i8 by {\n",
-            "i8_wrapping_add_wraps",
-        ),
-    ] {
+    ]);
+}
+
+/// Replaces each first text by the second in the one item that holds it, and
+/// checks that the item is refused with an error naming the third.
+fn refuse_mutations(mutations: &[(&str, &str, &str)]) {
+    let prepared = core_methods();
+    let imports = SIDECAR
+        .lines()
+        .take_while(|line| line.starts_with("import "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for &(before, after, expected) in mutations {
         // Only the item that holds the change is verified again.
         let item = SIDECAR
             .split("\nfn ")
@@ -112,7 +137,4 @@ fn smaller(a: u32, b: u32) -> u32 {
         let rendered = format!("{error:?} {error}");
         assert!(rendered.contains(expected), "{expected}: {rendered}");
     }
-    // A sidecar names the library function only after importing its module.
-    let unimported = SIDECAR.replacen("import click::rust::u32;\n", "", 1);
-    assert!(ProgramVerificationSession::new_program_prepared(&unimported, &prepared).is_err());
 }

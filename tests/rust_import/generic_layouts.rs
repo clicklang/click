@@ -185,7 +185,7 @@ fn borrow::{signature} {{ {size} ensures 0 == 0; }} by {{
 "
         );
         fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(&sidecar, &p.prepared().unwrap())
+        ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap())
             .map(|_| ())
             .map_err(|error| format!("{error:?} {error}"))
     };
@@ -195,7 +195,7 @@ fn borrow::put<T>(p: &mut Option<T>, y: Option<T>) { owns *p; ensures *p == y; }
 fn borrow::look<T>(p: &Option<T>) { views *p; ensures 0 == 0; }
 fn borrow::lend<T>(a: Option<T>, y: Option<T>) { ensures 0 == 0; }
 ";
-    ProgramVerificationSession::new_program_prepared(lend, &p.prepared().unwrap()).unwrap();
+    ProgramVerificationSession::new_program_prepared(lend, p.prepared().unwrap()).unwrap();
     let two = "requires sizeof(Option<T>) == 2;";
     let past = "viewable((p as (uint8 *))[2..3])";
     for (signature, old, entry) in [

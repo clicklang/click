@@ -10662,6 +10662,21 @@ impl ResourceContext {
         (self, other)
     }
 
+    /// The units held of exactly `resource`, counted over the entries that
+    /// hold it. `None` when one of the counts is not known.
+    pub fn owned_units_of(&self, resource: &Resource) -> Option<u32> {
+        let entries = self.storage.index.by_resource.get(resource);
+        entries
+            .into_iter()
+            .flat_map(|entries| entries.iter())
+            .map(|entry| self.fact(*entry))
+            .filter(|fact| fact.is_own())
+            .try_fold(0_u32, |held, fact| {
+                crate::instrumentation::record_deterministic_work(1);
+                held.checked_add(fact.owned_quantity()?)
+            })
+    }
+
     /// What this context owns other than memory.
     pub(in crate::kernel) fn owned_units(
         &self,
