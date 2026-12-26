@@ -1,4 +1,4 @@
-From 70d2c9d5700c67767d7e0039ad2288becdf3ff09 Mon Sep 17 00:00:00 2001
+From 3310bf389cf29783b9f5562f0511a9db91fb3eb8 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 06:56:58 +0000
 Subject: [PATCH 1/6] Name the state a separation of a resource with fields
@@ -278,7 +278,7 @@ index c3abe98b5b..0d1ca5366a 100644
              });
          }
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index fc520fb511..af6f601a00 100644
+index 4b7d49100e..713a3eba96 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
 @@ -408,7 +408,7 @@ mod memory_blocks;
@@ -427,7 +427,7 @@ index 102811e193..1eb8752663 100644
              && let Some(moment) = record.first_state(resource)
          {
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index b2889e8c24..3da2ced4b3 100644
+index 7126644946..17872c055d 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
 @@ -11645,6 +11645,7 @@ fn exact_resources_proven_equal(
@@ -547,10 +547,10 @@ index 29f278fe70..d36e49982d 100644
              .resources()
              .clone()
 diff --git a/src/surface/lowering/annotations.rs b/src/surface/lowering/annotations.rs
-index e540a75d8b..eff763c1c4 100644
+index 28b992402e..794425ec65 100644
 --- a/src/surface/lowering/annotations.rs
 +++ b/src/surface/lowering/annotations.rs
-@@ -7061,9 +7061,25 @@ impl AnnotationLowerer<'_> {
+@@ -7060,9 +7060,25 @@ impl AnnotationLowerer<'_> {
              Some(instance) => instance,
              None => self.unheld_point_instance(state, Some(selector), identity.into(), name)?,
          };
@@ -579,7 +579,7 @@ index e540a75d8b..eff763c1c4 100644
      }
  
      /// The held resource instance `identity`: `at(point, name)` reads the
-@@ -7092,10 +7108,18 @@ impl AnnotationLowerer<'_> {
+@@ -7091,10 +7107,18 @@ impl AnnotationLowerer<'_> {
                  Some(instance) => instance,
                  None => self.unheld_point_instance(state, point, identity.into(), name)?,
              };
@@ -689,7 +689,7 @@ index 106460c9ff..3163c19f84 100644
 2.43.0
 
 
-From ec1657389007df7f53261b880db32a20959dec73 Mon Sep 17 00:00:00 2001
+From ad8c4468007fa0e251fab8544bf85162ab58a575 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 07:38:40 +0000
 Subject: [PATCH 2/6] Restart a resource's stretch when a with scope closes
@@ -1402,10 +1402,10 @@ index b577f5fd5b..795eb5c26b 100644
          .into_iter()
          .find_map(|fact| match fact {
 diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
-index 12ddaf04c2..07e0766d9d 100644
+index ea5fc33fc1..ba02530428 100644
 --- a/src/kernel/functions.rs
 +++ b/src/kernel/functions.rs
-@@ -7320,7 +7320,7 @@ fn prepare_verified_function_call<'a>(
+@@ -7349,7 +7349,7 @@ fn prepare_verified_function_call<'a>(
              });
          if original_flat_partition {
              facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
@@ -1414,7 +1414,7 @@ index 12ddaf04c2..07e0766d9d 100644
              )));
          }
      }
-@@ -18591,7 +18591,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18656,7 +18656,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          // composition alone cannot express separation from the outer frame.
          // Publish only after lowering the body: temporary body assumptions
          // must not prepare indexes over the unrelated caller frame.
@@ -1558,7 +1558,7 @@ index 4dfa852148..6cc50ec336 100644
  
      /// The owners in `resources` that may keep a cell across another
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index af6f601a00..2fc5b294fd 100644
+index 713a3eba96..4243e02254 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
 @@ -12896,7 +12896,10 @@ pub struct ResourceContext {
@@ -1904,7 +1904,7 @@ index 1eb8752663..bbf587ab38 100644
          body.held_since = Some(Arc::new(inside));
      }
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 3da2ced4b3..c7b488539a 100644
+index 17872c055d..02695a29af 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
 @@ -2171,6 +2171,49 @@ impl ResourceContext {
@@ -2292,7 +2292,7 @@ index 96eadd4049..f219a05f0d 100644
 2.43.0
 
 
-From 212efe1e86761d8bf1fbe1ad7603b764ab0dd672 Mon Sep 17 00:00:00 2001
+From 8d6a6da8ecdcd9da4e0ce28ac38420df0be19823 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 08:45:03 +0000
 Subject: [PATCH 3/6] Keep a separation of a held list across writes to other
@@ -2783,7 +2783,7 @@ index 0000000000..9af07ff7b1
 2.43.0
 
 
-From 3fecb89655dc77a748d22114d553384d58aaec1c Mon Sep 17 00:00:00 2001
+From f49e49cf08e8e25d43a0fed1e073758d6fddcdb0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 18:38:06 +0000
 Subject: [PATCH 4/6] Read a separation of two owners from the state its claim
@@ -3097,7 +3097,7 @@ index a2709c48c0..cf6e29aede 100644
 2.43.0
 
 
-From b6bf6f2e78d168a5dd5a6e76730ffd3f369b509b Mon Sep 17 00:00:00 2001
+From bd730e689f50484a275b9b80b82eb55bead1eacf Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 19:45:12 +0000
 Subject: [PATCH 5/6] Keep a separation when an opened resource gives back the
@@ -3366,10 +3366,10 @@ index 0000000000..e1bec6b3f9
 +pass
 +```
 diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
-index 07e0766d9d..374160de82 100644
+index ba02530428..9d4210709c 100644
 --- a/src/kernel/functions.rs
 +++ b/src/kernel/functions.rs
-@@ -18597,7 +18597,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18662,7 +18662,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          );
      }
      let mut seen = BTreeSet::new();
@@ -3378,7 +3378,7 @@ index 07e0766d9d..374160de82 100644
          // These are consequences of the held instance, already justified by
          // this exchange. Deduplicate only the produced batch; ordinary fact
          // admission handles facts already held by the caller. Asking whether
-@@ -18768,6 +18768,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18833,6 +18833,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          );
          next.keep_memory_of(&named);
      }
@@ -3487,7 +3487,7 @@ index 9e12a311aa..84fa2edfab 100644
  /// each with the arm variant and the index of the clause that produced it.
  ///
 diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
-index d46bab14b8..b9725c6883 100644
+index eed8a49809..abd8fcbeef 100644
 --- a/src/kernel/mod.rs
 +++ b/src/kernel/mod.rs
 @@ -62,10 +62,11 @@ pub use functions::unfold_resource_instance_naming_cells;
@@ -3507,7 +3507,7 @@ index d46bab14b8..b9725c6883 100644
  pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
  pub use resource_description::{ResourceDescription, ResourceReference};
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index 2fc5b294fd..5d297b3bd6 100644
+index 4243e02254..11656637a8 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
 @@ -407,6 +407,7 @@ pub(in crate::kernel) use object_padding::{
@@ -4039,7 +4039,7 @@ index f219a05f0d..3c19ab837a 100644
 2.43.0
 
 
-From b27f4931c400e422a65106333337199b748b6449 Mon Sep 17 00:00:00 2001
+From 44428e692d6906711318364ec0872fc0562138f0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 22:55:02 +0000
 Subject: [PATCH 6/6] Keep what a resource covers through loops, children and
@@ -5143,7 +5143,7 @@ index eeb8571bd7..1e26aced04 100644
      assert_eq!(kept(&opened).len(), 2);
      for arms in [[&opened, &before], [&before, &opened]] {
 diff --git a/src/surface.rs b/src/surface.rs
-index 807e9b2491..2d9e10664c 100644
+index 4fe29ac4a8..ac1689ee87 100644
 --- a/src/surface.rs
 +++ b/src/surface.rs
 @@ -6718,13 +6718,26 @@ impl RecordedStates {

@@ -1,4 +1,4 @@
-From a1894a8d58712fbe387b37419453f763dc3f3953 Mon Sep 17 00:00:00 2001
+From 520d9f886328a7ce5f534a9f2dfaa16dd6a55c02 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 23:27:59 +0000
 Subject: [PATCH] Close a containment by following the contains facts a fold
@@ -222,7 +222,7 @@ index 0000000000..52245117c9
 +pass
 +```
 diff --git a/src/kernel/assumptions.rs b/src/kernel/assumptions.rs
-index 8464239883..04a94c8091 100644
+index d66bc62c84..08ebbbbaa1 100644
 --- a/src/kernel/assumptions.rs
 +++ b/src/kernel/assumptions.rs
 @@ -1017,6 +1017,9 @@ fn promotion_side_key(root: &KernelTerm, equality: bool) -> NumericWordKey {
@@ -235,7 +235,7 @@ index 8464239883..04a94c8091 100644
  #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
  pub(in crate::kernel) enum ResourceContainsKey {
      Block(AddressBase),
-@@ -6388,6 +6391,56 @@ impl PureFactContext {
+@@ -6386,6 +6389,56 @@ impl PureFactContext {
              .collect()
      }
  

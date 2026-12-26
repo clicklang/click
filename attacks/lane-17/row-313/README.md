@@ -38,12 +38,12 @@ the related scaling tests have been run on it, not the full checks.
 
 ## Complete series
 
-For master `0395733bd6`, replacing every patch above and
+For master `d2345f4857`, replacing every patch above and
 `../shape-a/prototype.patch`:
 
-1. `series-on-master-0395733bd6.patch`: six commits; tree
-   `c605610e0c`. Closes rows 313, 346 and 348.
-2. `contains-chain-on-top.patch`: one optional commit on top, tree `96386c8fb9`.
+1. `series-on-master-d2345f4857.patch`: six commits; tree
+   `d5ae8075df`. Closes rows 313, 346 and 348.
+2. `contains-chain-on-top.patch`: one optional commit on top, tree `feda370d37`.
    It keeps `contains` claims about a resource that is opened and folded again.
 
 The struct fix is not in it: master has it from #7990. `pr-text.md` has the pull
