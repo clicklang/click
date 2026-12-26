@@ -161,11 +161,13 @@ fn restyle(format: T, term: KernelTerm) -> KernelTerm {
     term.with_machine_observation_type(format)
 }
 
-/// The replacement side of an equality as a word of `format`. A comparison
-/// files a 32-bit literal as its plain word; inside a term, `9u32` keeps the
-/// type its spelling lowers to.
+/// The replacement side of an equality as a word of `format`. A `uint32`
+/// comparison files a literal as its plain word; inside a term, `9u32` keeps
+/// the type its spelling lowers to. An `int32` literal observed at `uint32`
+/// stays the word it is.
 pub(in crate::kernel) fn replacement_word(to: &KernelTerm, format: T) -> KernelTerm {
     if format == T::UInt32
+        && to.ty() == &KernelType::Program(format.program_type())
         && matches!(to.node(), KernelTermNode::MachineLiteral(_))
         && let Some(bits) = word(to)
     {
