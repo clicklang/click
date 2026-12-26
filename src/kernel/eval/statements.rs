@@ -1852,7 +1852,9 @@ fn aggregate_copy_overlap_duty(
     let apart = layout.size().bytes().is_some_and(|size| {
         whole_objects_by_position(to, from, size, assumptions)
             || assumptions.proves_stated_byte_separation(to, size, from, size)
-    }) || assumptions.proves_held_resources_separate(state.resources(), &left, &right);
+    }) || state.separates_held_members(assumptions, |resources| {
+        assumptions.proves_held_resources_separate(resources, &left, &right)
+    });
     (!apart).then(|| {
         Proposition::Or(
             Box::new(Proposition::condition_is(
