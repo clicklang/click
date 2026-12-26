@@ -2331,8 +2331,17 @@ yet and states its own. For a box, `Box<u32>(v)`. For an
 unbounded type parameter it is an opaque resource named by the parameter,
 `T(x)`, which only contracts move: a by-value parameter `x: T` consumes
 `T(x)` from its caller, and a result `-> T` produces `T(result)`, with no
-clause written. Click names a type parameter by its name, so a name is `Copy`
-in every function of a sidecar or in none.
+clause written.
+
+Each function or `impl` declares its own type parameters. The methods of
+`impl<T: Copy> Wrap<T>` inherit its bound. In the same sidecar,
+`duplicate<T: Copy>` writes `x` to an output cell and returns `x`, while
+`discard<T>` consumes `T(x)`. The two functions can appear in either order.
+The compiler's bounds determine what a value owns. A sidecar cannot add
+`Copy` to an unbounded parameter. When `through_box<T: Copy>` calls
+`boxed<T>`, the result owns the allocation and cell. The same generic
+`boxed` body also transfers the payload's resources at owning types.
+
 [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.click)
 verifies `fn boxed<T>(x: T) -> Box<T>` and `fn unboxed<T>(b: Box<T>) -> T`
 for an unbounded `T`, the box holding `T(x)` and `unboxed` returning `*b` with

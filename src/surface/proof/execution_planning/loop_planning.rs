@@ -524,14 +524,26 @@ fn collect_loop_exit_claims<'a>(
     }
 }
 
+/// The points a loop exit's facts are stated at: its entry, its head, where
+/// the invariants hold, and the exit. The proof after the loop records the
+/// same three. The head goes first, so a name the exit shares with it stays
+/// the exit's.
 fn loop_exit_recorded_states(
     loop_index: usize,
     state: &ExecutionState,
+    head: &ExecutionState,
     iterations: &crate::kernel::IntegerTerm,
     context: &PlanningExecutionContext,
     environment: &ExecutionProofEnvironment<'_>,
 ) -> RecordedStates {
     let mut recorded_states = context.recorded_states.clone();
+    record_loop_program_state(
+        &mut recorded_states,
+        environment.function_block,
+        loop_index,
+        ProgramPointKind::Head,
+        head.clone(),
+    );
     for (kind, state) in [
         (ProgramPointKind::Entry, &context.state),
         (ProgramPointKind::Exit, state),
@@ -596,6 +608,7 @@ fn loop_exit_scope<'a>(
 pub(super) fn scoped_loop_exit_facts(
     loop_index: usize,
     state: &ExecutionState,
+    head: &ExecutionState,
     iterations: &crate::kernel::IntegerTerm,
     exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
     facts: &crate::kernel::ExecutionFacts,
@@ -606,7 +619,7 @@ pub(super) fn scoped_loop_exit_facts(
     use crate::surface::proof::raise_lower_audit;
 
     let recorded_states =
-        loop_exit_recorded_states(loop_index, state, iterations, context, environment);
+        loop_exit_recorded_states(loop_index, state, head, iterations, context, environment);
     // The proof after the loop has the joined exit facts as well as the
     // facts from before it. A value the loop assigned, such as a pointer the
     // body retyped, is described only by those exit facts; lowering a claim
@@ -670,7 +683,14 @@ pub(super) fn scoped_loop_exit_facts(
                     available
                 };
                 (
-                    loop_exit_recorded_states(loop_index, state, iterations, context, environment),
+                    loop_exit_recorded_states(
+                        loop_index,
+                        state,
+                        head,
+                        iterations,
+                        context,
+                        environment,
+                    ),
                     available,
                 )
             });
