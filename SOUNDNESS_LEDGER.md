@@ -3112,3 +3112,4 @@ generated in resource bodies. Speed not measured.
 - 12:55 (real, 12-26): B b7ee756a24 ALL CHECKS PASS (lane 26 0/2,305 + 0/2,719 false; none lost). All eight items ready for the user's yes.
 - 12:56 (real, 12-26): free-cost f0f957a2f1 lane 19 PASS (38/38 false refused, none lost); waits lane 1. Follow-ups to lane 12: free beside folded multi-part resource refused on master; frees inside with still quadratic.
 - 13:05 (real, 12-26): free-cost f0f957a2f1 READY (lane 1 -53 units) -> USER item 9 (pr-free-cost.md, first line '# title').
+- 13:08 (real, 12-26): memmove patch saved (memmove.patch on e3e13af0e9, pr-memmove.md); lanes 26, 1 to check -> NEXT LIST.

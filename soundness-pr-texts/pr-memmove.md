@@ -1,0 +1,13 @@
+Title: Join returned pieces over the base of the first one
+
+A call given `o + 5` returns its byte named from `o + 5`. Click joined it with the rest of `o[0..10]` over that later base, so the owner was held as `(o + 5)[-5..5]`, although messages still printed `o[0..10]`. A later call with a `uint64` view of the owner, such as `views p[8u64..9u64]` or the view in `memmove`, was refused with "cannot supply `views o[8u64..9u64]` at this call".
+
+Pieces are now joined over the base of the piece that comes first, when both bases would do. The owner covers the same bytes as before.
+
+Not fixed here: the same views after a call that only read part of the range, and a `uint64` range taken from a shifted pointer.
+
+Tests: `mdtests/an_owner_a_call_returned_a_piece_of_covers_a_uint64_view.md`, and `mdtests/an_owner_a_call_returned_a_piece_of_ends_where_it_did.md`, which checks that a view past the end is still refused. `scripts/check.sh` passes; the nightly suite was not run.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8
