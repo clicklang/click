@@ -3359,3 +3359,4 @@ generated in resource bodies. Speed not measured.
 - 22:20 (real, 12-26): 398 family: also store through &mut to cursor, via Option<&mut>; 6 programs with lane 14. Lane 12's 386/389 repair 6a264a3fc0 (claude/soundness-12-held-close, 141 lines on 8022c29653) = FALLBACK to lane 17's six-row series.
 - 22:21 (real, 12-26): USER 'Yes to all' (4 items): opened #8068 (393), #8069 (Clippy), #8070 (speed fix), auto-merge on; read32 waits for lane 21's push.
 - 22:25 (real, 12-26): 398: 7th form via own swap fn with contracts (to lane 14); iterators otherwise 0 of ~45 false. Lane 20 -> lane 17's six-row patch.
+- 22:27 (real, 12-26): 391 new head 78c19a59d0 (claude/soundness-23-freed-distances on 38480096d4), +387/-17 src, exact distance map; 300 random layouts exact, 0/192 lost, 20 gained; gate started; lanes 20, 1 on it -> USER (size). Loses: 5+ variable-distance equalities; pointer exactly at end of freed block.
