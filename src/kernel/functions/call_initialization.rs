@@ -1398,14 +1398,18 @@ fn padding_is_initialized(
         if padding.is_some_and(ObjectPadding::is_all_opaque) {
             return false;
         }
-        let Some(bytes) = range.constant_byte_count() else {
-            // A range of padded objects leaves one record like its own.
-            return memory.may_meet_opaque_value(start, u32::MAX, assumptions)
-                && !padding.is_some_and(|padding| memory.padding_lies_in(start, padding));
+        let bytes = range.constant_byte_count();
+        let whole = [(0, bytes.unwrap_or(0))];
+        let runs = match (bytes, value_runs, padding) {
+            (Some(_), Some(runs), _) => runs,
+            (Some(_), None, None) => &whole,
+            // Too many objects to visit, or an unknown number.
+            (bytes, ..) => {
+                return memory.may_meet_opaque_value(start, bytes.unwrap_or(u32::MAX), assumptions)
+                    && !padding.is_some_and(|padding| memory.opaque_values_lie_in(start, padding));
+            }
         };
-        value_runs
-            .unwrap_or(&[(0, bytes)])
-            .iter()
+        runs.iter()
             .flat_map(|&(offset, length)| match padding {
                 Some(padding) => padding.claimed_bytes(offset, length),
                 None => vec![(offset, length)],

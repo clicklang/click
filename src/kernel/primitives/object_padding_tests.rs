@@ -164,6 +164,60 @@ fn an_indexed_local_loses_its_gaps_and_keeps_its_fields() {
     }
 }
 
+/// `struct { char c; Option<u32> o; int x; }`: a gap, then a value whose bytes
+/// are unknown at 4..12.
+fn holder() -> ObjectPadding {
+    let gaps = ObjectPadding::outside_runs(16, [(0, 1), (4, 8), (12, 4)]);
+    ObjectPadding::with_opaque(gaps, 16, vec![(4, 8)]).expect("a padded layout")
+}
+
+fn unknown(memory: &SymbolicMemory, at: &Address, width: u32) -> bool {
+    memory.may_meet_opaque_value(at, width, &PureFactContext::new())
+}
+
+#[test]
+fn only_bytes_of_the_value_are_unknown() {
+    let start = parameter(71_010);
+    let memory = SymbolicMemory::new().with_object_padding(&start, Some(2), &holder());
+    for byte in 0..32 {
+        let at = start.offset_by_bytes(byte);
+        assert_eq!(
+            unknown(&memory, &at, 1),
+            matches!(byte % 16, 4..=11),
+            "{byte}"
+        );
+        assert_eq!(meets(&memory, &at, 1), matches!(byte % 16, 1..=3), "{byte}");
+    }
+    assert!(!unknown(&memory, &start.offset_by_bytes(12), 8));
+    assert!(unknown(&memory, &start.offset_by_bytes(12), 9));
+}
+
+#[test]
+fn a_clause_claims_the_bytes_outside_its_own_values() {
+    let holder = holder();
+    for object in [0, 16] {
+        let claimed = |offset, length| holder.claimed_bytes(object + offset, length);
+        assert_eq!(claimed(0, 1), [(object, 1)]);
+        assert_eq!(claimed(4, 8), []);
+        assert_eq!(claimed(12, 4), [(object + 12, 4)]);
+        assert_eq!(claimed(0, 16), [(object, 4), (object + 12, 4)]);
+        assert_eq!(claimed(6, 8), [(object + 12, 2)]);
+    }
+}
+
+#[test]
+fn values_lie_only_in_values_at_the_same_place() {
+    let start = parameter(71_011);
+    let memory = SymbolicMemory::new().with_object_padding(&start, None, &holder());
+    let shifted = ObjectPadding::with_opaque(None, 16, vec![(8, 8)]).unwrap();
+    let wider = ObjectPadding::with_opaque(None, 16, vec![(0, 12)]).unwrap();
+    assert!(memory.opaque_values_lie_in(&start, &holder()));
+    assert!(!memory.opaque_values_lie_in(&start, &shifted));
+    let one = SymbolicMemory::new().with_object_padding(&start, Some(1), &holder());
+    assert!(one.opaque_values_lie_in(&start, &wider));
+    assert!(!one.opaque_values_lie_in(&start, &shifted));
+}
+
 mod scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/primitives/object_padding.rs");

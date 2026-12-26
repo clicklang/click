@@ -132,3 +132,72 @@ fn a_store_visits_each_name_of_its_object_once() {
         assert_eq!(work(4, unrelated), work(4, 1), "{unrelated}");
     }
 }
+
+#[test]
+fn a_struct_of_many_unknown_values_is_asked_about_in_linear_work() {
+    // `fields` values of eight unknown bytes, each before a four-byte field.
+    let work = |fields: u32, unrelated: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let spans = (0..fields).map(|field| (12 * field, 8)).collect();
+        let padding = ObjectPadding::with_opaque(None, 12 * fields, spans).unwrap();
+        let start = parameter(77_000);
+        let mut memory = SymbolicMemory::new();
+        for id in 0..unrelated {
+            memory = memory.with_object_padding(&parameter(78_000 + id), Some(1), &padding);
+        }
+        memory = memory.with_object_padding(&start, Some(1), &padding);
+        let facts = PureFactContext::new();
+        crate::instrumentation::measure_deterministic_work(|| {
+            for field in 0..fields {
+                assert_eq!(padding.claimed_bytes(12 * field, 8), []);
+                let plain = padding.claimed_bytes(12 * field + 8, 4);
+                assert_eq!(plain, [(12 * field + 8, 4)]);
+                let at = start.offset_by_bytes(12 * field + 8);
+                assert!(!memory.may_meet_opaque_value(&at, 4, &facts));
+                assert!(memory.may_meet_opaque_value(&at, 5, &facts) || field + 1 == fields);
+            }
+        })
+        .1
+    };
+    let (one, two) = (work(1, 1), work(2, 1));
+    for fields in [16, 64, 256] {
+        assert!(
+            work(fields, 1) <= one + (two - one) * (fields as usize - 1),
+            "{fields}"
+        );
+    }
+    for unrelated in [16, 256] {
+        assert_eq!(work(4, unrelated), work(4, 1), "{unrelated}");
+    }
+}
+
+#[test]
+fn stores_over_a_recorded_value_leave_no_record() {
+    let ty = AlgebraicType::primitive(TypeApplication::new("padding::Eight".into(), vec![]));
+    let layout = crate::kernel::ValueLayout {
+        size: 8,
+        alignment: 4,
+    };
+    let _layouts = crate::kernel::ValueLayouts::new([(ty.clone(), layout)])
+        .unwrap()
+        .enter();
+    let value = ProgramType::Parameter(TypeParameterName::of(&ty));
+    let work = |stores: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let padding = ObjectPadding::with_opaque(None, 12, vec![(0, 8)]).unwrap();
+        let start = parameter(79_000);
+        let mut memory = SymbolicMemory::new().with_object_padding(&start, None, &padding);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for store in 0..stores {
+                memory.open_opaque_value(&start.offset_by_bytes(12 * store), value);
+            }
+        });
+        let held = memory.heap.padded_objects.get(&start).unwrap();
+        assert_eq!(held.len(), 1);
+        work
+    };
+    let one = work(1);
+    for stores in [16, 64, 256] {
+        assert!(work(stores) <= one * stores as usize, "{stores}");
+    }
+}

@@ -8,7 +8,7 @@ pub fn generic<T>(p: &mut Packed<T>) { p.last = 1; }
 pub fn concrete(p: &mut Packed<u32>) { p.last = 1; }
 pub fn nested(o: &mut Outer<Box<u32>>) { o.count = 1; }";
 
-fn project(source: &str, roots: &[String]) -> Project {
+pub(super) fn project(source: &str, roots: &[String]) -> Project {
     let p = Project::new(source);
     let unit = serde_json::json!({"units": {"borrow": {
         "language": "rust",

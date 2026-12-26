@@ -461,6 +461,15 @@ unwritten too. That is recorded per clause, as the objects' start, stride and
 gaps: an access is placed by its offset modulo the stride, and one that keeps
 to the fields owes nothing, whatever its index.
 
+The same record holds the spans of values whose bytes Click does not know: a
+Rust enum wider than one byte, whose variants may leave bytes unwritten, and a
+value of a type parameter, which may be a padded struct. A store of such a
+value, and a local or by-value input that holds one, records its span too. The
+value is initialized, and a clause at its own type promises only that. A clause
+over its bytes needs `defined` evidence for each of them. This is so for every
+variant: `Some(7)` in an `Option<u32>` writes all eight bytes, and Click does
+not say so.
+
 A contract with a raw view and a raw writable borrow can move unwritten
 bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#the-representation-copy-effect)
 such as the one in `memcpy`, each destination byte inherits the initialization

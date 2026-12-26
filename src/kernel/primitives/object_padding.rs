@@ -95,26 +95,27 @@ impl ObjectPadding {
         Self::with_opaque(None, size, opaque)
     }
 
-    /// The parts of `offset..offset + length` that a clause over these
-    /// objects claims as bytes: a value held at its own type claims none.
+    /// The parts of one field, `offset..offset + length`, that a clause over
+    /// these objects claims as bytes: a value held at its own type claims
+    /// none. One search, then the spans the field meets.
     pub(in crate::kernel) fn claimed_bytes(&self, offset: u32, length: u32) -> Vec<(u32, u32)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let object = offset - offset % self.stride;
         let (mut at, end) = (offset, offset.saturating_add(length));
         let mut claimed = Vec::new();
-        let first = offset / self.stride;
-        let last = end.div_ceil(self.stride);
-        for object in first..last {
-            for &(start, bytes) in self.opaque.iter() {
-                crate::instrumentation::record_deterministic_work(1);
-                let start = (object * self.stride).saturating_add(start);
-                let stop = start.saturating_add(bytes);
-                if stop <= at || start >= end {
-                    continue;
-                }
-                if start > at {
-                    claimed.push((at, start - at));
-                }
-                at = stop.min(end);
+        let first = self
+            .opaque
+            .partition_point(|&(start, bytes)| object + start + bytes <= offset);
+        for &(start, bytes) in &self.opaque[first..] {
+            let start = object + start;
+            if start >= end {
+                break;
             }
+            crate::instrumentation::record_deterministic_work(1);
+            if start > at {
+                claimed.push((at, start - at));
+            }
+            at = (start + bytes).min(end);
         }
         if at < end {
             claimed.push((at, end - at));
@@ -169,12 +170,18 @@ impl ObjectPadding {
         }
         let start = low.rem_euclid(stride);
         let end = start + length;
-        self.gaps.iter().any(|&(gap, bytes)| {
-            crate::instrumentation::record_deterministic_work(1);
-            let (gap, gap_end) = (i64::from(gap), i64::from(gap) + i64::from(bytes));
-            // An access may run into the next object.
-            (gap < end && start < gap_end) || gap + stride < end
-        })
+        crate::instrumentation::record_deterministic_work(1);
+        let after_start = self
+            .gaps
+            .partition_point(|&(gap, bytes)| i64::from(gap) + i64::from(bytes) <= start);
+        // An access may run into the next object.
+        self.gaps
+            .get(after_start)
+            .is_some_and(|&(gap, _)| i64::from(gap) < end)
+            || self
+                .gaps
+                .first()
+                .is_some_and(|&(gap, _)| i64::from(gap) + stride < end)
     }
 }
 
@@ -192,6 +199,53 @@ pub(in crate::kernel) struct PaddedObjects {
 }
 
 impl PaddedObjects {
+    /// These objects with each value whose bytes Click does not know as a gap.
+    fn opaque_as_gaps(&self) -> Self {
+        Self {
+            start: self.start.clone(),
+            count: self.count,
+            padding: self.padding.opaque_as_gaps(),
+            written: Arc::from([]),
+        }
+    }
+
+    /// Whether each gap lies in one of objects laid out as `padding` from
+    /// `start` on.
+    fn lies_in(&self, start: &Address, padding: &ObjectPadding) -> bool {
+        let outer = Self {
+            start: start.clone(),
+            count: None,
+            padding: padding.clone(),
+            written: Arc::from([]),
+        };
+        let stride = i64::from(padding.stride);
+        let Some((at, to)) = outer.placed(&self.start, None) else {
+            return false;
+        };
+        if at != to {
+            return false;
+        }
+        if self.padding == *padding && at % stride == 0 {
+            return true;
+        }
+        self.count
+            .and_then(|count| count.checked_mul(self.padding.stride))
+            .and_then(|bytes| self.gaps_in(0, bytes))
+            .is_some_and(|mut gaps| {
+                gaps.all(|(from, to)| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let (from, length) = ((at + from).rem_euclid(stride), to - from);
+                    let after = padding
+                        .gaps
+                        .partition_point(|&(gap, _)| i64::from(gap) <= from);
+                    after.checked_sub(1).is_some_and(|holding| {
+                        let (gap, bytes) = padding.gaps[holding];
+                        from + length <= i64::from(gap) + i64::from(bytes)
+                    })
+                })
+            })
+    }
+
     /// The offsets from `start` an access at `pointer` may begin at, up to
     /// whole objects. `None` is anywhere.
     fn placed(
@@ -866,9 +920,47 @@ impl SymbolicMemory {
             )
         };
         if let Some(padding) = padding {
+            // A clause over the object, or an earlier store, may say it.
+            let is_recorded = self
+                .heap
+                .padded_objects
+                .get(&pointer.object_base())
+                .is_some_and(|held| {
+                    held.iter().any(|objects| {
+                        !objects.padding.opaque.is_empty()
+                            // Of unknown size, only bytes without end hold it.
+                            && (!parameter.has_abstract_size()
+                                || (objects.count.is_none() && objects.padding.stride == 1))
+                            && objects
+                                .opaque_as_gaps()
+                                .has_gap_over(pointer, padding.stride)
+                    })
+                });
+            if is_recorded {
+                return;
+            }
             let count = (!parameter.has_abstract_size()).then_some(1);
             self.open_padding(pointer, count, &padding);
         }
+    }
+
+    /// Whether each value whose bytes Click does not know, of the objects this
+    /// memory names at `start`, is one that objects laid out as `padding` from
+    /// there on hold too.
+    pub(in crate::kernel) fn opaque_values_lie_in(
+        &self,
+        start: &Address,
+        padding: &ObjectPadding,
+    ) -> bool {
+        let padding = padding.opaque_as_gaps();
+        self.heap
+            .padded_objects
+            .get(&start.object_base())
+            .is_none_or(|held| {
+                held.iter()
+                    .filter(|objects| !objects.padding.opaque.is_empty())
+                    .all(|objects| objects.opaque_as_gaps().lies_in(start, &padding))
+            })
     }
 
     /// Whether any of the `width` bytes at `at` may belong to a value whose
@@ -885,12 +977,9 @@ impl SymbolicMemory {
             .is_some_and(|held| {
                 held.iter().any(|objects| {
                     !objects.padding.opaque.is_empty()
-                        && PaddedObjects {
-                            padding: objects.padding.opaque_as_gaps(),
-                            written: Arc::from([]),
-                            ..objects.clone()
-                        }
-                        .may_hold_unwritten(at, width, Some(assumptions))
+                        && objects
+                            .opaque_as_gaps()
+                            .may_hold_unwritten(at, width, Some(assumptions))
                 })
             })
     }
@@ -923,43 +1012,10 @@ impl SymbolicMemory {
         start: &Address,
         padding: &ObjectPadding,
     ) -> bool {
-        let outer = PaddedObjects {
-            start: start.clone(),
-            count: None,
-            padding: padding.clone(),
-            written: Arc::from([]),
-        };
-        let stride = i64::from(padding.stride);
         self.heap
             .padded_objects
             .get(&start.object_base())
-            .is_none_or(|held| {
-                held.iter().all(|objects| {
-                    let Some((at, to)) = outer.placed(&objects.start, None) else {
-                        return false;
-                    };
-                    if at != to {
-                        return false;
-                    }
-                    if objects.padding == *padding && at % stride == 0 {
-                        return true;
-                    }
-                    objects
-                        .count
-                        .and_then(|count| count.checked_mul(objects.padding.stride))
-                        .and_then(|bytes| objects.gaps_in(0, bytes))
-                        .is_some_and(|mut gaps| {
-                            gaps.all(|(from, to)| {
-                                let (from, length) = ((at + from).rem_euclid(stride), to - from);
-                                padding.gaps.iter().any(|&(gap, bytes)| {
-                                    crate::instrumentation::record_deterministic_work(1);
-                                    let (gap, bytes) = (i64::from(gap), i64::from(bytes));
-                                    gap <= from && from + length <= gap + bytes
-                                })
-                            })
-                        })
-                })
-            })
+            .is_none_or(|held| held.iter().all(|objects| objects.lies_in(start, padding)))
     }
 
     /// The unwritten padding in the `bytes` bytes at `start`, as offsets from

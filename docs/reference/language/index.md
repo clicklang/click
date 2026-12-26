@@ -2483,6 +2483,11 @@ unfolding a resource whose body names the object, and for the caller after a
 call that borrowed it with `owns`
 (`mdtests/a_callee_may_leave_a_lent_structs_padding_unwritten.md`). To let a
 callee read every byte, name them as bytes: `views (s as (uint8*))[0..8]`.
+A Rust enum wider than one byte and a value of a type parameter are treated
+the same way: `owns *p` over an `Option<u32>` or a `T` holds the value, and does
+not let its bytes be lent or produced as `(p as (uint8 *))[0..8]`, since a
+variant or a padded struct may leave some of them unwritten. Produce them as
+`uninitialized((p as (uint8 *))[0..8])`.
 A range whose length is known only at the call needs every byte from its start
 to the end of a constant-size object written. A constructor's clauses on the
 object it constructs are exempt, since it runs on raw storage. A callee
