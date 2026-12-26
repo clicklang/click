@@ -3004,3 +3004,4 @@ generated in resource bodies. Speed not measured.
 - 04:00 (real, 12-26): 374 done at d09d01bfa9 on old base (0 false, gate 11138); moves onto lane 13's next gated head. lane 17 tree with chain cJSON 33/33.
 - 04:04 (real, 12-26): 313 series: lane 19 clean (ring-buffer +2.2%, rbtree -5.5%, resource size change +27-32% that step). LATER LIST: on master a write/call costs ~960/2,170 units per extra OWNED INSTANCE held (linear scan), lane 19 reducing.
 - 04:08 (real, 12-26): #7994 merged, master 7ec27e61b2. #8010 in queue. 313 series: true growing-container claim refused (lane 19), lane 17 looking.
+- 04:10 (real, 12-26): #7992 cJSON 33/33 on 0e23072c; ready + auto-merge.
