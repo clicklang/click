@@ -232,7 +232,10 @@ fn sealing_checked_footprints_ignores_cells_in_untouched_objects() {
         let loop_view = intern_memory_ref(&loop_memory);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             let called = written.path_link().after(call_view, call_steps);
-            let head = written.path_link().after_loop_head(loop_view, loop_steps);
+            let head =
+                written
+                    .path_link()
+                    .after_loop_head(loop_view, loop_steps, &Default::default());
             for (path, memory) in [(called, &call_memory), (head, &loop_memory)] {
                 assert_eq!(
                     ProgramPoint::of_state(memory, &path)

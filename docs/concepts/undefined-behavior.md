@@ -222,10 +222,13 @@ the answer.
 A write through `unsigned char *`, `memcpy` or `memset` can leave any byte in
 a `_Bool`, and a byte other than 0 or 1 is no value of the type (C23
 6.2.6.1p5). A read therefore owes that the byte is 0 or 1, unless a `_Bool`
-store of the same function wrote it. A memory clause for a whole struct
-object, a `_Bool` field or a `_Bool` global states this of each `_Bool` it
-names: a caller proves it, and an `owns` clause returns it. In a `loop`
-block, `owns *p;` keeps it as an invariant, and `owns p->n;` leaves the other
+store of the same function wrote it. A `_Bool` local or parameter whose address
+is never taken has no other writes, so reading it owes nothing. Where branches
+join, every arm must have stored it; a loop keeps the byte of a local its body
+only assigns, and a pass that writes it another way is refused. A memory clause
+for a whole struct object, a `_Bool` field or a `_Bool` global states this of
+each `_Bool` it names: a caller proves it, and an `owns` clause returns it. In a
+`loop` block, `owns *p;` keeps it as an invariant, and `owns p->n;` leaves the other
 members and their facts alone. Copying a struct owes nothing; reading the
 copied member does.
 
@@ -241,11 +244,20 @@ loop that writes the object without declaring it:
 - `requires (r as (uint8*))[i] <= 1u8;` for element `i` of an array at the
   start of `*r`;
 - `fact ((&p->on) as (uint8*))[0] <= 1u8;` in a resource body;
-- `invariant ((&p->on) as (uint8*))[0] <= 1u8` in the loop.
+- `invariant ((&p->on) as (uint8*))[0] <= 1u8` in the loop, or
+  `invariant (&o as (uint8*))[0] <= 1u8` for a local `o` the loop body takes the
+  address of;
+- `have (&o as (uint8*))[0] <= 1u8 by close();` for a local, after the call that
+  was given its address, or `fact` of the same in a `branch ensuring` block.
 
 Checked examples: `mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md`,
 `mdtests/a_bool_read_after_a_copy_of_a_good_byte.md`,
-`mdtests/a_bool_read_after_a_byte_write_is_refused.md` and
+`mdtests/a_bool_read_after_a_byte_write_is_refused.md`,
+`mdtests/a_bool_local_written_through_its_address_is_refused.md`,
+`mdtests/a_bool_local_written_on_one_branch_is_refused.md`,
+`mdtests/a_bool_local_read_owes_a_byte_only_once_its_address_is_taken.md`,
+`mdtests/a_bool_local_assigned_on_every_path_keeps_its_byte.md`,
+`mdtests/a_loop_that_writes_a_bool_local_through_a_stored_pointer_is_refused.md` and
 `mdtests/a_bool_read_after_a_representation_copy_is_refused.md`.
 
 ## Requirements are safety facts

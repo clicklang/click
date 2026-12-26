@@ -53,6 +53,24 @@ impl<'a> LoopHeadLocals<'a> {
         Ok(Self { entry, values })
     }
 
+    /// The `_Bool` cells whose byte the head keeps 0 or 1: entered holding a
+    /// `_Bool` store, and outside `escaped`, so the body only assigns them.
+    /// `unabstracted_loop_write` checks each pass that returns to the head.
+    pub(super) fn booleans(&self, escaped: &BTreeSet<BindingName>) -> BTreeSet<Address> {
+        let point = self.entry.program_point();
+        self.values
+            .iter()
+            .filter(|local| {
+                local.program_type == ProgramType::Bool && !escaped.contains(&local.name)
+            })
+            .filter_map(|local| local.slot.clone())
+            .filter(|slot| {
+                crate::kernel::primitives::local_byte_can_be_written(slot)
+                    && point.stores_boolean(slot)
+            })
+            .collect()
+    }
+
     /// Prepare the changed local bindings and their memory for the single
     /// loop-head transition.
     pub(super) fn prepare(self) -> ExecutionState {
@@ -96,7 +114,7 @@ mod tests {
         .unwrap();
         assert_eq!(entry, before);
         let mut head = description.prepare();
-        head.set_loop_head_memory(head.memory().clone());
+        head.set_loop_head_memory(head.memory().clone(), &BTreeSet::new());
         assert_eq!(entry, before);
         assert_ne!(head.locals.get("changed"), entry.locals.get("changed"));
         assert_ne!(head.locals.get("logical"), entry.locals.get("logical"));

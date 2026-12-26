@@ -4228,11 +4228,27 @@ fn read_retained_lvalue_paths_without_ranges(
                         value.clone(),
                     )?);
                 }
-                vec![ExecutionValuePath {
+                let mut path = ExecutionValuePath {
                     outcome,
                     facts,
                     obligations,
-                }]
+                };
+                // A byte write through the local's address may leave any byte.
+                // Only `_Bool` stores reach a local whose address is not taken.
+                if lvalue.value_type == ProgramType::Bool
+                    && !SpecificationAccessScope::is_active()
+                    && let Some(pointer) = state.locals.slot(name)
+                    && crate::kernel::primitives::local_byte_can_be_written(pointer)
+                {
+                    let point = state.program_point();
+                    super::memory_loads::owe_local_boolean_byte(
+                        &point,
+                        pointer,
+                        &mut path,
+                        assumptions,
+                    );
+                }
+                vec![path]
             }
             LValueStorage::Memory { pointer } => {
                 if state.memory().is_in_reallocating_block(pointer) {

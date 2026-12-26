@@ -368,11 +368,32 @@ struct PointReadWrite {
     /// Where `source` stands in the version point's own step log, counted
     /// from its newest step.
     step: u32,
+    /// Whether the entry stands for more than one `_Bool` store: the arms of a
+    /// join, or the passes of a loop. The cell holds 0 or 1, and no one store
+    /// names its value.
+    joined_booleans: bool,
+}
+
+impl PointReadWrite {
+    /// Whether every path here last wrote the cell with a `_Bool` store.
+    fn stores_boolean(&self) -> bool {
+        matches!(self.source.as_ref(), MemoryDerivation::Store { value, .. }
+            if value.program_type() == ProgramType::Bool)
+    }
+
+    /// The entry two arms that wrote the cell differently leave at their join.
+    fn joined_with(&self, other: &Self) -> Option<Self> {
+        (self.end == other.end && self.stores_boolean() && other.stores_boolean()).then(|| Self {
+            joined_booleans: true,
+            ..self.clone()
+        })
+    }
 }
 
 impl PartialEq for PointReadWrite {
     fn eq(&self, other: &Self) -> bool {
         self.end == other.end
+            && self.joined_booleans == other.joined_booleans
             && self.version == other.version
             && Arc::ptr_eq(&self.source, &other.source)
     }
@@ -933,7 +954,9 @@ enum PointTransition<'a> {
     /// calls' returned objects that its arguments point into.
     CallEffect(Option<&'a AddressBase>, &'a [&'a AddressBase]),
     Provisional,
-    LoopHead,
+    /// A loop's head. Holds the cells whose byte every pass leaves written by
+    /// a `_Bool` store.
+    LoopHead(&'a std::collections::BTreeSet<Address>),
 }
 
 /// Which view may use the execution point's versions. Proof-local views may
@@ -1332,8 +1355,9 @@ impl PathLink {
         &self,
         memory: SharedMemory,
         steps: Option<Arc<StepLog>>,
+        booleans: &std::collections::BTreeSet<Address>,
     ) -> Self {
-        self.after_with_index(memory, steps, PointTransition::LoopHead)
+        self.after_with_index(memory, steps, PointTransition::LoopHead(booleans))
     }
 
     fn after_with_index(
@@ -1428,7 +1452,7 @@ impl PathLink {
             .collect::<Box<[_]>>();
         let id = ProgramPointId::fresh();
         let point_read_index =
-            join_point_read_indexes(points).unwrap_or_else(|| PointReadIndex::empty(id));
+            join_point_read_indexes(points, id).unwrap_or_else(|| PointReadIndex::empty(id));
         let external_read_start = joined_external_entry(points).or_else(|| {
             // A single exit still has a successor point of its own. When it
             // carries the predecessor's certified view, the join adds no
@@ -1718,8 +1742,12 @@ fn read_origin(
 
 /// Intersect the versions carried by each checked incoming point. Diff each
 /// arm against the first arm, so an earlier removal is not revisited for
-/// every later arm.
-fn join_point_read_indexes(points: &[ProgramPoint]) -> Option<PointReadIndex> {
+/// every later arm. A cell that every arm wrote with a `_Bool` store keeps
+/// that much, whichever stores they were.
+fn join_point_read_indexes(
+    points: &[ProgramPoint],
+    joined: ProgramPointId,
+) -> Option<PointReadIndex> {
     fn index(point: &ProgramPoint) -> Option<PointReadIndex> {
         let node = point.path.node()?;
         point
@@ -1743,12 +1771,37 @@ fn join_point_read_indexes(points: &[ProgramPoint]) -> Option<PointReadIndex> {
                 result.blocks.remove(key);
                 continue;
             };
-            if left.generation != right.generation || left.origin != right.origin {
+            if left.origin != right.origin {
                 result.blocks.remove(key);
                 continue;
             }
-            for (start, _, _) in left.cells.diff(&right.cells) {
-                kept.cells.remove(start);
+            if left.generation != right.generation {
+                // The arms' maps have no common origin to diff from. Only the
+                // object's first cell is compared, which is all of a scalar.
+                let first = kept
+                    .cells
+                    .get(&0)
+                    .and_then(|_| left.cells.get(&0)?.joined_with(right.cells.get(&0)?));
+                kept.generation = joined;
+                kept.cells = PointReadCells::default();
+                if let Some(first) = first {
+                    kept.cells.insert(0, first);
+                }
+            } else {
+                for (start, left, right) in left.cells.diff(&right.cells) {
+                    crate::instrumentation::record_deterministic_work(1);
+                    match left
+                        .zip(right)
+                        .and_then(|(left, right)| left.joined_with(right))
+                    {
+                        Some(write) if kept.cells.contains_key(start) => {
+                            kept.cells.insert(*start, write);
+                        }
+                        _ => {
+                            kept.cells.remove(start);
+                        }
+                    }
+                }
             }
             if kept.cells.is_empty() {
                 result.blocks.remove(key);
@@ -1921,10 +1974,39 @@ fn point_read_index(
     let Some(step) = edge.steps else {
         return index;
     };
-    let record_writes = transition != PointTransition::LoopHead;
+    let booleans = match transition {
+        PointTransition::LoopHead(booleans) => Some(booleans),
+        _ => None,
+    };
+    let mut kept = Vec::new();
     for (position, effect) in step.oldest_first() {
         let position = u32::try_from(position).expect("a point's step log fits a u32");
-        record_point_read_effect(&mut index, &effect.step, position, id, record_writes);
+        record_point_read_effect(&mut index, &effect.step, position, id, booleans.is_none());
+        if let MemoryDerivation::Store { pointer, .. } = effect.step.as_ref()
+            && booleans.is_some_and(|booleans| booleans.contains(pointer))
+        {
+            kept.push((pointer, &effect.step, position));
+        }
+    }
+    // The head's havoc is over, so nothing below clears what a pass keeps.
+    for (pointer, source, step) in kept {
+        index.blocks.insert(
+            pointer.base.clone(),
+            PointReadObject {
+                generation: id,
+                origin: None,
+                cells: PointReadCells::from_iter([(
+                    0,
+                    PointReadWrite {
+                        end: 1,
+                        version: id,
+                        source: source.clone(),
+                        step,
+                        joined_booleans: true,
+                    },
+                )]),
+            },
+        );
     }
     index
 }
@@ -2004,6 +2086,7 @@ fn record_point_read_effect(
                         version: id,
                         source: step.clone(),
                         step: position,
+                        joined_booleans: false,
                     },
                 );
             }
@@ -3398,15 +3481,8 @@ impl ProgramPoint {
         })
     }
 
-    fn indexed_version(
-        &self,
-        pointer: &Address,
-        bytes: u32,
-        matches_source: impl FnOnce(&MemoryDerivation) -> bool,
-    ) -> Option<Self> {
-        if pointer.base.is_static_storage_block() {
-            return self.indexed_whole_static_store(pointer, bytes, matches_source);
-        }
+    /// The index entry for exactly the `bytes` bytes at `pointer`.
+    fn indexed_cell(&self, pointer: &Address, bytes: u32) -> Option<PointReadWrite> {
         let bucket = read_bucket(&pointer.base)?;
         let node = self.path.node()?;
         if !self.path.matches_indexed_view(&self.seen_memory()) {
@@ -3418,8 +3494,24 @@ impl ProgramPoint {
         if block.origin != read_origin(pointer, anchor) {
             return None;
         }
-        let write = block.cells.get(&start)?;
-        if write.end != end || !matches_source(&write.source) {
+        block
+            .cells
+            .get(&start)
+            .filter(|write| write.end == end)
+            .cloned()
+    }
+
+    fn indexed_version(
+        &self,
+        pointer: &Address,
+        bytes: u32,
+        matches_source: impl FnOnce(&MemoryDerivation) -> bool,
+    ) -> Option<Self> {
+        if pointer.base.is_static_storage_block() {
+            return self.indexed_whole_static_store(pointer, bytes, matches_source);
+        }
+        let write = self.indexed_cell(pointer, bytes)?;
+        if write.joined_booleans || !matches_source(&write.source) {
             return None;
         }
         let version = session_nodes::node(write.version)?;
@@ -3471,6 +3563,18 @@ impl ProgramPoint {
         }
         version.read = ReadSelection::IndexedWrite(0);
         Some(version)
+    }
+
+    /// Whether every path to this point last wrote the byte at `pointer` with a
+    /// `_Bool` store.
+    pub(in crate::kernel) fn stores_boolean(&self, pointer: &Address) -> bool {
+        if pointer.base.is_static_storage_block() {
+            return self
+                .indexed_typed_version(pointer, ProgramType::Bool)
+                .is_some_and(|version| version.indexed_stored_value().is_some());
+        }
+        self.indexed_cell(pointer, 1)
+            .is_some_and(|write| write.stores_boolean())
     }
 
     /// The pointer this indexed read's defining store wrote to exactly `cell`.
@@ -4313,7 +4417,7 @@ mod tests {
                 Some(&[range]),
                 None,
             );
-        head.set_loop_head_memory(memory);
+        head.set_loop_head_memory(memory, &Default::default());
         assert_ne!(head.program_point_id(), written.program_point_id());
         assert_eq!(version(&head, &slot), expected);
         assert_eq!(version(&head, &other), None);

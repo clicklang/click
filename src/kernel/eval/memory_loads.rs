@@ -1869,6 +1869,48 @@ pub(super) fn owe_boolean_byte(
     }
 }
 
+/// [`owe_boolean_byte`] for a `_Bool` local whose address is taken. The value
+/// kept for a local loses its byte where paths join and where a loop ends, so
+/// the question is about the byte in its cell.
+pub(super) fn owe_local_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    path: &mut ExecutionValuePath,
+    assumptions: &PureFactContext,
+) {
+    if matches!(path.outcome, ExpressionOutcome::Value(_))
+        && !owe_cell_boolean_byte(point, pointer, &mut path.obligations, assumptions)
+    {
+        path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
+    }
+}
+
+/// Whether the byte at `pointer` is known to be 0 or 1 at `point`.
+pub(in crate::kernel) fn holds_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut owed = Vec::new();
+    owe_cell_boolean_byte(point, pointer, &mut owed, assumptions) && owed.is_empty()
+}
+
+/// Owe that the byte at `pointer` is 0 or 1, unless only `_Bool` stores
+/// reach `point`. False when the facts refute it.
+fn owe_cell_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
+    if point.stores_boolean(pointer) {
+        return true;
+    }
+    let word = ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
+    let (_, word) = word.machine().expect("a byte read");
+    owe_boolean_word(word.clone(), obligations, assumptions)
+}
+
 /// What a struct copy stores for the `_Bool` member `value` it reads at
 /// `pointer`: the byte itself, unless a `_Bool` store wrote it. A copy is
 /// defined whatever the member holds (C23 6.2.6.1p6), so it owes nothing, and
@@ -1892,9 +1934,16 @@ fn owe_boolean_value(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let Some(word) = unchecked_boolean_byte(point, pointer, value) else {
-        return true;
-    };
+    unchecked_boolean_byte(point, pointer, value)
+        .is_none_or(|word| owe_boolean_word(word, obligations, assumptions))
+}
+
+/// Owe that the byte `word` is 0 or 1. False when the facts refute it.
+fn owe_boolean_word(
+    word: KernelTerm,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
     let byte = MachineIntegerType::UInt8;
     let one = crate::kernel::KernelMachineLiteral::constant_term(
         crate::kernel::MachineIntegerConstant::from_term_bits(byte, 1),
@@ -1923,10 +1972,7 @@ fn unchecked_boolean_byte(
     pointer: &Address,
     value: &ExecutionValue,
 ) -> Option<KernelTerm> {
-    if point
-        .indexed_typed_version(pointer, ProgramType::Bool)
-        .is_some_and(|version| version.indexed_stored_value().is_some())
-    {
+    if point.stores_boolean(pointer) {
         return None;
     }
     let read =
