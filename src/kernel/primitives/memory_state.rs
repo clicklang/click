@@ -5393,6 +5393,8 @@ impl SymbolicMemory {
     /// cells are unwritten, forgotten, or accessed through character pointers.
     /// The scalar's declared class is `declared_class`, or what its kernel
     /// type gives (`design/effective-types.md`).
+    /// A value whose size is not known has a block of `sizeof` its type, the
+    /// bytes its owner covers, and not of `size`.
     pub(in crate::kernel) fn with_classed_scalar_block(
         mut self,
         block: AddressBase,
@@ -5401,7 +5403,12 @@ impl SymbolicMemory {
         declared_class: Option<crate::kernel::effective_type::CAccessClass>,
     ) -> Self {
         let base = intern_derivation_base(&mut self);
-        let mut declaration = MemoryBlock::new(size);
+        let mut declaration = match program_type {
+            ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
+                MemoryBlock::with_symbolic_size(AllocationSize::of_type(parameter))
+            }
+            _ => MemoryBlock::new(size),
+        };
         declaration.declared_scalar_type = Some(program_type);
         declaration.declared_class = declared_class
             .or_else(|| crate::kernel::effective_type::CAccessClass::of_kernel_type(program_type));
@@ -9325,6 +9332,18 @@ impl SymbolicMemory {
                 .initialized
                 .record(&pointer, value.byte_width());
         }
+        // A whole value of unknown size leaves none of its block unwritten.
+        if !self.heap.uninitialized_objects.is_empty()
+            && self.declares_whole_value(&pointer, value.program_type())
+        {
+            let written: Vec<_> = self
+                .unwritten_objects_in_block(&pointer.base)
+                .map(|(object, _)| object.clone())
+                .collect();
+            for object in &written {
+                self = self.without_uninitialized_object(object);
+            }
+        }
         if let Some(class) = effective_type
             && matches!(pointer.base, AddressBase::Heap(_))
         {
@@ -10941,6 +10960,56 @@ impl SymbolicMemory {
         block: &AddressBase,
     ) -> Option<&AllocationSize> {
         self.blocks.get(block).map(MemoryBlock::allocation_size)
+    }
+
+    /// Whether `start` is where a block declared for one value of a type of
+    /// unknown size begins, and `ty` is that type.
+    fn declares_whole_value(&self, start: &Address, ty: ProgramType) -> bool {
+        matches!(ty, ProgramType::Parameter(parameter) if parameter.has_abstract_size())
+            && start.offset.as_const() == Some(0)
+            && self
+                .blocks
+                .get(&start.base)
+                .is_some_and(|block| block.declared_scalar_type == Some(ty))
+    }
+
+    /// Whether `at` is in a block declared for one value of a type of unknown
+    /// size.
+    pub(in crate::kernel) fn is_in_whole_value_block(&self, at: &Address) -> bool {
+        self.blocks
+            .get(&at.base)
+            .and_then(|block| block.declared_scalar_type)
+            .is_some_and(|ty| {
+                self.declares_whole_value(&at.with_offset(AddressOffset::constant(0)), ty)
+            })
+    }
+
+    /// Whether `at` is in a block declared for one value of a type whose size
+    /// is not known, and the block holds one, so all its bytes are written. A
+    /// store writes such a value whole, and the record of it covers its first
+    /// bytes. A call can leave any part of it unwritten since, which the
+    /// block's unwritten objects say.
+    pub(in crate::kernel) fn holds_whole_value(&self, at: &Address) -> bool {
+        if at.offset.as_const().is_none_or(|offset| offset < 0) {
+            return false;
+        }
+        let start = &at.with_offset(AddressOffset::constant(0));
+        let Some(ty @ ProgramType::Parameter(parameter)) = self
+            .blocks
+            .get(&start.base)
+            .and_then(|block| block.declared_scalar_type)
+        else {
+            return false;
+        };
+        self.declares_whole_value(start, ty)
+            && self
+                .unwritten_objects_in_block(&start.base)
+                .next()
+                .is_none()
+            && (self.has_initialized_bytes_at(start, parameter.cell_width())
+                || self
+                    .known_value(start)
+                    .is_some_and(|value| value.program_type() == ty))
     }
 
     pub(in crate::kernel) fn is_loadable_concretely(
@@ -14874,6 +14943,70 @@ fn local_block_entries<'a, K: BlockKeyed, V>(
 #[cfg(test)]
 mod initialization_record_tests {
     use super::*;
+
+    /// `t: T` in a block of its own, and another value of `T`.
+    pub(super) fn unknown_size_value(name: &str) -> (Address, SymbolicMemory, ProgramValue) {
+        let algebraic_type = crate::kernel::AlgebraicType::parameter("T".into());
+        let ty = ProgramType::Parameter(crate::kernel::TypeParameterName::of(&algebraic_type));
+        let start = SymbolicMemory::local_pointer(name);
+        let memory = SymbolicMemory::new().with_classed_scalar_block(
+            start.base.clone(),
+            crate::kernel::ABSTRACT_VALUE_WIDTH,
+            ty,
+            None,
+        );
+        let value = ProgramValue::Parameter(Box::new(crate::kernel::AlgebraicTerm {
+            algebraic_type,
+            node: crate::kernel::AlgebraicTermNode::Variable(Variable(72_000)),
+        }));
+        (start, memory, value)
+    }
+
+    /// The first eight bytes of a value of unknown size say nothing about the
+    /// rest: a call can leave those unwritten.
+    #[test]
+    fn a_partly_unwritten_value_of_unknown_size_is_not_whole() {
+        let (start, memory, value) = unknown_size_value("whole");
+        let (other, _, _) = unknown_size_value("other");
+        assert!(!memory.holds_whole_value(&start));
+        let stored = memory.clone().store(start.clone(), value.clone());
+        assert!(stored.holds_whole_value(&start));
+        assert!(stored.holds_whole_value(&start.offset_by_bytes(9)));
+        assert!(!stored.holds_whole_value(&start.with_offset(AddressOffset::constant(-1))));
+        let recorded = memory.with_initialized_object(&start, 8);
+        assert!(recorded.holds_whole_value(&start));
+        for written in [stored, recorded] {
+            for (at, size) in [
+                (0, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN),
+                (8, 8),
+                (8, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN),
+                (100, 1),
+            ] {
+                let partial = written
+                    .clone()
+                    .with_uninitialized_object(start.offset_by_bytes(at), size);
+                assert!(!partial.holds_whole_value(&start), "{at} {size}");
+                // Eight written bytes do not fill it, and a whole value does.
+                assert!(
+                    !partial
+                        .clone()
+                        .with_initialized_object(&start, 8)
+                        .holds_whole_value(&start),
+                    "{at} {size}"
+                );
+                let filled = partial.store(start.clone(), value.clone());
+                assert!(filled.holds_whole_value(&start), "{at} {size}");
+            }
+            // Another value's unwritten bytes are not this one's.
+            let elsewhere = written.with_uninitialized_object(other.clone(), 8);
+            assert!(elsewhere.holds_whole_value(&start));
+            assert!(
+                elsewhere
+                    .store(start.clone(), value.clone())
+                    .may_read_uninitialized_object(&other, 1)
+            );
+        }
+    }
 
     #[test]
     fn unwritten_output_keeps_forgotten_external_input_fields_initialized() {
