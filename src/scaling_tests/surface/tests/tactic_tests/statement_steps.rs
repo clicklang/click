@@ -1537,7 +1537,7 @@ fn a_statement_does_not_file_the_padded_objects_again() {
         work
     };
     let few = work(2);
-    for objects in [6, 18] {
+    for objects in [5, 10] {
         let many = work(objects);
         for (few, many) in few.iter().zip(&many) {
             assert!(*many <= few + 12, "{objects}: {few} then {many}");

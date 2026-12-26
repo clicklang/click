@@ -4747,6 +4747,269 @@ fn charon_vectors_transfer_each_element_once() {
 }
 
 #[cfg(not(feature = "fast-gate"))]
+const RETURNED_ELEMENTS: &str =
+    include_str!("../design/charon-trial/returned-elements/slots.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon and compiler diagnostics for returned references"]
+fn charon_returned_vector_loans_require_a_single_live_origin() {
+    const ORIGIN: &str = "a returned reference must forward a single loan";
+    for (source, diagnostic) in [
+        // Valid Rust with no single supported loan and argument map.
+        (
+            "pub fn choose(v: &Vec<u32>, i: usize, j: usize, flag: bool) -> &u32 {
+                 if flag { &v[i] } else { &v[j] }
+             }",
+            ORIGIN,
+        ),
+        (
+            "pub fn next(v: &mut Vec<u32>, i: usize) -> &mut u32 { &mut v[i + 1] }",
+            ORIGIN,
+        ),
+        ("pub fn identity(v: &u32) -> &u32 { v }", ORIGIN),
+        // Rustc checks lifetime and aliasing before import.
+        (
+            "pub fn bad<'a>(v: Vec<u32>, i: usize) -> &'a u32 { &v[i] }",
+            "cannot return value referencing function parameter",
+        ),
+        (
+            "fn slot(v: &mut Vec<u32>, i: usize) -> &mut u32 { &mut v[i] }
+             pub fn bad(v: &mut Vec<u32>, i: usize) {
+                 let first = slot(v, i);
+                 let second = slot(v, i);
+                 *first = *second;
+             }",
+            "cannot borrow `*v` as mutable more than once",
+        ),
+        (
+            "fn slot(v: &Vec<u32>, i: usize) -> &u32 { &v[i] }
+             pub fn bad(v: &mut Vec<u32>, i: usize) -> u32 {
+                 let r = slot(v, i);
+                 v.push(3);
+                 *r
+             }",
+            "cannot borrow `*v` as mutable because it is also borrowed as immutable",
+        ),
+    ] {
+        let error = Project::new(source).refresh().unwrap_err();
+        assert!(error.contains(diagnostic), "{source}: {error}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust returned element loans and negative contracts"]
+fn charon_returned_vector_loans_keep_their_origin_and_authority() {
+    use click::surface::ClickErrorKind::{Proof, Syntax};
+    let p = Project::from_fixture("design/charon-trial/returned-elements");
+    fs::write(p.root.join("borrow.click"), RETURNED_ELEMENTS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(RETURNED_ELEMENTS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    const BOUND: &str = "requires i < v.len();";
+    for (function, before, after, kind, reason) in [
+        // Bounds are obligations at each boundary, including a literal in a wrapper.
+        ("element", BOUND, "", Proof, "Vec::index<"),
+        ("element_mut", BOUND, "", Proof, "Vec::index_mut<"),
+        ("forward", BOUND, "", Proof, "returned_elements::element<"),
+        ("take", BOUND, "", Proof, "returned_elements::element_mut<"),
+        ("occupied", BOUND, "", Proof, "returned_elements::element<"),
+        (
+            "first_mut",
+            "requires 0u64 < v.len();",
+            "",
+            Proof,
+            "returned_elements::at_mut",
+        ),
+        (
+            "element",
+            "ensures *result == v[i];",
+            "ensures *result != v[i];",
+            Proof,
+            "ensures *result !=",
+        ),
+        (
+            "element_mut",
+            "ensures *result == old(v[i]);",
+            "ensures *result != old(v[i]);",
+            Proof,
+            "ensures *result != old(",
+        ),
+        // A header alone cannot grant access to its buffer.
+        (
+            "element",
+            BOUND,
+            "views *v; requires i < v.len();",
+            Proof,
+            "views Vec<",
+        ),
+        (
+            "slot_mut",
+            "requires n < items.len();",
+            "owns *items; requires n < items.len();",
+            Proof,
+            "owns Vec<",
+        ),
+        (
+            "take",
+            BOUND,
+            "owns *v; requires i < v.len();",
+            Proof,
+            "owns Vec<",
+        ),
+        (
+            "occupied",
+            BOUND,
+            "views *v; requires i < v.len();",
+            Proof,
+            "views Vec<",
+        ),
+        // A shared view grants neither a write nor a fresh owner.
+        (
+            "take",
+            BOUND,
+            "views *v; views Vec<Option<Box<T>>>(*v); requires i < v.len();",
+            Proof,
+            "owns v[",
+        ),
+        (
+            "occupied",
+            BOUND,
+            "views *v; views Vec<Option<Box<T>>>(*v); produces Vec<Option<Box<T>>>(*v); requires i < v.len();",
+            Proof,
+            "owns Vec<",
+        ),
+        // Taking a slot replaces its old value and transfers the option once.
+        (
+            "take",
+            "ensures v[i] == Option<Box<T>>::None;",
+            "ensures v[i] == old(v[i]);",
+            Proof,
+            "ensures click::rust::vec::get(*v, i) ==",
+        ),
+        (
+            "take",
+            BOUND,
+            "produces Option<Box<T>>(result); produces Option<Box<T>>(result); requires i < v.len();",
+            Proof,
+            "must return `Option<Box<T>>(result)`",
+        ),
+        // The loan follows its actual input and the saved index.
+        (
+            "second",
+            "ensures *result == b[i];",
+            "requires i < _a.len(); ensures *result == _a[i];",
+            Proof,
+            "click::rust::vec::get(*_a, i)",
+        ),
+        (
+            "snapshot",
+            "ensures v[old(i)] == x;",
+            "ensures v[j] == x;",
+            Proof,
+            "click::rust::vec::get(*v, j) == x",
+        ),
+        (
+            "read",
+            "result == old(*b)",
+            "result == other",
+            Proof,
+            "if result == other",
+        ),
+        (
+            "touch",
+            "ensures **result == 7u32;",
+            "ensures **result == 3u32;",
+            Proof,
+            "ensures **result == 3u32",
+        ),
+        // A write before return invalidates the previous payload.
+        (
+            "changed",
+            "have **ptr == 7u32;",
+            "unfold(Box<u32>(*ptr));\n    have *p == 3u32;\n    fold(Box<u32>(*ptr));",
+            Proof,
+            "could not establish `*p == 3u32`",
+        ),
+        // The implicit contract does not make these keywords available to a body.
+        (
+            "element",
+            BOUND,
+            "views *v; views Vec<T>(*v) as backing; projects element_view<Vec<T>, T>(result, old(*v)) from backing; requires i < v.len();",
+            Syntax,
+            "projects requires an assumed function interface",
+        ),
+        (
+            "element_mut",
+            BOUND,
+            "moves_out T(*result); requires i < v.len();",
+            Syntax,
+            "moves_in and moves_out require an assumed function interface",
+        ),
+    ] {
+        let head = format!("fn returned_elements::{function}");
+        let mut invalid = RETURNED_ELEMENTS.to_string();
+        let start = invalid.find(&head).unwrap();
+        let body = invalid[start..].split("\nfn ").next().unwrap();
+        let at = start + body.find(before).unwrap();
+        invalid.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid returned loan must fail");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(error.kind(), kind, "{function}: {report}");
+        assert!(report.contains(reason), "{function}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust returned element loan certificates"]
+fn charon_returned_vector_loan_proofs_expand_and_replay() {
+    replay_rust_functions(
+        "returned-elements",
+        RETURNED_ELEMENTS,
+        &[
+            "element",
+            "element_mut",
+            "take",
+            "occupied",
+            "slot",
+            "slot_mut",
+            "forward",
+            "forward_mut",
+            "take_if_full",
+            "read",
+            "update",
+            "snapshot",
+            "dual",
+            "bypass",
+            "edit_cell",
+            "read_cell",
+            "flag",
+            "extract",
+            "touch",
+            "changed",
+            "first",
+            "at_mut",
+            "first_mut",
+            "replace_first",
+            "inspect",
+            "inspect_then_write",
+            "second",
+            "second_read",
+            "choose_mut",
+            "update_right",
+            "set",
+            "set_again",
+            "take_next",
+        ],
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
 const BORROWED_VECTORS: &str = include_str!("../design/charon-trial/borrowed-vectors/slots.click");
 
 #[test]

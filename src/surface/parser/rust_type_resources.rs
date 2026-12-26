@@ -539,27 +539,14 @@ impl Writer<'_> {
                 index = semicolon + 1;
                 continue;
             }
-            let access = match &source[index].0 {
-                Token::Ident(word)
-                    if matches!(
-                        word.as_str(),
-                        "owns"
-                            | "views"
-                            | "consumes"
-                            | "produces"
-                            | "projects"
-                            | "moves_in"
-                            | "moves_out"
-                    ) =>
-                {
-                    Some(word.clone())
-                }
-                _ => None,
-            };
+            let access = &source[index].0;
+            let resource_clause = matches!(access, Token::RustLoanMove)
+                || matches!(access, Token::Ident(word) if matches!(word.as_str(),
+                    "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out"));
             // A clause, `consumes Wrap<T>(w);`: the resources of what the
             // value owns, each with the clause's access; nothing for a value
             // that owns nothing.
-            if let Some(access) = &access
+            if resource_clause
                 && let Some((owned, open)) = self.application(source, index + 1)
                 && matches!(owned, Owned::Nothing | Owned::Fields(_))
                 && let Some(close) = matching(source, open)
@@ -583,7 +570,7 @@ impl Writer<'_> {
                     let Some(resource) = self.resource(&leaf) else {
                         continue;
                     };
-                    output.push((Token::Ident(access.clone()), position.clone()));
+                    output.push((access.clone(), position.clone()));
                     output.push((Token::Ident(resource), position.clone()));
                     output.push((Token::LParen, position.clone()));
                     for _ in 0..fields.len() {
