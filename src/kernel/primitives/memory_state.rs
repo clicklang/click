@@ -6480,19 +6480,9 @@ impl SymbolicMemory {
         let mut visited = 0usize;
         let found = candidates
             .entries(&self.heap.deallocated_allocations)
-            .find(|(base, size)| {
+            .find(|(base, _)| {
                 visited += 1;
                 heap_allocation_may_contain_pointer(base, pointer, assumptions)
-                    // The block may start at a place written from `pointer`.
-                    || pointer
-                        .offset_from_base(base)
-                        .and_then(|distance| distance.as_const())
-                        .is_some_and(|distance| {
-                            distance >= 0
-                                && size
-                                    .constant_bytes()
-                                    .is_none_or(|size| distance < i64::from(size))
-                        })
             })
             .map(|(base, _)| base.clone());
         crate::instrumentation::record_deterministic_work(visited);

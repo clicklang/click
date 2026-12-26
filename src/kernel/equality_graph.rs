@@ -1417,19 +1417,6 @@ impl EqualityGraph {
                 state.terms.retain_freed_address(number, base);
                 state.freed_by_number = true;
             }
-            // A block may start a constant distance from the argument its owner
-            // names it by. A name equal to that argument is found through it.
-            if base.base == AddressBase::ExternalArgument
-                && let (Some(stem), constant) =
-                    crate::kernel::primitives::offset_stem_and_constant(&base.offset)
-                && constant != 0
-            {
-                let argument = base.with_offset(stem.clone());
-                let id = state.register_pointer_address(&argument);
-                if state.terms.freed_address(id).is_none() {
-                    state.terms.retain_freed_address(id, &argument);
-                }
-            }
             // Every external argument shares one block.
             if base.base != AddressBase::ExternalArgument {
                 let (root, _) = state.find(&base.base);
