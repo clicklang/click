@@ -33040,7 +33040,7 @@ fn long_operator_chains_expand_within_the_parser_nesting_limit() {
         let sources = [("id.c", "unsigned id(unsigned x) { return x; }")];
         let expanded = crate::surface::claim_labels::expand_claim(&contract, &sources, "} ‸by");
         let body = expanded.split("} by {").nth(1).expect("the expanded proof");
-        assert!(body.contains(&chain), "{expanded}");
+        assert!(!body.contains("(((("), "{expanded}");
         verify_c_sources(&expanded, &sources).unwrap();
     }
 }
