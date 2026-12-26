@@ -5027,6 +5027,26 @@ fn a_range_over_a_function_pointer_is_a_type_error() {
 }
 
 #[test]
+fn a_requirement_that_overflows_a_held_bound_is_a_contract_error() {
+    let c = "int f(int *n, int *d) { return 0; }\n";
+    let source = r#"verifying "f.c";
+        resource counted(n: int32*, d: int32*) {
+            owns *n;
+            owns d[0..2 + 0 * (*n + 1)];
+        }
+        int32 f(int32* n, int32* d) {
+            owns counted(n, d);
+            requires *n == 2147483647;
+            ensures result == 0;
+        }
+    "#;
+    let error = verify_c_sources(source, &[("f.c", c)]).unwrap_err();
+    let report = error.concise_report();
+    assert!(report.starts_with("contract error:"), "{report}");
+    assert!(report.contains("signed overflow"), "{report}");
+}
+
+#[test]
 fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
     // Selecting a function for verification walks the calls it requires. A
     // contract for a prototype-only function, and a call to one with no

@@ -1390,6 +1390,16 @@ impl ContractEntryRefusal {
         }
     }
 
+    /// The same refusal, with what was being done said before it.
+    pub fn with_context(self, prefix: &str) -> Self {
+        let say = |message| format!("{prefix}: {message}");
+        match self {
+            Self::InvalidResource(message) => Self::InvalidResource(say(message)),
+            Self::Internal(message) => Self::Internal(say(message)),
+            Self::Unsupported(message) => Self::Unsupported(say(message)),
+        }
+    }
+
     pub(crate) fn into_runtime_error(self) -> RuntimeError {
         match self {
             Self::InvalidResource(message) => RuntimeError::InvalidContractResource(message),
@@ -1426,6 +1436,20 @@ impl ContractEntryRefusal {
             | AuthorityCountNeedsOwnership => Self::InvalidResource(message),
             _ => Self::Internal(message),
         }
+    }
+}
+
+impl std::fmt::Display for ContractEntryRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::InvalidResource(message) | Self::Internal(message) | Self::Unsupported(message)) =
+            self;
+        f.write_str(message)
+    }
+}
+
+impl From<ContractEntryRefusal> for String {
+    fn from(refusal: ContractEntryRefusal) -> Self {
+        refusal.into_message()
     }
 }
 

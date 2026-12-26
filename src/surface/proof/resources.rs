@@ -578,7 +578,9 @@ pub(super) fn materialize_folded_composite_resource_cells(
         spec_definitions,
         assumptions,
     )
-    .map_err(|message| ClickError::new(format!("`{claim_label}` setup failed: {message}")))?;
+    .map_err(|refusal| {
+        contract_entry_refusal(refusal).with_context(format!("`{claim_label}` setup failed"))
+    })?;
     state.keep_memory_of(&naming_state);
     Ok(state)
 }
@@ -588,7 +590,7 @@ fn name_folded_composite_resource_cells(
     state: &ExecutionState,
     spec_definitions: SpecDefinitions<'_>,
     assumptions: &PureFactContext,
-) -> Result<ExecutionState, String> {
+) -> Result<ExecutionState, crate::kernel::ContractEntryRefusal> {
     // Clause evaluation uses just the memory view and the caller's point.
     let mut naming_state = ExecutionState::at_state(state);
     for resource in state.resources().facts() {
@@ -623,7 +625,9 @@ fn name_folded_composite_resource_cells(
             resource_environment,
             spec_definitions,
         )
-        .map_err(|error| error.raw_summary().to_string())?;
+        .map_err(|error| {
+            crate::kernel::ContractEntryRefusal::Internal(error.raw_summary().to_string())
+        })?;
         let (memory, _) = instantiate_composite_resource_body_from_definition(
             name,
             resource.resource(),
@@ -884,11 +888,14 @@ pub(super) fn project_initial_composite_resource_cores(
             composite_body,
             compiled,
             &state,
-            &assumptions.clone().assume_entry_clause_spans().assume_held_resource_domains(),
-    )
-        .map_err(|message| {
-            ClickError::new(format!(
-                "`{claim_label}` setup failed: could not project composite resource core `{name}`: {message}"
+            &assumptions
+                .clone()
+                .assume_entry_clause_spans()
+                .assume_held_resource_domains(),
+        )
+        .map_err(|refusal| {
+            contract_entry_refusal(refusal).with_context(format!(
+                "`{claim_label}` setup failed: could not project composite resource core `{name}`"
             ))
         })?;
         let viewed_contained_resources = contained_resources
@@ -1678,7 +1685,8 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         &available_pure_facts
             .assumptions()
             .clone()
-            .assume_entry_clause_spans(),
+            .assume_entry_clause_spans()
+            .assume_held_resource_domains(),
     )?;
     for (contained, lowered) in composite_body.contains().iter().zip(children) {
         if matches!(contained, ResourceClause::Iterated(_)) {
@@ -2424,12 +2432,18 @@ fn instantiate_composite_resource_body_from_definition(
     compiled: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<(SymbolicMemory, ResourceContext), String> {
-    // The composite is held, so its fold showed the body's clauses.
-    let established = assumptions.clone().assume_entry_clause_spans();
+) -> Result<(SymbolicMemory, ResourceContext), crate::kernel::ContractEntryRefusal> {
+    // The composite is held, so its fold showed the body's clauses, and that
+    // their operands are defined.
+    let established = assumptions
+        .clone()
+        .assume_entry_clause_spans()
+        .assume_held_resource_domains();
     let children =
         crate::kernel::lower_composite_resource_contained(composite, compiled, state, &established)
-            .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;
+            .map_err(|refusal| {
+                refusal.with_context(&format!("could not lower resource `{name}` body"))
+            })?;
     let naming_point = state.program_point();
     let mut memory = state.memory().clone();
     let mut resources = ResourceContext::new();
@@ -2442,7 +2456,7 @@ fn instantiate_composite_resource_body_from_definition(
             composite_body.names_plain_scalar_body_at_entry(),
             assumptions,
         )
-        .map_err(|error| error.message)?;
+        .map_err(|error| crate::kernel::ContractEntryRefusal::Internal(error.message))?;
         resources = resources.unchecked_with_fact(child);
     }
     Ok((memory, resources))
@@ -4232,7 +4246,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 &post_state,
                 pure_facts.assumptions(),
             )
-            .map_err(refuse)?
+            .map_err(|refusal| refuse(refusal.into()))?
         };
         let mut written_contained = Vec::new();
         for (source, mut lowered) in contained_clauses.iter().zip(children) {

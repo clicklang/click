@@ -7885,6 +7885,18 @@ pub(super) fn evaluate_loop_effect_segment_value_retained(
     .map(|(value, _)| value))
 }
 
+/// Undefined behavior of the arithmetic on values already read. No cell another
+/// clause supplies makes such an operation defined.
+fn is_undefined_arithmetic(undefined: &UndefinedBehavior) -> bool {
+    matches!(
+        undefined,
+        UndefinedBehavior::SignedOverflow
+            | UndefinedBehavior::SignedDivisionOverflow(_)
+            | UndefinedBehavior::DivisionByZero
+            | UndefinedBehavior::InvalidShift
+    )
+}
+
 fn evaluate_loop_effect_segment_value_retained_capturing(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -7913,15 +7925,8 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
         && !assumptions.owes_clause_places()
     {
         paths.retain(|path| {
-            !matches!(
-                path.outcome,
-                ExpressionOutcome::UndefinedBehavior(
-                    UndefinedBehavior::SignedOverflow
-                        | UndefinedBehavior::SignedDivisionOverflow(_)
-                        | UndefinedBehavior::DivisionByZero
-                        | UndefinedBehavior::InvalidShift
-                )
-            )
+            !matches!(&path.outcome, ExpressionOutcome::UndefinedBehavior(undefined)
+                if is_undefined_arithmetic(undefined))
         });
     }
     // An endpoint the facts do not keep defined splits into its defined value
@@ -8011,10 +8016,11 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
                 "{label} produced undefined behavior: {}",
                 undefined_behavior.description()
             ),
-            undefined_behavior: matches!(
-                undefined_behavior,
-                UndefinedBehavior::SubobjectAccess { .. }
-            ),
+            undefined_behavior: is_undefined_arithmetic(&undefined_behavior)
+                || matches!(
+                    undefined_behavior,
+                    UndefinedBehavior::SubobjectAccess { .. }
+                ),
         })),
         ExpressionOutcome::RuntimeError(error) => {
             if let RuntimeError::MissingResource { resource } = &error {

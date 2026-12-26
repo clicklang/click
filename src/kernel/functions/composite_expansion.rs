@@ -991,9 +991,11 @@ pub fn lower_composite_resource_contained(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<Vec<ResourceFact>, String> {
+) -> Result<Vec<ResourceFact>, crate::kernel::ContractEntryRefusal> {
+    use crate::kernel::ContractEntryRefusal;
     let (definition, mut state) =
-        bind_composite_resource_body(composite, definitions, state, assumptions)?;
+        bind_composite_resource_body(composite, definitions, state, assumptions)
+            .map_err(ContractEntryRefusal::Internal)?;
     let Resource::Composite { name, .. } = composite else {
         unreachable!("the parameters were bound for a composite");
     };
@@ -1002,6 +1004,12 @@ pub fn lower_composite_resource_contained(
         .clone()
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads();
+    let member = |index| {
+        format!(
+            "could not evaluate member {} of composite `{name}`",
+            index + 1
+        )
+    };
     let mut budget = ExecutionBudget::beside_live_state();
     let mut children = Vec::with_capacity(definition.contains().len());
     for (index, contained) in definition.contains().iter().enumerate() {
@@ -1019,18 +1027,8 @@ pub fn lower_composite_resource_contained(
         } else {
             evaluate_function_resource_spec(&state, contained, assumptions, &mut budget)
         }
-        .map_err(|limit| {
-            format!(
-                "could not evaluate member {} of composite `{name}`: {limit:?}",
-                index + 1
-            )
-        })?
-        .map_err(|error| {
-            format!(
-                "could not evaluate member {} of composite `{name}`: {error}",
-                index + 1
-            )
-        })?;
+        .map_err(|limit| ContractEntryRefusal::from_limit(&member(index), limit))?
+        .map_err(|error| ContractEntryRefusal::from_resource_error(&member(index), &error))?;
         state.resources = state
             .resources
             .clone()

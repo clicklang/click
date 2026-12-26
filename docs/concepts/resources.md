@@ -1132,6 +1132,13 @@ Loads on the call path are the same uninterpreted reads the syntactic
 comparison relies on; the ordinary contract proof remains responsible for
 the actual resource the call receives.
 
+A range bound in a body may be undefined for some values, as `*n + 1` in
+`owns d[0..*n + 1]` is when `*n` is the largest `int32`. Folding the resource
+shows the bound defined, so holding, viewing or unfolding it owes nothing more.
+Folding it again shows the bound again: state what keeps it defined as a `fact`
+of the body, such as `fact *n <= 5`, or prove it before the `fold`
+([a held range's bound](https://github.com/clicklang/click/blob/master/mdtests/a_held_range_bound_was_shown_defined_by_its_fold.md)).
+
 When code needs the contained owned resources, use `unfold(resource)`. When
 the proof has rebuilt the body, use `fold(resource)`:
 
