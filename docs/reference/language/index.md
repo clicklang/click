@@ -2656,12 +2656,13 @@ is refused wherever it is written
 (`mdtests/an_abstract_resource_does_not_contain_memory.md`), and so is one whose
 container is a declared resource that owns only abstract ones
 (`mdtests/a_resource_of_abstract_resources_does_not_contain_memory.md`). A
-clause may not rely on that separation failing either: `separate(box(c),
-memory(p[0..1]))` is refused under `not`, in an `implies` premise and in a
-condition
-(`mdtests/a_contract_cannot_deny_an_abstract_resource_s_separation.md`), while
-`not separate(box(c), lib(c))` is accepted when `lib` holds an abstract resource
-(`mdtests/a_resource_is_not_separate_from_what_it_holds.md`). A library handle that keeps a caller's memory owns it by the clause above
+clause may not rely on such a separation failing either. `separate` of abstract
+resources means held side by side, so two of the same one, `box(c)` and
+`box(c)`, are separate when both are held. A `separate` with a side that names no
+memory is refused under `not`, in an `implies` premise and in a condition
+(`mdtests/a_contract_cannot_deny_an_abstract_resource_s_separation.md`,
+`mdtests/two_of_an_abstract_resource_are_separate.md`). A
+library handle that keeps a caller's memory owns it by the clause above
 (`mdtests/an_abstract_resource_keeps_the_memory_it_owns.md`). A declared
 resource holds what its body says and nothing else: a trusted contract that puts
 other memory in one is false, and Click does not refuse it when the body names

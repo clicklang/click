@@ -30,5 +30,5 @@ int32 f(int32 c, int32* a) {
 ```
 
 ```expect
-fail: `lib` names no memory, so it is always separate from this resource
+fail: `lib` names no memory, so it is separate from every resource held beside it
 ```

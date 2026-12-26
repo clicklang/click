@@ -2556,29 +2556,21 @@ impl AnnotationLowerer<'_> {
         parent: &SpecResource,
         child: &SpecResource,
     ) -> Result<(), String> {
-        let resources = self.spec_definitions.resources;
-        let empty = |name: &str| resources.is_some_and(|resources| resources.names_no_memory(name));
         let parents = star_leaves(parent);
         let token = parents.iter().find_map(|parent| match parent {
             SpecResource::Token { name, .. } => Some(name),
             _ => None,
         });
         // A defined resource holds the tokens of its body, but no memory.
-        let nameless = parents
-            .iter()
-            .map(|parent| match parent {
-                SpecResource::Token { name, .. } => Some(name),
-                SpecResource::Composite { name, .. } if empty(name) => Some(name),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
-            .and_then(|names| names.first().copied());
+        let nameless = self.first_name_without_memory(parent);
         let holder = star_leaves(child)
             .into_iter()
             .filter(|child| !parents.contains(child))
             .find_map(|child| match child {
                 SpecResource::Memory { .. } | SpecResource::Iterated { .. } => token.or(nameless),
-                SpecResource::Composite { name, .. } if resources.is_some() && !empty(name) => {
+                SpecResource::Composite { name, .. }
+                    if self.spec_definitions.resources.is_some() && !self.names_no_memory(name) =>
+                {
                     token.or(nameless)
                 }
                 SpecResource::Composite { .. } | SpecResource::Token { .. } => token,
@@ -2593,51 +2585,48 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    /// A resource that names no memory is separate from every one that holds
-    /// no abstract resource, so a clause that relies on that failing, as
-    /// `not separate(token(x), memory(p[0..1]))` does, says that the token
-    /// contains the memory. `contains` spelled so is refused with it.
+    /// Resources held side by side are separate, two of the same abstract one
+    /// included, and one that names no memory is separate from every range. So
+    /// its separation can always be had, and a clause that relies on that
+    /// failing, as `not separate(token(x), memory(p[0..1]))` does, would
+    /// contradict it.
     fn refuse_denied_separation(
         &self,
         left: &SpecResource,
         right: &SpecResource,
     ) -> Result<(), String> {
-        let resources = self.spec_definitions.resources;
-        let nameless = |resource: &SpecResource| {
-            star_leaves(resource)
-                .into_iter()
-                .map(|leaf| match leaf {
-                    SpecResource::Token { name, .. } => Some(name.clone()),
-                    SpecResource::Composite { name, .. }
-                        if resources.is_some_and(|resources| resources.names_no_memory(name)) =>
-                    {
-                        Some(name.clone())
-                    }
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()
-                .and_then(|names| names.into_iter().next())
-        };
-        let only_memory = |resource: &SpecResource| {
-            star_leaves(resource).into_iter().all(|leaf| match leaf {
-                SpecResource::Memory { .. } | SpecResource::Iterated { .. } => true,
-                SpecResource::Composite { name, .. } => {
-                    resources.is_some_and(|resources| resources.holds_no_token(name))
-                }
-                _ => false,
-            })
-        };
-        let name = nameless(left)
-            .filter(|_| only_memory(right))
-            .or_else(|| nameless(right).filter(|_| only_memory(left)));
-        match name {
+        match self
+            .first_name_without_memory(left)
+            .or_else(|| self.first_name_without_memory(right))
+        {
             Some(name) => Err(format!(
-                "`{name}` names no memory, so it is always separate from this resource, and a \
-                 clause cannot rely on the opposite. To keep memory in an abstract resource, \
-                 give it a field and write `owns p[0..1];` after it"
+                "`{name}` names no memory, so it is separate from every resource held beside it, \
+                 and a clause cannot rely on the opposite. To keep memory in an abstract \
+                 resource, give it a field and write `owns p[0..1];` after it"
             )),
             None => Ok(()),
         }
+    }
+
+    /// The first resource of a conjunction that names no memory, when none of
+    /// them does.
+    fn first_name_without_memory<'r>(&self, resource: &'r SpecResource) -> Option<&'r String> {
+        star_leaves(resource)
+            .into_iter()
+            .map(|leaf| match leaf {
+                SpecResource::Token { name, .. } => Some(name),
+                SpecResource::Composite { name, .. } if self.names_no_memory(name) => Some(name),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .and_then(|names| names.first().copied())
+    }
+
+    /// Whether `name` is a declared resource whose body names no memory.
+    fn names_no_memory(&self, name: &str) -> bool {
+        self.spec_definitions
+            .resources
+            .is_some_and(|resources| resources.names_no_memory(name))
     }
 
     /// Lower an elaborated resource subject.
