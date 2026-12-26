@@ -3345,3 +3345,4 @@ generated in resource bodies. Speed not measured.
 - 22:01 (real, 12-26): check-in 22:01; next ~22:57. 8f22891d8f both checks ok (text 00acc25b01), gate 9,520/11,278 clean. No own PR open.
 - 22:03 (real, 12-26): 393 final: gate exit 0 on 38480096d4, rbtree same as master, 0 false. ASKED USER (3): 393 open+merge; Clippy repair 49a29d0ec2; speed fix 8f22891d8f once gate passes. 386/389 repair works on first shapes.
 - 22:04 (real, 12-26): cJSON 38480096d4 vs eb327563: 33/33, work -3.4% (168.89M->163.17M). Lane 1 now 8f22891d8f, then 49a29d0ec2.
+- 22:04 (real, 12-26): lane 19: 8f22891d8f repairs none of 6 rbtree proofs but o[j] after 8 calls 302k (953k before, refused on master). Totals 38480096 vs eb327563: rbtree -9.7%, C++ -12.0%, examples -6.5%, Rust +8.3% (longer slots proof); dearer: detachable-buffer +109%, concurrency-fork-join +36%. Building #8062 for cause.
