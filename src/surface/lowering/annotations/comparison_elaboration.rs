@@ -3551,7 +3551,27 @@ impl Elaborator<'_> {
         operand: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<String> {
-        match self.contract_expression_click_type(operand, typing)? {
+        // A lowering context can lack the Click type of a program name whose
+        // declaration is in scope. The declared type answers alike there.
+        let declared = || {
+            let mut read = operand;
+            while let SyntaxTerm::Old(inner)
+            | SyntaxTerm::At {
+                expression: inner, ..
+            } = read
+            {
+                read = inner;
+            }
+            let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = read else {
+                return None;
+            };
+            let ty = self.program_name_type(name.clone(), typing)?;
+            Some(ClickType::Program(InterfaceType::from(ty)))
+        };
+        match self
+            .contract_expression_click_type(operand, typing)
+            .or_else(declared)?
+        {
             ClickType::Algebraic(AlgebraicTypeApplication {
                 rigid: true, name, ..
             })

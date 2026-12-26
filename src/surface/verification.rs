@@ -6215,6 +6215,12 @@ pub(in crate::surface) fn build_function_environment(
                 .with_context(format!("could not lower the generic interface `{name}`"))
                 .at_declaration(name)
         })?;
+        if !function.opaque_contract_supported() {
+            return Err(crate::surface::lowering::opaque_contract_refusal(
+                name,
+                generic_interface_abstract_type_context(name),
+            ));
+        }
         let argument_values = arguments
             .iter()
             .map(|argument| match argument {
