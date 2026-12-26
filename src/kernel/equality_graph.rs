@@ -1759,19 +1759,6 @@ impl EqualityGraph {
         Some(base.with_offset(AddressOffset::add(base.offset.clone(), displacement)))
     }
 
-    pub(in crate::kernel) fn pointer_merges(&self) -> Vec<PointerClassMerge> {
-        let state = self.state.lock().expect("equality graph");
-        let mut cursor = state.merge_history.as_ref();
-        let mut merges = Vec::new();
-        while let Some(node) = cursor {
-            crate::instrumentation::record_deterministic_work(1);
-            merges.push(node.merge.clone());
-            cursor = node.parent.as_ref();
-        }
-        merges.reverse();
-        merges
-    }
-
     /// A contradiction maintained as typed classes merge: unequal scalar
     /// constants, including through model getters, or two constructors of
     /// one model class. No term registration or fact scan.
@@ -3299,30 +3286,19 @@ impl EqualityGraph {
         state.parent.contains_key(block) || state.members.contains_key(block)
     }
 
-    /// The affine class containing one selected base, without rebuilding
-    /// unrelated admitted merges. Used only for a disposable cold resource
-    /// view; published indexes retain their incremental merge protocol.
-    pub(in crate::kernel) fn pointer_merges_for_block(
+    /// A class with exactly two blocks can supply the other written
+    /// coordinate directly. Never walk a larger class to find a spelling.
+    pub(in crate::kernel) fn sole_affine_member(
         &self,
-        block: &AddressBase,
-    ) -> Vec<PointerClassMerge> {
-        let mut state = self.state.lock().expect("equality graph");
-        state.register_blocks([block.clone()]);
-        let (kept, _) = state.find(block);
-        state
-            .members
-            .get(&kept)
-            .into_iter()
-            .flat_map(|members| members.iter())
-            .map(|(moved, delta)| {
-                crate::instrumentation::record_deterministic_work(1);
-                PointerClassMerge {
-                    moved: moved.clone(),
-                    kept: kept.clone(),
-                    moved_from_kept: delta.clone(),
-                }
-            })
-            .collect()
+        representative: &AddressBase,
+    ) -> Option<AddressBase> {
+        let state = self.state.lock().expect("equality graph");
+        let members = state.members.get(representative)?;
+        if members.len() != 1 {
+            return None;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        Some(members.iter().next()?.0.clone())
     }
 
     /// The blocks of `block`'s affine class, itself included: the blocks
@@ -5765,7 +5741,7 @@ mod tests {
                 }
                 let fork = addresses.clone();
                 drop(addresses);
-                assert_eq!(fork.pointer_merges().len() as u64, LENGTH);
+                assert_eq!(fork.class_cursor().pointers as u64, LENGTH);
                 drop(fork);
 
                 let mut comparison = None;

@@ -1546,3 +1546,44 @@ fn a_checked_resource_delta_crosses_back_from_a_temporary_fork_without_its_equal
     assert!(MemoryFrames::get(&parent.equality_graph, &output.storage).is_none());
     assert!(take().is_empty());
 }
+
+#[test]
+fn clause_supply_and_consumption_publish_only_finished_revisions_in_their_own_fork() {
+    use crate::instrumentation::memory_index::take;
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = |i: u64| Address::symbolic(Variable(896_300 + i));
+    let owner = ResourceFact::own_memory(int32_width_range(address(0), 0, 4, 1));
+    let parent = PureFactContext::new();
+    let input = ResourceContext::new_with_equalities(&parent)
+        .unchecked_with_facts([owner.clone(), view(&address(1), 0, 4)]);
+    let frame_count = |facts: &PureFactContext| {
+        facts
+            .equality_graph
+            .with_memory_frames(|frames| frames.0.len())
+    };
+    assert_eq!(frame_count(&parent), 1);
+    let branch = parent.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&address(2), &address(3)),
+        true,
+    );
+    let _ = take();
+    let supply = input
+        .fork_with_equalities(&branch)
+        .unchecked_with_facts([view(&address(2), 0, 4), view(&address(4), 0, 4)]);
+    assert_eq!(frame_count(&branch), 2);
+    assert!(MemoryFrames::get(&branch.equality_graph, &supply.storage).is_some());
+    let remaining = supply
+        .clone()
+        .without_fact_incrementally(&owner, &branch)
+        .expect("the first clause consumes its owner");
+    assert!(MemoryFrames::get(&branch.equality_graph, &remaining.storage).is_some());
+    assert!(
+        remaining
+            .concrete_read_entries(&address(3), 4, &branch)
+            .is_some_and(|entries| entries.exact())
+    );
+    assert!(!remaining.permits_memory_read(&address(0), 4, &branch));
+    assert!(input.permits_memory_read(&address(0), 4, &parent));
+    assert_eq!(frame_count(&parent), 1);
+    assert!(take().is_empty());
+}

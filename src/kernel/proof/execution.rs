@@ -11574,6 +11574,15 @@ impl ExecutionProofCore {
             )
             .ok_or("resource rewrite could not bind its successor entry state")?;
         }
+        // A scoped opening can run a statement before control returns to
+        // the outer tactic. Both the visible goal and its retained path
+        // need the checked resource delta at the opening itself.
+        let before = rewrite.before_state.resources();
+        let after = rewrite.after_state.resources();
+        after.publish_memory_changes_from(before, after_facts.assumptions());
+        if let Some(path) = &self.path_context {
+            after.publish_memory_changes_from(before, &path.facts);
+        }
         if self.evidence_state.is_some() {
             self.evidence_state = Some(rewrite.after_state.clone());
         }

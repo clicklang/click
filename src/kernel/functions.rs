@@ -19919,7 +19919,7 @@ fn checked_expand_all_composite_resource_facts_with_composites(
 ) -> Result<(ResourceContext, Vec<ResourceFact>), crate::kernel::ContractEntryRefusal> {
     use crate::kernel::ContractEntryRefusal;
     let mut opened = Vec::new();
-    let mut cached = context.clone();
+    let mut cached = context.fork_with_equalities(assumptions);
     let supports = context
         .composite_facts()
         .cloned()
@@ -21202,8 +21202,7 @@ fn evaluate_resource_clauses_in_section(
     let mut supplied: Vec<ResourceFact> = Vec::new();
     // Each successful clause extends a shared persistent prefix. Rebuilding
     // every earlier clause for each new one makes a flat contract quadratic.
-    let mut evaluation_resources = state.resources().clone();
-    evaluation_resources.capture_empty_memory_input(assumptions);
+    let mut evaluation_resources = state.resources().fork_with_equalities(assumptions);
     let mut failures: Vec<Option<RuntimeError>> = vec![None; resources.len()];
     let mut dependencies: Vec<Vec<ResourceFact>> = vec![Vec::new(); resources.len()];
     let mut waiters = ResourceClauseWaiterIndex::default();
@@ -21621,8 +21620,7 @@ pub(in crate::kernel) fn resource_clause_section_supply(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> ResourceContext {
-    let mut base = state.resources().clone();
-    base.capture_empty_memory_input(assumptions);
+    let mut base = state.resources().fork_with_equalities(assumptions);
     for fact in supplied {
         base = with_resource_clause_supply(base, fact, assumptions);
     }

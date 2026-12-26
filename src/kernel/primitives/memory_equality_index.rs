@@ -18,7 +18,7 @@ use read_intervals::ReadIntervals;
 use super::*;
 use crate::instrumentation::MemoryIndexBuild;
 use crate::kernel::equality_graph::{
-    AffineOffset, ClassCursor, EqualityGraph, PointerClassMerge, RangeClasses,
+    AffineOffset, CanonicalPointer, ClassCursor, EqualityGraph, PointerClassMerge, RangeClasses,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 
@@ -583,6 +583,36 @@ pub(super) struct PairedMemoryIndex {
     shapes: shape_points::ShapePoints,
     symbolic: symbolic::RangeSupports,
     points_initialized: bool,
+}
+
+impl PairedMemoryIndex {
+    /// Published intervals use the graph's representative. A raw frame
+    /// keeps written block coordinates. Select one such block directly,
+    /// without enumerating class members or replaying their merges.
+    fn interval_point(&self, pointer: &Address) -> Option<CanonicalPointer> {
+        let point = self.graph.canonical_pointer(pointer)?;
+        if self.points_initialized {
+            return Some(point);
+        }
+        let classes = &self.addresses.classes;
+        let block = if classes.contains_key(&pointer.base) {
+            &pointer.base
+        } else if classes.contains_key(&point.representative) {
+            return Some(point);
+        } else if classes.len() == 1 {
+            classes.iter().next()?.0
+        } else {
+            &self.graph.sole_affine_member(&point.representative)?
+        };
+        if *block == point.representative {
+            return Some(point);
+        }
+        let selected = self.graph.pointer_in_block(pointer, block)?;
+        Some(CanonicalPointer {
+            representative: selected.base.clone(),
+            offset: AffineOffset::of(&selected.offset)?,
+        })
+    }
 }
 
 /// Only a producer attaches a resource revision to a live caller.
@@ -1252,7 +1282,6 @@ impl MemoryFactEntries {
                 return Some(entry);
             }
         }
-        let graph = &index.graph;
         if index.points_initialized {
             if let Some(class) = index.query.footprint
                 && let Some(entries) = index.symbolic.footprint_entries(class, self.owned)
@@ -1290,8 +1319,8 @@ impl MemoryFactEntries {
         let start_pointer = range.start_pointer();
         let end_pointer = range.end_pointer();
         if let (Some(point), Some(limit)) = (
-            graph.canonical_pointer(&start_pointer),
-            graph.canonical_pointer(&end_pointer),
+            index.interval_point(&start_pointer),
+            index.interval_point(&end_pointer),
         ) && point.representative == limit.representative
             && limit
                 .offset
@@ -1414,8 +1443,8 @@ impl MemoryFactEntries {
         let start_pointer = range.start_pointer();
         let end_pointer = range.end_pointer();
         if let (Some(point), Some(limit)) = (
-            graph.canonical_pointer(&start_pointer),
-            graph.canonical_pointer(&end_pointer),
+            index.interval_point(&start_pointer),
+            index.interval_point(&end_pointer),
         ) && point.representative == limit.representative
             && limit
                 .offset
@@ -2412,6 +2441,19 @@ impl ResourceContext {
         }
     }
 
+    /// Fork a producer with its premise branch. A plain clone must not
+    /// register mutations in the parent. The child can extend only an
+    /// empty input or one it inherited, never an unrelated frame.
+    pub(in crate::kernel) fn fork_with_equalities(&self, assumptions: &PureFactContext) -> Self {
+        let fork = self.clone();
+        if shape_points::payload_is_empty(&self.storage) {
+            fork.capture_empty_memory_input(assumptions);
+        } else {
+            fork.advance_prepared_memory_equalities(assumptions);
+        }
+        fork
+    }
+
     pub(in crate::kernel) fn capture_empty_memory_input(&self, assumptions: &PureFactContext) {
         if shape_points::payload_is_empty(&self.storage) {
             self.synchronize_memory_equalities(assumptions);
@@ -2527,33 +2569,11 @@ impl ResourceContext {
         }
         // A cold lookup can use raw address evidence but cannot publish
         // additional authority.
-        let addresses = {
-            let mut addresses = self.storage.index.memory_addresses.clone();
-            let merges = match query {
-                Some(MemoryQuery::Address(pointer)) => {
-                    graph.pointer_merges_for_block(&pointer.base)
-                }
-                Some(MemoryQuery::Footprint(range)) => {
-                    graph.pointer_merges_for_block(&range.base().base)
-                }
-                None => graph.pointer_merges(),
-            };
-            #[cfg(any(test, feature = "test-support"))]
-            crate::instrumentation::memory_index::record(
-                query.is_some(),
-                MemoryIndexBuild::ColdPointerMerges,
-                merges.len(),
-            );
-            for merge in merges {
-                addresses.merge(merge);
-            }
-            addresses
-        };
         std::sync::Arc::new(PairedMemoryIndex {
             query: coordinates.resolve(graph),
             resources: self.storage.clone(),
             graph: graph.clone(),
-            addresses,
+            addresses: self.storage.index.memory_addresses.clone(),
             points: AddressPoints::default(),
             shapes: shape_points::ShapePoints::default(),
             symbolic: symbolic::RangeSupports::default(),
@@ -2583,13 +2603,21 @@ impl ResourceContext {
     /// new entries, but only the previous revision's coordinates in this
     /// caller are valid here.
     pub fn publish_memory_changes_from(&self, previous: &Self, assumptions: &PureFactContext) {
+        self.publish_memory_delta(&previous.storage, assumptions);
+    }
+
+    pub(super) fn publish_memory_delta(
+        &self,
+        previous: &std::sync::Arc<ResourceContextStorage>,
+        assumptions: &PureFactContext,
+    ) {
         let graph = &assumptions.equality_graph;
-        if std::sync::Arc::ptr_eq(&self.storage, &previous.storage)
+        if std::sync::Arc::ptr_eq(&self.storage, previous)
             || MemoryFrames::get(graph, &self.storage).is_some()
         {
             return;
         }
-        if let Ok(index) = self.apply_memory_delta(&previous.storage, graph) {
+        if let Ok(index) = self.apply_memory_delta(previous, graph) {
             MemoryFrames::publish(graph, &index);
             let mut pairing = self
                 .memory_equalities
@@ -2784,7 +2812,7 @@ impl ResourceContext {
         pointer: &Address,
         owned: bool,
     ) -> Option<ResourceEntryId> {
-        let point = index.graph.canonical_pointer(pointer)?;
+        let point = index.interval_point(pointer)?;
         let bucket = index.addresses.classes.get(&point.representative)?;
         let suppliers = if owned || bucket.owners.len() == 1 {
             &bucket.owners
@@ -3061,9 +3089,10 @@ impl ResourceContext {
             _ => false,
         };
         let graph = &index.graph;
-        let point = graph.canonical_pointer(pointer)?;
+        let point = index.interval_point(pointer)?;
         let bucket = index.addresses.classes.get(&point.representative)?;
-        let complete = !(load_block && !index.points_initialized)
+        let complete = (index.points_initialized
+            || (!load_block && !graph.pointer_is_classed(&pointer.base)))
             && graph.affine_addresses_complete(&point.representative)
             && bucket.read_intervals.len() == bucket.memory_count;
         let start = point.offset.checked_add(&bucket.origin)?;

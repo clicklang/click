@@ -1407,14 +1407,14 @@ registration of a nonempty input. Normalization updates changed entries
 in place. `GraphOrigin`, `ResourceHistory` and `AddressClasses` identify
 an independent scope, a different resource history, or a frame that the
 receiving branch never registered. Forking a registered frame retains its
-class buckets. `ColdPointerMerges` counts pointer merges replayed for an
-unregistered input. A query cannot register an entire resource input.
-Empty builds, incremental updates and lookups with no replay add no rows.
+class buckets. A query on an unregistered input can check a selected raw
+interval without replaying a pointer class or registering a resource set.
+Empty builds, incremental updates and lookups add no rows.
 
 Use `CLICK_MEMORY_INDEX_CENSUS=deny-query` to fail each fixture that visited
 the resource set to build an index during a query. The harness checks after
 verification so that an expected proof refusal cannot mask a build. This
-setting leaves publication and pointer merge replay visible in the report.
+setting leaves publication visible in the report.
 
 ### Counting native carrier conversions
 

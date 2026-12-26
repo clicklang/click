@@ -1607,6 +1607,48 @@ fn a_cold_small_memory_index_skips_unrelated_pointer_merge_history() {
 }
 
 #[test]
+fn unregistered_interval_lookup_checks_one_supplier_in_a_growing_alias_class() {
+    let mut samples = Vec::new();
+    for size in [4u64, 32, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let at = |i: u64| Address::symbolic(Variable(871_000 + i));
+        let mut graph = EqualityGraph::default();
+        graph.add_equality(&at(0).offset_by_bytes(4), &at(1));
+        for id in 2..=size {
+            graph.add_equality(&at(0), &at(id));
+        }
+        let raw = ResourceContext::new().unchecked_with_fact(view(&at(1), 0, 4));
+        let lookup = |pointer: Address, owned| {
+            let index = raw.pair_memory_equalities_in_graph(
+                &graph,
+                false,
+                Some(MemoryQuery::Address(&pointer)),
+            );
+            assert!(!index.points_initialized);
+            ResourceContext::indexed_access_entries(&index, &pointer, 4, owned)
+        };
+        let _ = crate::instrumentation::memory_index::take();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let hit = at(size).offset_by_bytes(4);
+            let mut candidates = lookup(hit.clone(), false).expect("translated interval");
+            assert!(candidates.next().is_some());
+            assert!(candidates.next().is_none());
+            // The raw bucket supplies a positive witness only. A view cannot
+            // supply a write or prove the absence of another interval.
+            assert!(lookup(hit, true).is_none());
+            assert!(lookup(at(size).offset_by_bytes(8), false).is_none());
+        });
+        assert!(MemoryFrames::get(&graph, &raw.storage).is_none());
+        assert!(crate::instrumentation::memory_index::take().is_empty());
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 32),
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn cold_read_queries_ignore_unrelated_classes_and_resource_ranges() {
     let pointer = |id| Address::symbolic(Variable(id));
     let mut samples = Vec::new();
@@ -1624,8 +1666,8 @@ fn cold_read_queries_ignore_unrelated_classes_and_resource_ranges() {
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(resources.permits_memory_read(&pointer(990_000), 4, &context));
-            // The first query's disposable class view cannot hide another
-            // class's alias when the next query shares its graph input key.
+            // A raw lookup does not publish a partial frame that could hide
+            // an alias in a different class on the next query.
             assert!(resources.permits_memory_read(&pointer(990_002), 4, &context));
         });
         samples.push(work);

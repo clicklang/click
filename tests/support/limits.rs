@@ -36,7 +36,7 @@ pub fn spawn<R: Send + 'static>(
 }
 
 fn report_memory_index_work() -> Result<(), String> {
-    use click::instrumentation::{MemoryIndexBuild, memory_index};
+    use click::instrumentation::memory_index;
     let Ok(mode) = std::env::var("CLICK_MEMORY_INDEX_CENSUS") else {
         return Ok(());
     };
@@ -49,7 +49,7 @@ fn report_memory_index_work() -> Result<(), String> {
             "memory index {fixture} {site} {reason:?} {} {}",
             count.calls, count.items
         );
-        if query && reason != MemoryIndexBuild::ColdPointerMerges {
+        if query {
             query_builds += count.calls;
         }
     }
