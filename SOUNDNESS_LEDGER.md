@@ -2965,3 +2965,4 @@ generated in resource bodies. Speed not measured.
 - 01:28 (real, 12-26): #8002 MERGED 01:28:40Z, master d2345f4857 (regression repair, no row). #7994 177befa8 cJSON 33/33 no cost.
 - 01:31 (real, 12-26): 328 on pair 88986c6660 ready (11,196/11,197, 1 = known timeout), waits for 335. #7942 loss repair in progress (lane 7).
 - 01:35 (real, 12-26): #7992 A lane 19 PASS (13,000 replay + 2,250 false refused, projects ok, 661 expansions ok); one new tiny loss: decided-widened if == undecided equal-arm if -> internal error (1 in 3,800), goes to B, TELL USER. Owed: lane 1 cJSON, 19 work. 322 projects pass.
+- 01:45 (real, 12-26): 322 gate FAILED on tests; real loss: slots.click (extract, update) needs one line each (read of generic *p after drop). New head pending on newer master.
