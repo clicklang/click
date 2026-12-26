@@ -14874,6 +14874,7 @@ fn prepare_contract_resource_transfer_unexplained(
         // pieces, mapped to the first body fact it has not established.
         let mut assembly_gaps = BTreeMap::new();
         let bindings = caller_state.borrow_bindings();
+        let held_partition = caller_state.held_partition(assumptions);
         let composite_backings = {
             let mut backings = BTreeMap::new();
             for requirement in stable_requirements.iter().filter(|r| r.fact.is_view()) {
@@ -15013,6 +15014,13 @@ fn prepare_contract_resource_transfer_unexplained(
                     return Ok(Err(RuntimeError::FunctionContract(
                         "composite borrow frontier is not a checked expansion".to_string(),
                     )));
+                };
+                // A body read from cells the head does not own can have moved
+                // onto another owner since the head was folded.
+                let backing = if definition.footprint_reads_only_owned_cells {
+                    backing.held_in(&held_partition)
+                } else {
+                    backing
                 };
                 checked_view_frontier.extend(frontier_pieces);
                 backings.insert(support, backing);

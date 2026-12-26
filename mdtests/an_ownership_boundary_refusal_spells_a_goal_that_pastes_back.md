@@ -1,8 +1,9 @@
 # An ownership-boundary refusal spells a goal that pastes back as a `have`
 
-`f` lends `run(cells, n)`, whose cells end at a symbolic index, and keeps the
-job, the old log and its own local. That the two are separate is not
-established implicitly, so the call is refused.
+`f` lends `run(row, cells, n)`, whose cells end at a symbolic index, and keeps
+the job, the old log and its own local. The resource also states a fact about
+`row->n`, which it does not own, so that its cells are apart from the rest is
+not established implicitly and the call is refused.
 
 The refusal states the pending goal in its authored Surface form: `old(...)`
 for a pointer read at entry, and a cast for the byte view of the local `log`.
@@ -16,33 +17,37 @@ struct job {
     int done;
 };
 
-void put(int *cells, int n);
+struct row {
+    int n;
+};
 
-int f(struct job *job, int *cells, int n) {
+void put(struct row *row, int *cells, int n);
+
+int f(struct job *job, struct row *row, int *cells, int n) {
     int *log = job->log;
     job->log = 0;
-    put(cells, n);
+    put(row, cells, n);
     log[0] = n;
     return 0;
 }
 ```
 
 ```click
-resource run(p: int32*, n: int32) { owns p[0..n + 1]; }
+resource run(row: struct row*, p: int32*, n: int32) { views row->n; fact row->n <= n; owns p[0..n + 1]; }
 
 verifying "lend_folded_range.c";
 
-extern void put(int32 *cells, int32 n) {
+extern void put(struct row *row, int32 *cells, int32 n) {
     requires 0 <= n and n < 100;
-    views run(cells, n);
+    views run(row, cells, n);
 }
 
-int32 f(struct job *job, int32 *cells, int32 n) {
+int32 f(struct job *job, struct row *row, int32 *cells, int32 n) {
     requires 0 <= n and n < 100;
     owns job->log;
     owns job->done;
     consumes job->log[0..8];
-    owns run(cells, n);
+    owns run(row, cells, n);
     ensures result == 0;
 } by {
     step_until(statement(2).entry);

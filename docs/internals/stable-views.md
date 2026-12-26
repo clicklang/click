@@ -222,11 +222,20 @@ from owned pieces is
 (`mdtests/a_local_char_array_lends_its_c_string_view.md`,
 `mdtests/a_local_char_array_view_names_the_fact_its_bytes_lack.md`). Cross-clause conflicts (an owned clause overlapping a
 viewed one, or an owned piece inside a viewed frontier) are refused at
-planning as proven overlaps. For a composite lend, the planner checks the
+planning as proven overlaps. A lent composite the caller holds is apart from
+the caller's other owners by the partition, found by one lookup of its
+occurrence in `ExecutionState::owner_partition`, and needs no boundary check
+(`mdtests/a_call_may_view_a_resource_beside_an_unrelated_owner.md`). This takes
+a definition that owns every cell its footprint is read from
+(`footprint_reads_only_owned_cells`), so that the body is still the one the
+partition admitted, and a head no `with` holds open, which would be listed
+beside its own body. For any other composite lend, the planner checks the
 selected body frontier against the original entry partition, which still
 indexes the owners removed by reservation. The check visits the explicit
 frontier and uses indexed boundary queries. An undecided boundary retains
-its ordinary separation obligation. Where owned clauses split a
+its ordinary separation obligation
+(`mdtests/a_resource_whose_cells_moved_onto_an_owner_is_not_lent_apart.md`,
+`mdtests/an_open_resource_is_not_lent_apart_from_its_own_body.md`). Where owned clauses split a
 symbolic owner, each remaining piece is lent whole for the views it covers, so
 a view that may reach into the owned part has no piece to come from
 (`mdtests/a_call_owns_and_views_parts_of_one_symbolic_buffer.md`). A view

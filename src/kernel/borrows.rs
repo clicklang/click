@@ -1895,6 +1895,9 @@ pub(crate) struct CompositeBorrowBacking {
     /// owned facts the planner consumed when the head itself was
     /// materialized for the call.
     restored: Vec<ResourceFact>,
+    /// Whether the body is known apart from every other owner the caller
+    /// holds, because the head is a member of the caller's partition.
+    apart_by_partition: bool,
 }
 
 /// Definition-checked primitive footprint for an externally supplied folded
@@ -2025,7 +2028,19 @@ impl CompositeBorrowBacking {
             pieces,
             adapted,
             restored,
+            apart_by_partition: false,
         })
+    }
+
+    /// Reads the separation of a head's body from `partition`, the caller's
+    /// owners without the heads held open. The head's definition must own
+    /// every cell its footprint is read from: its body is then the one the
+    /// partition admitted. One lookup by occurrence.
+    pub(crate) fn held_in(mut self, partition: &ResourceContext) -> Self {
+        crate::instrumentation::record_deterministic_work(1);
+        self.apart_by_partition =
+            partition.owned_fact_for_occurrence(self.support) == Some(&self.head);
+        self
     }
 }
 
@@ -4078,9 +4093,11 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                 // A materialized adapter already consumed these pieces
                 // from this partition before inserting the head. Its
                 // restoration recipe carries that separation through the
-                // lend. The ordinary and folded-owner adapter paths still
-                // check the boundary for their described backing.
-                if backing.restored.is_empty() {
+                // lend. A head the caller's partition holds is apart from the
+                // other owners already. The rest are checked here: a head
+                // held open, listed beside its own body, and a head whose
+                // footprint is read from cells it does not own.
+                if backing.restored.is_empty() && !backing.apart_by_partition {
                     match caller_resources
                         .checked_frontier_boundary_conflict(&backing.pieces, assumptions)
                     {

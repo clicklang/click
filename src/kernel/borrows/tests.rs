@@ -3628,6 +3628,7 @@ fn composite_backing_tamper_and_instance_frontier_are_refused() {
         pieces: Vec::new(),
         adapted: Vec::new(),
         restored: Vec::new(),
+        apart_by_partition: false,
     };
     let unsupported = ledger
         .lend_composite(owner, reader, support, head, tampered)

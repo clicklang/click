@@ -1876,6 +1876,60 @@ fn a_held_composite_lends_its_view_children_together() {
     assert!(samples.iter().all(|n| *n <= samples[0] + 32), "{samples:?}");
 }
 
+/// Separation of a held head's body from the caller's other owners is one
+/// lookup of its occurrence, however many owners there are and even when no
+/// boundary query could decide it.
+#[test]
+fn a_held_head_is_lent_beside_symbolic_owners_without_a_boundary_check() {
+    let mut samples = Vec::new();
+    for count in [4_u32, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let (ledger, caller, callee) = participants();
+        let head = composite("cell", true);
+        let symbolic = |index: u32| {
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                Address::symbolic(crate::kernel::Variable(9_100_000 + u64::from(index))),
+                0,
+                4,
+            ))
+        };
+        let resources = ResourceContext::new()
+            .unchecked_with_fact(head.clone())
+            .unchecked_with_facts((1..=count).map(symbolic));
+        let (support, _) = resources.unique_owned_occurrence_for_fact(&head).unwrap();
+        let requirements = [checked(composite("cell", false))];
+        let backing =
+            CompositeBorrowBacking::from_checked_expansion(support, head, vec![symbolic(0)])
+                .unwrap();
+        let lend = |backing: CompositeBorrowBacking| {
+            plan_stable_view_transfer_with_bindings_and_composites(
+                &resources,
+                &requirements,
+                &assumptions,
+                &ledger,
+                caller,
+                callee,
+                &BorrowBindings::default(),
+                &BTreeMap::from([(support, backing)]),
+            )
+        };
+        assert!(matches!(
+            lend(backing.clone()),
+            Err(StableViewPlanError::UnestablishedOwnedBoundary(_))
+        ));
+        let (plan, work) = crate::instrumentation::measure_deterministic_work(|| {
+            lend(backing.held_in(&resources))
+        });
+        assert_eq!(plan.unwrap().stable_views().len(), 1);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 32),
+        "{samples:?}"
+    );
+}
+
 #[test]
 fn composite_lending_checks_only_the_selected_frontier() {
     for conflicting in [false, true] {
