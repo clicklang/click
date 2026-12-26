@@ -22,7 +22,7 @@ asked only for pointers known to be the same.
 
 A freed block is also filed under its numeric address, and a pointer whose numeric address is
 known equal to it is refused. A pointer that provably cannot point into the freed block stays
-usable: it can only be at the end of another object. 14 lines added, 1 removed.
+usable: it can only be at the end of another object. 14 lines added, 2 removed.
 
 ## Still accepted
 

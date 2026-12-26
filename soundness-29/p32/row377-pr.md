@@ -26,7 +26,7 @@ in the next pass and after the loop. Click then proved results that compilers do
 - After the loop, the mark stays only if some pass, or the way in, left the pointer freed.
 
 Reads in invariants, `owns` clauses and effect clauses count as reads. 390 lines added and 8
-removed, 241 of them in one new file; 19 of these lines carry the mark through copied states.
+removed, 241 of the added ones in one new file.
 
 ## Still accepted, and a compiler can give a wrong result
 
