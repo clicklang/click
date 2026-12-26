@@ -62,6 +62,9 @@ close();
 - Both audits: the same failing entries as that master.
 - 618 checked-in `.click` files: the same result as that master (385 verify; 233 fail on both when run alone).
 - Clippy: 3 errors, all from master, in two test files this change does not touch.
+- cJSON: 33 of 33 verify, with 0.03% more checking work.
+- An independent set, compared with that master: 0 of 2,305 false claims accepted; of 3,110 correct ones, 454 more verify and none is lost. 258 expansions of gained proofs verify on both.
+- 29 of those programs, with a nested `if` whose inner guard is not directly known, now run out of budget where master answered "could not prove". None verified before. Failing searches take up to about 4 times as long, at most about 2 seconds.
 - Not run: the nightly suite.
 
 Size: +268/-5 in the verifier, +10/-1 in the search-boundary lists, +10 in docs, +280 in tests.

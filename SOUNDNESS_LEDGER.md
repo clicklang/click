@@ -3041,3 +3041,4 @@ generated in resource bodies. Speed not measured.
 - 07:13 (real, 12-26): 313 series on 1682ba26c5, gates in lanes 17 (without) + 12 (with). #8019 exit cost fixed locally (lane 14), gate running. cJSON master 6c3c7c58 healthy.
 - 07:21 (real, 12-26): 375 = #8015 head 4fcf6b0826 (~200 lines): 0/64 false (45 before); 10 of 80 aimed correct lost, all with way round; audits, CI, cJSON pending -> next USER list. #7992 B cJSON 33/33.
 - 07:23 (real, 12-26): 7942 repair = PR #8024 (6256276f6d), auto-merge on. 13 head 7565cb92fc (holes fixed; arena edit temporary). #7992 B cJSON +0.03%.
+- 07:25 (real, 12-26): #7992 B PASS lane 26 (0/2,305 false; 454 gained, 0 lost; 29 failing ones now budget errors) -> READY FOR USER. #8024 open.
