@@ -45,6 +45,11 @@ const QUARANTINED: &[(&str, &str)] = &[];
 /// libraries stay in the gate so it checks both sides of their imports. Run
 /// one with `MDTEST_FILTER=<name>`.
 const NIGHTLY: &[&str] = &[
+    "c_generic_resources_optional_pointer.md", // 3.70s focused: transfer and lend an optional buffer
+    "c_generic_resources_borrow_free.md",      // 1.41s focused: reject freeing a viewed allocation
+    "c_generic_resources_borrow_own.md",       // 1.29s focused: reject ownership from a view
+    "c_generic_resources_double_free.md",      // 1.38s focused: reject a second free
+    "c_generic_resources_duplicate.md", // 1.61s focused: reject duplicate ownership on insert
     "ascii_trim.md", // 21s focused: prove the retained interval has two UTF-8 boundaries
     "stable_view_first_borrow_on_loop_exit.md", // 0.8s focused: the first loan is on one break path
     "c_function_type_typedef.md", // 0.86s focused: verify callback dispatch through an alias parameter and a field
