@@ -7723,6 +7723,19 @@ fn charon_copy_bound_is_local_to_the_binder() {
         project.refresh().unwrap();
         ProgramVerificationSession::new_program_prepared(&source, project.prepared().unwrap())
             .unwrap_or_else(|error| panic!("{}", error.report()));
+        if owning == "__rust_copy_1_T" {
+            let invalid = source.replace(
+                "(x: __rust_copy_1_T) {}",
+                "(x: __rust_copy_1_T) { owns __rust_copy_1_T(x); }",
+            );
+            fs::write(project.root.join("borrow.click"), invalid).unwrap();
+            let result = project.cli(&["verify"]);
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                !result.status.success() && error.contains("owns __rust_copy_1_T(x)"),
+                "{error}"
+            );
+        }
     }
     let error = Project::new(
         "pub fn duplicate<T: Copy>(x: T) -> T { x }
