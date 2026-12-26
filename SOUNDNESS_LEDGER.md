@@ -3297,3 +3297,4 @@ generated in resource bodies. Speed not measured.
 - 20:28 (real, 12-26): 46/95 speed (lane 19): c70a1eee00 rbtree 26/26 +0.21%, C++ +1.21, Rust +0.38, examples +0.90; owned-vector +25.6% (longer contract), arena +3.8; nothing near limit; 3 examples + 4 mdtests refused on old sources as expected.
 - 20:29 (real, 12-26): USER 'Ok' to all four: 396 option A (write, open, merge once tests pass), 27 pushes 326/332 to claude/soundness-27-byte-views-m, 394 with losses, 392 with two changed messages once it passes on latest master. 394 opened as PR #8057.
 - 20:30 (real, 12-26): lane 27's push of ec644722d blocked by its own auto mode; the user must approve in session 27; I don't push for it. Range-bound draft 5f8dc576f works (0 false in ~350), gate running.
+- 20:31 (real, 12-26): #8055 merged (383 if form; row 383 stays open for the general rule, lane 3). #8057 in CI. 372 head d733b46241 (call shape fixed), lane 19 measuring.
