@@ -3286,3 +3286,4 @@ generated in resource bodies. Speed not measured.
 - 19:46 (real, 12-26): 393 bdee77ffd8 cJSON work +159, loop 266 back to 598,114. 392 cJSON verdict ~19:58.
 - 19:53 (real, 12-26): 393 gate+Clippy exit 0 on bdee77ffd8; head 12bdeaaa32 adds only a nightly scaling test; comparing merge with eb3275631c; ask user after that.
 - 19:55 (real, 12-26): 393 bdee77ffd8 clean at lane 20: 0/1,850 false; 86 of 866 true that faf30c782a verified are refused again (master verified none of them; none older lost) = cost of rbtree saving, later improvement. #8049/#8051: 0 false in ~270 programs; gap (not unsound): type_of(u.payload) helper via parent's lifetime after worker creation refused -> later list.
+- 19:56 (real, 12-26): 394 also passes gate/Clippy on eb3275631c (local 073db07295); open from cac29563f5 on yes. Lane 21 drafts 396 locally to learn what depends on it.
