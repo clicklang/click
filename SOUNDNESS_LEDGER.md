@@ -3123,3 +3123,4 @@ generated in resource bodies. Speed not measured.
 - 13:54 (real, 12-26): #8027 repair fbc166b709 (+19/-3, gate running) -> lane 26 attack + shared hidden name question on master (poss. row 385). One loss left: hidden block tied to a readable pointer + kept block + later call returning the resource.
 - 13:55 (real, 12-26): fbc166b709 WITHDRAWN by lane 29 (proves false equality); narrowing.
 - 13:59 (real, 12-26): 13: 96b84eabd3 local, gate rerun, ~2-3h; true random: master 97/200, branch 152, none lost; 10 grant + 7 keep places each tested.
+- 14:00 (real, 12-26): arms.patch lane 20 CLEAN (0/983 false due to it; random true 103->341 of 660). cJSON pending lane 1. Lane 20 -> row 385 value lets/nested.
