@@ -80,12 +80,12 @@ In each case the proof can name the earlier state: `separate(at(function.entry, 
 
 On the full series:
 
-- Unit tests with the gate feature: 11,191 pass, with Charon and the C++ exporter present. All mdtests and examples pass. Clippy is clean.
+- Unit tests with the gate feature: 11,198 pass, with Charon and the C++ exporter present. All mdtests and examples pass. Clippy is clean.
 - Fact-stability audit: no new failures. Raise-lower audit: 7 new `differs` lines, all in four must-fail tests (`a_separation_does_not_hold_in_an_open_resource_a_loop_writes`, `a_separation_does_not_outlive_a_write_in_an_open_resource` and its C++ twin, `a_separation_does_not_outlive_a_write_to_an_open_local`). They are goals these tests expect to be refused.
 - Generated programs, compared with master `758d79d459`: 0 of 690 false ones accepted, where master accepts 343 (24 of the 690 are also refused with the claim left out, so they show nothing). Of 4,077 true ones, 710 that master refuses now verify and 156 that it accepts are now refused: 77 `separate` and 77 `contains` claims about both of two swapped buffers, and 2 of the named-child shape. A further 88 false programs about children and repeated openings are all refused.
 - Nightly tests were not run.
 
-Without the last commit: the same checks are still running.
+Without the last commit, only the generated programs were run, on an earlier version; the unit tests, mdtests and audits were not repeated.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
