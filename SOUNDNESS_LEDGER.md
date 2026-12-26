@@ -3284,3 +3284,4 @@ generated in resource bodies. Speed not measured.
 - 19:45 (real, 12-26): lane 26's full f/go exploit stays OUT of the repo (its push was refused by the permission check); lane 3 uses minimal refusals only. Lane 26: 622d4d554c, then c70a1eee00 (nothing false so far).
 - 19:46 (real, 12-26): 322 merged with eb3275631c locally: Vec::remove reaches the hole on master, fix refuses; iter/iter_mut/mutex storage nothing false; rbtree erase 48/48; contract way round example (queued resource with value field) in notification d70c0125; gate/audits/sets running.
 - 19:46 (real, 12-26): 393 bdee77ffd8 cJSON work +159, loop 266 back to 598,114. 392 cJSON verdict ~19:58.
+- 19:53 (real, 12-26): 393 gate+Clippy exit 0 on bdee77ffd8; head 12bdeaaa32 adds only a nightly scaling test; comparing merge with eb3275631c; ask user after that.
