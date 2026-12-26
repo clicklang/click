@@ -3218,3 +3218,4 @@ generated in resource bodies. Speed not measured.
 - 17:28 (real, 12-26): loop-in-with reviewed by lane 19: 0/634 + 0/220 + ~40 false accepted, only 393's form; HOLD until 393 merged; then USER. Loop with a return: use unfold/loop/fold (works in 8/13).
 - 17:28 (real, 12-26): #8044 MERGED; master 3f49a2dddf. No PR of ours open except draft #7710.
 - 17:35 (real, 12-26): four-PR combination cJSON work -147 units; clean. Lane 1 idle, waits for 393 / 80063f9aad / 322 rebased.
+- 17:35 (real, 12-26): combined 386+389+379 (bfd2970ed4): lane 20 clean, ~1,900 false none accepted; +63 true vs ec1d7abe9b, none lost; one more loss variant vs master (ensures separate needs a have before exit, 7/7 ways round). Left: lane 17 gate/audits, lane 26, lane 1 cJSON -> USER.
