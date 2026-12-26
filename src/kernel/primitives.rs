@@ -10200,6 +10200,7 @@ impl HeapMemory {
             pending_object_classes,
             uninitialized_allocations,
             uninitialized_objects,
+            dropped_objects: _,
             padded_objects: _,
             initialized: _,
             zeroed_allocations: _,
