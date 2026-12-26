@@ -203,7 +203,7 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>` | all | the standard type names mapped to Click's C types, and the limit and boolean macros whose values the target fixes |
 | `<limits.h>` | all | `CHAR_BIT`, the integer limit macros for LP64, and the `_POSIX_` minimums; `CHAR_MIN`/`CHAR_MAX` follow the target's plain `char` |
 | `<stddef.h>` | user space | `NULL` |
-| `<string.h>` | user space | `memcpy`, `memcmp`, `memset`, `strcmp`, `strlen`, and `NULL` |
+| `<string.h>` | user space | `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp`, `strlen`, and `NULL` |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
 | `<assert.h>` | user space | statement-form `assert(condition)`, disabled when `NDEBUG` is defined at the include |
 | `<errno.h>` | user space | the address of the hosted `errno` cell and selected Linux error numbers, including `EDOM`, `EILSEQ`, `ERANGE`, `EINVAL`, and `ENOMEM` |
@@ -289,8 +289,8 @@ Clang call these for ordinary object copies, clears and comparisons, even with
 `static` body (`mdtests/a_static_memcpy_is_refused.md`,
 `mdtests/a_static_memset_is_refused.md`).
 
-The modeled `memcpy`, `memcmp` and `memset` take native object pointers through
-their `void *` parameters without source-level byte casts. Lowering supplies
+The modeled `memcpy`, `memmove`, `memcmp` and `memset` take native object
+pointers through their `void *` parameters without source-level byte casts. Lowering supplies
 the byte view their contracts use, retaining pointer provenance, subobject
 bounds and qualifiers. For example, `memcpy(&out, &value, sizeof(out))` copies
 a scalar's representation directly (`mdtests/memcpy_typed_scalar_arguments.md`).
@@ -1427,7 +1427,7 @@ Supported C surface includes:
   the header
 - for the user-space target, the declaration-only `#include <string.h>` and
   `#include <stdlib.h>`. Each declares exactly the functions Click specifies,
-  `memcpy`, `memcmp`, `memset`, `strcmp`, and `strlen`, and `malloc`, `calloc`,
+  `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp`, and `strlen`, and `malloc`, `calloc`,
   `realloc`, and `free`, and defines `NULL`; calls are checked against the
   standard-library contracts and the allocation model
   (`mdtests/c_builtin_string_and_stdlib_headers.md`,

@@ -7768,18 +7768,30 @@ impl Ord for FunctionContract {
 }
 
 /// An unconditional equality between a final and an entry byte range.
-/// Constructed only after matching both parameter ranges to borrowed inputs.
+/// Constructed only after matching the final range to a borrowed raw output,
+/// and the entry range to the parameters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct RepresentationCopyEffect {
     pub(super) destination_input: usize,
-    /// Plain views are checked by the ordinary initialization obligation.
-    pub(super) raw_source_input: Option<usize>,
+    pub(super) source: RepresentationCopySource,
     /// Argument position of the destination byte pointer (`uint8[]`).
     pub destination_argument: usize,
     /// Argument position of the source byte pointer (`uint8[]`).
     pub source_argument: usize,
     /// Argument position of the runtime byte count (`uint64` in the library contract).
     pub bytes_argument: usize,
+}
+
+/// What the clauses of a representation copy say of its source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum RepresentationCopySource {
+    /// A plain view, checked by the ordinary initialization obligation.
+    Initialized,
+    /// The raw view at this input, whose bytes may be unwritten.
+    RawView(usize),
+    /// Raw views of parts of it alone. The destination may cover the rest, as
+    /// where the ranges of a `memmove` overlap.
+    RawInParts,
 }
 
 /// Initialization changes to borrowed storage in a call. Ordinary typed

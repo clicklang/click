@@ -45,6 +45,15 @@ const QUARANTINED: &[(&str, &str)] = &[];
 /// libraries stay in the gate so it checks both sides of their imports. Run
 /// one with `MDTEST_FILTER=<name>`.
 const NIGHTLY: &[&str] = &[
+    // Resource traits, 0.57–1.17s in focused runs.
+    "generic_resource_traits.md",
+    "generic_resource_traits_c.md",
+    "generic_resource_traits_forward.md",
+    "generic_resource_traits_law.md",
+    "cpp_a_generic_resource_is_used_at_a_click_integer_type.md",
+    // Resource bounds, 0.61s each in a focused run.
+    "generic_resource_bounds.md",
+    "generic_resource_bounds_duplicate.md",
     "cpp_generic_slot_optional_pointer.md", // 6.56s focused: transfer, lend and destroy cells
     "cpp_generic_slot_borrow_delete.md",    // 0.90s focused: reject deletion through a view
     "cpp_generic_slot_borrow_own.md",       // 1.00s focused: reject ownership from a view

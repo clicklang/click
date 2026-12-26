@@ -9246,6 +9246,55 @@ owns or views at least one byte at the pointer proves it with
 
 **Verified use:** [`mdtests/byte_representation_scalar_copy.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_scalar_copy.md) checks its typed-copy effect, and [`mdtests/memcpy_reads_a_viewed_or_borrowed_source.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_reads_a_viewed_or_borrowed_source.md) copies from a viewed source and from an owned one lent for the call.
 
+### `memmove`
+
+```click
+uint8* memmove(uint8 destination[], const uint8 source[], uint64 bytes) {
+    let before: uint64;
+    let after: uint64;
+    requires bytes == 0u64 implies destination != 0;
+    requires bytes == 0u64 implies source != 0;
+    requires before <= bytes and after <= bytes;
+    requires (before == bytes and after == 0u64) or
+        (after == 0u64 and destination == source + before) or
+        (before == 0u64 and source == destination + after);
+    views uninitialized(source[0..before]);
+    views uninitialized(destination[bytes..bytes + after]);
+    owns uninitialized(destination[0..bytes]);
+    ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
+    ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
+}
+```
+
+**Meaning:** Copies `bytes` bytes as [`memcpy`](#memcpy) does, and the ranges may
+overlap. The call owns the destination and views only the source bytes outside
+it, which the caller counts: `before` at the start of the source and `after`
+past the end of the destination.
+
+| Call | Values |
+| --- | --- |
+| `memmove(p, p + k, n)`, `k <= n` | `step(memmove, { before: 0u64, after: k });` |
+| `memmove(p + k, p, n)`, `k <= n` | `step(memmove, { before: k, after: 0u64 });` |
+| `memmove(p, q, n)`, ranges apart | `step(memmove, { before: n, after: 0u64 });` |
+
+The counts are in bytes: removing the first `int` of an array has `after: 4u64`.
+The call always needs both values; a plain `step()` is refused. Values that do
+not describe the two pointers
+[are refused](https://github.com/clicklang/click/blob/master/mdtests/memmove_with_a_false_overlap_is_refused.md),
+and so is a source byte the caller
+[does not hold](https://github.com/clicklang/click/blob/master/mdtests/memmove_needs_the_source_byte_past_the_destination.md).
+
+Typed cells, initialization and padding move as `memcpy` moves them, each as it
+was before the call
+([values](https://github.com/clicklang/click/blob/master/mdtests/memmove_carries_values_across_an_overlap.md),
+[unwritten bytes](https://github.com/clicklang/click/blob/master/mdtests/memmove_moves_an_unwritten_int_over_a_written_one.md)).
+Both pointers must be non-null even when `bytes` is zero.
+
+**Kind:** external C contract. The declaration is an explicit verification assumption.
+
+**Verified use:** [`mdtests/memmove_moves_a_symbolic_range_within_one_buffer.md`](https://github.com/clicklang/click/blob/master/mdtests/memmove_moves_a_symbolic_range_within_one_buffer.md) moves `n` bytes down, up, apart and onto themselves, and [`mdtests/memmove_deletes_and_inserts_array_elements.md`](https://github.com/clicklang/click/blob/master/mdtests/memmove_deletes_and_inserts_array_elements.md) removes and inserts elements, with the arithmetic a symbolic index needs.
+
 ### `memcmp`
 
 ```click

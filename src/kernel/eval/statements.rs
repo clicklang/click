@@ -1312,7 +1312,7 @@ fn write_program_lvalue_paths_for_initialization(
             let cache_owner = authorized_range.as_ref().filter(|_| {
                 written_pointer == pointer && written_value.byte_width() == value.byte_width()
             });
-            let next_memory = state.memory().clone().store_retained_classed_with_context(
+            let mut next_memory = state.memory().clone().store_retained_classed_with_context(
                 written_pointer.clone(),
                 retained_written,
                 &effective_assumptions,
@@ -1322,6 +1322,18 @@ fn write_program_lvalue_paths_for_initialization(
                     .and_then(|class| class.effective_type_of_store()),
                 cache_owner,
             );
+            // A value of unknown size that is all a clause left unwritten
+            // leaves none of it so.
+            let extent = crate::kernel::AccessExtent::of_type(written_value.program_type());
+            if matches!(extent, crate::kernel::AccessExtent::Object(_))
+                && next_memory.has_unwritten_objects()
+                && state.resources().is_unwritten_clause(
+                    &written_pointer,
+                    &MemoryRange::of_access(&written_pointer, extent),
+                )
+            {
+                next_memory = next_memory.without_uninitialized_object(&written_pointer);
+            }
             state.set_memory_with_checked_stores(next_memory, true);
             if !iterated_plan.is_empty() {
                 match iterated_plan.after_store(state.resources().clone()) {

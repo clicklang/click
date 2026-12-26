@@ -1562,6 +1562,7 @@ struct Parser {
     rust_abstract_type_parameters: BTreeSet<String>,
     /// Those of them the current Rust head bounds by `Copy`.
     rust_copy_bounds: BTreeSet<String>,
+    resource_bounds: bounds::ResourceBounds,
     /// See [`ProgramLayouts::rust_copy_parameters`].
     rust_copy_parameters: BTreeMap<String, BTreeSet<String>>,
     /// The generic Rust function instances the import declares, as the
@@ -2407,13 +2408,15 @@ impl Parser {
             )?;
             // A generic resource is written out at each type argument list
             // its uses name, the written function instances' included.
-            let (tokens, positions, written) = generic_resources::expand_generic_resources(
-                tokens,
-                positions,
-                written,
-                generic_resources::rust_concrete,
-                &parser.object_models.resource_instances(imported_models),
-            )?;
+            let (tokens, positions, written, requirements) =
+                generic_resources::expand_generic_resources(
+                    tokens,
+                    positions,
+                    written,
+                    generic_resources::Frontend::Rust(&copy),
+                    &parser.object_models.resource_instances(imported_models),
+                )?;
+            parser.resource_bounds = requirements;
             // A reference parameter's type grants the authority a safe
             // caller holds over its referent.
             let (tokens, positions, written) =
@@ -2506,13 +2509,15 @@ impl Parser {
             )?;
             // A generic resource is written out at each type argument list
             // its uses name, the written method instances' included.
-            let (tokens, positions, written) = generic_resources::expand_generic_resources(
-                tokens,
-                positions,
-                written,
-                generic_resources::cpp_concrete,
-                &parser.object_models.resource_instances(imported_models),
-            )?;
+            let (tokens, positions, written, requirements) =
+                generic_resources::expand_generic_resources(
+                    tokens,
+                    positions,
+                    written,
+                    generic_resources::Frontend::Cpp,
+                    &parser.object_models.resource_instances(imported_models),
+                )?;
+            parser.resource_bounds = requirements;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
             parser.tokens = tokens;
             parser.positions = positions;
@@ -2726,6 +2731,7 @@ impl Parser {
             rust_trait_type_parameters: BTreeSet::new(),
             rust_abstract_type_parameters: BTreeSet::new(),
             rust_copy_bounds: BTreeSet::new(),
+            resource_bounds: Default::default(),
             rust_copy_parameters: BTreeMap::new(),
             rust_generic_instances: Vec::new(),
             cpp_overloads: BTreeMap::new(),
@@ -3025,7 +3031,7 @@ impl Parser {
         let mut resource_definitions = Vec::new();
         let mut theorem_definitions = Vec::new();
         let mut deferred_theorems = Vec::new();
-        let mut bounds = bounds::Catalog::default();
+        let mut bounds = bounds::Catalog::with_resources(std::mem::take(&mut self.resource_bounds));
         let mut contract_definitions = Vec::new();
         let mut function_blocks = Vec::new();
         let mut cpp_virtual_interfaces = BTreeMap::new();

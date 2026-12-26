@@ -4020,6 +4020,71 @@ fn joint_planner_shares_one_borrow_between_two_covered_symbolic_views() {
     assert_eq!(plan.stable_views[0].borrow, plan.stable_views[1].borrow);
 }
 
+/// Taking `[k..m]` out of `[0..e]` proves the two pieces left apart, so each
+/// view is lent from the piece that covers it.
+#[test]
+fn joint_planner_lends_the_pieces_an_owned_part_leaves() {
+    let less = t::root_condition::uint64_less_equal;
+    let range = |start, end, own| {
+        let base = Address::new("buffer".into(), AddressOffset::constant(0));
+        let range = t::uint64_range(base, start, end, 1);
+        if own {
+            ResourceFact::own_memory(range)
+        } else {
+            ResourceFact::view_memory(range)
+        }
+    };
+    let zero = || t::uint64_literal(0);
+    let [first, second, end, inner] =
+        [71_010, 71_011, 71_012, 71_013].map(|id| t::uint64_var(Variable(id)));
+    let assumptions = [
+        less(zero(), first.clone()),
+        less(first.clone(), second.clone()),
+        less(second.clone(), end.clone()),
+        less(zero(), inner.clone()),
+        less(inner.clone(), end.clone()),
+    ]
+    .into_iter()
+    .fold(PureFactContext::new(), |facts, fact| {
+        facts.assume_condition_field(fact, true)
+    });
+    let owner = range(zero(), end.clone(), true);
+    let caller_resources = ResourceContext::new().unchecked_with_fact(owner.clone());
+    caller_resources.synchronize_memory_equalities(&assumptions);
+    let (ledger, caller, callee) = participants();
+    let taken = range(first.clone(), second.clone(), true);
+    let plan = |views: &[ResourceFact]| {
+        let requirements = std::iter::once(&taken)
+            .chain(views)
+            .cloned()
+            .map(checked)
+            .collect::<Vec<_>>();
+        plan_stable_view_transfer(
+            &caller_resources,
+            &requirements,
+            &assumptions,
+            &ledger,
+            caller,
+            callee,
+        )
+    };
+    let before = range(zero(), first, false);
+    let after = range(second, end.clone(), false);
+    let lent = plan(&[before.clone(), after.clone(), after]).expect("each piece backs its views");
+    let borrows = [0, 1, 2].map(|view| lent.stable_views[view].borrow);
+    assert_ne!(borrows[0], borrows[1]);
+    assert_eq!(borrows[1], borrows[2], "{:?}", lent.entry_transitions);
+    // `[i..e]` may reach into the owned `[k..m]`: nothing says where `i` is.
+    let unplaced = range(inner, end.clone(), false);
+    let whole = range(zero(), end, false);
+    for view in [unplaced, whole] {
+        assert_eq!(
+            plan(&[before.clone(), view.clone()]),
+            Err(StableViewPlanError::ConflictingRequirement(view))
+        );
+    }
+}
+
 /// Every view the plan composes into the callee context carries its borrow
 /// binding on the occurrence itself, not only in the plan's sidecar. The
 /// sidecar alone left the fact indistinguishable from an unbound view, so
