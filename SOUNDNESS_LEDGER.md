@@ -3118,3 +3118,4 @@ generated in resource bodies. Speed not measured.
 - 13:20 (real, 12-26): join-marker repair saved (arms.patch on e3e13af0e9, pr-arms.md), gate ok; lanes 20, 26 to attack (size 0 marker), 1 -> NEXT LIST. Master loses a[i] in owned a[0..n] at 3rd unrelated call.
 - 13:33 (real, 12-26): #8027 loss CONFIRMED (12/12 verify on 1a66, refused on e3e1). 377 009127ad56 NOT READY (lane 20: 17/60 false still, 50 on master; refuses uninitialised d list loop). Lane 12: f0f957a2f1 reviewed branch; with follow-up 621bf20c3f; folded free ~10 lines building.
 - 13:42 (real, 12-26): memmove.patch lane 1 clean (33/33, -2 units); lane 26 pending. arms.patch -> lane 1, 20.
+- 13:50 (real, 12-26): 372 HELD: lane 19: a[i] reads of viewed range after a free ~33,000 units each (refused at 60 rounds, master fine at 64). Checking whether 370 alone (item 2) has it.
