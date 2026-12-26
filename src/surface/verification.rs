@@ -9311,6 +9311,33 @@ int32 reader(int32 p[]) {
         );
     }
 
+    /// `s + n` can only be formed once a clause gives `s[0..n]`. Writing the
+    /// clauses the other way round is the contract's error, whichever step
+    /// evaluates them first.
+    #[test]
+    fn an_offset_base_before_its_object_is_a_contract_error() {
+        for (access, count) in [("views", "m"), ("views", "4"), ("owns", "m")] {
+            let click = format!(
+                "verifying \"reader.c\";\n\nvoid f(uint8 *s, uint64 n, uint64 m) {{\n    {access} (s + n)[0..{count}];\n    {access} s[0..n];\n}}\n"
+            );
+            let error = verify_sources(
+                &click,
+                "void f(unsigned char *s, unsigned long n, unsigned long m) { return; }",
+            )
+            .expect_err("the first clause's base is not known to be in an object");
+            assert!(
+                error.concise_report().starts_with("contract error"),
+                "{access} {count}: {error}"
+            );
+            assert!(
+                error
+                    .message()
+                    .contains("pointer arithmetic left the pointed-to object"),
+                "{error}"
+            );
+        }
+    }
+
     /// An owned range assumed equal to the viewed range is not a partition
     /// any caller can supply: the view would be a projection of the owner,
     /// so no external root is installed and the proof stops at entry.

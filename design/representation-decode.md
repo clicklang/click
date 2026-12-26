@@ -132,7 +132,7 @@ axiom representation_byte(a: uint8[], b: uint8[], lo: uint64, hi: uint64, i: uin
 }
 
 axiom representation_shift(a: uint8[], k: uint64, n: uint64) {
-    requires k <= k + n;
+    requires to_integer(k) <= to_integer(k + n);
     ensures representation(a + k, 0u64, n) == representation(a, k, k + n);
 }
 ```

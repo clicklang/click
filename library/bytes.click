@@ -31,8 +31,9 @@ axiom representation_join(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: u
 }
 
 // A range that starts at `k` is the range from 0 of the array shifted by `k`.
+// `k <= k + n` would compare exact integers and hold even where `k + n` wraps.
 axiom representation_shift(a: uint8[], k: uint64, n: uint64) {
-    requires k <= k + n;
+    requires to_integer(k) <= to_integer(k + n);
     ensures representation(a + k, 0u64, n) == representation(a, k, k + n);
 }
 
