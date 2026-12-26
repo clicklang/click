@@ -496,6 +496,7 @@ local libc++ copy, which is not included.
 | 390 | 14 | `gc(x); ec(x); c = x == 0;`: a call frees a block held under a hidden pointer equal to x (received by a call, or one resource further in); x still usable | the call records the free under the hidden name and ignores the resource's `q == x` | accepted | lane 14 (in #7710's next head; asked for standalone patch) |
 | 391 | 14 | a call consumes `allocation(x - 1, 8)`; `x == 0` accepted afterwards | a pointer into the middle of a freed block is not recognised | accepted | lane 14 (same) |
 | 392 | 7 | a folded resource names its cells through a pointer it only VIEWS (`let q where b->p == q; views b->p; owns q[0..1]`); the caller, owning b->p, changes it; h2 proves result == 1, gcc -O2 gives 0 | not found yet | accepted (also #7710 ac1a453129) | lane 7 on it |
+| 393 | 19 | `while (n) { *p = -1; break; }` with `invariant *p == old(*p)`: the invariant about the cell is kept after the break that overwrote it; g proves 5, C returns -1. Common shape | exits by condition and by a writing `break` joined with the invariant's memory fact; not traced | accepted (1a66d52592, e3e13af0e9; 41c10c8810 being checked) | URGENT: lane 12 cause+fix, lane 19 bisect |
 
 ## Large findings
 
@@ -3185,3 +3186,4 @@ generated in resource bodies. Speed not measured.
 - 16:13 (real, 12-26): MERGED #8030, #8035. In queue #8033 #8034 #8036 (and #8038, not ours).
 - 16:15 (real, 12-26): cJSON memmove+debug-cells+loop-in-with +32 clean. READY for user: memmove, debug-cells. Waiting: value-class (audits, 16), loop-in-with (19). Lane 1 -> ec1d, c3c5.
 - 16:16 (real, 12-26): MERGED #8033, #8034 (master 41c10c8810). Free follow-up 1 = PR #8039; then 6e108982a9 (pr-free-folded.md) after it merges.
+- 16:17 (real, 12-26): ROW 393 URGENT. loop-in-with (27) makes a new form of it: hold until 393 fixed. Asked user: memmove + debug-cells.
