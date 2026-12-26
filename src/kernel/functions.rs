@@ -8080,6 +8080,13 @@ fn prepare_verified_function_call<'a>(
         assumptions_with_propositions(&call_entry_assumptions, &established_requirements)
             .transport_memory_load_condition_facts();
 
+    // The transfer ran on the argument path. The call's checked
+    // requirements fork from the caller independently, so carry the
+    // residual into that branch before return clauses inspect it.
+    transfer
+        .caller_resources_after_requirements
+        .publish_memory_changes_from(caller_state.resources(), &effective_assumptions);
+
     let footprint_state = entry_contract_state.clone();
     let footprint_timing = crate::instrumentation::OperationTiming::new(
         application.name,
@@ -16574,7 +16581,7 @@ fn evaluate_contract_return_resources(
                 // check against the retained frame, before adding their heads.
                 if !prepared.entry_borrow_outputs.facts().is_empty() {
                     let retained = caller_resources_after_requirements
-                        .clone()
+                        .fork_with_equalities(assumptions)
                         .unchecked_with_facts(
                             prepared.transferred_memory_outputs.facts().iter().cloned(),
                         )
@@ -16594,7 +16601,7 @@ fn evaluate_contract_return_resources(
                 // consumed, rather than by expanding their heads here.
                 let destination = prepared
                     .frame
-                    .clone()
+                    .fork_with_equalities(assumptions)
                     .unchecked_with_facts(return_bodies.transferred_memory_frontier().cloned())
                     .unchecked_with_facts(flat_outputs.iter().cloned());
                 produced_composite_frontier_conflict(
@@ -16864,7 +16871,7 @@ fn produced_composite_frontier_conflict<'a>(
     >,
     assumptions: &PureFactContext,
 ) -> Option<RuntimeError> {
-    let mut destination = destination.clone();
+    let mut destination = destination.fork_with_equalities(assumptions);
     for (produced, body) in ensured {
         let name = match produced.resource() {
             Resource::Composite { name, .. } => name.as_str(),
