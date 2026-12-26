@@ -3874,11 +3874,19 @@ fn execute_program_heap_free_paths(
         // that address to its indexed storage coordinate before asking whether
         // it is the exact live allocation base. Keep provenance and bounds;
         // this address spelling grants no permission and preserves offsets.
-        pointer.replace_pointer(
-            effective_assumptions
-                .equality_graph
-                .storage_address(pointer.address()),
-        );
+        // A call may have ended the allocation under that name and a later one
+        // returned the block, which is then live under the returned name only.
+        let storage = effective_assumptions
+            .equality_graph
+            .storage_address(pointer.address());
+        if state.memory().live_heap_block_size(&storage).is_some()
+            || state
+                .memory()
+                .live_heap_block_size(pointer.address())
+                .is_none()
+        {
+            pointer.replace_pointer(storage);
+        }
         if state.memory().is_in_reallocating_block(pointer.address()) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),

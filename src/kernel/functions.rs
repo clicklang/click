@@ -3918,6 +3918,16 @@ fn execute_verified_function_applications_with_suspension(
                 .enumerate()
                 .filter_map(|(index, (bound, guard))| {
                     let ledger = caller_borrows?;
+                    // An abstract owner taken out of a resource the caller
+                    // owns, as a `Some`'s contents are, is separate from the
+                    // views held beside that resource.
+                    let held = caller_state.resources();
+                    if matches!(bound, Resource::Token { .. })
+                        && !held.holds_as_member(bound)
+                        && held.holds_only_as_views(&ledger.protected_resources())
+                    {
+                        return None;
+                    }
                     let mut requirement = match bound {
                         Resource::Memory(range) => ledger.memory_access_requirement(range),
                         _ => ledger.resource_access_requirement(bound),

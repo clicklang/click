@@ -35,3 +35,23 @@ pub fn inner(d: &[u32]) -> u32 {
     }
     d[0]
 }
+
+pub fn wide(v: Vec<u32>, d: &[u64], i: usize) -> u64 {
+    drop(v);
+    d[i]
+}
+
+pub fn array(v: Vec<u32>, d: &[u32; 4], i: usize) -> u32 {
+    drop(v);
+    d[i]
+}
+
+pub fn maybe(d: &u32, x: Option<Vec<u32>>) -> u32 {
+    drop(x);
+    *d
+}
+
+pub fn either<T>(d: &u32, x: Option<T>) -> u32 {
+    drop(x);
+    *d
+}

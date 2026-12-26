@@ -128,24 +128,16 @@ impl RegionFootprint {
             && self.kept_across_calls.iter().all(|kept| {
                 crate::instrumentation::record_deterministic_work(1);
                 let whole = range.constant_byte_count().filter(|_| !range.has_holes());
-                whole
-                    .and_then(|bytes| u32::try_from(bytes).ok())
-                    .is_some_and(|bytes| {
-                        kept.range_holding(
-                            &PureFactContext::new(),
-                            None,
-                            &range.start_pointer(),
-                            bytes,
-                        )
+                whole.is_some_and(|bytes| {
+                    kept.range_holding(&PureFactContext::new(), None, &range.start_pointer(), bytes)
                         .is_some()
-                    })
-                    || kept.range_around(range).is_some_and(|member| {
-                        member == range
-                            || available(&Proposition::ResourceContains {
-                                parent: Box::new(Resource::Memory(member.clone())),
-                                child: Box::new(Resource::Memory(range.clone())),
-                            })
-                    })
+                }) || kept.range_around(range).is_some_and(|member| {
+                    member == range
+                        || available(&Proposition::ResourceContains {
+                            parent: Box::new(Resource::Memory(member.clone())),
+                            child: Box::new(Resource::Memory(range.clone())),
+                        })
+                })
             })
     }
 

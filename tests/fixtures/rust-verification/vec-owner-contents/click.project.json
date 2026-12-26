@@ -10,11 +10,15 @@
         "edition": "2021",
         "features": [],
         "roots": [
+          "vb::array",
           "vb::beside",
           "vb::bump",
+          "vb::either",
           "vb::go",
           "vb::inner",
-          "vb::plain"
+          "vb::maybe",
+          "vb::plain",
+          "vb::wide"
         ],
         "files": [
           "vecs.rs"

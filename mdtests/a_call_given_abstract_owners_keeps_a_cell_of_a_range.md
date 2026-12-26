@@ -34,6 +34,11 @@ int four(int *p, int i) {
     use(1);
     return p[i];
 }
+
+long wide(long *p, int n, int i) {
+    use(1);
+    return p[i];
+}
 ```
 
 ```click
@@ -83,6 +88,13 @@ int32 four(int32* p, int32 i) {
     owns tok(1);
     owns p[0..4];
     requires 0 <= i and i < 4;
+    ensures result == old(p[i]);
+}
+
+int64 wide(int64* p, int32 n, int32 i) {
+    owns tok(1);
+    owns p[0..n];
+    requires 0 <= i and i < n;
     ensures result == old(p[i]);
 }
 ```

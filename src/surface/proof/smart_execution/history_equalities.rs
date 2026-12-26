@@ -77,10 +77,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // call. A retained result can name its storage only as a Surface
         // term. Both need the writing region instead of the last marker.
         let retained_base = match &base {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Cast { expression, .. }) => {
-                matches!(expression.as_ref(), ProgramExpression::SliceData(_))
-            }
             SyntaxTerm::ProgramExpression(pointer) => {
+                let mut pointer = pointer;
+                while let ProgramExpression::Cast {
+                    expression: inner, ..
+                }
+                | ProgramExpression::Add(inner, _) = pointer
+                {
+                    pointer = inner;
+                }
                 matches!(pointer, ProgramExpression::SliceData(_))
             }
             _ => true,
@@ -211,7 +216,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         )?
                     {
                         Some(separated)
-                    } else if returned || derive_separation || Some(selector) == named.as_ref() {
+                    } else if returned
+                        || derive_separation
+                        || Some(selector) == named.as_ref()
+                        || footprint.writes_unnamed_across_one_call()
+                    {
                         attempt::candidate_outcome(Self::try_memory_footprint_separation(
                             &proof,
                             &footprint,

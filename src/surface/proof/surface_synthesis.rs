@@ -14819,6 +14819,32 @@ fn parameter_element_pointer(
             });
         }
     };
+    // `(*d)[i]` through a pointer to an array steps by the array's element,
+    // which a pointer to that element spells.
+    let array_element = base
+        .program_type()
+        .pointee_type()
+        .and_then(|pointee| pointee.array_element_type())
+        .filter(|element| {
+            matches!(pointer.offset.view(), OffsetView::Add(start, step)
+                if start == &base.offset
+                    && matches!(step.view(),
+                        OffsetView::Int32Scaled { byte_width, .. }
+                        | OffsetView::Int64Scaled { byte_width, .. }
+                            if byte_width == i64::from(element.byte_width())
+                                && byte_width != i64::from(element_width)))
+        });
+    let (name, element_width) = match array_element {
+        None => (name, element_width),
+        Some(element) => {
+            let first =
+                synthesize_observation_operand(SyntaxTerm::ProgramExpression(name), element.ptr())?;
+            (
+                contract_expression_to_program_expression(&first)?,
+                element.byte_width(),
+            )
+        }
+    };
     let expression = named_element_pointer(
         pointer,
         base,

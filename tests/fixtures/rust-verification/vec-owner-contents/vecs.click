@@ -89,3 +89,17 @@ fn vb::inner(d: &[u32]) -> u32 {
     requires 0u64 < d.len();
     ensures result == old(d[0u64]);
 }
+fn vb::wide(v: Vec<u32>, d: &[u64], i: usize) -> u64 {
+    requires i < d.len();
+    ensures result == old(d[i]);
+}
+fn vb::array(v: Vec<u32>, d: &[u32; 4], i: usize) -> u32 {
+    requires i < 4u64;
+    ensures result == old(d[i]);
+}
+fn vb::maybe(d: &u32, x: Option<Vec<u32>>) -> u32 {
+    ensures result == old(*d);
+}
+fn vb::either<T>(d: &u32, x: Option<T>) -> u32 {
+    ensures result == old(*d);
+}

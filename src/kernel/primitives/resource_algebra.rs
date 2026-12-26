@@ -10137,6 +10137,14 @@ impl ResourceContext {
         entry: ResourceEntryId,
         support: &ResourceFact,
     ) -> bool {
+        // An abstract owner reads as itself, so its own view repeats it.
+        if let ResourceFact::View(viewed @ Resource::Token { .. }) = self.fact(entry)
+            && support.is_own()
+            && support.resource() == viewed
+            && support.owned_quantity() == Some(1)
+        {
+            return self.borrow_dependency(self.occurrence(entry)).is_none();
+        }
         let ResourceFact::View(Resource::Memory(range)) = self.fact(entry) else {
             return false;
         };

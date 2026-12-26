@@ -5009,6 +5009,10 @@ fn charon_a_call_given_a_vector_may_change_what_its_boxes_hold() {
         "fn vb::plain",
         "fn vb::beside",
         "fn vb::inner",
+        "fn vb::wide",
+        "fn vb::array",
+        "fn vb::maybe",
+        "fn vb::either",
     ] {
         verify_rust_proof_after(source, &prepared, function)
             .unwrap_or_else(|error| panic!("{function}: {error:?}"));
