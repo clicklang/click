@@ -3234,3 +3234,4 @@ generated in resource bodies. Speed not measured.
 - 17:58 (real, 12-26): 393 PR text saved (pr393.md; fill gate line). Way round for lost: state the have before the break / in otherwise.
 - 17:59 (real, 12-26): p[k]/k>=1 loss is the store rule not deriving k != 0 from k >= 1 (k > 0 works); follow-up there, lane 12. Expected way: state 0 != k (not run).
 - 17:59 (real, 12-26): 383 full bb590a3fb6 WITHDRAWN (hole: two call-returned blocks, one returned to a pool; gcc -O2 prints 11 not 71); fixed locally by lane 3, new head to come.
+- 18:08 (real, 12-26): 394 fix: two throws to one handler stay refused for now (join = 393's; ~120-150 lines, after 393); before/after examples for user in notification 20db0b5a; random 0/93 false, 47/59 true; gate compiling. switch internal error program same place.
