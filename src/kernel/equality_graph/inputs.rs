@@ -8,27 +8,41 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) enum Input {
-    Pointer(Pointer, Pointer),
-    PointerReadValue(Address, Address),
     Address(Address, Address),
     Offset(AddressOffset, AddressOffset),
     Machine(MachineEquality),
+    CheckedRead(Address, Address),
+    /// An input no read diagnostic reports. It still has its own place in
+    /// the history, which identifies the caller's context.
+    Unreported {
+        #[cfg(test)]
+        replay: Replayed,
+    },
+}
+
+/// The operands of an unreported input, which only a test's replay reads.
+#[cfg(test)]
+#[derive(Clone)]
+pub(super) enum Replayed {
+    Pointer(Pointer, Pointer),
+    PointerReadValue(Address, Address),
     Algebraic(AlgebraicSide, AlgebraicSide),
     Integer(
         crate::kernel::SharedIntegerTerm,
         crate::kernel::SharedIntegerTerm,
     ),
-    CheckedRead(Address, Address),
 }
 
 /// One side of an admitted algebraic equality, kept in the form it was
 /// asserted in: a lowered root, or a written term.
+#[cfg(test)]
 #[derive(Clone)]
 pub(super) enum AlgebraicSide {
     Written(AlgebraicTerm),
     Root(crate::kernel::KernelTerm),
 }
 
+#[cfg(test)]
 impl AlgebraicSide {
     pub(super) fn new(operand: super::AlgebraicOperand<'_>) -> Self {
         match operand {
@@ -154,6 +168,7 @@ impl EqualityGraph {
     /// Prepare a resource index at this lineage's initial input boundary.
     /// Only unconditional term metadata is shared. No proof context is changed
     /// or weakened: later inputs are applied into forks of this checkpoint.
+    #[cfg(test)]
     pub(in crate::kernel) fn input_root(&self) -> Self {
         let origin = self
             .state
@@ -181,6 +196,7 @@ impl EqualityGraph {
     /// Advance this private checkpoint by precisely the source's admitted
     /// equality delta. Registration-only unions are reconstructed locally.
     /// A sibling or weaker input is rejected before mutating the checkpoint.
+    #[cfg(test)]
     pub(in crate::kernel) fn append_inputs_from(&mut self, source: &Self) -> bool {
         let (origin, history) = {
             let state = source.state.lock().expect("equality graph");
@@ -211,12 +227,6 @@ impl EqualityGraph {
         }
         for node in pending.into_iter().rev() {
             match &node.input {
-                Input::PointerReadValue(left, right) => {
-                    self.add_checked_pointer_read_equality(left, right);
-                }
-                Input::Pointer(left, right) => {
-                    self.add_pointer_equality(left, right);
-                }
                 Input::Address(left, right) => {
                     self.add_equality(left, right);
                 }
@@ -226,13 +236,21 @@ impl EqualityGraph {
                 Input::Machine(equality) => {
                     self.apply_machine_equality(equality);
                 }
-                Input::Integer(left, right) => {
-                    self.add_integer_equality(left, right);
-                }
-                Input::Algebraic(left, right) => {
-                    self.add_algebraic_equality(left.operand(), right.operand());
-                }
                 Input::CheckedRead(left, right) => self.add_checked_read_equality(left, right),
+                Input::Unreported { replay } => match replay {
+                    Replayed::PointerReadValue(left, right) => {
+                        self.add_checked_pointer_read_equality(left, right);
+                    }
+                    Replayed::Pointer(left, right) => {
+                        self.add_pointer_equality(left, right);
+                    }
+                    Replayed::Integer(left, right) => {
+                        self.add_integer_equality(left, right);
+                    }
+                    Replayed::Algebraic(left, right) => {
+                        self.add_algebraic_equality(left.operand(), right.operand());
+                    }
+                },
             }
         }
         // Retain the actual branch's input identity rather than the temporary
