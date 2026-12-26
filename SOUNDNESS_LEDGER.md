@@ -2966,3 +2966,4 @@ generated in resource bodies. Speed not measured.
 - 01:31 (real, 12-26): 328 on pair 88986c6660 ready (11,196/11,197, 1 = known timeout), waits for 335. #7942 loss repair in progress (lane 7).
 - 01:35 (real, 12-26): #7992 A lane 19 PASS (13,000 replay + 2,250 false refused, projects ok, 661 expansions ok); one new tiny loss: decided-widened if == undecided equal-arm if -> internal error (1 in 3,800), goes to B, TELL USER. Owed: lane 1 cJSON, 19 work. 322 projects pass.
 - 01:45 (real, 12-26): 322 gate FAILED on tests; real loss: slots.click (extract, update) needs one line each (read of generic *p after drop). New head pending on newer master.
+- 01:47 (real, 12-26): 49f392aeb6 lane 20: 367/369 shut, 371 NOT (two blocks taken, one returned in wrapper, with a written proof; master too). Lane 14: small fix or drop 371 from the claim (then #7710).
