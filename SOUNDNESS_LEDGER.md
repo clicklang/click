@@ -3374,3 +3374,4 @@ generated in resource bodies. Speed not measured.
 - 22:49 (real, 12-26): lend repair READY 8e9cfdd4d6 (gate 11,297), needs lane 12's c4024f7703/six rows first; edits one test (an_ownership_boundary_refusal_spells_a_goal_that_pastes_back.md) -> name to USER. Lane 7 next: store while folded forgets *n (248 lost true programs).
 - 22:51 (real, 12-26): #8068 (393) and #8070 merged -> 343 of 396.
 - 22:52 (real, 12-26): 372 READY: f61206df63+fdc0d9e652 (on 8070, merged), +167/-31, gate OK; asked USER with rbtree repair 330f2fbff9. Partly open after: same-array store, >4 steps, loop without declared resources, 377. Lane 29: follow-up for lane 3's gap (stored != left).
+- 22:54 (real, 12-26): #8069 merged. loop-in-with on 393: 0/33 false; refuses two-exit loop whose break writes opened cell (leftover views): lane 12 fixes as 2nd commit after the six-row combination.
