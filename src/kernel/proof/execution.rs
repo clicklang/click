@@ -9905,6 +9905,13 @@ impl ExecutionProofCore {
             }
         }
         self.advance_path_context(&context);
+        // Resolving a pending allocation changes the resources in the
+        // selected condition arm, before its first statement runs.
+        if let Some(path) = &self.path_context {
+            reached
+                .resources()
+                .publish_memory_changes_from(self.reached_state().resources(), &path.facts);
+        }
         self.evidence_state = Some(reached);
         self.evidence_source = source_after;
         Ok(())
