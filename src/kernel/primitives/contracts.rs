@@ -3623,6 +3623,17 @@ impl MemoryRange {
         assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
     }
 
+    /// Whether the claim names a window that covers this whole range, as what
+    /// a call leaves of a longer range does. It is then a claim to all of it,
+    /// which can be restated at another base where a window cannot.
+    pub(in crate::kernel) fn window_covers_all(&self, assumptions: &PureFactContext) -> bool {
+        let covers = |low: &StoredMachineTerm, high: &StoredMachineTerm| {
+            low == high || self.bounds_are_ordered(low, high, assumptions)
+        };
+        matches!(&self.written, WrittenPart::Window(start, end)
+            if covers(start, &self.start_bound) && covers(&self.end_bound, end))
+    }
+
     /// `joined`, made of `self` and the abutting `other` over one base, holds
     /// the written bytes of both. One window describes the result: the two
     /// join where they meet, and otherwise the first one found stands.

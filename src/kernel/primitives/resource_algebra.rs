@@ -10883,6 +10883,26 @@ impl ResourceContext {
         self
     }
 
+    /// This context without the memory views projected from `member`, whose
+    /// body is held open beside it, except the body's own `viewed` clauses. The
+    /// open body supplies those bytes, and says alone what is written there
+    /// while the holder may change it. Visits those projections alone.
+    pub fn without_views_an_open_body_supplies(
+        mut self,
+        member: ResourceOccurrenceId,
+        viewed: &BTreeSet<&ResourceFact>,
+    ) -> Self {
+        let projections = &self.storage.projections_by_support_occurrence;
+        for entry in projections.get(&member).cloned().unwrap_or_default().iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            let fact = self.fact(*entry);
+            if fact.memory_view_range().is_some() && !viewed.contains(fact) {
+                self.remove_entry(*entry);
+            }
+        }
+        self
+    }
+
     /// This context holding, under the same names as `other`, the owned ranges
     /// of `facts` that `other` holds and this one owns under other names, such
     /// as `p[2..3]` for `(p + 2)[0..1]`. The names given claim nothing.
@@ -16432,6 +16452,14 @@ fn merge_abutting_memory_ranges(
     right: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> Option<MemoryRange> {
+    let claimed = |piece: &MemoryRange| {
+        piece
+            .window_covers_all(assumptions)
+            .then(|| piece.clone().claimed_written(true))
+    };
+    let (claimed_left, claimed_right) = (claimed(left), claimed(right));
+    let left = claimed_left.as_ref().unwrap_or(left);
+    let right = claimed_right.as_ref().unwrap_or(right);
     if left.has_wide_bounds() || right.has_wide_bounds() {
         if left.element_width() != right.element_width() {
             // As `split_memory_range` does, so that a split across two widths

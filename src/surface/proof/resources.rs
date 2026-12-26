@@ -3518,6 +3518,11 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             .structural_witness_occurrence(&abstract_resource, available_pure_facts.assumptions())
         {
             resources.forget_structural_witness(occurrence);
+            let viewed = unfolded_facts
+                .iter()
+                .filter(|fact| fact.is_view())
+                .collect();
+            resources = resources.without_views_an_open_body_supplies(occurrence, &viewed);
         }
         state = state.with_resource_context(resources);
     }
@@ -4282,15 +4287,16 @@ fn fold_composite_resources_on_outcome_with_facts(
                 )
                 .map_err(refuse)?
             {
+                let (action, refusal) = closing_action();
                 return Err(ClickError::new(format!(
-                    "`{claim_label}` path {path_index}: `fold({})` holds `{}` as initialized memory, but this function has not initialized every byte of it; a body that may hold unwritten bytes holds them as `uninitialized(...)`",
-                    describe_resource_clause(resource),
+                    "`{claim_label}` path {path_index}: {action} holds `{}` as initialized memory, but this function has not initialized every byte of it; a body that may hold unwritten bytes holds them as `uninitialized(...)`",
                     render_resource_fact_diagnostic(
                         &ResourceFact::own_memory(range.clone()),
                         parameter_binding
                     )
                     .trim_start_matches("owns "),
-                )));
+                ))
+                .with_proof_refusal(refusal));
             }
             children
         };

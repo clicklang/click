@@ -559,6 +559,44 @@ fn a_join_names_a_split_range_alike_beside_any_number_of_others() {
     }
 }
 
+/// Opening one held resource drops its own view, beside `count` others.
+#[test]
+fn opening_a_body_drops_only_the_views_projected_from_it() {
+    let mut samples = Vec::new();
+    for count in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let member = ResourceFact::own(Resource::Composite {
+            name: "buffer".to_owned(),
+            arguments: ResourceArguments::default(),
+        });
+        let others = (1..=count).map(|index| ResourceFact::view_memory(claimed_piece(index)));
+        let resources = ResourceContext::new()
+            .unchecked_with_facts(others)
+            .unchecked_with_fact(member.clone());
+        let occurrence = resources.first_exact_occurrence(&member).unwrap();
+        let projected = ResourceFact::view_memory(claimed_piece(0));
+        let resources = resources.unchecked_with_supported_facts_from_occurrence(
+            occurrence,
+            &member,
+            [projected],
+        );
+        let views = |resources: &ResourceContext| {
+            let ranges = resources.iter().filter_map(ResourceFact::memory_range);
+            ranges.count()
+        };
+        assert_eq!(views(&resources), count as usize + 1);
+        let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
+            resources.without_views_an_open_body_supplies(occurrence, &Default::default())
+        });
+        assert_eq!(views(&opened), count as usize);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
+    );
+}
+
 /// Work of one read of `p[0]` and one call lent `p[0..n]`, beside `objects`
 /// unwritten ranges of unknown length under other pointers, each held with
 /// `beside` more clauses of its own pointer.
