@@ -2599,6 +2599,7 @@ fn advance_execution_run<'a>(
             let checked = advance_open_step(
                 scope,
                 indexed,
+                owner,
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
@@ -4047,6 +4048,7 @@ fn advance_checked_branch_arms<'a>(
 fn advance_open_step<'a>(
     mut scope: ProofScope<'a>,
     indexed: &IndexedTactic,
+    owner: Option<EnclosingArm<'_, 'a>>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -4089,6 +4091,29 @@ fn advance_open_step<'a>(
         ));
         scope = scope.join_nested_result(stepped)?;
         return Ok(Ok(scope));
+    }
+    // A loop on the body's frontier is one checked operation, as it is
+    // outside the scope.
+    if let ProofTactic::Loop(clause) = &indexed.tactic
+        && !scope.is_at_function_exit()
+    {
+        let body = scope.body();
+        let looped = match owner {
+            Some(owner) => body.apply_frontier_local_loop_in_branch(
+                expansion_capture,
+                clause,
+                indexed.index,
+                indexed.source_index,
+                owner.record,
+            ),
+            None => body.apply_frontier_local_loop(
+                expansion_capture,
+                clause,
+                indexed.index,
+                indexed.source_index,
+            ),
+        }?;
+        return Ok(Ok(scope.join_nested_result(looped)?));
     }
     // Deferred tactics and proved steps are timed by their own drivers.
     // Charge each operation checked here to its written source site,
