@@ -15,8 +15,9 @@
 //! one.
 use super::program_point::ProgramPointId;
 use super::{
-    CompositeResourceDefinition, ExecutionState, ProgramPoint, Resource, ResourceContext,
-    ResourceFact, ResourceMoment, ResourceOccurrenceId, SharedMemory, SpecPoint, intern_memory_ref,
+    CompositeResourceDefinition, ExecutionState, MemoryDerivation, ProgramPoint, Resource,
+    ResourceContext, ResourceFact, ResourceMoment, ResourceOccurrenceId, SharedMemory, SpecPoint,
+    block_is_never_address_taken_local, intern_memory_ref,
 };
 use crate::persistent::PersistentMap;
 use std::sync::Arc;
@@ -115,8 +116,42 @@ impl HeldSince {
     }
 }
 
+/// Whether the step from `before` to `after` changed only locals whose address
+/// is never taken, which no resource covers or is read from. Reads the step's
+/// own writes and gives up after a constant number.
+fn writes_only_private_locals(before: &SharedMemory, after: &SharedMemory) -> bool {
+    const STEP_WRITES: usize = 8;
+    let mut memory = after.clone();
+    for _ in 0..STEP_WRITES {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(derivation) = memory.derivation() else {
+            return false;
+        };
+        let (base, block) = match derivation.as_ref() {
+            MemoryDerivation::Store { base, pointer, .. }
+            | MemoryDerivation::ObjectInitializationRecorded { base, pointer, .. } => {
+                (base, Some(&pointer.base))
+            }
+            MemoryDerivation::BlockDeclared { base, block } => (base, Some(block)),
+            // The same state in another form.
+            MemoryDerivation::CellsForgotten { base } | MemoryDerivation::CellObserved { base } => {
+                (base, None)
+            }
+            _ => return false,
+        };
+        if block.is_some_and(|block| !block_is_never_address_taken_local(block)) {
+            return false;
+        }
+        if base == before {
+            return true;
+        }
+        memory = base.clone();
+    }
+    false
+}
+
 impl ResourceMoment {
-    fn place(&self) -> (SharedMemory, Option<ProgramPointId>) {
+    pub(in crate::kernel) fn place(&self) -> (SharedMemory, Option<ProgramPointId>) {
         (self.memory.clone(), self.point.id())
     }
 
@@ -342,6 +377,19 @@ impl ExecutionState {
         let after = ResourceMoment::current(self);
         let same_memory = after.memory == record.reached.0;
         record.see(self.resources(), &after, same_memory);
+        if self.has_open_resource_bodies()
+            && !same_memory
+            && !writes_only_private_locals(&record.reached.0, &after.memory)
+        {
+            // The step may have written an open member's exposed body, and so
+            // changed what its head covers. The cost is the open scopes.
+            for head in self.open_population_members() {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(occurrence) = record.seen.holding_occurrence(head.resource()) {
+                    record.produced.insert(occurrence, after.clone());
+                }
+            }
+        }
         record.reached = after.place();
         self.held_since = Some(Arc::new(record));
     }

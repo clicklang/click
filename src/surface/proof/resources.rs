@@ -1132,10 +1132,7 @@ fn append_state_resource_context_observable_facts_with_store<F: ResourcePureFact
 ) {
     // Entry admission and subsequent proof operations construct the partition.
     // Observe its retained composition, without admitting the held owners again.
-    for fact in state
-        .resources()
-        .observable_facts_assuming_valid(available_pure_facts.assumptions())
-    {
+    for fact in state.observable_facts_assuming_valid(available_pure_facts.assumptions()) {
         available_pure_facts.insert(fact);
     }
 }
@@ -2683,6 +2680,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     witness_names: &[(String, String)],
     materialize_memory: bool,
 ) -> Result<UnfoldedCompositeResource, ClickError> {
+    let folded_state = state.clone();
     let definition = composite_resource_law_definition(
         resource_environment,
         resource,
@@ -3500,17 +3498,24 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         &state,
     );
 
-    append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);
-
     // `unfold` changes the proof representation of the final visible unit;
     // it does not itself perform the function contract's logical consumption.
     // Keep the population identity/count so execution certification and the
     // eventual resource effect can check that transition exactly.
     if access == ResourceBodyAccess::Open {
         state = state
-            .open_population_body(population_name, population_arguments)
+            .open_population_body(
+                population_name,
+                population_arguments,
+                &folded_state,
+                available_pure_facts.assumptions(),
+            )
             .map_err(ClickError::new)?;
     }
+
+    // Published once the body counts as open, so that its head is not observed
+    // as a member beside it.
+    append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);
 
     Ok(UnfoldedCompositeResource {
         witnesses,

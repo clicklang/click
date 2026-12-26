@@ -757,7 +757,7 @@ fn checked_member_events_exchange_private_memory_and_reject_duplicate_birth() {
                 )
                 .unwrap(),
         )
-        .open_population_body(name.clone(), arguments.clone())
+        .open_population_body(name.clone(), arguments.clone(), &one, facts.assumptions())
         .unwrap();
     let opening = PreparedResourceOpening::prepare(&function, &one, &member, &facts, true)
         .unwrap()
