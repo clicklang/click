@@ -9482,20 +9482,52 @@ impl ResourceContext {
         extent: crate::kernel::AccessExtent,
         assumptions: &PureFactContext,
     ) -> bool {
-        self.owned_memory_member_covering_extent(pointer, extent, assumptions)
+        self.member_keeping_access(pointer, extent, None, None, assumptions)
             .is_some()
-            || extent.bytes().is_some_and(|bytes| {
-                self.read_access(pointer, bytes, assumptions)
-                    .is_some_and(|entries| {
-                        crate::instrumentation::record_deterministic_work(1);
-                        entries
-                            .address()
-                            .zip(self.fact(entries.entry()).memory_view_range())
-                            .is_some_and(|(address, range)| {
-                                assumptions.kept_range_holds_access(range, &address, bytes)
-                            })
-                    })
-            })
+    }
+
+    /// The entry, owned or viewed, that holds all of an access and is not the
+    /// owner of the bytes at `written`. A view is apart from that owner only
+    /// with its borrow: an owner's own observation is not. `known` is an
+    /// entry found to hold the access in another context under the same facts;
+    /// where it is held here too, its range is not compared again. A view is
+    /// asked for before an owner, whose range costs more to compare.
+    pub(in crate::kernel) fn member_keeping_access(
+        &self,
+        pointer: &Address,
+        extent: crate::kernel::AccessExtent,
+        written: Option<(&Address, u32)>,
+        known: Option<&ResourceFact>,
+        assumptions: &PureFactContext,
+    ) -> Option<&ResourceFact> {
+        let writer = match written {
+            Some((written, bytes)) => Some(
+                self.owned_memory_member_covering_access(written, bytes, assumptions)?
+                    .0,
+            ),
+            None => None,
+        };
+        let view = |entry| match writer {
+            Some(_) => self.borrowed_memory_member(entry),
+            None => self.fact(entry).memory_view_range(),
+        };
+        let known = known
+            .and_then(|fact| self.storage.index.exact.get(fact)?.iter().next().copied())
+            .filter(|entry| self.fact(*entry).is_own() || view(*entry).is_some());
+        let viewed = || {
+            let bytes = extent.bytes()?;
+            let entries = self.read_access(pointer, bytes, assumptions)?;
+            crate::instrumentation::record_deterministic_work(1);
+            let (address, range) = entries.address().zip(view(entries.entry()))?;
+            assumptions
+                .kept_range_holds_access(range, &address, bytes)
+                .then(|| entries.entry())
+        };
+        let entry = known.or_else(viewed).or_else(|| {
+            self.owned_memory_member_covering_extent(pointer, extent, assumptions)
+                .map(|(entry, _)| entry)
+        })?;
+        (Some(entry) != writer).then(|| self.fact(entry))
     }
 
     /// [`Self::owned_memory_member_covering_access`] for an access of any
