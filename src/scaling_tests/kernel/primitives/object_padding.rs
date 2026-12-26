@@ -201,3 +201,27 @@ fn stores_over_a_recorded_value_leave_no_record() {
         assert!(work(stores) <= one * stores as usize, "{stores}");
     }
 }
+
+#[test]
+fn a_store_does_not_walk_the_values_stored_beside_it() {
+    let work = |fields: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let start = parameter(80_000);
+        let mut memory = SymbolicMemory::new();
+        for field in 0..fields {
+            memory = stored(&memory, &start, 12 * field, 8);
+        }
+        let facts = PureFactContext::new();
+        crate::instrumentation::measure_deterministic_work(|| {
+            memory = stored(&memory, &start, 12 * fields, 8);
+            let last = start.offset_by_bytes(12 * fields);
+            assert!(memory.may_meet_opaque_value(&last.offset_by_bytes(7), 1, &facts));
+            assert!(!memory.may_meet_opaque_value(&last.offset_by_bytes(8), 4, &facts));
+        })
+        .1
+    };
+    let few = work(8);
+    for fields in [64, 512, 4096] {
+        assert!(work(fields) <= few + few / 2, "{fields}");
+    }
+}

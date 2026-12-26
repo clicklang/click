@@ -591,6 +591,12 @@ fn stays_in_int32(
 
 /// Every padded object the memory's clauses name, by the pointer each start
 /// was computed from.
+///
+/// A value a store left at a nonzero constant offset from its object is under
+/// its own address instead, alone: a struct with many such fields then costs a
+/// store or a question one index lookup, not a walk over the others. No two of
+/// one object overlap, so the nearest at or before an address is the only one
+/// that can hold it. One that would overlap goes with the object's clauses.
 pub(in crate::kernel) type PaddedObjectMap = HashedOrdMap<Address, Arc<[PaddedObjects]>>;
 
 /// Where each recorded run of objects starts. Its key's variables are among
@@ -618,6 +624,81 @@ pub(in crate::kernel) fn padded_starts_entering<'a>(
         .flat_map(|held| held.iter().map(|objects| &objects.start))
 }
 
+/// The object `pointer` is a nonzero constant offset into, and the offset.
+fn constant_place(pointer: &Address) -> Option<(Address, i64)> {
+    let object = pointer.object_base();
+    let offset = pointer.offset_from_base(&object)?.as_const()?;
+    (offset != 0 && at_constant(&object, offset) == *pointer).then_some((object, offset))
+}
+
+fn at_constant(object: &Address, offset: i64) -> Address {
+    object.with_offset(AddressOffset::add(
+        object.offset.clone(),
+        AddressOffset::constant(offset),
+    ))
+}
+
+/// The stored value nearest `offset` in `object`, at or before it or after it:
+/// its offset and width.
+fn nearest_stored_value(
+    objects: &PaddedObjectMap,
+    object: &Address,
+    offset: i64,
+    after: bool,
+) -> Option<(i64, i64)> {
+    crate::instrumentation::record_deterministic_work(1);
+    let place = |(at, held): (&Address, &Arc<[PaddedObjects]>)| {
+        let (base, offset) = constant_place(at)?;
+        (base == *object).then(|| (offset, i64::from(held[0].padding.stride)))
+    };
+    let key = at_constant(object, offset);
+    if after {
+        use std::ops::Bound::{Excluded, Unbounded};
+        objects
+            .range((Excluded(key), Unbounded))
+            .find(|(at, _)| *at != object)
+            .and_then(place)
+    } else {
+        objects
+            .range(..=key)
+            .rev()
+            .find(|(at, _)| *at != object)
+            .and_then(place)
+    }
+}
+
+/// Whether a value stored in `object` meets `offset..offset + width`.
+fn stored_value_meets(
+    objects: &PaddedObjectMap,
+    object: &Address,
+    offset: i64,
+    width: u32,
+) -> bool {
+    nearest_stored_value(objects, object, offset, false)
+        .is_some_and(|(at, bytes)| at + bytes > offset)
+        || nearest_stored_value(objects, object, offset, true)
+            .is_some_and(|(at, _)| at < offset + i64::from(width))
+}
+
+/// Adds `value`, one object that is all one stored value, under its own
+/// address. Whether it could: see [`PaddedObjectMap`].
+fn insert_stored_value(objects: &mut PaddedObjectMap, value: &PaddedObjects) -> bool {
+    if value.count != Some(1) || !value.padding.is_all_opaque() {
+        return false;
+    }
+    let Some((object, offset)) = constant_place(&value.start) else {
+        return false;
+    };
+    if let Some(held) = objects.get(&value.start) {
+        return held[..] == std::slice::from_ref(value)[..];
+    }
+    if stored_value_meets(objects, &object, offset, value.padding.stride) {
+        return false;
+    }
+    objects.insert(value.start.clone(), Arc::from([value.clone()]));
+    true
+}
+
 /// The records with every pointer rewritten.
 pub(in crate::kernel) fn map_padded_objects(
     objects: &PaddedObjectMap,
@@ -627,6 +708,13 @@ pub(in crate::kernel) fn map_padded_objects(
     for held in objects.iter().flat_map(|(_, held)| held.iter()) {
         let start = pointer(&held.start);
         let key = start.object_base();
+        let value = PaddedObjects {
+            start: start.clone(),
+            ..held.clone()
+        };
+        if insert_stored_value(&mut mapped, &value) {
+            continue;
+        }
         let mut entries = mapped
             .get(&key)
             .map_or_else(Vec::new, |entries| entries.to_vec());
@@ -653,6 +741,19 @@ pub(in crate::kernel) fn join_padded_objects<'a>(
             let Some(added) = other.get(key) else {
                 continue;
             };
+            // A value one arm stored may overlap one another arm did.
+            if let [value] = &added[..]
+                && let Some((object, _)) = constant_place(key)
+            {
+                if !insert_stored_value(&mut joined, value) {
+                    let mut objects = joined
+                        .get(&object)
+                        .map_or_else(Vec::new, |objects| objects.to_vec());
+                    objects.push(value.clone());
+                    joined.insert(object, objects.into());
+                }
+                continue;
+            }
             let mut objects = joined
                 .get(key)
                 .map_or_else(Vec::new, |objects| objects.to_vec());
@@ -940,7 +1041,24 @@ impl SymbolicMemory {
                 return;
             }
             let count = (!parameter.has_abstract_size()).then_some(1);
-            self.open_padding(pointer, count, &padding);
+            let value = PaddedObjects {
+                start: pointer.clone(),
+                count,
+                padding: padding.clone(),
+                written: Arc::from([]),
+            };
+            // Unchanged where an earlier store left the same record.
+            if self
+                .heap
+                .padded_objects
+                .get(pointer)
+                .is_some_and(|held| held.contains(&value))
+            {
+                return;
+            }
+            if !insert_stored_value(&mut Arc::make_mut(&mut self.heap).padded_objects, &value) {
+                self.open_padding(pointer, count, &padding);
+            }
         }
     }
 
@@ -953,14 +1071,22 @@ impl SymbolicMemory {
         padding: &ObjectPadding,
     ) -> bool {
         let padding = padding.opaque_as_gaps();
-        self.heap
-            .padded_objects
-            .get(&start.object_base())
-            .is_none_or(|held| {
-                held.iter()
-                    .filter(|objects| !objects.padding.opaque.is_empty())
-                    .all(|objects| objects.opaque_as_gaps().lies_in(start, &padding))
-            })
+        let object = start.object_base();
+        let lies = |held: &Arc<[PaddedObjects]>| {
+            held.iter()
+                .filter(|objects| !objects.padding.opaque.is_empty())
+                .all(|objects| objects.opaque_as_gaps().lies_in(start, &padding))
+        };
+        self.heap.padded_objects.get(&object).is_none_or(lies)
+            && self
+                .heap
+                .padded_objects
+                .range(at_constant(&object, i64::MIN)..=at_constant(&object, i64::MAX))
+                .filter(|(at, _)| **at != object)
+                .all(|(_, held)| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    lies(held)
+                })
     }
 
     /// Whether any of the `width` bytes at `at` may belong to a value whose
@@ -971,10 +1097,15 @@ impl SymbolicMemory {
         width: u32,
         assumptions: &PureFactContext,
     ) -> bool {
-        self.heap
-            .padded_objects
-            .get(&at.object_base())
-            .is_some_and(|held| {
+        let object = at.object_base();
+        let objects = &self.heap.padded_objects;
+        // An address not at a constant offset may be any value of the object.
+        let meets_stored_value = match at.offset_from_base(&object).and_then(|at| at.as_const()) {
+            Some(offset) => stored_value_meets(objects, &object, offset, width),
+            None => nearest_stored_value(objects, &object, i64::MIN, true).is_some(),
+        };
+        meets_stored_value
+            || objects.get(&object).is_some_and(|held| {
                 held.iter().any(|objects| {
                     !objects.padding.opaque.is_empty()
                         && objects

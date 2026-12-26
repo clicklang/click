@@ -218,6 +218,75 @@ fn values_lie_only_in_values_at_the_same_place() {
     assert!(!one.opaque_values_lie_in(&start, &shifted));
 }
 
+/// `memory` with a stored value of `width` unknown bytes at `start + offset`.
+fn stored(memory: &SymbolicMemory, start: &Address, offset: u32, width: u32) -> SymbolicMemory {
+    let mut memory = memory.clone();
+    let name = format!("padding::Stored{width}");
+    let ty = AlgebraicType::primitive(TypeApplication::new(name, vec![]));
+    let layout = crate::kernel::ValueLayout {
+        size: width,
+        alignment: 1,
+    };
+    let _layouts = crate::kernel::ValueLayouts::new([(ty.clone(), layout)])
+        .unwrap()
+        .enter();
+    let ty = ProgramType::Parameter(TypeParameterName::of(&ty));
+    memory.open_opaque_value(&start.offset_by_bytes(offset), ty);
+    memory
+}
+
+#[test]
+fn stored_values_are_met_only_where_they_are() {
+    // Overlapping values, in either order, and one at the object itself.
+    for places in [
+        vec![(4, 8), (16, 2)],
+        vec![(4, 8), (6, 2), (20, 4)],
+        vec![(6, 2), (4, 8), (3, 2)],
+        vec![(4, 2), (4, 8)],
+        vec![(4, 8), (4, 2)],
+        vec![(0, 3), (3, 4)],
+    ] {
+        for start in [parameter(71_020), SymbolicMemory::local_pointer("held")] {
+            let memory = places
+                .iter()
+                .fold(SymbolicMemory::new(), |memory, &(offset, width)| {
+                    stored(&memory, &start, offset, width)
+                });
+            let each = places
+                .iter()
+                .map(|&(offset, width)| {
+                    stored(&SymbolicMemory::new(), &start, offset, width)
+                        .heap
+                        .padded_objects
+                        .clone()
+                })
+                .collect::<Vec<_>>();
+            let mut joined = SymbolicMemory::new();
+            Arc::make_mut(&mut joined.heap).padded_objects =
+                join_padded_objects(&each[0], each[1..].iter());
+            let other = parameter(71_021);
+            let mut moved = SymbolicMemory::new();
+            Arc::make_mut(&mut moved.heap).padded_objects =
+                map_padded_objects(&memory.heap.padded_objects, |at| {
+                    let offset = at.offset_from_base(&start).unwrap().as_const().unwrap();
+                    other.offset_by_bytes(u32::try_from(offset).unwrap())
+                });
+            for byte in 0..28 {
+                let expected = places
+                    .iter()
+                    .any(|&(offset, width)| (offset..offset + width).contains(&byte));
+                let at = start.offset_by_bytes(byte);
+                assert_eq!(unknown(&memory, &at, 1), expected, "{places:?} {byte}");
+                assert_eq!(unknown(&joined, &at, 1), expected, "{places:?} {byte}");
+                let at = other.offset_by_bytes(byte);
+                assert_eq!(unknown(&moved, &at, 1), expected, "{places:?} {byte}");
+            }
+            // An index may land on any of them.
+            assert!(unknown(&memory, &indexed(&start, 1), 1));
+        }
+    }
+}
+
 mod scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/primitives/object_padding.rs");
