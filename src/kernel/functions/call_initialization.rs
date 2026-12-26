@@ -210,14 +210,14 @@ fn representation_copy_initialization(
             bytes,
         }));
     }
-    // A borrower owes its caller that lost bytes are written again. It is not
-    // owed that a read of them at the destination's type is valid, so the
-    // destination still counts as unwritten here.
-    let lost = assumptions.equality_graph.storage_address(destination);
-    if let Some(size) = memory.bytes_dropped_at(&lost)
-        && bytes.is_some_and(|bytes| i64::from(size) <= bytes)
-        && every_value_is_written(memory, &state.memory_point(), source, size, assumptions)
-    {
+    if let Some(lost) = lost_object_a_copy_refills(
+        memory,
+        &state.memory_point(),
+        destination,
+        source,
+        bytes,
+        assumptions,
+    ) {
         return Ok(Some(CallInitialization::Rewritten(lost)));
     }
     if !raw_source.raw {
@@ -261,6 +261,24 @@ fn representation_copy_initialization(
         source: source.clone(),
         bytes,
     })))
+}
+
+/// The object a call lost at `destination` that a copy of `bytes` from `source`
+/// writes again. A borrower owes its caller no more than that: whether a read at
+/// the destination's type is valid is another question, so the destination still
+/// counts as unwritten here.
+pub(in crate::kernel) fn lost_object_a_copy_refills(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    destination: &Address,
+    source: &Address,
+    bytes: Option<i64>,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let lost = assumptions.equality_graph.storage_address(destination);
+    let size = memory.bytes_dropped_at(&lost)?;
+    (i64::from(size) <= bytes? && every_value_is_written(memory, point, source, size, assumptions))
+        .then_some(lost)
 }
 
 /// The source clause of a copy: whether it lets bytes be unwritten, and the

@@ -2561,7 +2561,9 @@ to it before returning. So must one that holds it as `owns uninitialized`, since
 its own caller may have written there
 (`mdtests/a_borrowed_unwritten_range_is_not_returned_with_lost_bytes.md`); bytes
 no call took away may stay unwritten
-(`mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md`). A loop
+(`mdtests/a_borrowed_unwritten_range_may_be_lost_and_written_again.md`). A copy
+of written bytes over them counts as storing them
+(`mdtests/a_copy_writes_borrowed_bytes_a_call_lost.md`). A loop
 pass that loses such bytes stores to them before it ends
 (`mdtests/a_loop_pass_does_not_leave_borrowed_bytes_lost.md`), unless the
 function `produces` them written
