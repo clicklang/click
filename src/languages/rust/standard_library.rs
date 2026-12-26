@@ -67,6 +67,7 @@ const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["Box", "new"], CORE_LIBRARY),
     (&["Box", "drop"], CORE_LIBRARY),
     (&["mem", "drop"], CORE_LIBRARY),
+    (&["mem", "swap"], CORE_LIBRARY),
 ];
 
 /// The `core_method` of `Box::new`, which moves a value into a new box.

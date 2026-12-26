@@ -1279,6 +1279,15 @@ library function is checked at the edge of its type in
 [`design/charon-trial/core-methods`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.click)
 verifies calls at several widths.
 
+[`std::mem::swap`](library/index.md#memswapt) and `core::mem::swap`
+exchange two initialized values through exclusive references. No `Copy`,
+`Clone` or `TrivialDrop` bound is needed. The caller retains the resources
+of the two values. The postconditions identify the new slot for each
+value. The [generic swap proof](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-swap/swap.click)
+checks an exchange twice, transfers an `Option<Box<T>>` into an empty
+slot, swaps two `Vec<Option<Box<T>>>` values and returns one of two boxes
+while dropping the other.
+
 `xs.swap(a, b)` on a mutable slice of integers calls an instance of
 `slice::swap<T>`, whose contract states the call's effect rather than a
 result. The contract is the generic `extern fn` block in
