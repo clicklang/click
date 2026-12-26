@@ -1446,9 +1446,9 @@ impl PureFactStore {
     pub fn with_exact_partition_separation(
         &self,
         goal: &Proposition,
-        state: &crate::kernel::ExecutionState,
+        resources: &ResourceContext,
+        state: &crate::kernel::StateDescription,
     ) -> Self {
-        let described = state.description();
         let mut facts = self.clone();
         let mut pending = vec![goal];
         while let Some(part) = pending.pop() {
@@ -1456,12 +1456,10 @@ impl PureFactStore {
                 Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
                 Proposition::ResourceSeparate { left, right }
                     if !facts.contains(part)
-                        && state.separates_held_members(&self.assumptions, |resources| {
-                            resources.proves_exact_partition_separation(
-                                &left.held_in(&described),
-                                &right.held_in(&described),
-                            )
-                        }) =>
+                        && resources.proves_exact_partition_separation(
+                            &left.held_in(state),
+                            &right.held_in(state),
+                        ) =>
                 {
                     facts = facts.with_fact(part.clone());
                 }
@@ -1485,13 +1483,11 @@ impl PureFactStore {
         };
         let described = state.description();
         if !self.contains(goal)
-            && state.separates_held_members(&self.assumptions, |resources| {
-                self.assumptions.proves_held_resources_separate(
-                    resources,
-                    &left.held_in(&described),
-                    &right.held_in(&described),
-                )
-            })
+            && self.assumptions.proves_held_resources_separate(
+                &state.owner_partition(&self.assumptions),
+                &left.held_in(&described),
+                &right.held_in(&described),
+            )
         {
             self.with_fact(goal.clone())
         } else {

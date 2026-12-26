@@ -1345,12 +1345,7 @@ impl PreparedResourceOpening {
             let Resource::Composite { name, arguments } = self.selected.resource() else {
                 unreachable!()
             };
-            next = next.open_population_body(
-                name.clone(),
-                arguments.clone(),
-                &self.before,
-                before_facts.assumptions(),
-            )?;
+            next = next.open_population_body(name.clone(), arguments.clone())?;
         }
         CheckedResourceRewrite::check_with_children_recording(
             function,

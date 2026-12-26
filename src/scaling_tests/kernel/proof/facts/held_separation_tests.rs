@@ -116,10 +116,13 @@ fn exact_partition_known_ignores_unselected_members_and_refuses_two_views() {
                 .chain((2..count).map(|i| ResourceFact::View(cell(i)))),
         );
         let goal = separation(owned.clone(), viewed.clone());
-        let state = ExecutionState::new().with_resource_context(resources.clone());
         let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
             let _guard = crate::kernel::search::FastOperationScope::enter("exact partition known");
-            let facts = PureFactStore::default().with_exact_partition_separation(&goal, &state);
+            let facts = PureFactStore::default().with_exact_partition_separation(
+                &goal,
+                &resources,
+                &ExecutionState::new().description(),
+            );
             assert!(facts.contains(&goal));
             assert!(resources.proves_exact_partition_separation(&viewed, &owned));
             assert!(!resources.proves_exact_partition_separation(&viewed, &cell(2)));

@@ -1,8 +1,8 @@
 # An open resource is separate from what stood beside it
 
-What the state held beside `cell(p)` before `with` opened it is no part of
-its body, so the open `cell(p)` is separate from it. A neighbour opened in the
-block has its bytes separated through the neighbour itself.
+`cell(p)` and what the state held beside it were separate before `with` opened
+the cell, and stay so in the block. A neighbour opened in the block has its bytes
+separated through the neighbour itself.
 
 ```c filename=beside.c
 int differ(int *p, int *q) { if (p == q) { return 1; } return 0; }

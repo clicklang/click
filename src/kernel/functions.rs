@@ -7357,7 +7357,7 @@ fn prepare_verified_function_call<'a>(
             });
         if original_flat_partition {
             facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
-                caller_state.held_partition(assumptions),
+                caller_state.owner_partition(assumptions),
             )));
         }
     }
