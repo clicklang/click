@@ -111,3 +111,8 @@ fn vb::popped(d: &[u64], i: usize, v: Vec<u32>) -> u64 {
     requires i < d.len();
     ensures result == old(d[i]);
 }
+
+fn vb::boxed<T>(a: T, x: T) -> T {
+    produces T(result);
+    ensures result == x;
+}

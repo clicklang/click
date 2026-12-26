@@ -13,6 +13,7 @@
           "vb::arm",
           "vb::array",
           "vb::beside",
+          "vb::boxed",
           "vb::bump",
           "vb::either",
           "vb::go",

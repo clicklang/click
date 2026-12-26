@@ -4459,7 +4459,15 @@ impl CallKeptRanges {
     ) -> bool {
         assumptions.kept_ranges_hold_whole_object(&self.ranges, pointer, parameter, false)
             || self.residual.as_ref().is_some_and(|residual| {
-                assumptions.kept_ranges_hold_whole_object(residual, pointer, parameter, true)
+                // The owner first: a view beside it makes both ambiguous.
+                [false, true].into_iter().any(|include_views| {
+                    assumptions.kept_ranges_hold_whole_object(
+                        residual,
+                        pointer,
+                        parameter,
+                        include_views,
+                    )
+                })
             })
     }
 

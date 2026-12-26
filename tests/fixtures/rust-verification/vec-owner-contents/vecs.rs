@@ -66,3 +66,11 @@ pub fn popped(d: &[u64], i: usize, v: Vec<u32>) -> u64 {
     w.pop();
     d[i]
 }
+
+pub fn boxed<T>(a: T, x: T) -> T {
+    let b = Box::new(x);
+    {
+        let _a = a;
+    }
+    *b
+}

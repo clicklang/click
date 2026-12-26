@@ -5274,7 +5274,8 @@ fn charon_vec_values_read_as_the_library_vec() {
 // contract keeps the vector's length and pointer and says nothing about what
 // the box holds, so `go` returns 7, not the 5 it pushed. `plain` calls only the
 // library, and reads its 5. `beside` and `inner` drop a vector and then read
-// a slice the caller kept, which needs no proof step.
+// a slice the caller kept, which needs no proof step. `boxed` does the same
+// with a boxed value of a type parameter.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: verifies a Charon import"]
@@ -5294,6 +5295,7 @@ fn charon_a_call_given_a_vector_may_change_what_its_boxes_hold() {
         "fn vb::either",
         "fn vb::arm",
         "fn vb::popped",
+        "fn vb::boxed",
     ] {
         verify_rust_proof_after(source, &prepared, function)
             .unwrap_or_else(|error| panic!("{function}: {error:?}"));
