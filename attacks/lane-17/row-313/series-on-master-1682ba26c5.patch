@@ -1,4 +1,4 @@
-From 3310bf389cf29783b9f5562f0511a9db91fb3eb8 Mon Sep 17 00:00:00 2001
+From 3002dea46a237243ea418ef1117ae32b83cdda96 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 06:56:58 +0000
 Subject: [PATCH 1/8] Name the state a separation of a resource with fields
@@ -278,7 +278,7 @@ index c3abe98b5b..0d1ca5366a 100644
              });
          }
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index 4b7d49100e..713a3eba96 100644
+index c9cadf6266..f48cff6fc0 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
 @@ -408,7 +408,7 @@ mod memory_blocks;
@@ -290,7 +290,7 @@ index 4b7d49100e..713a3eba96 100644
  mod memory_state;
  pub(crate) use observed_population_families::ObservedPopulationFamilies;
  mod persistent_map;
-@@ -5492,6 +5492,8 @@ pub enum SpecResource {
+@@ -5495,6 +5495,8 @@ pub enum SpecResource {
      Instance {
          identity: InstanceId,
          at_entry: bool,
@@ -427,10 +427,10 @@ index 102811e193..1eb8752663 100644
              && let Some(moment) = record.first_state(resource)
          {
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 7126644946..17872c055d 100644
+index 77b261ec6e..082785c93a 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
-@@ -11645,6 +11645,7 @@ fn exact_resources_proven_equal(
+@@ -11972,6 +11972,7 @@ fn exact_resources_proven_equal(
                  && left.name == right.name
                  && left.schema == right.schema
                  && left.resource_arguments == right.resource_arguments
@@ -439,7 +439,7 @@ index 7126644946..17872c055d 100644
                  && left.fields.len() == right.fields.len()
                  && left
 diff --git a/src/kernel/spec.rs b/src/kernel/spec.rs
-index 8c26c041b6..2408cce7f7 100644
+index 7e626dda21..bf4f93449e 100644
 --- a/src/kernel/spec.rs
 +++ b/src/kernel/spec.rs
 @@ -5345,7 +5345,11 @@ fn evaluate_spec_resource_at_state_in(
@@ -547,10 +547,10 @@ index 29f278fe70..d36e49982d 100644
              .resources()
              .clone()
 diff --git a/src/surface/lowering/annotations.rs b/src/surface/lowering/annotations.rs
-index 28b992402e..794425ec65 100644
+index a861e819ee..9bd340571d 100644
 --- a/src/surface/lowering/annotations.rs
 +++ b/src/surface/lowering/annotations.rs
-@@ -7060,9 +7060,25 @@ impl AnnotationLowerer<'_> {
+@@ -7064,9 +7064,25 @@ impl AnnotationLowerer<'_> {
              Some(instance) => instance,
              None => self.unheld_point_instance(state, Some(selector), identity.into(), name)?,
          };
@@ -579,7 +579,7 @@ index 28b992402e..794425ec65 100644
      }
  
      /// The held resource instance `identity`: `at(point, name)` reads the
-@@ -7091,10 +7107,18 @@ impl AnnotationLowerer<'_> {
+@@ -7095,10 +7111,18 @@ impl AnnotationLowerer<'_> {
                  Some(instance) => instance,
                  None => self.unheld_point_instance(state, point, identity.into(), name)?,
              };
@@ -600,10 +600,10 @@ index 28b992402e..794425ec65 100644
              })
          }
 diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
-index 106460c9ff..3163c19f84 100644
+index 85d7c2fd24..5900b3e643 100644
 --- a/src/surface/proof/surface_synthesis.rs
 +++ b/src/surface/proof/surface_synthesis.rs
-@@ -10545,6 +10545,81 @@ pub(super) fn synthesize_surface_resource_subject(
+@@ -10561,6 +10561,81 @@ pub(super) fn synthesize_surface_resource_subject(
      // consumed, produced or remade instance is another value of the binder.
      // Such an instance is spelled `at(P, b)`, with `P` the point its mint
      // recorded on it, when the state named there holds this very instance.
@@ -689,7 +689,7 @@ index 106460c9ff..3163c19f84 100644
 2.43.0
 
 
-From ad8c4468007fa0e251fab8544bf85162ab58a575 Mon Sep 17 00:00:00 2001
+From d4fd95c9239a0c01b2c8e9bd309a2062cda319a7 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 07:38:40 +0000
 Subject: [PATCH 2/8] Restart a resource's stretch when a with scope closes
@@ -726,10 +726,9 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  src/kernel/eval/statements.rs                 |   2 +-
  src/kernel/functions.rs                       |   7 +-
  src/kernel/population_access.rs               | 102 ++++++++-
- src/kernel/primitives.rs                      |  43 +++-
+ src/kernel/primitives.rs                      |  23 +-
  src/kernel/primitives/held_since.rs           | 138 ++++++++++--
  src/kernel/primitives/resource_algebra.rs     |  55 ++++-
- .../primitives/resource_algebra/observable.rs |   2 +-
  src/kernel/proof/execution.rs                 |   9 +-
  src/kernel/proof/facts.rs                     |   2 +-
  src/kernel/reasoning/substitution.rs          |  14 +-
@@ -739,7 +738,7 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  .../fixed_state_proofs/theorem_application.rs |   2 +-
  .../proof/proof_object/step_application.rs    |   2 +-
  src/surface/proof/resources.rs                |   7 +-
- 26 files changed, 1014 insertions(+), 57 deletions(-)
+ 25 files changed, 1001 insertions(+), 48 deletions(-)
  create mode 100644 mdtests/a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md
  create mode 100644 mdtests/a_separation_does_not_outlive_a_write_in_an_open_resource.md
  create mode 100644 mdtests/a_separation_does_not_outlive_a_write_to_an_open_local.md
@@ -1402,10 +1401,10 @@ index b577f5fd5b..795eb5c26b 100644
          .into_iter()
          .find_map(|fact| match fact {
 diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
-index ea5fc33fc1..ba02530428 100644
+index b1ae67dc90..dce8b7e604 100644
 --- a/src/kernel/functions.rs
 +++ b/src/kernel/functions.rs
-@@ -7349,7 +7349,7 @@ fn prepare_verified_function_call<'a>(
+@@ -7353,7 +7353,7 @@ fn prepare_verified_function_call<'a>(
              });
          if original_flat_partition {
              facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
@@ -1414,7 +1413,7 @@ index ea5fc33fc1..ba02530428 100644
              )));
          }
      }
-@@ -18656,7 +18656,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18709,7 +18709,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          // composition alone cannot express separation from the outer frame.
          // Publish only after lowering the body: temporary body assumptions
          // must not prepare indexes over the unrelated caller frame.
@@ -1558,78 +1557,48 @@ index 4dfa852148..6cc50ec336 100644
  
      /// The owners in `resources` that may keep a cell across another
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index 713a3eba96..4243e02254 100644
+index f48cff6fc0..d5bee4b56e 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
-@@ -12896,7 +12896,10 @@ pub struct ResourceContext {
-     /// instance's fields from it. Like `instance_consumptions`, this is path
-     /// metadata omitted from semantic equality, hashing and ordering; it
-     /// never grants ownership or supplies a fact.
--    retired_instances: Option<std::sync::Arc<PersistentMap<InstanceId, ResourceInstance>>>,
-+    ///
-+    /// Behind the same pointer: the members a stated partition lists beside
-+    /// their own bodies. That mark is part of what the partition says.
-+    notes: Option<std::sync::Arc<ContextNotes>>,
-     /// Derived trusted-kernel index. It never supplies ownership evidence.
-     memory_equalities: std::sync::Mutex<memory_equality_index::MemoryPairings>,
-     pub(super) storage: std::sync::Arc<ResourceContextStorage>,
-@@ -12918,11 +12921,22 @@ pub struct ResourceContext {
-         Option<std::sync::Arc<crate::kernel::termination::resource_descent::ResourceWitnesses>>,
- }
- 
-+/// What few contexts carry, behind one pointer: evaluation copies a context
-+/// into every frame.
-+#[derive(Clone, Default)]
-+struct ContextNotes {
-+    retired_instances: PersistentMap<InstanceId, ResourceInstance>,
+@@ -12929,6 +12929,10 @@ struct PastHoldings {
+     /// What the function held as its body started, where a clause of known
+     /// length left memory unwritten. Two entries held then are apart for good.
+     held_at_entry: Option<std::sync::Arc<ResourceContext>>,
 +    /// The members listed here beside their own exposed bodies, in a
 +    /// partition a state states (`ExecutionState::owner_partition`). Empty in
 +    /// the resources the state itself holds.
 +    open_members: super::population_access::OpenMembers,
-+}
-+
- impl Clone for ResourceContext {
-     fn clone(&self) -> Self {
-         Self {
-             instance_consumptions: self.instance_consumptions.clone(),
--            retired_instances: self.retired_instances.clone(),
-+            notes: self.notes.clone(),
-             storage: self.storage.clone(),
-             framed_origins: self.framed_origins.clone(),
-             observable_projection: self.observable_projection.clone(),
-@@ -12971,18 +12985,25 @@ impl ResourceContext {
-     /// The value `identity` last held before this path stopped holding it.
-     /// One lookup; this never grants ownership or supplies a fact.
-     pub(crate) fn retired_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
--        self.retired_instances.as_ref()?.get(&identity)
-+        self.notes.as_ref()?.retired_instances.get(&identity)
+ }
+ 
+ type UnwrittenHoldings = PersistentMap<Address, Option<std::sync::Arc<ResourceContext>>>;
+@@ -12947,6 +12951,9 @@ pub struct ResourceContext {
+     /// What this path held before. Like `instance_consumptions`, this is path
+     /// metadata omitted from semantic equality, hashing and ordering; it
+     /// never grants ownership or supplies a fact.
++    ///
++    /// Behind the same pointer: the members a stated partition lists beside
++    /// their own bodies. That mark is part of what the partition says.
+     past_holdings: Option<std::sync::Arc<PastHoldings>>,
+     /// Derived trusted-kernel index. It never supplies ownership evidence.
+     memory_equalities: std::sync::Mutex<memory_equality_index::MemoryPairings>,
+@@ -13039,6 +13046,16 @@ impl ResourceContext {
+             .insert(instance.identity(), instance.clone());
      }
  
-     /// Files `instance` as retired, where its owned fact is removed.
-     pub(super) fn record_retired_instance(&mut self, instance: &ResourceInstance) {
--        let map = self
-+        let notes = std::sync::Arc::make_mut(self.notes.get_or_insert_default());
-+        notes.retired_instances = notes
-             .retired_instances
--            .as_deref()
--            .cloned()
--            .unwrap_or_default()
-             .with_inserted(instance.identity(), instance.clone());
--        self.retired_instances = Some(std::sync::Arc::new(map));
-+    }
-+
 +    /// The members this partition lists beside their own bodies, if any.
 +    pub(super) fn open_members(&self) -> Option<&super::population_access::OpenMembers> {
-+        let notes = self.notes.as_deref()?;
-+        (!notes.open_members.is_empty()).then_some(&notes.open_members)
++        let past = self.past_holdings.as_deref()?;
++        (!past.open_members.is_empty()).then_some(&past.open_members)
 +    }
 +
 +    pub(super) fn mark_open_members(&mut self, open: super::population_access::OpenMembers) {
-+        std::sync::Arc::make_mut(self.notes.get_or_insert_default()).open_members = open;
-     }
- 
++        self.past_holdings_mut().open_members = open;
++    }
++
      pub(super) fn record_instance_consumption(
-@@ -13548,6 +13569,9 @@ impl std::fmt::Debug for ResourceContext {
+         &mut self,
+         identity: InstanceId,
+@@ -13602,6 +13619,9 @@ impl std::fmt::Debug for ResourceContext {
  
  impl PartialEq for ResourceContext {
      fn eq(&self, other: &Self) -> bool {
@@ -1639,7 +1608,7 @@ index 713a3eba96..4243e02254 100644
          if std::sync::Arc::ptr_eq(&self.storage, &other.storage)
              && std::sync::Arc::ptr_eq(&self.borrow_dependencies, &other.borrow_dependencies)
          {
-@@ -13610,7 +13634,7 @@ impl Ord for ResourceContext {
+@@ -13664,7 +13684,7 @@ impl Ord for ResourceContext {
          if std::sync::Arc::ptr_eq(&self.storage, &other.storage)
              && std::sync::Arc::ptr_eq(&self.borrow_dependencies, &other.borrow_dependencies)
          {
@@ -1648,7 +1617,7 @@ index 713a3eba96..4243e02254 100644
          }
          let key = |context: &Self| {
              let index = &context.storage.index;
-@@ -13638,6 +13662,7 @@ impl ResourceContext {
+@@ -13692,6 +13712,7 @@ impl ResourceContext {
              .then_with(|| compare_support_graph(self, other))
              .then_with(|| compare_cached_expansions(self, other))
              .then_with(|| compare_borrow_dependencies(self, other))
@@ -1904,10 +1873,10 @@ index 1eb8752663..bbf587ab38 100644
          body.held_since = Some(Arc::new(inside));
      }
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 17872c055d..02695a29af 100644
+index 082785c93a..42ea62aec2 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
-@@ -2171,6 +2171,49 @@ impl ResourceContext {
+@@ -2179,6 +2179,49 @@ impl ResourceContext {
          Some((entry, self.fact(entry).memory_own_range()?))
      }
  
@@ -1957,7 +1926,7 @@ index 17872c055d..02695a29af 100644
      /// Separation of two explicitly selected, independently held resources.
      /// The valid partition supplies the authority; views alone do not separate.
      /// Inspect one exact occurrence per written representation. Cached body
-@@ -2188,6 +2231,8 @@ impl ResourceContext {
+@@ -2196,6 +2239,8 @@ impl ResourceContext {
          if left == right
              || matches!((left, right), (Resource::Memory(a), Resource::Memory(b))
              if a.spatial_key() == b.spatial_key())
@@ -1966,7 +1935,7 @@ index 17872c055d..02695a29af 100644
          {
              return false;
          }
-@@ -5838,12 +5883,18 @@ impl ResourceContext {
+@@ -5846,12 +5891,18 @@ impl ResourceContext {
          let Some(right_positions) = self.direct_match_candidate_positions(&right_view) else {
              return false;
          };
@@ -1987,21 +1956,8 @@ index 17872c055d..02695a29af 100644
                          && resource_fact_entails(self.fact(*right_entry), &right_view, assumptions)
                  })
          })
-diff --git a/src/kernel/primitives/resource_algebra/observable.rs b/src/kernel/primitives/resource_algebra/observable.rs
-index 60a7c1c068..a048bbd5f6 100644
---- a/src/kernel/primitives/resource_algebra/observable.rs
-+++ b/src/kernel/primitives/resource_algebra/observable.rs
-@@ -14,7 +14,7 @@ impl ResourceContext {
-         };
-         Self {
-             instance_consumptions: self.instance_consumptions.clone(),
--            retired_instances: self.retired_instances.clone(),
-+            notes: self.notes.clone(),
-             memory_equalities: std::sync::Mutex::new(pairings),
-             observable_projection: Default::default(),
-             storage,
 diff --git a/src/kernel/proof/execution.rs b/src/kernel/proof/execution.rs
-index 618d19e95b..6827cdc549 100644
+index 03cdbfa370..5ba0a93417 100644
 --- a/src/kernel/proof/execution.rs
 +++ b/src/kernel/proof/execution.rs
 @@ -2287,7 +2287,7 @@ impl CheckedResourceRewrite {
@@ -2023,7 +1979,7 @@ index 618d19e95b..6827cdc549 100644
      if available.shares_storage_with(required) || available.contains_exact_facts_of(required) {
          return true;
      }
-@@ -7012,7 +7015,7 @@ fn retain_return_context(
+@@ -7016,7 +7019,7 @@ fn retain_return_context(
          }
          let published = context.published_state()?;
          for fact in published
@@ -2032,7 +1988,7 @@ index 618d19e95b..6827cdc549 100644
              .observable_facts_assuming_valid(executed_under)
          {
              *executed_under = std::mem::take(executed_under).assume_proposition(fact);
-@@ -7310,7 +7313,7 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
+@@ -7314,7 +7317,7 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                          && !executed_under.settles_exactly(fact)
                          && !resource_composition_is_supported_by(
                              fact,
@@ -2055,7 +2011,7 @@ index 3c550e2164..9f26aadb13 100644
                  &right.held_in(&described),
              )
 diff --git a/src/kernel/reasoning/substitution.rs b/src/kernel/reasoning/substitution.rs
-index 700225b34c..bc27273da5 100644
+index 3fc5634d6f..d31cc7b82f 100644
 --- a/src/kernel/reasoning/substitution.rs
 +++ b/src/kernel/reasoning/substitution.rs
 @@ -2197,12 +2197,14 @@ fn walk_resource_context<S: VariableSubstitution + ?Sized>(
@@ -2218,10 +2174,10 @@ index d36e49982d..317a7743d9 100644
 +    assert_logarithmic("a closing", &closes);
 +}
 diff --git a/src/surface/proof/checked_drivers/statement_step.rs b/src/surface/proof/checked_drivers/statement_step.rs
-index 13c0c7809b..3f4e4e5787 100644
+index 4568bf9c2a..ad02ef2079 100644
 --- a/src/surface/proof/checked_drivers/statement_step.rs
 +++ b/src/surface/proof/checked_drivers/statement_step.rs
-@@ -98,7 +98,7 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
+@@ -100,7 +100,7 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
          }
      }
      for resource_fact in state
@@ -2292,7 +2248,7 @@ index 96eadd4049..f219a05f0d 100644
 2.43.0
 
 
-From 8d6a6da8ecdcd9da4e0ce28ac38420df0be19823 Mon Sep 17 00:00:00 2001
+From 417818acaedb1cf9bf7c340adca54cb68be9ae66 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 08:45:03 +0000
 Subject: [PATCH 3/8] Keep a separation of a held list across writes to other
@@ -2783,7 +2739,7 @@ index 0000000000..9af07ff7b1
 2.43.0
 
 
-From f49e49cf08e8e25d43a0fed1e073758d6fddcdb0 Mon Sep 17 00:00:00 2001
+From d45eec5bbdcd8db6bb8b684db7c089024f4fc5f8 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 18:38:06 +0000
 Subject: [PATCH 4/8] Read a separation of two owners from the state its claim
@@ -3097,7 +3053,7 @@ index a2709c48c0..cf6e29aede 100644
 2.43.0
 
 
-From bd730e689f50484a275b9b80b82eb55bead1eacf Mon Sep 17 00:00:00 2001
+From 2415a704ccc1028bdd6f001b9fb2f32c2545a574 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 19:45:12 +0000
 Subject: [PATCH 5/8] Keep a separation when an opened resource gives back the
@@ -3366,10 +3322,10 @@ index 0000000000..e1bec6b3f9
 +pass
 +```
 diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
-index ba02530428..9d4210709c 100644
+index dce8b7e604..e4374ad18a 100644
 --- a/src/kernel/functions.rs
 +++ b/src/kernel/functions.rs
-@@ -18662,7 +18662,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18715,7 +18715,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          );
      }
      let mut seen = BTreeSet::new();
@@ -3378,7 +3334,7 @@ index ba02530428..9d4210709c 100644
          // These are consequences of the held instance, already justified by
          // this exchange. Deduplicate only the produced batch; ordinary fact
          // admission handles facts already held by the caller. Asking whether
-@@ -18833,6 +18833,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18886,6 +18886,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          );
          next.keep_memory_of(&named);
      }
@@ -3487,7 +3443,7 @@ index 9e12a311aa..84fa2edfab 100644
  /// each with the arm variant and the index of the clause that produced it.
  ///
 diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
-index eed8a49809..abd8fcbeef 100644
+index 7b6750ccf8..628cb87d3f 100644
 --- a/src/kernel/mod.rs
 +++ b/src/kernel/mod.rs
 @@ -62,10 +62,11 @@ pub use functions::unfold_resource_instance_naming_cells;
@@ -3504,10 +3460,10 @@ index eed8a49809..abd8fcbeef 100644
 +    lower_composite_resource_condition, lower_composite_resource_contained,
 +    lower_composite_resource_required_facts, remember_opened_composite,
  };
- pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
- pub use resource_description::{ResourceDescription, ResourceReference};
+ pub use functions::{
+     borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index 4243e02254..11656637a8 100644
+index d5bee4b56e..a921aacb60 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
 @@ -407,6 +407,7 @@ pub(in crate::kernel) use object_padding::{
@@ -4039,7 +3995,7 @@ index f219a05f0d..3c19ab837a 100644
 2.43.0
 
 
-From 44428e692d6906711318364ec0872fc0562138f0 Mon Sep 17 00:00:00 2001
+From 7ee16063b782ff12dcfcac0a23e21e25622b51a7 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 22:55:02 +0000
 Subject: [PATCH 6/8] Keep what a resource covers through loops, children and
@@ -4866,10 +4822,10 @@ index 8da56ba62c..b5d69d15f2 100644
 +    }
 +}
 diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
-index 692244242e..e11b256bf9 100644
+index fd3cc06c75..21184ac83b 100644
 --- a/src/kernel/primitives/memory_state.rs
 +++ b/src/kernel/primitives/memory_state.rs
-@@ -13088,9 +13088,9 @@ impl ExecutionState {
+@@ -13396,9 +13396,9 @@ impl ExecutionState {
              self.state_at().memory.pending_steps.is_none(),
              "a proof-only view is installed at a settled point"
          );
@@ -5143,7 +5099,7 @@ index eeb8571bd7..1e26aced04 100644
      assert_eq!(kept(&opened).len(), 2);
      for arms in [[&opened, &before], [&before, &opened]] {
 diff --git a/src/surface.rs b/src/surface.rs
-index 4fe29ac4a8..ac1689ee87 100644
+index c7e90bf311..6e0c27858a 100644
 --- a/src/surface.rs
 +++ b/src/surface.rs
 @@ -6718,13 +6718,26 @@ impl RecordedStates {
@@ -5202,10 +5158,10 @@ index 3c19ab837a..c1e57c05d5 100644
          ));
          selections.push(selected);
 diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
-index 3163c19f84..6ba38584ee 100644
+index 5900b3e643..e221687e2e 100644
 --- a/src/surface/proof/surface_synthesis.rs
 +++ b/src/surface/proof/surface_synthesis.rs
-@@ -10455,7 +10455,7 @@ pub(super) fn synthesize_surface_resource_subject(
+@@ -10471,7 +10471,7 @@ pub(super) fn synthesize_surface_resource_subject(
                  return raised;
              }
              let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
@@ -5214,7 +5170,7 @@ index 3163c19f84..6ba38584ee 100644
                  return raise_at(
                      ProgramPointSelector::from(ProgramPointRef {
                          region: CodeRegionRef::Function,
-@@ -10565,7 +10565,7 @@ pub(super) fn synthesize_surface_resource_subject(
+@@ -10581,7 +10581,7 @@ pub(super) fn synthesize_surface_resource_subject(
          }
          let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
          let recorded = entry
@@ -5223,7 +5179,7 @@ index 3163c19f84..6ba38584ee 100644
              .map(|entry| {
                  (
                      ProgramPointSelector::from(ProgramPointRef {
-@@ -10583,9 +10583,20 @@ pub(super) fn synthesize_surface_resource_subject(
+@@ -10599,9 +10599,20 @@ pub(super) fn synthesize_surface_resource_subject(
                          .map(|(selector, recorded)| (selector.clone(), recorded.clone()))
                  })
              });
@@ -5251,7 +5207,7 @@ index 3163c19f84..6ba38584ee 100644
 2.43.0
 
 
-From 45957eeec3f06e7684365c2a255cf70718f7f8fd Mon Sep 17 00:00:00 2001
+From e7e91d3e9083804bbf905f94c731956fd63dfa30 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 03:02:05 +0000
 Subject: [PATCH 7/8] Keep what a parent covers when a child is opened again
@@ -5499,7 +5455,7 @@ index 1e26aced04..873f9cdfd2 100644
 2.43.0
 
 
-From 682d702d6b5bfd0182c3500eb01a734abe2cdaf2 Mon Sep 17 00:00:00 2001
+From 9b997e4b2395c1342be13eb83b0857cca21703fa Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 04:47:55 +0000
 Subject: [PATCH 8/8] Say what a resource that grew is covered by

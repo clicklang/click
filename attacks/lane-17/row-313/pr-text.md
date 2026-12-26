@@ -85,7 +85,7 @@ None.
 
 ## Testing
 
-On master `d2345f4857`:
+On the previous base, master `d2345f4857` (the gate on `1682ba26c5` is still to come):
 
 - With the last commit: 11,199 unit tests with the gate feature, with Charon and the C++ exporter present, all mdtests and the example projects pass, and Clippy is clean.
 - Without the last commit: the same checks pass, with 11,196 unit tests.

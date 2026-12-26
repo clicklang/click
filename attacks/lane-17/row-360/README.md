@@ -10,3 +10,5 @@ facts.
   `u` reads freed memory and `o1` proves 1 for a function that returns 2. Both
   have every body verified. `F1`, `F2` and `F8_uninit` are lane 2's.
 - `true/`: every program verifies with and without the fix.
+- `unknown-length/gen.py`: a call leaves bytes of unknown length unwritten while
+  the resource is open. Master `422d8c7f02` already refuses every `BAD` one.

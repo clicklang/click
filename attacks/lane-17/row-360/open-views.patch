@@ -1,4 +1,4 @@
-From 6325a924281d52b6b1f75e84ecd40add77bc0777 Mon Sep 17 00:00:00 2001
+From b74fe3d976dc9db67c64cdf82bf16f455aac23fe Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 14:39:40 +0000
 Subject: [PATCH 1/2] Withdraw what an opened resource published until its
@@ -223,10 +223,10 @@ index 0000000000..655c9f381f
 +pass
 +```
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 02695a29af..e380879d98 100644
+index 42ea62aec2..42ced5e057 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
-@@ -4540,6 +4540,56 @@ impl ResourceContext {
+@@ -4548,6 +4548,56 @@ impl ResourceContext {
          self
      }
  
@@ -284,7 +284,7 @@ index 02695a29af..e380879d98 100644
          self.storage
              .index
 diff --git a/src/kernel/proof/execution.rs b/src/kernel/proof/execution.rs
-index 6827cdc549..3520b604dd 100644
+index 5ba0a93417..1dc6dc443b 100644
 --- a/src/kernel/proof/execution.rs
 +++ b/src/kernel/proof/execution.rs
 @@ -1527,7 +1527,10 @@ impl CheckedResourceRewrite {
@@ -482,7 +482,7 @@ index c1e57c05d5..8fc5f4eb04 100644
 2.43.0
 
 
-From 032671b50a6516dc80354598342f603b3801c925 Mon Sep 17 00:00:00 2001
+From 77bd3c275e79dac5ef30418c5350e7e2f329d2a4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 18:31:34 +0000
 Subject: [PATCH 2/2] Test that an open resource does not lend bytes left

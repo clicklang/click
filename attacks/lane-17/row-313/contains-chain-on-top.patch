@@ -1,4 +1,4 @@
-From 974628f2362e8bd132fd0467b329255b92f25852 Mon Sep 17 00:00:00 2001
+From 20b44636ba9feab038ae4bb6f0dcdc063799351d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 23:27:59 +0000
 Subject: [PATCH] Close a containment by following the contains facts a fold
@@ -227,7 +227,7 @@ index 0000000000..52245117c9
 +pass
 +```
 diff --git a/src/kernel/assumptions.rs b/src/kernel/assumptions.rs
-index d66bc62c84..08ebbbbaa1 100644
+index b3ad4fb6c5..aa4e7bee5a 100644
 --- a/src/kernel/assumptions.rs
 +++ b/src/kernel/assumptions.rs
 @@ -1017,6 +1017,9 @@ fn promotion_side_key(root: &KernelTerm, equality: bool) -> NumericWordKey {
@@ -240,7 +240,7 @@ index d66bc62c84..08ebbbbaa1 100644
  #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
  pub(in crate::kernel) enum ResourceContainsKey {
      Block(AddressBase),
-@@ -6386,6 +6389,56 @@ impl PureFactContext {
+@@ -6413,6 +6416,56 @@ impl PureFactContext {
              .collect()
      }
  
@@ -493,7 +493,7 @@ index 829f94a09c..1f94aa5ca0 100644
      /// Only search recurses over the descriptor; replay applies each law once.
      pub(in crate::surface::proof) fn try_resource_star_separation_closure(
 diff --git a/src/surface/tests/expansion_tests.rs b/src/surface/tests/expansion_tests.rs
-index 8b6decbf51..c954704aa0 100644
+index 67c906009b..1abf3c53f1 100644
 --- a/src/surface/tests/expansion_tests.rs
 +++ b/src/surface/tests/expansion_tests.rs
 @@ -13122,6 +13122,45 @@ fn deduce_certifies_unchanged_prefix_after_indexed_store() {
