@@ -1159,21 +1159,24 @@ fn wrap_spec_negation_path(path: SpecPropositionPath) -> SpecPropositionPath {
 
 /// Lowers the parser's left-associated `and` chain iteratively. Each right
 /// operand still sees the accumulated path context from the complete prefix,
-/// exactly as it does in the recursive binary case.
+/// exactly as it does in the recursive binary case. Each path carries that
+/// context along the chain and extends it by the facts one conjunct adds, so
+/// no conjunct assumes the prefix's facts again.
 fn lower_spec_conjunction_left_spine_in(
     scope: SpecScope<'_>,
     proposition: &SpecProposition,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Option<Vec<SpecPropositionPath>>> {
-    let mut right_operands = Vec::new();
-    let mut leftmost = proposition;
-    while let SpecProposition::And(left, right) = leftmost {
-        right_operands.push(right.as_ref());
-        leftmost = left;
-    }
-    if right_operands.is_empty() {
+    // Outermost first, so the last operand of the chain is taken off first.
+    let SpecProposition::And(leftmost, last) = proposition else {
         return Ok(None);
+    };
+    let mut leftmost = leftmost;
+    let mut middle_operands = Vec::new();
+    while let SpecProposition::And(left, right) = leftmost.as_ref() {
+        middle_operands.push(right.as_ref());
+        leftmost = left;
     }
 
     let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
@@ -1181,13 +1184,20 @@ fn lower_spec_conjunction_left_spine_in(
         leftmost,
         assumptions,
         budget,
-    )?;
-    for right in right_operands.into_iter().rev() {
+    )?
+    .into_iter()
+    .map(|path| {
+        let context = assumptions_with_path_context(assumptions, &path.facts, &path.obligations);
+        (path, context)
+    })
+    .collect::<Vec<_>>();
+    for right in middle_operands.into_iter().rev() {
         let mut combined = Vec::new();
-        for left_path in paths {
-            lower_guarded_conjunct_in(
+        for (left_path, context) in &paths {
+            lower_extending_conjunct_in(
                 scope,
-                &left_path,
+                left_path,
+                context,
                 right,
                 assumptions,
                 budget,
@@ -1196,7 +1206,19 @@ fn lower_spec_conjunction_left_spine_in(
         }
         paths = combined;
     }
-    Ok(Some(paths))
+    let mut complete = Vec::new();
+    for (left_path, context) in &paths {
+        lower_guarded_conjunct_in(
+            scope,
+            left_path,
+            context,
+            last,
+            assumptions,
+            budget,
+            &mut complete,
+        )?;
+    }
+    Ok(Some(complete))
 }
 
 /// Lowers the right operand of `and` where its left operand holds, as C's
@@ -1208,18 +1230,100 @@ fn lower_spec_conjunction_left_spine_in(
 fn lower_guarded_conjunct_in(
     scope: SpecScope<'_>,
     left_path: &SpecPropositionPath,
+    left_context: &PureFactContext,
     right: &SpecProposition,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
     paths: &mut Vec<SpecPropositionPath>,
 ) -> ExecutionResult<()> {
-    let right_assumptions =
-        assumptions_with_path_context(assumptions, &left_path.facts, &left_path.obligations);
+    for guarded in lower_guarded_right_in(scope, left_path, left_context, right, budget)? {
+        if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
+            &left_path.facts,
+            &left_path.obligations,
+            &guarded.facts,
+            &guarded.obligations,
+            assumptions,
+            left_context,
+        ) {
+            paths.push(guarded.joined(left_path, facts, obligations));
+        }
+    }
+    Ok(())
+}
+
+/// [`lower_guarded_conjunct_in`] where another conjunct follows: each path
+/// comes with the context that conjunct is lowered under, `left_context`
+/// extended by what this one added.
+fn lower_extending_conjunct_in(
+    scope: SpecScope<'_>,
+    left_path: &SpecPropositionPath,
+    left_context: &PureFactContext,
+    right: &SpecProposition,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    paths: &mut Vec<(SpecPropositionPath, PureFactContext)>,
+) -> ExecutionResult<()> {
+    for guarded in lower_guarded_right_in(scope, left_path, left_context, right, budget)? {
+        if let Some(merged) = merge_prepared_execution_path_under(
+            &left_path.facts,
+            &left_path.obligations,
+            &guarded.facts,
+            &guarded.obligations,
+            assumptions,
+            left_context,
+            [assumptions, left_context],
+        ) {
+            paths.push((
+                guarded.joined(left_path, merged.facts, merged.obligations),
+                merged.assumptions,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One path of a right operand, with what it owes and knows guarded by the
+/// left operand, before the two are merged.
+struct GuardedRight {
+    proposition: Proposition,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    conjuncts: usize,
+}
+
+impl GuardedRight {
+    fn joined(
+        self,
+        left_path: &SpecPropositionPath,
+        facts: ExecutionFacts,
+        obligations: Vec<ProofObligation>,
+    ) -> SpecPropositionPath {
+        SpecPropositionPath {
+            conjuncts: Some(self.conjuncts),
+            introductions: Vec::new(),
+            proposition: Proposition::And(
+                Box::new(left_path.proposition.clone()),
+                Box::new(self.proposition),
+            ),
+            facts,
+            obligations,
+        }
+    }
+}
+
+fn lower_guarded_right_in(
+    scope: SpecScope<'_>,
+    left_path: &SpecPropositionPath,
+    left_context: &PureFactContext,
+    right: &SpecProposition,
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Vec<GuardedRight>> {
     let left_conjuncts = path_conjuncts(left_path);
+    let mut guarded = Vec::new();
     for right_path in lower_spec_proposition_at_state_with_algebraic_bindings_in(
         scope,
         right,
-        &right_assumptions,
+        left_context,
         budget,
     )? {
         if (!right_path.obligations.is_empty() || right_path.facts.has_path_conditions())
@@ -1229,34 +1333,17 @@ fn lower_guarded_conjunct_in(
         }
         let conjuncts = (left_conjuncts + path_conjuncts(&right_path))
             .min(crate::kernel::GUARDED_CONJUNCTION_LIMIT + 1);
-        let mut guarded_right_obligations =
+        let mut obligations =
             guard_right_obligations(&left_path.proposition, right_path.obligations);
-        let right_facts = guard_right_facts(
-            &left_path.proposition,
-            &right_path.facts,
-            &mut guarded_right_obligations,
-        );
-        if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
-            &left_path.facts,
-            &left_path.obligations,
-            &right_facts,
-            &guarded_right_obligations,
-            assumptions,
-            &right_assumptions,
-        ) {
-            paths.push(SpecPropositionPath {
-                conjuncts: Some(conjuncts),
-                introductions: Vec::new(),
-                proposition: Proposition::And(
-                    Box::new(left_path.proposition.clone()),
-                    Box::new(right_path.proposition),
-                ),
-                facts,
-                obligations,
-            });
-        }
+        let facts = guard_right_facts(&left_path.proposition, &right_path.facts, &mut obligations);
+        guarded.push(GuardedRight {
+            proposition: right_path.proposition,
+            facts,
+            obligations,
+            conjuncts,
+        });
     }
-    Ok(())
+    Ok(guarded)
 }
 
 /// The conjuncts of `path`'s proposition, to one past
@@ -1622,6 +1709,11 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 lower_guarded_conjunct_in(
                     scope,
                     &left_path,
+                    &assumptions_with_path_context(
+                        assumptions,
+                        &left_path.facts,
+                        &left_path.obligations,
+                    ),
                     right,
                     assumptions,
                     budget,

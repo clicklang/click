@@ -11654,6 +11654,10 @@ in `charon_vectors_transfer_each_element_once`. The
 uses both shared and mutable indexing, including reads, writes and moves
 through `Vec<Option<Box<T>>>`. The tests reject an unchecked index, a
 mutation with only header ownership and duplicate element transfers.
+The [returned element fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/returned-elements/slots.click)
+checks [getters](../rust.md#returning-a-borrowed-element) that pass either
+loan to their caller. The same expiry contracts apply at the last use
+in the caller.
 
 ### `Box<T>`
 

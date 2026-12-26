@@ -4012,6 +4012,11 @@ impl Renderer<'_> {
                 crate::kernel::program_type_spelling(p.program_type())
             ));
             self.pointer(p);
+            // Two pointers at one address can differ in provenance alone.
+            if let Some(provenance) = p.foreign_provenance() {
+                self.push(", provenance ");
+                self.pointer(provenance);
+            }
             self.push(")");
         } else {
             self.pointer(p);
@@ -4574,6 +4579,36 @@ mod tests {
         assert!(ordinary.contains("different provenance"), "{ordinary}");
         let trace = render_internal_proposition_labeled(&goal, &mut labels);
         assert!(trace.contains("different provenance"), "{trace}");
+    }
+
+    #[test]
+    fn a_traced_pointer_value_names_a_provenance_other_than_its_own() {
+        use crate::kernel::{Pointer, ProgramType};
+        let own = Pointer::new(
+            Address::symbolic(Variable(10993746)),
+            ProgramType::Int32.ptr(),
+        );
+        let other = crate::kernel::test_terms::pointer_with_provenance(
+            own.clone(),
+            Address::symbolic(Variable(10993747)),
+        );
+        let mut labels = MemoryStateLabels::ambient();
+        let mut render = |pointer: &Pointer| {
+            let mut renderer = Renderer {
+                output: String::new(),
+                nodes: 0,
+                depth: 0,
+                truncated: false,
+                labels: &mut labels,
+                bound_names: Vec::new(),
+                trace_facts: true,
+            };
+            renderer.cvalue_pointer(pointer);
+            renderer.output
+        };
+        let (own, other) = (render(&own), render(&other));
+        assert!(!own.contains("provenance"), "{own}");
+        assert!(other.contains(", provenance "), "{other}");
     }
 
     #[test]
