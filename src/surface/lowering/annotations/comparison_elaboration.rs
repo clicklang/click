@@ -1075,6 +1075,29 @@ impl AnnotationLowerer<'_> {
         Ok(lowered.pop().expect("lowered proposition has one root"))
     }
 
+    /// A read of `value_type` at `pointer`. An array designates its storage:
+    /// it decays to its first element's address and reads no memory.
+    fn lower_typed_read(
+        &mut self,
+        pointer: &SurfaceTerm,
+        value_type: ProgramType,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        let address = Box::new(self.lower_surface_native(pointer, environment)?);
+        if let ProgramType::Array(element, _) = value_type {
+            return Ok(SpecExpression::PointerCoercion(
+                address,
+                element.get().ptr(),
+            ));
+        }
+        Ok(SpecExpression::MemoryLoad {
+            point: environment.term_read_point(pointer)?,
+            pointer: address,
+            value_type,
+            exact: false,
+        })
+    }
+
     /// Lower a native Surface term. A native operation is lowered to the
     /// operator's Spec node over its operands' lowerings. Nothing before
     /// those arms applies to these operators: they are never pointer
@@ -1306,22 +1329,12 @@ impl AnnotationLowerer<'_> {
                 pointer,
                 value_type,
                 ..
-            } => Ok(SpecExpression::MemoryLoad {
-                point: environment.term_read_point(pointer)?,
-                pointer: Box::new(self.lower_surface_native(pointer, environment)?),
-                value_type: *value_type,
-                exact: false,
-            }),
+            } => self.lower_typed_read(pointer, *value_type, environment),
             // Reads through a typed load.
             SurfaceTerm::Dereference {
                 pointer,
                 value_type,
-            } => Ok(SpecExpression::MemoryLoad {
-                point: environment.term_read_point(pointer)?,
-                pointer: Box::new(self.lower_surface_native(pointer, environment)?),
-                value_type: *value_type,
-                exact: false,
-            }),
+            } => self.lower_typed_read(pointer, *value_type, environment),
             SurfaceTerm::At { selector, operand } => {
                 self.lower_surface_native_at(selector, operand, environment)
             }
