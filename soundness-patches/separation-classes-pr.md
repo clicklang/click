@@ -38,7 +38,9 @@ Design check
 - 92 programs, ten ways of making two pointers equal with stores and calls: a debug build of master stops on 8, 6 of them correct. With the fix all 92 give the result from before #7985, and none of the 20 false ones is accepted.
 - Small programs with calls cost at most 8 work units more (4,937 to 4,945; 111,451 to 111,459), the same at every size.
 - The full gate on f328e8afd, Rust imports included: 11,180 unit tests and 5 of 5 fixture suites.
-- Not run: the nightly suite. cJSON is being measured.
+- cJSON: 33 of 33 proof files verify, 262,937,506 work units before and 262,937,601 after.
+- Clippy.
+- Not run: the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
