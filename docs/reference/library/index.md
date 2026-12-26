@@ -6603,14 +6603,14 @@ Two adjacent intervals with equal representations give equality on their union. 
 
 ```click
 axiom representation_shift(a: uint8[], k: uint64, n: uint64) {
-    requires k <= k + n;
+    requires to_integer(k) <= to_integer(k + n);
     ensures representation(a + k, 0u64, n) == representation(a, k, k + n);
 }
 ```
 
-A range that starts at `k` is the range from 0 of the array shifted by `k`. Use it to relate a struct's bytes to those of a member after the first. This is a trusted law of snapshots.
+A range that starts at `k` is the range from 0 of the array shifted by `k`. The requirement says that `k + n` does not wrap. Writing `k <= k + n` would not: that comparison is over exact integers, so it always holds ([refused without the bound](https://github.com/clicklang/click/blob/master/mdtests/representation_shift_with_a_wrapping_end_is_refused.md)). Use it to relate a struct's bytes to those of a member after the first. This is a trusted law of snapshots.
 
-**Verified use:** [A copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md) and [a copy in two parts](https://github.com/clicklang/click/blob/master/mdtests/representation_joins_a_copy_made_in_two_parts.md).
+**Verified use:** [A copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md) and [a copy in two parts](https://github.com/clicklang/click/blob/master/mdtests/representation_joins_a_copy_made_in_two_parts.md), of [any size](https://github.com/clicklang/click/blob/master/mdtests/representation_joins_two_parts_of_symbolic_size.md).
 
 ### `bytes::decode`
 
@@ -11654,6 +11654,10 @@ in `charon_vectors_transfer_each_element_once`. The
 uses both shared and mutable indexing, including reads, writes and moves
 through `Vec<Option<Box<T>>>`. The tests reject an unchecked index, a
 mutation with only header ownership and duplicate element transfers.
+The [returned element fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/returned-elements/slots.click)
+checks [getters](../rust.md#returning-a-borrowed-element) that pass either
+loan to their caller. The same expiry contracts apply at the last use
+in the caller.
 
 ### `Box<T>`
 

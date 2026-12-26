@@ -44,11 +44,7 @@ fn nested_value_lowering_uses_the_selected_rust_instances() {
             f
         }));
         let imported = ImportedTypes::enter(&export).unwrap();
-        let functions = export
-            .functions
-            .iter()
-            .map(|f| (f.name.as_str(), f))
-            .collect();
+        let functions = returned_loans::FunctionIndex::new(&export).unwrap();
         let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
             lower_function(
                 &export,
@@ -106,11 +102,7 @@ fn narrow_remainder_lowering_has_bounded_selected_and_linear_total_work() {
                 f
             })
             .collect();
-        let functions = export
-            .functions
-            .iter()
-            .map(|f| (f.name.as_str(), f))
-            .collect();
+        let functions = returned_loans::FunctionIndex::new(&export).unwrap();
         let (lowered, selected_work) = crate::instrumentation::measure_deterministic_work(|| {
             lower_function(
                 &export,
@@ -153,11 +145,7 @@ fn returned_call_lowering_ignores_unrelated_function_declarations() {
             function.name = format!("unrelated_{index}");
             function
         }));
-        let functions = export
-            .functions
-            .iter()
-            .map(|f| (f.name.as_str(), f))
-            .collect();
+        let functions = returned_loans::FunctionIndex::new(&export).unwrap();
         let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
             lower_function(
                 &export,
@@ -350,12 +338,14 @@ fn shared_element_loans_follow_selected_uses() {
             // Compare two cold lowerings, including the same type interning.
             let _session = crate::kernel::VerificationSession::enter();
             let _imported = ImportedTypes::enter(&export).unwrap();
-            let mut functions = BTreeMap::from([(index.as_str(), &export.functions[0])]);
+            let mut functions = returned_loans::FunctionIndex::new(&export).unwrap();
             let others = (0..unrelated)
                 .map(|i| format!("other_{i}"))
                 .collect::<Vec<_>>();
             for name in &others {
-                functions.insert(name.as_str(), &export.functions[0]);
+                functions
+                    .functions
+                    .insert(name.as_str(), &export.functions[0]);
             }
             let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
                 lower_function(

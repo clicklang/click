@@ -14,9 +14,13 @@ fn a_borrowed_field_uses_only_its_own_stable_reads() {
         variant: "Payload".into(),
         index: 0,
     };
-    let ty = Type::Reference {
-        mutable: true,
-        pointee: Box::new(Type::U32),
+    let record = Type::Record {
+        name: "Pair".into(),
+    };
+    let field = |base| E::Field {
+        base: Box::new(base),
+        record: "Pair".into(),
+        field: "b".into(),
     };
     let parameters = BTreeMap::from([(
         "slot".into(),
@@ -32,6 +36,17 @@ fn a_borrowed_field_uses_only_its_own_stable_reads() {
         let mut locals = vec![];
         for i in 0..n {
             let name = format!("binding{i}");
+            let payload = match i % 8 {
+                4 | 5 => Type::Box {
+                    pointee: Box::new(record.clone()),
+                },
+                6 | 7 => record.clone(),
+                _ => Type::U32,
+            };
+            let ty = Type::Reference {
+                mutable: true,
+                pointee: Box::new(payload.clone()),
+            };
             locals.push(Place {
                 value_type: ty.clone(),
                 ..place(&name)
@@ -45,19 +60,44 @@ fn a_borrowed_field_uses_only_its_own_stable_reads() {
             ));
             let read = E::Deref {
                 reference: Box::new(local(&name)),
-                value_type: Type::U32,
+                value_type: payload,
             };
-            match i % 4 {
+            let boxed_field = || {
+                field(E::Deref {
+                    reference: Box::new(read.clone()),
+                    value_type: record.clone(),
+                })
+            };
+            match i % 8 {
                 0 => statements.push(assign("out", read)),
                 1 => statements.push(S::Assign {
                     target: read,
                     value: local("x"),
                 }),
                 2 => statements.push(assign("alias", local(&name))),
-                _ => {
+                3 => {
                     statements.push(assign("out", read.clone()));
                     statements.push(assign("other", read));
                 }
+                4 => statements.push(assign("out", boxed_field())),
+                5 => statements.push(S::Assign {
+                    target: boxed_field(),
+                    value: local("x"),
+                }),
+                6 => statements.push(S::Assign {
+                    target: field(read),
+                    value: local("x"),
+                }),
+                _ => statements.push(assign(
+                    "alias",
+                    E::Borrow {
+                        place: Box::new(field(read)),
+                        value_type: Type::Reference {
+                            mutable: true,
+                            pointee: Box::new(Type::U32),
+                        },
+                    },
+                )),
             }
         }
         let mut blocks = [MirBlock {
@@ -89,7 +129,23 @@ fn a_borrowed_field_uses_only_its_own_stable_reads() {
                     }
                 ))
                 .count(),
-            3 * n / 4
+            3 * n / 8
+        );
+        // The two boxed field accesses use the projected pointer in place.
+        let projected = |e: &E| {
+            matches!(e, E::Field { base, .. }
+            if matches!(base.as_ref(), E::Deref { reference, .. }
+                if matches!(reference.as_ref(), E::EnumField { index: 0, .. })))
+        };
+        assert_eq!(
+            blocks[0]
+                .statements
+                .iter()
+                .filter(|s| matches!(s,
+                    S::Assign { target, value } if projected(target) || projected(value)
+                ))
+                .count(),
+            n / 4
         );
         assert!((n..=6 * n).contains(&work), "{work} for {n} fields");
     }

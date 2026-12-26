@@ -705,8 +705,18 @@ fn charon_generic_calls_at_a_copy_struct_compare_whole_struct_values() {
     let p = Project::from_fixture("design/charon-trial/generic-struct-values");
     fs::write(p.root.join("borrow.click"), STRUCT_VALUE_SIDECAR).unwrap();
     let prepared = p.prepared().unwrap();
-    ProgramVerificationSession::new_program_prepared(STRUCT_VALUE_SIDECAR, &prepared)
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    // `copy_pair` states the whole struct. Its fields, joined by `and` or as
+    // separate clauses, need no written proof either.
+    for claim in [
+        "    ensures *dst == *src;\n",
+        "    ensures dst.x == src.x and dst.y == src.y;\n",
+        "    ensures dst.x == src.x;\n    ensures dst.y == src.y;\n",
+    ] {
+        assert!(STRUCT_VALUE_SIDECAR.contains("    ensures *dst == *src;\n"));
+        let sidecar = STRUCT_VALUE_SIDECAR.replacen("    ensures *dst == *src;\n", claim, 1);
+        ProgramVerificationSession::new_program_prepared(&sidecar, &prepared)
+            .unwrap_or_else(|error| panic!("{claim}: {error:?}"));
+    }
     for (before, after, expected) in [
         // The exchange moves `b`'s `x` into `a`, so `b.x` changed.
         (
@@ -718,6 +728,12 @@ fn charon_generic_calls_at_a_copy_struct_compare_whole_struct_values() {
         (
             "    ensures dst.x == src.x;\n}",
             "    ensures *dst == *src;\n}",
+            "(in generic_struct_values::copy_first)`",
+        ),
+        // Neither does it make a second field equal.
+        (
+            "    ensures dst.x == src.x;\n}",
+            "    ensures dst.x == src.x and dst.y == src.y;\n}",
             "(in generic_struct_values::copy_first)`",
         ),
     ] {

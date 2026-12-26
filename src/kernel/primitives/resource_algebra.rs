@@ -13875,6 +13875,29 @@ fn wide_memory_range_covers_window(
     let [start_view, end_view] = available_bounds;
     let first_view = first.operand_view();
     let last_view = last.operand_view();
+    if !holds(first_view, last_view) {
+        return false;
+    }
+    // `(base + index)[first..last]` ends at `index + last`. When that is the
+    // available end as written and is at least `index`, the sum is exact and
+    // both ranges count the same elements from the same base, whatever their
+    // byte span. Two ranges joined at `index` have such an end.
+    if let Some((MachineIntegerType::UInt64, MachineBinaryOp::Add, [a, b])) = end_view.binary()
+        && let Some(index) = assumptions.shared_wide_element_index_of_access(
+            required.base(),
+            available_base,
+            available_width,
+        )
+    {
+        let index = index.operand_view();
+        if (a.same_predicate_operand(index) && b.same_predicate_operand(last_view)
+            || b.same_predicate_operand(index) && a.same_predicate_operand(last_view))
+            && holds(index, end_view)
+            && (start_view.uint64_constant() == Some(0) || holds(start_view, index))
+        {
+            return true;
+        }
+    }
     // Native translated windows require a non-wrapping byte span. Keep
     // the existing constant-int32 window path unchanged.
     if required.has_wide_bounds()
@@ -13885,9 +13908,6 @@ fn wide_memory_range_covers_window(
             )),
         )
     {
-        return false;
-    }
-    if !holds(first_view, last_view) {
         return false;
     }
     let mut selected = required.base().clone();
@@ -16623,6 +16643,44 @@ mod shared_wide_bound_tests {
             Some(whole)
         );
         assert!(merge_abutting_memory_ranges(&residues[0], &residues[1], &facts).is_none());
+    }
+
+    /// `s[0..n]` and `(s + n)[0..m]` join into `s[0..n + m]`. Both pieces come
+    /// back out only when the lengths' bounds keep `n + m` exact.
+    #[test]
+    fn ranges_joined_at_a_symbolic_offset_split_again() {
+        use crate::kernel::test_terms::root_condition::uint64_less_equal;
+        use crate::kernel::test_terms::{binary_root, scale_int64_root, uint64_range, uint64_var};
+        let _session = VerificationSession::enter();
+        let base = Address::new("joined_at_offset".into(), AddressOffset::constant(0));
+        let zero = || uint64_literal_root(0);
+        let first = uint64_var(Variable(1018611));
+        let second = uint64_var(Variable(1018612));
+        let limit = |facts: PureFactContext, term: &KernelTerm, bound: u64| {
+            facts.assume_condition_field(
+                uint64_less_equal(term.clone(), uint64_literal_root(bound)),
+                true,
+            )
+        };
+        for width in [1u32, 4] {
+            let left = uint64_range(base.clone(), zero(), first.clone(), width);
+            let offset = base.with_offset(scale_int64_root(first.clone(), i64::from(width), true));
+            let right = uint64_range(offset, zero(), second.clone(), width);
+            let half = i64::MAX as u64 / u64::from(width);
+            let one = limit(PureFactContext::new(), &first, half);
+            let both = limit(one.clone(), &second, half);
+            let sum = binary_root!(UInt64, Add, first.clone(), second.clone());
+            let whole = uint64_range(base.clone(), zero(), sum.clone(), width);
+            assert_eq!(split_memory_range(&whole, &left, &one), None);
+            let residue = split_memory_range(&whole, &left, &both).expect("the first piece");
+            assert_eq!(residue.len(), 1);
+            // The rest is `s[n..n + m]`, the same bytes as `(s + n)[0..m]`.
+            assert_eq!(
+                split_memory_range(&residue[0], &right, &both),
+                Some(Vec::new())
+            );
+            assert_eq!(split_memory_range(&residue[0], &right, &one), None);
+        }
     }
 
     /// `n` four-byte elements and the bytes after them are one range again

@@ -614,12 +614,25 @@ pub(super) fn fold_borrowed_field_reads(
                         value,
                         target: E::Deref { reference, .. },
                     } => [Some(value), Some(reference.as_mut())],
+                    S::Assign {
+                        value,
+                        target: field @ E::Field { .. },
+                    } => [Some(value), Some(field)],
                     S::Assign { value, .. } => [Some(value), None],
                     _ => [None, None],
                 }
             })
             .flatten();
         for mut read in statements.chain(terminator_expressions_mut(&mut block.terminator)) {
+            // In (**b).field, whether read or written, only the pointer
+            // to the record is a value read. Never replace the record
+            // place itself, e.g. the destination in (*b).field = x.
+            if let E::Field { base, .. } = read {
+                let E::Deref { reference, .. } = base.as_mut() else {
+                    continue;
+                };
+                read = reference;
+            }
             while let E::Deref { reference, .. } = &*read {
                 crate::instrumentation::record_deterministic_work(1);
                 if let E::Local { name } = reference.as_ref() {

@@ -28,7 +28,7 @@ mod rust_syntax;
 mod rust_trait_objects;
 mod spec_arithmetic;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
-pub(super) use spec_arithmetic::{IntegerParameters, written_integer_parameters};
+pub(super) use spec_arithmetic::{SignaturePositions, written_signature_positions};
 pub(in crate::surface) use spec_arithmetic::{
     has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic, wide_literal_results,
 };
@@ -456,6 +456,10 @@ pub(in crate::surface) struct ProgramLayouts {
     /// The Rust functions the import has bodies of, a trait's default methods
     /// among them.
     pub(in crate::surface) rust_bodies: BTreeSet<String>,
+    /// Each verified definition returning a loan, with the library
+    /// operation that specifies the resources of that loan.
+    pub(in crate::surface) rust_returned_loans:
+        BTreeMap<String, crate::languages::rust::LoanInterface>,
     /// Methods that a C++ call invokes through their virtual interface.
     pub(in crate::surface) virtual_dispatches: BTreeSet<String>,
     /// Each instance of a generic Rust function the import declares, with
@@ -907,7 +911,7 @@ pub(super) fn parse_file_items_for_module(
     imported_integer_functions: &BTreeSet<String>,
     imported_proposition_functions: &BTreeSet<String>,
     imported_pointer_functions: &BTreeSet<String>,
-    imported_integer_parameters: &BTreeMap<String, IntegerParameters>,
+    imported_signature_positions: &BTreeMap<String, SignaturePositions>,
     imported_c_library_values: BTreeMap<String, CLibraryValue>,
     layouts: ProgramLayouts,
     catalog: Option<&str>,
@@ -940,8 +944,8 @@ pub(super) fn parse_file_items_for_module(
     parser
         .pointer_result_functions
         .extend(imported_pointer_functions.iter().cloned());
-    parser.integer_parameter_positions.extend(
-        imported_integer_parameters
+    parser.signature_positions.extend(
+        imported_signature_positions
             .iter()
             .map(|(name, positions)| (name.clone(), positions.clone())),
     );
@@ -1101,6 +1105,11 @@ fn written_address(pointer: &ProgramExpression) -> Option<&ProgramExpression> {
 pub(super) enum Token {
     /// The input view carried into the loan of a generated shared pack.
     SharedObjectView,
+    /// A library view label local to the returned loan. The label is
+    /// distinct from the getter's parameters and authored view names.
+    RustLoanSource(String),
+    /// An intact move through a compiler-identified forwarding body.
+    RustLoanMove,
     /// A private composite family selected by a shared Rust binding.
     RustSharedReferenceLoan(std::sync::Arc<crate::kernel::RustObjectConversion>),
     /// Frontend-only marker for a C++ method’s virtual interface.
@@ -1240,6 +1249,8 @@ impl Token {
             | Self::String(_)
             | Self::ByteString(_) => "",
             Self::SharedObjectView => "shared object view",
+            Self::RustLoanSource(_) => "returned loan source",
+            Self::RustLoanMove => "produces",
             Self::RustSharedReferenceLoan(_) => "Rust shared reference loan",
             Self::CppVirtualInterface => "virtual method interface",
             Self::OverrideContract => "implementation interface",
@@ -1624,6 +1635,12 @@ struct Parser {
         AlgebraicTypeApplication,
         Option<crate::kernel::TypeParameterName>,
     >,
+    /// The imported carrier of T for each unambiguous K<T>. Calls use
+    /// the interned key even when the element is itself deeply nested.
+    rust_element_types: std::collections::HashMap<
+        crate::kernel::TypeParameterName,
+        crate::kernel::TypeParameterName,
+    >,
     union_layouts: BTreeMap<String, syntax::CUnionLayout>,
     object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
     /// See [`ProgramLayouts::boolean_objects`].
@@ -1651,10 +1668,8 @@ struct Parser {
     /// is a pointer operand, so arithmetic on it is pointer arithmetic and
     /// a comparison of it keeps its C meaning.
     pointer_result_functions: BTreeSet<String>,
-    /// The positions of the `Integer` parameters of each pure function and
-    /// theorem this module declares or imports, where an argument's
-    /// arithmetic is exact.
-    integer_parameter_positions: BTreeMap<String, IntegerParameters>,
+    /// Signature positions for arithmetic contexts and generic results.
+    signature_positions: BTreeMap<String, SignaturePositions>,
     /// What each `let` in scope is as an arithmetic operand, so a later
     /// binding's arithmetic on it has a meaning.
     let_operands: spec_arithmetic::LetOperands,
@@ -2291,6 +2306,15 @@ impl Parser {
                     .or_insert(Some(ty));
             }
         }
+        for (application, &carrier) in &parser.rust_load_types {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(carrier) = carrier
+                && let [ClickType::Algebraic(element)] = application.arguments()
+                && let Some(&Some(ty)) = parser.rust_load_types.get(element)
+            {
+                parser.rust_element_types.insert(carrier, ty);
+            }
+        }
         parser.rust_layout_names = layout_names.into();
         parser.rust_copy_parameters = layouts.rust_copy_parameters;
         parser.rust_bodies = layouts.rust_bodies;
@@ -2360,11 +2384,14 @@ impl Parser {
                 std::mem::take(&mut parser.positions),
                 &parser.locals_by_function,
             );
-            parser.tokens = tokens;
-            parser.positions = positions;
+            let (tokens, positions) = rust_generic_functions::write_returned_loans(
+                tokens,
+                positions,
+                &layouts.rust_returned_loans,
+            )?;
             let (tokens, positions, written) = rust_generic_functions::expand_generic_functions(
-                std::mem::take(&mut parser.tokens),
-                std::mem::take(&mut parser.positions),
+                tokens,
+                positions,
                 &function_instances,
                 &impl_instances,
             )?;
@@ -2717,6 +2744,7 @@ impl Parser {
             rust_enum_types: BTreeMap::new(),
             rust_layout_names: Default::default(),
             rust_load_types: Default::default(),
+            rust_element_types: Default::default(),
             union_layouts,
             loop_name_context: None,
             loop_proof_value_names: Default::default(),
@@ -2752,7 +2780,7 @@ impl Parser {
             integer_function_names: BTreeSet::new(),
             proposition_function_names: BTreeSet::new(),
             pointer_result_functions: BTreeSet::new(),
-            integer_parameter_positions: BTreeMap::new(),
+            signature_positions: BTreeMap::new(),
             let_operands: Default::default(),
             address_casts: std::collections::HashSet::new(),
             address_terms: std::collections::HashSet::new(),
@@ -2883,21 +2911,19 @@ impl Parser {
                     if names::declares_pointer_result(&self.tokens, parameters) {
                         self.pointer_result_functions.insert(name.clone());
                     }
-                    if let Some(positions) = spec_arithmetic::written_integer_parameters(
+                    if let Some(positions) = spec_arithmetic::written_signature_positions(
                         &self.tokens,
                         declaration.at + 1,
                     ) {
-                        self.integer_parameter_positions
-                            .insert(name.clone(), positions);
+                        self.signature_positions.insert(name.clone(), positions);
                     }
                 }
                 names::DeclarationKind::Theorem | names::DeclarationKind::Predicate => {
-                    if let Some(positions) = spec_arithmetic::written_integer_parameters(
+                    if let Some(positions) = spec_arithmetic::written_signature_positions(
                         &self.tokens,
                         declaration.at + 1,
                     ) {
-                        self.integer_parameter_positions
-                            .insert(declaration.name, positions);
+                        self.signature_positions.insert(declaration.name, positions);
                     }
                 }
                 _ => {}
@@ -5890,9 +5916,10 @@ impl Parser {
         let mut contract_let_names = BTreeSet::new();
         let mut requires = Vec::new();
         let mut moves_in = BTreeSet::new();
-        let mut moves_out = BTreeSet::new();
+        let mut moves_out = BTreeMap::new();
         let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
+        let mut loan_inputs = BTreeMap::new();
         let mut shared_object_view = None;
         let mut iterated_views = Vec::new();
         let mut decreases = None;
@@ -6010,7 +6037,8 @@ impl Parser {
                 continue;
             }
             let clause_start = self.here();
-            match self.peek_ident() {
+            let forwarded_move = self.peek() == Some(&Token::RustLoanMove);
+            match self.peek_ident().or(forwarded_move.then_some("moves_out")) {
                 Some("let") => {
                     let binding = self.parse_contract_let_binding()?;
                     if parameter_names.contains(binding.name.as_str()) {
@@ -6326,6 +6354,11 @@ impl Parser {
                             if shared_object_view.replace(requires.len()).is_some() {
                                 return Err(self.error("duplicate shared object view"));
                             }
+                        } else if let Some(Token::RustLoanSource(name)) = self.peek() {
+                            if loan_inputs.insert(name.clone(), requires.len()).is_some() {
+                                return Err(self.error("duplicate returned loan source"));
+                            }
+                            self.position += 1;
                         } else {
                             let name = self.expect_ident("input view name")?;
                             if view_inputs.insert(name.clone(), requires.len()).is_some() {
@@ -6346,10 +6379,8 @@ impl Parser {
                     );
                 }
                 Some(keyword @ ("moves_in" | "moves_out")) => {
-                    // An assumed transfer has the same resource requirement
-                    // or return as a consume or produce, with one additional
-                    // promise about its effects. Never infer it from a body.
-                    if !external
+                    // Authored move promises remain assumption-only.
+                    if (!external && !forwarded_move)
                         || self.in_contract_definition
                         || self.in_override_contract
                         || self.rust_trait_interface.is_some()
@@ -6382,7 +6413,14 @@ impl Parser {
                         requirement_positions.push(clause_start);
                         requires.push(Requirement::Resource(resource));
                     } else {
-                        moves_out.insert(ensures.len());
+                        moves_out.insert(
+                            ensures.len(),
+                            if forwarded_move {
+                                crate::kernel::IntactTransfer::Forwarded
+                            } else {
+                                crate::kernel::IntactTransfer::Assumed
+                            },
+                        );
                         ensure_kinds.push(ClaimClauseKind::Produces);
                         clause_positions.push(clause_start);
                         ensures.push(resource_ensure(
@@ -6517,12 +6555,21 @@ impl Parser {
                                 ));
                             }
                             self.position += 1;
-                            let source =
-                                self.parse_view_source(&view_inputs, shared_object_view)?;
-                            Some(if projection {
-                                ResourceViewSource::Projection(source)
+                            Some(if let Some(Token::RustLoanSource(name)) = self.peek() {
+                                let source = loan_inputs
+                                    .get(name)
+                                    .copied()
+                                    .ok_or_else(|| self.error("missing returned loan source"))?;
+                                self.position += 1;
+                                ResourceViewSource::ForwardedProjection(source)
                             } else {
-                                ResourceViewSource::Covered(source)
+                                let source =
+                                    self.parse_view_source(&view_inputs, shared_object_view)?;
+                                if projection {
+                                    ResourceViewSource::Projection(source)
+                                } else {
+                                    ResourceViewSource::Covered(source)
+                                }
                             })
                         } else if projection {
                             return Err(
@@ -6839,7 +6886,10 @@ impl Parser {
                         && boolean_referent(Some(signature.return_type())).is_some()
                         && matches!(
                             ensures[index].view_source,
-                            Some(crate::kernel::ResourceViewSource::Projection(_))
+                            Some(
+                                crate::kernel::ResourceViewSource::Projection(_)
+                                    | crate::kernel::ResourceViewSource::ForwardedProjection(_)
+                            )
                         ) =>
                 {
                     vec![boolean_byte_fact(
@@ -16061,10 +16111,14 @@ impl Parser {
                     break;
                 }
             }
+            // Expansion spells a fieldless record as `crate_name::Marker {}`.
+            // The layout below still requires every declared field.
             if segments.len() < 2
                 || self.tokens.get(index) != Some(&Token::LBrace)
-                || !matches!(self.tokens.get(index + 1), Some(Token::Ident(_)))
-                || self.tokens.get(index + 2) != Some(&Token::Colon)
+                || !matches!(
+                    self.tokens.get(index + 1..),
+                    Some([Token::RBrace, ..] | [Token::Ident(_), Token::Colon, ..])
+                )
             {
                 return Ok(None);
             }
@@ -16316,6 +16370,9 @@ impl Parser {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => self.contract_place_type(inner),
+            SyntaxTerm::Call { name, arguments } if self.verifies_rust() => {
+                self.rust_call_value_type(name, arguments)
+            }
             // `p + i` and `p - i` point where `p` does, to the same record.
             SyntaxTerm::Add(pointer, index) | SyntaxTerm::Subtract(pointer, index)
                 if self.contract_expression_struct_name(pointer).is_some()
@@ -22326,6 +22383,29 @@ mod exact_syntax_tests {
 mod layout_query_syntax_tests {
     use super::*;
     use crate::languages::interface::RecordLayout;
+
+    #[test]
+    fn a_rust_record_literal_may_be_empty_only_for_a_fieldless_layout() {
+        let name = crate::languages::rust::names::qualified_name(["sample", "Item"]);
+        let parse = |layout| {
+            let mut parser = Parser::new("sample::Item {}").unwrap();
+            parser.language = SourceLanguage::Rust;
+            parser.struct_layouts.insert(name.clone(), layout);
+            let expression = parser.parse_contract_expression()?;
+            assert!(parser.peek().is_none());
+            Ok::<_, ClickError>(expression)
+        };
+        let empty = RecordLayout::from_explicit_fields(vec![], 0, 1).unwrap();
+        assert!(matches!(
+            parse(empty).unwrap(),
+            SyntaxTerm::AlgebraicConstructor { variant, arguments, .. }
+                if variant == name && arguments.is_empty()
+        ));
+        let fields = vec![("id".into(), InterfaceType::UInt32, 0, 4)];
+        let nonempty = RecordLayout::from_explicit_fields(fields, 4, 4).unwrap();
+        let error = parse(nonempty).unwrap_err();
+        assert!(error.message().contains("no field `id`"));
+    }
 
     #[test]
     fn generic_member_offset_round_trips_through_the_selected_layout() {

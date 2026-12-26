@@ -2885,6 +2885,27 @@ to show that the allocation is separate from the vector header. That
 [separation](tactics/index.md#preservation) lets the proof identify the
 header at exit with the header returned at the call's effect.
 
+The record examples in the same fixture exercise both kinds of loan.
+`read_right` copies one field through `&v[i]`. In
+`match old(v[i]) { Option::Some(p) => (result == old(p.right)), ... }`,
+the declared result of `vec::get<T>` supplies the element type, so the
+arm reads `right` at its offset in `Pair`. In `write_right`, the binding
+from `&mut v[i]` permits a store to `b.right`. The proof keeps `b.left`,
+the box pointer and every other slot unchanged. Neither field access
+requires `Pair: Copy`.
+
+For the call's separation facts, `memory((&p.left)[0..1])` names the
+bytes of one field value. This also works when `memory(p.left)` includes
+padding up to the next field. The same proof works if Rust reorders
+the fields, since their offsets come from the captured layout.
+
+`replace_marker` calls `inline_read` and then `update` on the same slot.
+The first call reborrows the mutable vector as shared. Its borrow ends
+before the second call, even when the copied argument is a zero-sized
+record. Expansion spells the value of this fieldless record as
+`borrowed_vectors::Marker {}`. A record with fields still requires each
+field exactly once.
+
 The importer saves the evaluated arguments and result of the index
 call. It invokes the library's `on_expiry` contract
 after the last use of the reference or a reborrow on each path. A mutable
@@ -2903,10 +2924,8 @@ including on a branch that skips the final access. In `replace_word`,
 the last read through `&v[i][j]` ends both shared loans. The function
 can then write through `&mut v[i][j]` and return the value it read.
 
-These loans are local to a function. Returning a thin reference from a
-user function, carrying a loan across a loop header, or selecting a
-reference from multiple loan origins is outside this importer fragment.
-The existing element type restriction still applies. The importer accepts
+An indexing function can [return its loan](#returning-a-borrowed-element)
+to its caller. The element type restriction still applies. The importer accepts
 type parameters, scalars, boxes and supported algebraic values as direct
 elements. It cannot import a vector of a concrete record type.
 
@@ -2943,6 +2962,51 @@ remains available as `old(v)` in the proof. `twice<C: Copy>` can push
 the same element twice, including a zero-sized `Marker`. An unconstrained
 `T` requires its owner on each push. Borrowing a backing slice, iteration
 and arbitrary element layouts remain outside this interface.
+
+### Returning a borrowed element
+
+Both [Rust getters](https://github.com/clicklang/click/blob/master/design/charon-trial/returned-elements/slots.rs)
+take an index `i: usize`. Their [checked contracts](https://github.com/clicklang/click/blob/master/design/charon-trial/returned-elements/slots.click)
+state `requires i < v.len();` and describe the value the caller can
+read through `result` at return.
+
+| Getter | Vector parameter | Returned expression | Postcondition |
+| --- | --- | --- | --- |
+| `element<T>` | `v: &Vec<T>` | `&v[i]` of type `&T` | `ensures *result == v[i];` |
+| `element_mut<T>` | `v: &mut Vec<T>` | `&mut v[i]` of type `&mut T` | `ensures *result == old(v[i]);` |
+
+Click derives the resource clauses from the [indexing
+interface](library/index.md#vect-methods). The getter proves its bounds,
+value claims and returned resources. An explicit resource clause for
+the borrowed vector or the result replaces the loan defaults. A clause
+for another parameter leaves them in place.
+
+The loan survives the getter's return. The caller can pass on the same
+reference, reborrow it or use it locally. Click saves the actual vector,
+index and pointer at the call and ends the loan on each path after its
+last use. For a mutable loan, the vector then contains the slot's final
+value at the saved index. A write to the caller's index variable cannot
+redirect that write-back.
+
+In the fixture, `read` observes the box in a shared
+`&Option<Box<C>>` and copies its payload. `take` calls
+`element_mut(v, i).take()` on a `Vec<Option<Box<T>>>`. It returns
+`old(v[i])` with its owner, leaves `None` in that slot and preserves the
+length and every other slot. `extract` takes a boxed value through a
+second getter, reuses and drops the vector and recovers the original
+payload. A getter that writes before returning must prove the value
+it leaves in the slot. In `touch` the box pointer stays the same while
+the payload changes to `7`.
+
+The return must trace to a single indexing call, possibly through
+named references, whole-place reborrows and other getters. Each call
+in the chain passes parameters or literal `usize` values. A wrapper can
+reorder its inputs or fix an index, as in `first_mut`. The importer
+refuses a computed index inside the getter, a choice of loan origins,
+a recursive chain or a loan carried across a loop header. A caller can
+compute the index before passing it to the getter. In `take_next`, the
+caller passes `i + 1` to `slot_mut` on a `Vec<Option<Box<u32>>>`. Taking
+that option clears the next slot and leaves `v[i]` unchanged.
 
 ## Tuples
 
@@ -3062,8 +3126,9 @@ can stay live across a call
 (`design/charon-trial/gate-fixtures/reference-across-call`).
 Rustc checks when the parent may be reused. For a [vector element](#vec-values),
 Click also tracks the last use on each path so the library's expiry
-contract can return the slot to the vector. These loans stay within
-one function and cannot cross a loop header.
+contract can return the slot to the vector. A [returned
+element](#returning-a-borrowed-element) transfers this obligation to
+the caller. A live loan cannot cross a loop header.
 
 The trusted boundary includes the pinned compiler, exporter, semantic artifact,
 and its translator. The lock detects stale or changed inputs; it is not an

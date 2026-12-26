@@ -2075,6 +2075,30 @@ fn diagnostic_arithmetic_word(
     })
 }
 
+/// A complete word read through a match binder can outlive the arm
+/// that named its pointer. Its numeric read then has the name `result`.
+/// Keep other complete words on their ordinary address route, so a
+/// field read through a parameter still names the parameter and offset.
+fn synthesis_result_root(
+    value: &crate::kernel::StoredExecutionValue,
+) -> Option<&crate::kernel::KernelTerm> {
+    use crate::kernel::{AddressBase, KernelTermNode};
+
+    if let Some(root) = value.shared() {
+        return Some(root);
+    }
+    let word @ ProgramValue::PointerInteger(_) = value.native_payload()? else {
+        return None;
+    };
+    let (_, root) = word.numeric_value().written_integer_root()?;
+    let KernelTermNode::MemoryLoad { address, .. } = root.node() else {
+        return None;
+    };
+    matches!(address.atom(), AddressBase::Symbolic(variable)
+        if variable.algebraic_binder_index().is_some())
+    .then_some(root)
+}
+
 fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<Variable> {
     if let Some(root) = value.shared() {
         use crate::kernel::{KernelTermNode, KernelType};
@@ -3955,7 +3979,8 @@ impl<'a> Proof<'a> {
                         .result
                         .map(crate::surface::FixedStateResult::to_stored)
                         .as_ref()
-                        .and_then(|value| value.shared().cloned())
+                        .and_then(synthesis_result_root)
+                        .cloned()
                         .map(|term| match term.node() {
                             crate::kernel::KernelTermNode::ProgramParameter { operand } => {
                                 operand.clone()
