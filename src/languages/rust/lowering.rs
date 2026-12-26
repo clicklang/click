@@ -1399,16 +1399,21 @@ impl<'ctx> Context<'ctx> {
     }
 
     fn call_then_assign(
-        &self,
+        &mut self,
         target: &MirLocalId,
         function: impl Into<String>,
         arguments: Vec<ProgramExpression>,
     ) -> Result<ProgramStatement, String> {
         let (call, value) = self.call_value(function, arguments);
-        Ok(program_seq(
-            call,
-            program_assign(self.binding(target)?, value),
-        ))
+        let store = if let Some(&ty) = self.memory_values.get(target) {
+            let address = self.address(&E::Local {
+                name: target.clone(),
+            })?;
+            program_typed_store(address, value, ty)
+        } else {
+            program_assign(self.binding(target)?, value)
+        };
+        Ok(program_seq(call, store))
     }
 
     fn load_with_source(

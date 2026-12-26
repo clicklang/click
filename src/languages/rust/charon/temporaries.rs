@@ -2255,7 +2255,7 @@ pub(super) fn return_values(
     let Some(place) = locals.iter().find(|local| &local.name == return_place) else {
         return;
     };
-    if !returned_directly(&place.value_type) {
+    if !returned_directly(&place.value_type) || place.value_type.optional_loan_element().is_some() {
         return;
     }
     // The one place that writes the return place: a statement, or a call.
@@ -3480,7 +3480,10 @@ pub(super) fn call_steps(
         // A companion needs the original local even if the source tests
         // and projects the result immediately. Loan analysis saves it.
         if let MirCallee::Direct(name) = function
-            && returns_loan(name)
+            && (returns_loan(name)
+                || types
+                    .get(destination)
+                    .is_some_and(|ty| ty.optional_loan_element().is_some()))
         {
             continue;
         }
@@ -4142,6 +4145,132 @@ fn tested_then_read(
         }
         _ => None,
     }
+}
+
+/// Recover the written Vec receiver of a compiler-selected slice call.
+/// Only eliminate a single-use anonymous conversion immediately preceding
+/// the call. Never reorder a receiver across evaluation of an argument.
+pub(super) fn vector_receivers(
+    locals: &mut Vec<Place>,
+    blocks: &mut [MirBlock],
+    temporaries: &BTreeSet<MirLocalId>,
+    methods: &BTreeMap<String, super::out::Function>,
+) -> Result<(), String> {
+    let core = |term: &T| {
+        let T::Call {
+            function: MirCallee::Direct(name),
+            ..
+        } = term
+        else {
+            return None;
+        };
+        methods.get(name)?.core_method.as_deref()
+    };
+    let mut calls = BTreeMap::new();
+    let mut native = BTreeSet::new();
+    for (id, block) in blocks.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        match core(&block.terminator) {
+            Some("Vec::get" | "Vec::first" | "Vec::last") => {
+                calls.insert(id, "Vec::deref");
+            }
+            Some("Vec::get_mut") => {
+                calls.insert(id, "Vec::deref_mut");
+            }
+            Some("Vec::deref" | "Vec::deref_mut") => {
+                if let T::Call {
+                    function: MirCallee::Direct(name),
+                    ..
+                } = &block.terminator
+                    && super::vec_methods::native_receiver(&methods[name])
+                {
+                    native.insert(id);
+                }
+            }
+            _ => {}
+        }
+    }
+    if calls.is_empty() && native.is_empty() {
+        return Ok(());
+    }
+    // Native slice reborrows retain the wide reference's metadata.
+    // Count this receiver as a read of the underlying temporary. The
+    // same single-use and matching deref checks below still apply.
+    for (&id, &expected) in &calls {
+        if let T::Call { arguments, .. } = &mut blocks[id].terminator
+            && let Some(E::Borrow { place, value_type }) = arguments.first()
+            && let Some((_, mutable)) = value_type.as_slice_ref()
+            && mutable == (expected == "Vec::deref_mut")
+            && let E::Local { name } = place.as_ref()
+        {
+            arguments[0] = E::Local { name: name.clone() };
+        }
+    }
+    let mut reads = BTreeMap::new();
+    let mut named = BTreeSet::new();
+    let mut incoming = vec![0; blocks.len()];
+    let mut producers = BTreeMap::new();
+    let mut assigned = BTreeSet::new();
+    for (id, block) in blocks.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        count_incoming_edges(&block.terminator, &mut incoming);
+        for statement in &block.statements {
+            if !is_storage_or_site(statement) {
+                named.extend(mentioned_locals(statement));
+            }
+        }
+        terminator_uses(&block.terminator, &mut reads, &mut named);
+        if let T::Call {
+            destination: Some(local),
+            target,
+            ..
+        } = &block.terminator
+        {
+            if !assigned.insert(local) {
+                named.insert(local.clone());
+            }
+            producers.insert(*target, (id, local.clone()));
+        }
+    }
+    let mut removed = BTreeSet::new();
+    for (id, expected) in calls {
+        let refused = || super::unsupported("optional access without an immediate vector receiver");
+        let (prior, local) = producers.remove(&id).ok_or_else(refused)?;
+        if incoming[id] != 1
+            || prior == id
+            || !temporaries.contains(&local)
+            || named.contains(&local)
+            || reads.get(&local) != Some(&1)
+            || core(&blocks[prior].terminator) != Some(expected)
+            || !blocks[id].statements.iter().all(is_storage_or_site)
+        {
+            return Err(refused());
+        }
+        let T::Call { arguments, .. } = &blocks[prior].terminator else {
+            unreachable!()
+        };
+        let [receiver] = arguments.as_slice() else {
+            return Err(refused());
+        };
+        let receiver = receiver.clone();
+        let T::Call { arguments, .. } = &mut blocks[id].terminator else {
+            unreachable!()
+        };
+        if !matches!(arguments.first(),Some(E::Local{name}) if name==&local) {
+            return Err(refused());
+        }
+        arguments[0] = receiver;
+        blocks[prior].terminator = T::Goto { target: id };
+        native.remove(&prior);
+        removed.insert(local);
+    }
+    if !native.is_empty() {
+        return Err(super::unsupported(
+            "integer vector slice outside an element access",
+        ));
+    }
+    remove_local_storage(locals, blocks, &removed);
+    Ok(())
 }
 
 fn count_incoming_edges(terminator: &T, counts: &mut [usize]) {

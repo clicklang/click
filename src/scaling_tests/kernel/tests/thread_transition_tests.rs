@@ -318,6 +318,17 @@ fn a_worker_with_no_inputs_shares_the_frame_and_the_declarations() {
 
 #[test]
 fn joining_a_named_invocation_ignores_other_calls_of_the_same_worker() {
+    check_named_join([1, 4, 16]);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.35s in CI preparing 256 concurrent readers of one cell"]
+fn joining_a_named_invocation_among_256_other_readers() {
+    check_named_join([1, 16, 256]);
+}
+
+fn check_named_join(sizes: [usize; 3]) {
     // Every invocation has the same worker, argument and footprint. Only
     // the returned handle and the success binder can distinguish them.
     let (worker, termination) = certify_worker(thread_reader_function());
@@ -325,7 +336,7 @@ fn joining_a_named_invocation_ignores_other_calls_of_the_same_worker() {
     let environment = ExecutionEnvironment::new();
     let mut ids = crate::kernel::ResourceBinderIds::default();
     let mut samples = Vec::new();
-    for size in [1usize, 16, 256] {
+    for size in sizes {
         let mut budget = ExecutionBudget::new();
         let owned = ResourceFact::own_memory(range(0, 0, 1));
         let state =
