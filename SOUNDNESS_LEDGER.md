@@ -3157,3 +3157,4 @@ generated in resource bodies. Speed not measured.
 - 15:17 (real, 12-26): 379: 78+/59- src, no proof edits, merges clean on e3e1; waits timings of 3 slow tests + audits + lanes 20, 1. 386: series (17) refuses it; lane 12 lands smallest standalone form first.
 - 15:17 (real, 12-26): lane 16 (b) message true (step(First) twice verifies; master refuses); audits queued. (c) prototype +396/-17: 13/16 design programs vs 5; ~4 units/call; ~30 false refused; needs lane 17 series first.
 - 15:17 (real, 12-26): 386 fix 7a814b9270 (claude/soundness-12-open-heads, +104 src, no proof edits): 48 false closed over 4 routes; LOSES neighbour folded/unfolded inside with (one have restores) -> USER decides; lane 26 attacks; gate running.
+- 15:18 (real, 12-26): 386 7a814b9270 WITHDRAWN (body store grows the open head: vec(n,d) d[0..*n]); lane 12 compares with 17's rule; asked whether folded separate(vec, slot) survives unfold;*n=2;fold on master.
