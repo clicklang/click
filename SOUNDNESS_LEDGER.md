@@ -3008,3 +3008,4 @@ generated in resource bodies. Speed not measured.
 - 04:12 (real, 12-26): GROWTH reduced (lane 19): (1) write: store_opened_instance_composition functions.rs:10310, ~301 units per unrelated NAMED instance, documented trade-off; (2) call: call_kept_scalar_read_source/call_kept_read_source_point memory_loads.rs:5788, 2,167 per instance per call for ranges with a length read from memory. For user's later list. cJSON :798 at 1,961,118/2,000,000 with #7992; lane 1 prepares expansion patch.
 - 04:21 (real, 12-26): #8010 merged, master 6776e84883. #7992 at front of queue.
 - 04:24 (real, 12-26): #7992 merged, master 5ddde2e995. All 03:51 approvals in. User's #8011 in queue.
+- 04:31 (real, 12-26): memcpy follow-up ready 78de321289 (+49/-18), text pr-copy-refills.md; lane 3 checks overlap with lane 13 + audits before I ask user. cJSON expansion: 3 steps >90% (mixed:798, mixed:511, utf16 tail).
