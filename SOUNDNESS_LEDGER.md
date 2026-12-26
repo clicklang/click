@@ -3312,3 +3312,4 @@ generated in resource bodies. Speed not measured.
 - 21:02 (real, 12-26): 322 final dcbc359e1f: C false 286->0, 332/2,241 lost (23 newly proved); Rust 2/160 lost, both back with value-class (b); gate 11,277+5, Clippy, rbtree 48/48. Audits + lanes 1/19/26 open; then merge with 38480096d4 -> USER.
 - 21:02 (real, 12-26): 372 d733b46241 lane 19 GOOD: call shape +11%, worst +62% (64 rounds store+compare owned a[i] after free), linear; projects ok. Waits: cJSON (lane 1), gate on 38480096d4 merge, page.
 - 21:05 (real, 12-26): check-in; no PR open; next 22:01 (trig_015tv1mXgM2vx4ggou6Yr8X4). 15 lanes active.
+- 21:05 (real, 12-26): 393 12bdeaaa32: comparison with eb3275631c: 0 verdicts differ of 13,673 programs, 9,046 mdtests only its own 8, rbtree same. PR text saved pr393.md. Gate on 38480096d4 merge running -> then ASK USER.
