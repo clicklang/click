@@ -3159,3 +3159,4 @@ generated in resource bodies. Speed not measured.
 - 15:17 (real, 12-26): 386 fix 7a814b9270 (claude/soundness-12-open-heads, +104 src, no proof edits): 48 false closed over 4 routes; LOSES neighbour folded/unfolded inside with (one have restores) -> USER decides; lane 26 attacks; gate running.
 - 15:18 (real, 12-26): 386 7a814b9270 WITHDRAWN (body store grows the open head: vec(n,d) d[0..*n]); lane 12 compares with 17's rule; asked whether folded separate(vec, slot) survives unfold;*n=2;fold on master.
 - 15:23 (real, 12-26): memmove v2 lane 26 PASS (0/3,487; +74, 1 lost of 1,265); waits lane 1. Lane 26 -> facts on resources with changing footprint.
+- 15:27 (real, 12-26): value-class cJSON +64 clean; only audits left -> next items 12-14 with memmove, debug-cells.
