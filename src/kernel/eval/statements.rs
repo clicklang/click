@@ -2158,6 +2158,13 @@ fn execute_program_aggregate_copy_paths(
                 layout.size().extent(),
                 &copy_assumptions,
             );
+            if matches!(destination, AggregateCopyDestination::Assignment)
+                && let Some(bytes) = layout.size().extent().bytes()
+            {
+                // Its reads are kept from the point the copy reaches.
+                state.complete_staged_memory();
+                state.note_kept_by_store(before, target_pointer.address().clone(), bytes);
+            }
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(state)),
                 facts,
