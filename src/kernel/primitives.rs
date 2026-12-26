@@ -11997,6 +11997,13 @@ pub struct ExecutionState {
     pub(super) opened_resource_views: OpenedResourceViews,
     /// Since when the resources held here have covered what they cover now.
     pub(super) held_since: Option<Arc<HeldSince>>,
+    /// For each point a `free`, or a later call or store, made on this path:
+    /// the point before it, the resources held across it, and the bytes a
+    /// store wrote. It selects nothing but a refusal.
+    pub(super) kept_since: PersistentMap<
+        program_point::ProgramPointId,
+        Arc<(ProgramPoint, ResourceContext, Option<(Address, u32)>)>,
+    >,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12123,6 +12130,7 @@ impl ExecutionState {
             opened_resource_views,
             // Selects between descriptions of the same bytes.
             held_since: _,
+            kept_since: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,

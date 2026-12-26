@@ -1134,6 +1134,7 @@ fn callee_entry_state(
     // The frame goes on from the caller's path, with the mints it made and
     // the origins of the model fields they drew.
     callee_state.mint_log = caller_state.mint_log.clone();
+    callee_state.kept_since = caller_state.kept_since.clone();
     callee_state.opened_resource_views = caller_state.opened_resource_views.clone();
     callee_state.preserves_mutex_protocols =
         caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);

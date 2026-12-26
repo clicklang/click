@@ -1442,6 +1442,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         borrow_participant: state.borrow_participant,
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
+        kept_since: Default::default(),
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),

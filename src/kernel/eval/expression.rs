@@ -1233,16 +1233,26 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
-    state
-        .memory()
-        .deallocated_heap_allocation_holding(&address, assumptions)
-        .or_else(|| {
-            state
-                .memory()
-                .deallocated_heap_allocation_equal_to(&address, assumptions)
-        })?;
-    Some(UndefinedBehavior::FreedPointerUse)
+    // A pointer read from a cell the last few steps kept is the one the cell
+    // held before them.
+    let mut place = Some(address);
+    for _ in 0..=KEPT_STEPS {
+        let address = place?;
+        let memory = state.memory();
+        if memory
+            .deallocated_heap_allocation_holding(&address, assumptions)
+            .or_else(|| memory.deallocated_heap_allocation_equal_to(&address, assumptions))
+            .is_some()
+        {
+            return Some(UndefinedBehavior::FreedPointerUse);
+        }
+        place = state.read_before_kept(&address, assumptions);
+    }
+    None
 }
+
+/// How many frees, calls and stores a pointer read is followed back across.
+const KEPT_STEPS: usize = 4;
 
 /// Refuses each value path whose value is a pointer into a freed allocation;
 /// see [`freed_pointer_use`]. Every other path is kept as it is.

@@ -169,11 +169,18 @@ read from it afterwards is tied to the block as it was before: under
 later writes to other storage, loops and calls
 (`mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md`).
 
+The same holds for a cell at a symbolic index, `a[i]`, and for a global, whether
+this function or one it calls frees the block
+(`mdtests/a_freed_pointer_read_at_a_symbolic_index_is_refused.md`,
+`mdtests/a_freed_pointer_read_from_a_global_after_a_call_is_refused.md`). Up to
+four frees, calls and stores that may have changed the cell are followed between
+the read and the block. A store counts as leaving the cell alone when the function
+holds the cell apart from the bytes written
+(`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
+
 This does not yet cover:
 
-- a cell at a symbolic index (`a[i]`), or a global;
-- a viewed field, when another field of the same object is held too and the
-  function stores through another pointer, such as `a[1] = r`;
+- a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused.
 
