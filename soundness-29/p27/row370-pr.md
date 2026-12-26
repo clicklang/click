@@ -35,8 +35,8 @@ Correct proofs that read a viewed cell before and after an unrelated free now ve
 - A pointer read from a cell at a symbolic index, `a[i]`
   (`attacks/row-372/symbolic_index.md`).
 - A pointer read from a global (`attacks/row-372/global.md`).
-- A pointer read from an owned cell after a loop whose invariants do not state its value. With
-  `invariant b->p == p` it is refused (`attacks/row-372/owned_after_loop.md`).
+- A pointer read from an owned cell after a loop whose invariants do not state its value
+  (`attacks/row-372/owned_after_loop.md`). With `invariant b->p == p` it is refused.
 
 ## What is lost
 
