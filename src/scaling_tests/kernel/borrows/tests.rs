@@ -830,6 +830,61 @@ fn dependency_updates_scale_with_changed_scope_entries() {
     }
 }
 
+/// Lending the piece an owned part leaves of a symbolic owner costs the views
+/// asked for, not the caller's other owners.
+#[test]
+fn lending_the_rest_of_a_symbolic_owner_follows_its_views() {
+    use crate::kernel::test_terms as t;
+    let [split, end] = [72_010, 72_011].map(|id| t::uint64_var(Variable(id)));
+    let zero = || t::uint64_literal(0);
+    let less = t::root_condition::uint64_less_equal;
+    let assumptions = PureFactContext::new()
+        .assume_condition_field(less(zero(), split.clone()), true)
+        .assume_condition_field(less(split.clone(), end.clone()), true);
+    let range = |start: &crate::kernel::KernelTerm, end: &crate::kernel::KernelTerm| {
+        let base = Address::new("symbolic-owner".into(), AddressOffset::constant(0));
+        t::uint64_range(base, start.clone(), end.clone(), 1)
+    };
+    let work = |unrelated: usize, views: usize| {
+        let ledger = BorrowLedger::new();
+        let caller = ledger.fresh_participant().unwrap();
+        let callee = ledger.fresh_participant().unwrap();
+        let mut resources = ResourceContext::new()
+            .unchecked_with_fact(ResourceFact::own_memory(range(&zero(), &end)));
+        for index in 0..unrelated {
+            resources = resources.unchecked_with_fact(owned(&format!("unrelated-{index:04}")));
+        }
+        resources.synchronize_memory_equalities(&assumptions);
+        let mut requirements = vec![checked(ResourceFact::own_memory(range(&zero(), &split)))];
+        requirements
+            .extend((0..views).map(|_| checked(ResourceFact::view_memory(range(&split, &end)))));
+        let (plan, work) = crate::instrumentation::measure_deterministic_work(|| {
+            plan_stable_view_transfer(
+                &resources,
+                &requirements,
+                &assumptions,
+                &ledger,
+                caller,
+                callee,
+            )
+        });
+        assert_eq!(plan.expect("the rest is lent").stable_views().len(), views);
+        work
+    };
+    let ambient = [8, 32, 128].map(|unrelated| work(unrelated, 2));
+    assert!(
+        ambient[2] <= ambient[0] + 16,
+        "lending a piece visited unrelated owners: {ambient:?}"
+    );
+    let related = [4, 8, 16, 32].map(|views| work(8, views));
+    for pair in related.windows(2) {
+        assert!(
+            pair[1] <= pair[0].saturating_mul(3),
+            "views of one piece were compared pairwise: {related:?}"
+        );
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]

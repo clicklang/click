@@ -198,8 +198,6 @@ its shape then costs an `apply`, not the proof.
 
 - **`memcpy(&a[i], &x, sizeof(x))`** with a symbolic `i` is refused before any of
   this, for lack of `owns a[i][0..4]`. That is a resource question.
-- **`memmove`** has no contract, and the current `owns` and `views` clauses
-  exclude overlap.
 - **C++ `memcpy`** makes no `representation` promise. It also omits the C
   interface's non-null requirement for a zero count, which needs a check of its
   own.

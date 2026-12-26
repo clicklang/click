@@ -2748,7 +2748,114 @@ fn resource_contexts_definitionally_equal(
     )
 }
 
+/// Whether the two contexts are the same up to folding, unit for unit.
 pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions(
+    composite_resource_definitions: &[CompositeResourceDefinition],
+    left_point: &crate::kernel::ProgramPoint,
+    left: &ResourceContext,
+    right_point: &crate::kernel::ProgramPoint,
+    right: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> bool {
+    resource_contexts_equal_unit_for_unit(
+        composite_resource_definitions,
+        left_point,
+        left,
+        right_point,
+        right,
+        assumptions,
+        false,
+    )
+}
+
+/// Definitional equality in which each owned unit answers for one unit. With
+/// `right_may_hold_more`, the right side may own further units of what the
+/// left holds, where no allocation is in them: a function may drop those
+/// anywhere, so a loop pass that ends with them still returns to its head.
+pub(in crate::kernel) fn resource_contexts_equal_unit_for_unit(
+    composite_resource_definitions: &[CompositeResourceDefinition],
+    left_point: &crate::kernel::ProgramPoint,
+    left: &ResourceContext,
+    right_point: &crate::kernel::ProgramPoint,
+    right: &ResourceContext,
+    assumptions: &PureFactContext,
+    right_may_hold_more: bool,
+) -> bool {
+    let definitions = composite_resource_definitions;
+    if left == right {
+        return true;
+    }
+    let same = |left: &ResourceContext, right: &ResourceContext| {
+        resource_contexts_definitionally_equal_ignoring_counts(
+            definitions,
+            left_point,
+            left,
+            right_point,
+            right,
+            assumptions,
+        )
+    };
+    let equal = same(left, right);
+    // That comparison uses nothing up, so one unit answers for every equal
+    // one. The units left once equal ones are taken off both sides have to
+    // supply each other.
+    let (left, right) = left
+        .clone()
+        .without_shared_units(right.clone(), assumptions);
+    let (right, left) = right.without_shared_units(left, assumptions);
+    if !equal && !same(&left, &right) {
+        return false;
+    }
+    let may_drop = |unit: &ResourceFact| {
+        let (Resource::Token { name, .. } | Resource::Composite { name, .. }) = unit.resource()
+        else {
+            return false;
+        };
+        match definitions.binary_search_by(|definition| definition.name().cmp(name)) {
+            Ok(index) => {
+                !definitions[index].may_own_allocation() && !definitions[index].reaches_population()
+            }
+            Err(_) => name != ResourceFact::ALLOCATION_RESOURCE_NAME,
+        }
+    };
+    let supplies = |available: &ResourceContext, required: &ResourceContext, at| {
+        crate::kernel::functions::resource_context_definitionally_contains(
+            available,
+            required,
+            definitions,
+            at,
+            assumptions,
+        )
+    };
+    let only_extra = |rest: &ResourceContext| {
+        right_may_hold_more && rest.owned_units().all(|(_, unit)| may_drop(unit))
+            || rest.owned_units().next().is_none()
+    };
+    if left.owned_units().next().is_none() && only_extra(&right) {
+        return true;
+    }
+    if !supplies(&right, &left, left_point) {
+        return false;
+    }
+    // A call may have opened the further units: take the left's units out of
+    // the right's, opened or not, and look at what remains.
+    let remaining = || {
+        left.owned_units()
+            .try_fold(right.clone(), |rest, (_, unit)| {
+                crate::kernel::functions::consume_resource_fact_definitionally(
+                    &rest,
+                    unit,
+                    definitions,
+                    right_point,
+                    assumptions,
+                )
+            })
+    };
+    supplies(&left, &right, right_point)
+        || right_may_hold_more && remaining().is_some_and(|rest| only_extra(&rest))
+}
+
+fn resource_contexts_definitionally_equal_ignoring_counts(
     composite_resource_definitions: &[CompositeResourceDefinition],
     left_point: &crate::kernel::ProgramPoint,
     left: &ResourceContext,

@@ -381,7 +381,7 @@ assumptions: label_measure -> C library: strlen
 declaration-only system headers and checks each call against its own contract
 for the function; GCC finds them in place of the platform's. The modeled
 headers are `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>`, `<limits.h>`,
-`<stddef.h>`, `<string.h>` (`memcpy`, `memcmp`, `memset`, `strlen`), and
+`<stddef.h>`, `<string.h>` (`memcpy`, `memmove`, `memcmp`, `memset`, `strlen`), and
 `<stdlib.h>` (`malloc`, `calloc`, `realloc`, `free`),
 `<stdio.h>` (`FILE` and `stdout`), and the type-only
 `<stdarg.h>` (`va_list`) and `<sys/types.h>` (`ssize_t`, `off_t`); the

@@ -9914,7 +9914,19 @@ impl ResourceContext {
             {
                 return Some(());
             }
-            let successor = candidates.sole_owned_start(&combined_range.end_pointer())?;
+            // The rest of a split keeps the request's elements, where the
+            // piece taken from it may count bytes.
+            let successor = candidates
+                .sole_owned_start(&combined_range.end_pointer())
+                .or_else(|| {
+                    let respelled = wide_memory_range_in_element_width(
+                        combined_range,
+                        range.element_width(),
+                        assumptions,
+                    )
+                    .filter(|_| combined_range.element_width() != range.element_width())?;
+                    candidates.sole_owned_start(&respelled.end_pointer())
+                })?;
             joined = Some(combined);
             next = successor;
         }
@@ -10447,6 +10459,59 @@ impl ResourceContext {
             return true;
         }
         false
+    }
+
+    /// This context without the owned units `other` can supply, and `other`
+    /// without those units. Memory is left alone. The work is the units this
+    /// context holds.
+    pub(in crate::kernel) fn without_shared_units(
+        mut self,
+        mut other: Self,
+        assumptions: &PureFactContext,
+    ) -> (Self, Self) {
+        let units = self
+            .owned_units()
+            .map(|(entry, _)| entry)
+            .collect::<Vec<_>>();
+        for entry in units {
+            // Removing an entry removes what it supports.
+            if self.storage.facts.contains_key(&entry)
+                && let Some(rest) = other
+                    .clone()
+                    .without_fact_incrementally(self.fact(entry), assumptions)
+            {
+                other = rest;
+                self.remove_entry(entry);
+            }
+        }
+        (self, other)
+    }
+
+    /// The units held of exactly `resource`, counted over the entries that
+    /// hold it. `None` when one of the counts is not known.
+    pub fn owned_units_of(&self, resource: &Resource) -> Option<u32> {
+        let entries = self.storage.index.by_resource.get(resource);
+        entries
+            .into_iter()
+            .flat_map(|entries| entries.iter())
+            .map(|entry| self.fact(*entry))
+            .filter(|fact| fact.is_own())
+            .try_fold(0_u32, |held, fact| {
+                crate::instrumentation::record_deterministic_work(1);
+                held.checked_add(fact.owned_quantity()?)
+            })
+    }
+
+    /// What this context owns other than memory.
+    pub(in crate::kernel) fn owned_units(
+        &self,
+    ) -> impl Iterator<Item = (ResourceEntryId, &ResourceFact)> {
+        self.storage
+            .facts
+            .iter()
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(|(_, fact)| fact.is_own() && fact.memory_range().is_none())
+            .map(|(entry, fact)| (*entry, fact))
     }
 
     /// Forget the read authority an owned instance publishes for the cells
@@ -13400,8 +13465,9 @@ pub(in crate::kernel) struct WideRangeRespelling {
 /// `p[0u64..n]` of 8-byte elements and `p[0u64..n * 8u64]` of bytes name the
 /// same footprint exactly when the `uint64` product `n * 8` does not wrap.
 /// Narrowing the width multiplies each endpoint by `m = from / to`; widening
-/// it reads an endpoint that is a `uint64` product `x * m` (either order) or a
-/// constant multiple of `m` as `x`. Each symbolic product is returned with its
+/// it reads an endpoint that is a `uint64` product `x * m` (either order), that
+/// product plus a constant multiple of `m`, or such a constant alone, in
+/// elements. Each symbolic product is returned with its
 /// no-wrap condition `x <= UINT64_MAX / m`; a constant is folded only when it
 /// does not overflow. `None` for a narrow range, widths that do not divide,
 /// or an endpoint with no such reading. A wide range has no 32-bit byte count,
@@ -13451,18 +13517,42 @@ pub(in crate::kernel) fn wide_memory_range_respelled(
                 .is_multiple_of(factor)
                 .then(|| literal(value / factor));
         }
-        let (MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [left, right]) =
-            word.binary()?
-        else {
-            return None;
+        let product_count = |word: MachineOperandView<'_>| {
+            let (MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [left, right]) =
+                word.binary()?
+            else {
+                return None;
+            };
+            let count = match (left.uint64_constant(), right.uint64_constant()) {
+                (_, Some(constant)) if constant == factor => left,
+                (Some(constant), _) if constant == factor => right,
+                _ => return None,
+            };
+            Some(KernelTerm::retained_machine_operand(format, count))
         };
-        let count = match (left.uint64_constant(), right.uint64_constant()) {
-            (_, Some(constant)) if constant == factor => left,
-            (Some(constant), _) if constant == factor => right,
-            _ => return None,
+        let count = match word.binary()? {
+            // `x * m + c * m` is `(x + c) * m` in 64-bit words, so the one
+            // no-wrap condition on `x + c` makes both the exact value.
+            (MachineIntegerType::UInt64, MachineBinaryOp::Add, [left, right]) => {
+                let whole = |word: MachineOperandView<'_>| {
+                    word.uint64_constant()
+                        .filter(|bytes| bytes.is_multiple_of(factor))
+                        .map(|bytes| bytes / factor)
+                };
+                let (count, more) = match (whole(left), whole(right)) {
+                    (None, Some(more)) => (product_count(left)?, more),
+                    (Some(more), None) => (product_count(right)?, more),
+                    _ => return None,
+                };
+                KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Add,
+                    [count, KernelTerm::machine_word(format, u128::from(more))],
+                )
+            }
+            _ => product_count(word)?,
         };
-        let count =
-            StoredMachineTerm::from_root(KernelTerm::retained_machine_operand(format, count))?;
+        let count = StoredMachineTerm::from_root(count)?;
         no_wrap.push((count.clone(), factor));
         Some(count)
     };
@@ -14270,6 +14360,17 @@ fn wide_memory_range_covers_window(
     let aligned = assumptions
         .pointer_at_known_base_with_wide_index(&selected, available_base)
         .unwrap_or_else(|| selected.clone());
+    // `(base + index)[first..last]` starts at `index + first`, a sum the end
+    // check below keeps exact. Taking `[0..first]` of the same window leaves
+    // an owner that starts at this sum as written.
+    let starts_where_window_does = |index: MachineOperandView<'_>| {
+        matches!(
+            start_view.binary(),
+            Some((MachineIntegerType::UInt64, MachineBinaryOp::Add, [a, b]))
+                if a.same_predicate_operand(index) && b.same_predicate_operand(first_view)
+                    || b.same_predicate_operand(index) && a.same_predicate_operand(first_view)
+        )
+    };
     let covers_index = |index: SharedMachineIntegerTerm| {
         let index = index.operand_view();
         if let Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [whole, taken])) =
@@ -14293,7 +14394,9 @@ fn wide_memory_range_covers_window(
         {
             return start_view.uint64_constant() == Some(0) || holds(start_view, index);
         }
-        (start_view.uint64_constant() == Some(0) || holds(start_view, index))
+        (start_view.uint64_constant() == Some(0)
+            || holds(start_view, index)
+            || starts_where_window_does(index))
             && ((holds(index, end_view)
                 && holds(
                     last_view,
@@ -14777,6 +14880,25 @@ pub(in crate::kernel) fn exact_shifted_range(
     .then_some(shifted)
 }
 
+/// The `x` and `i` of a range based at `x + i`, for an unsigned 64-bit element
+/// index. `x` can be its block's own start, which has no offset to add to.
+fn trailing_wide_index(range: &MemoryRange) -> Option<(Address, SharedMachineIntegerTerm)> {
+    let (rest, last) = match range.base().offset.view() {
+        OffsetView::Add(rest, last) => (rest.clone(), last.view()),
+        offset => (AddressOffset::constant(0), offset),
+    };
+    match last {
+        OffsetView::Int64Scaled {
+            index,
+            byte_width,
+            unsigned: true,
+        } if byte_width == i64::from(range.element_width()) => {
+            Some((range.base().with_offset(rest), index))
+        }
+        _ => None,
+    }
+}
+
 /// The wide lookup key of an `Int32` range: its [`wide_normalization_form`],
 /// or, for a range at its own root with nonnegative constant bounds, those
 /// bounds as unsigned 64-bit values. A constant piece a composite body
@@ -14790,10 +14912,7 @@ fn native_wide_normalization_key(
     WideNormalizationEndpointKey,
     WideNormalizationEndpointKey,
 )> {
-    let shifted = matches!(range.base().offset.view(), OffsetView::Add(_, last)
-        if matches!(last.view(), OffsetView::Int64Scaled { byte_width, unsigned: true, .. }
-            if byte_width == i64::from(range.element_width())));
-    if !shifted {
+    if trailing_wide_index(range).is_none() {
         if let Some((start, end)) = range.wide_bound_operands() {
             return Some((
                 range.base().clone(),
@@ -14837,17 +14956,9 @@ fn native_wide_normalization_key(
 pub(super) fn wide_normalization_form(
     range: &MemoryRange,
 ) -> Option<(Address, SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
-    let width = i64::from(range.element_width());
-    let (root, index) = match range.base().offset.view() {
-        OffsetView::Add(rest, last) => match last.view() {
-            OffsetView::Int64Scaled {
-                index,
-                byte_width,
-                unsigned: true,
-            } if byte_width == width => (range.base().with_offset(rest.clone()), Some(index)),
-            _ => (range.base().clone(), None),
-        },
-        _ => (range.base().clone(), None),
+    let (root, index) = match trailing_wide_index(range) {
+        Some((root, index)) => (root, Some(index)),
+        None => (range.base().clone(), None),
     };
     let (start, end) = match range.wide_bound_operands() {
         Some((start, end)) => (
@@ -15814,6 +15925,34 @@ impl ResourceFact {
         match self {
             Self::Own(_, quantity) => Some(quantity),
             Self::View(_) => None,
+        }
+    }
+
+    /// This piece of one unit's body, as `units` of that unit hold it: a view
+    /// is shared, a count is multiplied. `None` for memory, which has no
+    /// second copy, and for a product with no known value.
+    pub fn in_units(
+        &self,
+        units: &StoredMachineTerm,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        let known = |term: &StoredMachineTerm| {
+            assumptions.signed_constant_known_equal_view(term.operand_view())
+        };
+        match self {
+            Self::Own(resource, each) if known(units) != Some(1) => {
+                if matches!(resource, Resource::Memory(_)) {
+                    return None;
+                }
+                let count = if self.owned_quantity_is_unit() {
+                    units.clone()
+                } else {
+                    let count = known(each)?.checked_mul(known(units)?)?;
+                    StoredMachineTerm::from(i32::try_from(count).ok()? as u32)
+                };
+                Some(Self::own_quantity(resource.clone(), count))
+            }
+            _ => Some(self.clone()),
         }
     }
 
@@ -17029,6 +17168,91 @@ mod shared_wide_bound_tests {
             );
             assert_eq!(split_memory_range(&residue[0], &right, &one), None);
         }
+    }
+
+    /// Bytes `[n * 8..n * 8 + 8]` are the element `[n..n + 1]` once `n + 1`
+    /// is decided small enough for the product not to wrap.
+    #[test]
+    fn a_product_plus_whole_elements_is_an_element_bound() {
+        use crate::kernel::test_terms::root_condition::uint64_less_equal;
+        use crate::kernel::test_terms::{binary_root, uint64_range, uint64_var};
+        let _session = VerificationSession::enter();
+        let base = Address::new("element_after_a_product".into(), AddressOffset::constant(0));
+        let literal = uint64_literal_root;
+        let count = uint64_var(Variable(1018621));
+        let bytes = binary_root!(UInt64, Multiply, count.clone(), literal(8));
+        let plus = |term: &KernelTerm, more| binary_root!(UInt64, Add, term.clone(), literal(more));
+        let range =
+            |start: &KernelTerm, end, width| uint64_range(base.clone(), start.clone(), end, width);
+        let at_most = |limit| {
+            PureFactContext::new()
+                .assume_condition_field(uint64_less_equal(count.clone(), literal(limit)), true)
+        };
+        let element = range(&count, plus(&count, 1), 8);
+        let tail = range(&bytes, plus(&bytes, 8), 1);
+        // `(2^61 - 1 + 1) * 8` wraps to zero.
+        let first_wrap = (1u64 << 61) - 1;
+        let facts = at_most(first_wrap - 1);
+        assert_eq!(
+            wide_memory_range_in_element_width(&tail, 8, &facts),
+            Some(element)
+        );
+        for undecided in [at_most(first_wrap), PureFactContext::new()] {
+            assert_eq!(
+                wide_memory_range_in_element_width(&tail, 8, &undecided),
+                None
+            );
+        }
+        for (more, width) in [(4, 8), (9, 8), (8, 16)] {
+            let part = range(&bytes, plus(&bytes, more), 1);
+            assert_eq!(
+                wide_memory_range_in_element_width(&part, width, &facts),
+                None
+            );
+        }
+    }
+
+    /// After `(x + i)[0..s]` is taken from `x[0..n]`, the rest starts at
+    /// `x[i + s]` and still covers `(x + i)[s..e]`, but nothing before it.
+    #[test]
+    fn the_rest_after_a_window_covers_the_windows_tail() {
+        use crate::kernel::test_terms::root_condition::uint64_less_equal;
+        use crate::kernel::test_terms::{binary_root, scale_int64_root, uint64_range, uint64_var};
+        let _session = VerificationSession::enter();
+        let base = Address::new("rest_after_a_window".into(), AddressOffset::constant(0));
+        let zero = || uint64_literal_root(0);
+        let [index, split, end, whole, early] =
+            [1018631, 1018632, 1018633, 1018634, 1018635].map(|id| uint64_var(Variable(id)));
+        let room = binary_root!(UInt64, Subtract, whole.clone(), index.clone());
+        let facts = [
+            uint64_less_equal(split.clone(), end.clone()),
+            uint64_less_equal(early.clone(), end.clone()),
+            uint64_less_equal(index.clone(), whole.clone()),
+            uint64_less_equal(split.clone(), room.clone()),
+            uint64_less_equal(whole.clone(), uint64_literal_root(1000)),
+        ]
+        .into_iter()
+        .fold(PureFactContext::new(), |facts, fact| {
+            facts.assume_condition_field(fact, true)
+        });
+        let bounded = facts
+            .clone()
+            .assume_condition_field(uint64_less_equal(end.clone(), room), true);
+        let at = base.with_offset(scale_int64_root(index, 1, true));
+        let window = |start, end| uint64_range(at.clone(), start, end, 1);
+        let owner = uint64_range(base, zero(), whole, 1);
+        let residues = split_memory_range(&owner, &window(zero(), split.clone()), &facts)
+            .expect("the window lies in the owner");
+        assert_eq!(residues.len(), 2);
+        let tail = window(split, end.clone());
+        assert!(memory_range_covers(&residues[1], &tail, &bounded));
+        assert!(!memory_range_covers(&residues[1], &tail, &facts));
+        assert!(!memory_range_covers(
+            &residues[1],
+            &window(early, end),
+            &bounded
+        ));
+        assert!(!memory_range_covers(&residues[0], &tail, &bounded));
     }
 
     /// `n` four-byte elements and the bytes after them are one range again
