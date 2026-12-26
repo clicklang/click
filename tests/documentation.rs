@@ -1371,6 +1371,9 @@ fn every_sidecar_library_contract_has_a_cited_use() {
             // A method call on a vector reborrows the corresponding slice.
             ("Vec::deref" | "Vec::deref::on_expiry", _) => ".iter(".to_string(),
             ("Vec::deref_mut" | "Vec::deref_mut::on_expiry", _) => ".iter_mut(".to_string(),
+            // Rust inserts IntoIterator::into_iter at the for loop.
+            ("Iter::into_iter", _) => "in v.iter()".to_string(),
+            ("IterMut::into_iter", _) => "in v.iter_mut()".to_string(),
             ("Iter::next::on_expiry" | "IterMut::next::on_expiry", _) => ".next(".to_string(),
             ("Vec::index::on_expiry", _) => "&v[".to_string(),
             ("Vec::index_mut" | "Vec::index_mut::on_expiry", _) => "&mut v[".to_string(),

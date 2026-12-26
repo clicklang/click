@@ -3479,6 +3479,16 @@ impl ProgramPoint {
             matches!(store, MemoryDerivation::Store { value, .. }
                 if value.program_type() == ProgramType::Parameter(parameter))
         })
+        .or_else(|| {
+            // A call can write an opaque local without an indexed scalar
+            // store. Use the same whole-object version as parameter_load.
+            // A different view cannot inherit the recorded block history.
+            if parameter.has_abstract_size() && self.has_certified_read_view() {
+                self.block_unchanged_since(&pointer.base)
+            } else {
+                None
+            }
+        })
     }
 
     /// The index entry for exactly the `bytes` bytes at `pointer`.
@@ -4008,6 +4018,12 @@ mod tests {
                 crate::kernel::test_terms::int32_literal_value(2),
             ));
         assert_ne!(named(&own), named(&written));
+        for state in [&written, &elsewhere, &own] {
+            let local = state
+                .program_point()
+                .abstract_local_version(&value, parameter);
+            assert_eq!(local.and_then(|point| point.id()), named(state));
+        }
     }
 
     #[test]

@@ -1148,7 +1148,12 @@ fn loop_state_components_match_at_back_edge_inner(
     {
         changed.push("counted resource populations");
     }
-    if top_state.borrow_ledger != next_state.borrow_ledger {
+    let returns_authority = match (top_state.borrow_ledger(), next_state.borrow_ledger()) {
+        (Some(head), Some(next)) => next.returns_loop_authority(head),
+        (None, None) => true,
+        _ => false,
+    };
+    if !returns_authority {
         changed.push("stable-view borrow authority");
     }
     // The head keeps a pointer local's subobject only if every back edge
@@ -1191,7 +1196,11 @@ fn loop_state_components_match_at_back_edge_inner(
     if top_state.borrow_participant != next_state.borrow_participant {
         changed.push("stable-view borrow participant");
     }
-    if top_state.borrow_bindings() != next_state.borrow_bindings() {
+    if !next_state.borrow_bindings().returns_loop_bindings(
+        &top_state.borrow_bindings(),
+        top_state,
+        next_state,
+    ) {
         changed.push("stable-view occurrence bindings");
     }
     // Joining a thread consumes its completion right, so a pass that joins

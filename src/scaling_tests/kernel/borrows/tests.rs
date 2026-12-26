@@ -2176,3 +2176,51 @@ fn folding_a_held_view_ignores_equal_owner_observations() {
     }
     crate::instrumentation::assert_constant_work(&samples);
 }
+
+#[test]
+fn loop_borrows_compare_only_completed_changes() {
+    let mut samples = Vec::new();
+    for n in [8, 32, 128, 512] {
+        let (mut head, owner, reader) = participants();
+        for index in 0..n {
+            let fact = owned(&format!("live-{index}"));
+            let opening = head.lend(owner, reader, backing(&fact), fact).unwrap();
+            head = head.apply(&opening.transition).unwrap();
+        }
+        let root = ResourceFact::View(owned("collection").resource().clone());
+        let support = backing(&owned("collection"));
+        let opening = head
+            .borrowed_contract_input(owner, support, root.clone(), None)
+            .unwrap();
+        let head = head.apply(&opening.transition).unwrap();
+        let binding = BorrowBinding {
+            borrow: opening.borrow,
+            scope: opening.scope,
+            share: opening.root_share,
+            support,
+            viewed: root,
+            hold: None,
+        };
+        let mut next = head.clone();
+        for index in 0..n {
+            let (held, hold) = next.hold(&binding, owner).unwrap();
+            assert!(!held.returns_loop_authority(&head));
+            next = held.release(hold, owner).unwrap();
+            if index == 0 || index + 1 == n {
+                let (valid, work) = crate::persistent::measure_persistent_work(|| {
+                    next.returns_loop_authority(&head)
+                });
+                assert!(valid);
+                assert_ne!(next, head);
+                samples.push((n, index, work));
+            }
+        }
+    }
+    assert!(
+        samples[6].2 <= 4 * samples[0].2 + 64,
+        "ambient scan: {samples:?}"
+    );
+    for pair in samples[1..].windows(3).step_by(2) {
+        assert!(pair[2].2 <= 6 * pair[0].2 + 64, "pass cost: {samples:?}");
+    }
+}

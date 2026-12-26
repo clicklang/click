@@ -25,7 +25,7 @@ impl<'a> ReturnedLoan<'a> {
             library: f,
             interface: LoanInterface {
                 operation: f.name.clone(),
-                inputs: if standard_library::result_only(f) {
+                inputs: if standard_library::detached_result(f) {
                     Vec::new()
                 } else {
                     (0..f.parameters.len()).map(LoanInput::Parameter).collect()

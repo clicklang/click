@@ -4658,6 +4658,18 @@ fn charon_iterator_loans_outlive_the_cursor_and_require_backing() {
         assert!(report.contains("Vec"), "{report}");
     }
 
+    // An exhausted cursor cannot yield a second element. Check a false
+    // claim independently of the positive two-call proof.
+    let wrong = source.replacen("ensures result == true;", "ensures result == false;", 1);
+    let error = verify_rust_proof_after(&wrong, &prepared, "fn loans::shared_one<")
+        .expect_err("a second successful next on a singleton must not verify");
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{}",
+        error.report()
+    );
+
     let escaping = Project::new(
         "pub fn escape(v: &mut Vec<Option<Box<u32>>>) -> Option<&mut Option<Box<u32>>> { v.iter_mut().next() }",
     );
