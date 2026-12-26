@@ -32,6 +32,7 @@ pub(super) const VEC: &str = "Vec::";
 /// the core types, `type Box<T> { ... }`.
 const CORE_LIBRARY: &str = include_str!("../../../library/rust/core.interface.click");
 
+const BORROWED_LIBRARY: &str = include_str!("../../../library/rust/borrowed.interface.click");
 const INDEX_LIBRARY: &str = include_str!("../../../library/rust/index.interface.click");
 
 /// The library text declaring the Rust core types' type resources.
@@ -45,6 +46,16 @@ pub fn type_resource_library() -> &'static str {
 /// that function, written out at the types its name carries, `Vec::push<u32>`
 /// of `Vec::push<T>`.
 const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
+    (&["Vec", "deref"], BORROWED_LIBRARY),
+    (&["Vec", "deref", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "deref_mut"], BORROWED_LIBRARY),
+    (&["Vec", "deref_mut", "on_expiry"], BORROWED_LIBRARY),
+    (&["slice", "iter"], BORROWED_LIBRARY),
+    (&["slice", "iter_mut"], BORROWED_LIBRARY),
+    (&["Iter", "next"], BORROWED_LIBRARY),
+    (&["Iter", "next", "on_expiry"], BORROWED_LIBRARY),
+    (&["IterMut", "next"], BORROWED_LIBRARY),
+    (&["IterMut", "next", "on_expiry"], BORROWED_LIBRARY),
     (&["Vec", "new"], CORE_LIBRARY),
     (&["Vec", "with_capacity"], CORE_LIBRARY),
     (&["Vec", "push"], CORE_LIBRARY),
@@ -119,9 +130,6 @@ pub(super) fn library_generic(function: &super::schema::Function) -> Option<Stri
 /// transition at the end of that loan. Only a resolved library instance
 /// can have a companion. A similarly named crate item has no effect.
 pub(super) fn on_expiry(function: &super::schema::Function) -> Option<String> {
-    if !matches!(function.return_type, super::schema::Type::Reference { .. }) {
-        return None;
-    }
     let mut companion = library_generic(function)?;
     super::names::push_path_segment(&mut companion, "on_expiry");
     if !is_library_generic(&companion) {
@@ -133,11 +141,21 @@ pub(super) fn on_expiry(function: &super::schema::Function) -> Option<String> {
     Some(companion)
 }
 
+/// An optional result can outlive the receiver that handed it out.
+/// Its return contract receives only the saved result. Never read the
+/// old receiver after it has moved or gone out of scope.
+pub(super) fn result_only(function: &super::schema::Function) -> bool {
+    matches!(function.return_type, super::schema::Type::Enum { .. })
+}
+
 /// A loan of a mutable receiver suspends the receiver's value. Pass the
 /// value saved before the call to the companion as its last argument.
 /// This is an observation, so it transfers no ownership by itself.
 pub(super) fn expiry_snapshot(function: &super::schema::Function) -> Option<&super::schema::Type> {
     use super::schema::Type;
+    if result_only(function) {
+        return None;
+    }
     match &function.parameters.first()?.value_type {
         Type::Reference {
             mutable: true,

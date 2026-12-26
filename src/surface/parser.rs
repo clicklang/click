@@ -19650,6 +19650,21 @@ self.parse_tuple_components(|parser| {
             self.position += 4;
             return Some(ClickType::Program(slice));
         }
+        if self.in_resource_definition {
+            let mutable = self.peek_next() == Some(&Token::Ident("mut".into()));
+            let start = self.position + 1 + usize::from(mutable);
+            if let Some(Token::Ident(name)) = self.tokens.get(start)
+                && self.rust_abstract_type_parameters.contains(name)
+                && matches!(
+                    self.tokens.get(start + 1),
+                    Some(Token::GreaterThan | Token::ShiftRight | Token::Comma)
+                )
+            {
+                let ty = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(name));
+                self.position = start + 1;
+                return Some(ClickType::Program(ty.ptr()));
+            }
+        }
         let Some(Token::Ident(pointee)) = self.peek_next() else {
             return None;
         };
