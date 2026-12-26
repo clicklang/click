@@ -800,8 +800,14 @@ fn reading_storage_named_by_a_neighbour_visits_only_its_own_line() {
         work
     };
     let small = work(0, 0);
-    for others in [16, 128, 1024] {
-        assert_eq!(work(0, others), small, "{others}");
+    // The read asks for its pointer's class. The class roots found while the
+    // pointer's own fact was stated are looked up again once any other
+    // equality joins two classes: one step for each of two roots, however
+    // many equalities follow.
+    let beside_one = work(0, 1);
+    assert!(beside_one <= small + 2, "{small} {beside_one}");
+    for others in [2, 4, 16, 128, 1024] {
+        assert_eq!(work(0, others), beside_one, "{others}");
     }
     let step = work(16, 0) - small;
     for doublings in [1, 3, 5] {
