@@ -2952,3 +2952,4 @@ generated in resource bodies. Speed not measured.
 - 00:57 (real, 12-26): #7985 repair f328e8afd cJSON 33/33, +95 units. 322 head 74359566f7 (+26/-3 on 48051cca89), gate running, lane 20 replays.
 - 00:58 (real, 12-26): 373 0d4dbd5c3c: third door: allowed 'not separate(lib(c), box(c))' + second unit, and token-carrying other side -> lane 21 refuses every denied separation where one side names no memory.
 - 01:04 (real, 12-26): texts saved (separation-classes-pr, unwritten-bytes-pair-pr). A f328e8afd gate ok 11,180. B +1092/-162, 74 mdtests, known: accepts s1_lp_n2 until 335 lands -> land 335 right after.
+- 01:06 (real, 12-26): USER ASKED 4 merges (01:05). #7992/#7994 CI green. 322 74359566f7 lane 20 final PASS. 367/369/371 head 49f392aeb6 (+338/-109, gate ok, 0 of 1,480 false vs master 86, 5 losses, #2 notable: owns 3 of b(0) body eat();get();) -> lane 20 attacks, lane 1 cJSON.
