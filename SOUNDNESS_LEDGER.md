@@ -3079,3 +3079,4 @@ generated in resource bodies. Speed not measured.
 - 10:41 (real, 12-26): 313 series on 1a66d52592, both lane 19 findings repaired (trees 7d4a730202/bba36e7148); all 20 of lane 20's losses have 4-line repair; gates HELD until 379. #8019 left a Clippy error claims.rs:4001, lane 14 fixing (item 6 in the user's list). 322: 02b40c6624 gate 11,244 ok.
 - 10:41 (real, 12-26): 376 folded 7345d6a1f5 lane 26 PASS (0/714 false, master 316; 609/609 correct kept) but newly refuses 'kept somewhere' callers -> asked if that is a true loss (then USER, else standing approval); lane 1 cJSON pending. 378: lane 26 0/1,598 false (117 on #8015), 57/218 correct need the bound; exhaustive set 1/5 done.
 - 10:47 (real, 12-26): lane 1: 372 cJSON -60 units clean; B b0003b728e cJSON +231,280 (+0.14%, max file +0.67%), corrects +0.03%.
+- 10:56 (real, 12-26): lint fix 96f40177d4 READY (pr-clippy-claims.md, item 6). #7710 44d4f5be68 sets 1/3 done, clean.
