@@ -10,6 +10,7 @@
         "edition": "2021",
         "features": [],
         "roots": [
+          "vb::arm",
           "vb::array",
           "vb::beside",
           "vb::bump",
@@ -18,6 +19,7 @@
           "vb::inner",
           "vb::maybe",
           "vb::plain",
+          "vb::popped",
           "vb::wide"
         ],
         "files": [

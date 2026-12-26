@@ -420,7 +420,9 @@ fn region_writing_read(records: &RecordedStates, mut index: usize) -> Option<Cod
         crate::instrumentation::record_deterministic_work(1);
         let region = CodeRegionRef::Region(index);
         let Ok(Resource::Footprint(footprint)) = records.footprint(&region) else {
-            return None;
+            // This path took another arm, or the region is still open.
+            index = index.checked_sub(1)?;
+            continue;
         };
         if !footprint.complete
             || !footprint.members.is_empty()

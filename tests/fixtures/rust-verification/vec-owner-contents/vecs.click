@@ -103,3 +103,11 @@ fn vb::maybe(d: &u32, x: Option<Vec<u32>>) -> u32 {
 fn vb::either<T>(d: &u32, x: Option<T>) -> u32 {
     ensures result == old(*d);
 }
+fn vb::arm<T>(d: &[u32], x: Option<T>) -> u32 {
+    requires 1u64 < d.len();
+    ensures result == old(d[1u64]);
+}
+fn vb::popped(d: &[u64], i: usize, v: Vec<u32>) -> u64 {
+    requires i < d.len();
+    ensures result == old(d[i]);
+}

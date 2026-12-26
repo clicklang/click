@@ -3911,9 +3911,22 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         } else if working_memory.is_live_heap_address(pointer.address(), &effective_assumptions) {
-            let error = InvalidFree::InteriorPointer;
+            // The base of a block live under another of its names is not inside
+            // it: what is missing is the right to free it.
+            let error = effective_assumptions
+                .exact_pointer_aliases(pointer.address())
+                .find_map(|alias| working_memory.live_heap_block_size(alias))
+                .map_or(
+                    RuntimeError::InvalidFree(InvalidFree::InteriorPointer),
+                    |bytes| RuntimeError::MissingResource {
+                        resource: Box::new(ResourceFact::own_designated_allocation(
+                            argument.clone(),
+                            bytes,
+                        )),
+                    },
+                );
             paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(RuntimeError::InvalidFree(error)),
+                StatementOutcome::RuntimeError(error),
                 facts,
                 obligations,
             ));

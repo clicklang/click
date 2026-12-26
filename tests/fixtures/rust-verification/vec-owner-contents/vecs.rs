@@ -55,3 +55,14 @@ pub fn either<T>(d: &u32, x: Option<T>) -> u32 {
     drop(x);
     *d
 }
+
+pub fn arm<T>(d: &[u32], x: Option<T>) -> u32 {
+    drop(x);
+    d[1]
+}
+
+pub fn popped(d: &[u64], i: usize, v: Vec<u32>) -> u64 {
+    let mut w = v;
+    w.pop();
+    d[i]
+}

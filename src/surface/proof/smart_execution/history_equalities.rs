@@ -42,6 +42,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 (read.as_ref(), true)
             }
+            // A returned value can raise as the read at the point it was made.
+            (
+                SyntaxTerm::At {
+                    selector: ProgramPointSelector::ProgramPoint(_),
+                    expression: read,
+                },
+                SyntaxTerm::Old(saved),
+            ) if outcome && read == saved => (saved.as_ref(), true),
             _ => return Ok(None),
         };
         // The read is `p[i]`, or a typed load `load<T>(p)`, the cell `p[0]`.
