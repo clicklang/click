@@ -7623,6 +7623,75 @@ fn loop_exit_join_scaling_on_this_thread() {
     );
 }
 
+/// A loop with `exits` `break`s, each after a store to one of eight cells,
+/// and `invariants` invariants about those cells.
+fn loop_with_writing_breaks(exits: usize, invariants: usize) -> (String, String) {
+    let breaks = (0..exits)
+        .map(|exit| {
+            format!(
+                "        if (n == {}) {{\n            p[{}] = {};\n            break;\n        }}\n",
+                exit + 1,
+                exit % 8,
+                exit % 7
+            )
+        })
+        .collect::<String>();
+    let c_source = format!(
+        "void f(int32* p, int32 n) {{\n    while (n > 0) {{\n{breaks}        n = n - 1;\n    }}\n}}\n"
+    );
+    let bounds = |keyword: &str| {
+        (0..invariants)
+            .map(|index| {
+                let cell = index % 8;
+                format!(
+                    "    {keyword} 0 <= p[{cell}] and p[{cell}] <= {};\n",
+                    100 + index
+                )
+            })
+            .collect::<String>()
+    };
+    let click_source = format!(
+        "verifying \"f.c\";\n\nvoid f(int32* p, int32 n) {{\n    owns p[0..8];\n    requires n >= 0;\n{}    ensures 0 <= p[0];\n}} by {{\n    loop {{\n    decreases n;\n    invariant n >= 0;\n{}    }}\n    step_until(function.exit);\n    close();\n}}\n",
+        bounds("requires"),
+        bounds("invariant")
+    );
+    (c_source, click_source)
+}
+
+/// Exits that hold cells differently owe each invariant about them, checked
+/// in the exit's own state. That is one check per exit and invariant, so with
+/// either count fixed the work grows with the other alone.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: whole-loop verification at five sizes"]
+fn invariants_owed_at_writing_exits_scale_linearly_in_exits_and_invariants() {
+    let work = |(exits, invariants)| {
+        let (c_source, click_source) = loop_with_writing_breaks(exits, invariants);
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&click_source, &[("f.c", &c_source)])
+        });
+        result.unwrap_or_else(|error| {
+            panic!(
+                "{exits} exits and {invariants} invariants should verify: {}",
+                error.message()
+            )
+        });
+        work
+    };
+    // The first verification in a process also pays one-time setup.
+    work((2, 2));
+    for sizes in [[(4, 8), (8, 8), (16, 8)], [(8, 4), (8, 8), (8, 16)]] {
+        let samples = sizes.map(work);
+        eprintln!("work at (exits, invariants) {sizes:?}: {samples:?}");
+        let [first, second, third] = samples;
+        // Linear growth doubles the increment; quadratic growth quadruples it.
+        assert!(
+            first < second && (third - second) * 3 <= (second - first) * 8,
+            "work at (exits, invariants) {sizes:?} must grow linearly: {samples:?}"
+        );
+    }
+}
+
 /// Each selected arm follows an earlier checked `have`, rather than a
 /// speculative traversal of the complete deferred script before checking it.
 #[test]

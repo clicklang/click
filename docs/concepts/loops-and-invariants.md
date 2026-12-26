@@ -397,6 +397,17 @@ values, Click compares the facts in terms of the joined values. A loop with
 that same disjunction on each exit that reaches the continuation
 (`mdtests/loop_body_break_exit.md`).
 
+An invariant holds after the loop when every exit establishes it. A `break`
+whose facts prove it directly needs nothing written
+(`mdtests/a_break_that_keeps_the_invariant_about_a_cell_it_writes.md`); write
+`have <invariant>;` before the `break` when that takes a proof. A `break` that
+writes a cell an invariant reads, and does not establish the invariant again,
+leaves nothing known about that cell after the loop
+(`mdtests/a_break_that_writes_a_cell_owes_the_invariant_about_it.md`). An
+invariant about a cell that each exit's own facts separate from what it wrote
+is kept
+(`mdtests/a_break_keeps_the_invariant_about_a_cell_it_does_not_write.md`).
+
 A `branch` arm that reaches a `break` or `continue` leaves the
 branch's join and goes straight to the loop rule. An arm that falls through
 still runs the shared continuation and owes any `branch ensuring` assertions.
@@ -493,6 +504,9 @@ binders, since the body owns nothing else, and a proof after the loop reads it
 back through that binder's model. A loop that declares no binder has nothing to
 read such a cell through, and the difference is refused naming the cell
 (`mdtests/loop_break_exit_unowned_cell_rejected.md`).
+
+Other cells one exit wrote and another did not hold an unknown value after the
+loop. A read of one there is a new read, related to none at the loop head.
 
 The exits are compared by what they hold, not by how they came to hold it. An
 exit that unfolded and refolded a binder and an exit that left it untouched
