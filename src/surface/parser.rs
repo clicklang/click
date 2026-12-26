@@ -2855,7 +2855,9 @@ impl Parser {
     /// file carries. A declaration that does not parse is skipped without a
     /// diagnostic of its own: the item loop reaches it and reports the error
     /// in the order the file is written.
-    fn index_algebraic_variant_fields(&mut self) {
+    /// Returns whether any resource declares type parameters.
+    fn index_algebraic_variant_fields(&mut self) -> bool {
+        let mut generic_resources = false;
         let resume = self.position;
         // Closing a nested datatype argument list rewrites the `>>` it ends on
         // into a single `>` and leaves it for the enclosing list to consume,
@@ -2874,6 +2876,10 @@ impl Parser {
         self.symbols.declare_file(&declarations);
         for declaration in declarations {
             match declaration.kind {
+                names::DeclarationKind::Resource => {
+                    generic_resources |=
+                        self.tokens.get(declaration.at + 1) == Some(&Token::LessThan);
+                }
                 names::DeclarationKind::Enum
                     if declaration.at >= 2
                         && matches!(&self.tokens[declaration.at - 2], Token::Ident(spec) if spec == "spec") =>
@@ -2933,6 +2939,7 @@ impl Parser {
             self.tokens[index] = Token::ShiftRight;
         }
         self.position = resume;
+        generic_resources
     }
 
     fn in_interface_file(&self) -> bool {
@@ -2988,7 +2995,12 @@ impl Parser {
         imported_callees: &[ImportedCallee<'_>],
     ) -> Result<ClickFile, ClickError> {
         self.index_default_source_aliases();
-        self.index_algebraic_variant_fields();
+        let generic_resources = self.index_algebraic_variant_fields();
+        if generic_resources && self.language == SourceLanguage::C
+            && !self.tokens.windows(2).any(|w| matches!(w, [Token::Ident(keyword), Token::String(_)] if keyword == "verifying"))
+        {
+            self.expand_click_resources()?;
+        }
         let mut imports = Vec::new();
         let mut verifying_sources = Vec::new();
         let mut verify_interfaces = BTreeSet::new();
@@ -4440,7 +4452,10 @@ impl Parser {
         // its parameters and body read as abstract types.
         let previous_abstract = self.rust_abstract_type_parameters.clone();
         let previous_copy = self.rust_copy_bounds.clone();
+        let previous_parameters = self.names.take(NameKind::TypeParameter);
         let definition = self.parse_resource_definition_binding(is_abstract);
+        self.names
+            .replace(NameKind::TypeParameter, previous_parameters);
         self.rust_abstract_type_parameters = previous_abstract;
         self.rust_copy_bounds = previous_copy;
         definition
@@ -4460,6 +4475,13 @@ impl Parser {
             && !self.parse_rust_generic_parameters()?.is_empty()
         {
             return Err(self.error("a resource's type parameters are abstract types"));
+        }
+        // A standalone Click resource can use the same rigid parameters
+        // as a theorem, including in algebraic model fields.
+        if self.language == SourceLanguage::C && name.contains('<') {
+            let (parameters, _) = self.parse_click_type_parameters()?;
+            self.names
+                .replace(NameKind::TypeParameter, parameters.into_iter().collect());
         }
         // A C++ generic resource's instance at abstract arguments binds them
         // after the token naming the instance.
@@ -8066,6 +8088,13 @@ impl Parser {
                     ty = ty.ptr();
                 }
                 return Ok((ClickType::Program(ty), None));
+            }
+            if self.in_resource_definition {
+                let parameter = crate::kernel::TypeParameterName::intern(&name);
+                return Ok((
+                    ClickType::Program(InterfaceType::Parameter(parameter)),
+                    None,
+                ));
             }
             return Ok((ClickType::Parameter(name), None));
         }

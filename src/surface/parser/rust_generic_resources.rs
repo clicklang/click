@@ -1,6 +1,5 @@
-//! A Rust sidecar's generic resources, written out at each type argument
-//! list the sidecar names them at, by rewriting the sidecar's tokens as its
-//! generic functions are.
+//! Generic resources in standalone Click, Rust and C++ sidecars. Each
+//! frontend resolves its own arguments. All share the instance worklist.
 //!
 //! A generic resource, `resource cell<T: Copy>(c: *mut cells::Cell<T>) {
 //! ... }`, describes memory for every type `T`. Each use names its type
@@ -123,6 +122,123 @@ pub(super) fn expand_generic_resources(
     concrete: fn(&str) -> bool,
     object_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
+    expand(tokens, positions, written, concrete, object_instances, None)
+}
+
+type Uses = BTreeMap<usize, (String, Vec<String>, usize)>;
+
+fn click_builtin(name: &str) -> bool {
+    is_c_type_keyword(name) || matches!(name, "Integer" | "Resource" | "Prop")
+}
+
+impl Parser {
+    pub(super) fn expand_click_resources(&mut self) -> Result<(), ClickError> {
+        let (tokens, positions, _) = expand(
+            self.tokens.clone(),
+            self.positions.clone(),
+            BTreeSet::new(),
+            click_builtin,
+            &BTreeMap::new(),
+            Some(self),
+        )?;
+        self.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
+        self.tokens = tokens;
+        self.positions = positions;
+        self.position = 0;
+        Ok(())
+    }
+
+    /// Resolve applications with the ordinary Click type parser, so aliases
+    /// share one identity and nested arguments retain their datatype.
+    fn click_resource_uses(
+        &mut self,
+        blocks: &BTreeMap<String, Block>,
+        starts: &BTreeMap<usize, (&String, &Block)>,
+    ) -> Result<Uses, ClickError> {
+        let mut uses = Uses::new();
+        let mut index = 0;
+        while index + 1 < self.tokens.len() {
+            crate::instrumentation::record_deterministic_work(1);
+            let at = index;
+            index += 1;
+            if self.tokens[index] != Token::LessThan {
+                continue;
+            }
+            let Token::Ident(name) = &self.tokens[at] else {
+                continue;
+            };
+            let Some(block) = blocks.get(name) else {
+                continue;
+            };
+            if at == block.keyword + 1 {
+                continue;
+            }
+            let name = name.clone();
+            let owner = starts
+                .range(..=at)
+                .next_back()
+                .map(|(_, (_, block))| *block)
+                .filter(|block| at < block.end);
+            self.position = index;
+            let arguments = self.parse_type_arguments(false)?;
+            if self.peek() != Some(&Token::LParen) {
+                return Err(self.error("expected a resource application after type arguments"));
+            }
+            for argument in &arguments {
+                let mut pending = vec![argument];
+                while let Some(ty) = pending.pop() {
+                    if let ClickType::Algebraic(app) = ty {
+                        let bound = owner.is_some_and(|b| b.names.contains(&app.name));
+                        let arity = if bound {
+                            Some(0)
+                        } else {
+                            self.variant_parameters
+                                .get(&app.name)
+                                .map(|params| params.len())
+                                .or_else(|| {
+                                    self.algebraic_variant_fields
+                                        .range((app.name.clone(), String::new())..)
+                                        .next()
+                                        .filter(|((name, _), _)| name == &app.name)
+                                        .map(|_| 0)
+                                })
+                                .or_else(|| names::implicit_datatype_arity(&app.name))
+                        };
+                        if arity != Some(app.arguments.len())
+                            && crate::surface::tuples::arity(&app.name).is_none()
+                        {
+                            return Err(self.error(format!("unknown type or wrong number of arguments for `{}` in resource `{name}`", app.name)));
+                        }
+                        pending.extend(&app.arguments);
+                    }
+                }
+            }
+            index = self.position;
+            uses.insert(
+                at,
+                (
+                    name,
+                    arguments
+                        .iter()
+                        .map(crate::surface::validation::describe_click_type)
+                        .collect(),
+                    index,
+                ),
+            );
+        }
+        Ok(uses)
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn expand(
+    tokens: Vec<Token>,
+    positions: Vec<SourcePosition>,
+    written: BTreeSet<usize>,
+    concrete: fn(&str) -> bool,
+    object_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
+    click: Option<&mut Parser>,
+) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let mut blocks = BTreeMap::<String, Block>::new();
     let mut depth = 0i32;
@@ -167,16 +283,43 @@ pub(super) fn expand_generic_resources(
         .iter()
         .map(|(name, block)| (block.start, (name, block)))
         .collect::<BTreeMap<_, _>>();
-    let mut uses = BTreeMap::<usize, (String, Vec<String>, usize)>::new();
+    let mut free = BTreeSet::new();
+    let mut typed = if let Some(parser) = click {
+        for block in blocks.values() {
+            let (open, close) = block.parameters;
+            let names = block.names.iter().collect::<BTreeSet<_>>();
+            if names.len() != block.names.len()
+                || close - open != 2 * names.len()
+                || source[open + 1..close]
+                    .iter()
+                    .enumerate()
+                    .any(|(i, (t, _))| i % 2 == 1 && *t != Token::Comma)
+            {
+                return Err(error_at(
+                    &source[open].1,
+                    "expected distinct unbounded Click resource type parameters",
+                ));
+            }
+            free.extend(block.names.iter().cloned());
+        }
+        Some(parser.click_resource_uses(&blocks, &starts)?)
+    } else {
+        None
+    };
+    let mut uses = Uses::new();
     for index in 0..source.len() {
         crate::instrumentation::record_deterministic_work(1);
-        let Some((name, arguments, after)) = use_at(
-            &source,
-            index,
-            &blocks,
-            object_instances,
-            concrete("crate::Type"),
-        ) else {
+        let application = match &mut typed {
+            Some(uses) => uses.remove(&index),
+            None => use_at(
+                &source,
+                index,
+                &blocks,
+                object_instances,
+                concrete("crate::Type"),
+            ),
+        };
+        let Some((name, arguments, after)) = application else {
             continue;
         };
         let arity = blocks
@@ -256,7 +399,13 @@ pub(super) fn expand_generic_resources(
                     name,
                     arguments,
                     &uses,
-                    concrete,
+                    &|word| {
+                        if typed.is_some() {
+                            !free.contains(word)
+                        } else {
+                            concrete(word)
+                        }
+                    },
                     &name_instance,
                 )?);
             }
@@ -463,7 +612,7 @@ fn instance(
     name: &str,
     arguments: &[String],
     uses: &BTreeMap<usize, (String, Vec<String>, usize)>,
-    concrete: fn(&str) -> bool,
+    concrete: &impl Fn(&str) -> bool,
     name_instance: &impl Fn(&str, &[String]) -> String,
 ) -> Result<Vec<Spanned>, ClickError> {
     let position = source[block.start].1.clone();

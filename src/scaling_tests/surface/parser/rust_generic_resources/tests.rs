@@ -33,3 +33,42 @@ fn nested_type_uses_select_only_their_resource_block() {
         );
     }
 }
+
+/// Repeated uses share one instance. Each additional wrapper contributes
+/// its own abstract and concrete applications and unrelated declarations
+/// contribute no instances of the selected family.
+#[test]
+fn click_resource_instances_grow_with_written_uses() {
+    use std::fmt::Write;
+    for count in [16, 64, 256] {
+        let mut source = String::from("abstract resource item<T>();");
+        for index in 0..count {
+            write!(source,
+                "resource layer{index}<A>() {{ owns item<A>(); }}
+                 abstract resource other{index}<B>();
+                 contract void Use{index}() {{ owns layer{index}<Option<Integer>>(); }}"
+            ).unwrap();
+        }
+        for bad in [false, true] {
+            if bad {
+                source.push_str("contract void Miss() { owns item<Missing>(); }");
+            }
+            let mut parser = Parser::new(&source).unwrap();
+            let length = parser.tokens.len();
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                parser.expand_click_resources()
+            });
+            assert!((length / 2..=8 * length).contains(&work), "n={count}, work={work}");
+            if bad {
+                assert!(result.unwrap_err().message().contains("Missing"));
+            } else {
+                result.unwrap();
+                let definitions = parser.tokens.windows(2).filter(|w| matches!(w,
+                    [Token::Ident(keyword), Token::Ident(name)]
+                    if keyword == "resource" && name == "item<Option<Integer>>"
+                )).count();
+                assert_eq!(definitions, 1);
+            }
+        }
+    }
+}
