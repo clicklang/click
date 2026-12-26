@@ -362,6 +362,18 @@ A missing view, a transferred hold in its place, an owned child or an
 undecided frontier cannot supply this operation. Body certification
 refuses the extra assumption.
 
+A [Rust getter](../reference/rust.md#returning-a-borrowed-element) can
+forward the projection it obtained from a call. The importer follows
+the MIR return place to one call and retains the input position through
+copies, reborrows and generic instances. Its generated
+`ResourceViewSource::ForwardedProjection` requires a produced composite
+with a live hold at exit. The held view must equal the selected input,
+and the borrow and support occurrence must match the entry binding.
+The checker looks up the unique output and the indexed input directly.
+It cannot use an equal-looking view on another borrow. The caller
+receives a hold on its own selected backing until the returned loan
+ends. No new opaque coverage promise is available to the getter.
+
 A helper can reborrow a projected cell. Its support index selects the
 held composite that published the cell. Expand that head once and lend
 the whole head in a single escrow, including any checked child views the

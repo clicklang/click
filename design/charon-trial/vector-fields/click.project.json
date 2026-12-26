@@ -1,0 +1,18 @@
+{
+  "units": {
+    "vector_fields": {
+      "language": "rust",
+      "sources": { "fields.rs": {} },
+      "crate": {
+        "name": "vector_fields",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "vector_fields::count",
+          "vector_fields::len"
+        ],
+        "files": ["fields.rs"]
+      }
+    }
+  }
+}

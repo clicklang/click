@@ -249,7 +249,9 @@ parameter            := identifier (":" identifier ("+" identifier)*)?
 predicate-declaration := "predicate" identifier generic-parameters? parameters proposition-block
 function-declaration  := "function" identifier generic-parameters? parameters
                          ("->" type)? decreases-clause? expression-block
-resource-declaration  := "resource" identifier parameters resource-body
+resource-declaration  := "resource" identifier resource-parameters? parameters resource-body
+                       | "abstract" "resource" identifier resource-parameters? parameters (";" | resource-body)
+resource-parameters   := "<" identifier ("," identifier)* ">"
 theorem-declaration   := "theorem" identifier generic-parameters? parameters executes-clause? theorem-body
 executes-clause      := "executes" executed-function "(" c-parameters ")"
 executed-function    := callback-parameter-name | c-function-name
@@ -543,6 +545,33 @@ generic theorem requiring that same instance.
 
 See [forwarding and shared concrete arguments](https://github.com/clicklang/click/blob/master/mdtests/bound_law_forwarding.md)
 and [a range proof over an arbitrary type](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md).
+
+## Generic resources in standalone Click and C sidecars
+
+In standalone proofs and [C sidecars](c.md#generic-resources), a resource
+can bind distinct, unbounded type parameters. Supply the full
+type list at each use, including in `fold` and `unfold`. A type argument
+selects a resource even when no value argument mentions the type.
+`payload<Integer>()` and `payload<Option<Integer>>()` grant different
+permissions.
+
+The [checked example](https://github.com/clicklang/click/blob/master/mdtests/generic_option_resource.click)
+declares `abstract resource payload<T>();`. It defines `resource slot<A>()`
+with a field `model: Option<A>`. The `Some` arm owns `payload<A>()`.
+The `None` arm owns nothing. Opening a `slot<Option<Integer>>` whose
+model is `Some(None)` supplies
+one `payload<Option<Integer>>()`. The callback consumes it. The proof
+folds a slot with model `None` and needs no payload to do so. The pure
+theorem about the outer tag holds for every element type. The callback
+proof uses a particular instance and needs no program source.
+
+Click checks the generic declaration with abstract parameters and checks
+each instance at its requested types. A generic resource body may pass
+its parameters directly to another resource. Write nested applications
+such as `Option<Integer>` at the use outside the generic body. This keeps
+recursive resource declarations from generating successively larger types.
+Use algebraic types in model fields. The ordinary restrictions on resource
+value parameters still apply.
 
 ## Generic calls
 

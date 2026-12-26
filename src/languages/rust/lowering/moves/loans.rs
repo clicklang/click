@@ -1,11 +1,11 @@
-//! Scoped loans returned by library operations. Rust has already checked
-//! the borrow. Preserve the evaluated arguments and the returned pointer
-//! for the companion call, independently of any subsequent reassignment.
+//! Scoped loans returned by library operations and user functions. Rust
+//! has already checked the borrow. Preserve the evaluated arguments and
+//! returned pointer for the companion, even across reassignment.
 use super::*;
 use crate::languages::rust::{
+    LoanInput,
     borrow_frontiers::MirPoint,
     charon::{expression_children, statement_expressions, terminator_expressions},
-    standard_library,
 };
 
 /// One open loan, keyed by the MIR block whose terminator produced it.
@@ -13,15 +13,18 @@ struct Loan {
     // DFS postorder puts each dependent loan before its inputs at expiry.
     order: usize,
     parents: BTreeSet<usize>,
-    inputs: Vec<u32>,
+    /// Saved arguments in call order and their uses in companion order.
+    captures: Vec<Option<u32>>,
+    inputs: Vec<ProgramExpression>,
     slot: u32,
-    before: Option<u32>,
+    before: Option<(usize, u32)>,
     expiry: String,
 }
 
 #[derive(Default)]
 pub(super) struct Loans {
     opened: BTreeMap<usize, Loan>,
+    returned: Option<usize>,
     ending: BTreeMap<MirPoint, Vec<usize>>,
     edges: BTreeMap<(usize, usize), Vec<usize>>,
 }
@@ -39,10 +42,9 @@ impl Loan {
         let arguments = self
             .inputs
             .iter()
-            .copied()
-            .chain([self.slot])
-            .chain(self.before)
-            .map(operand)
+            .cloned()
+            .chain([operand(self.slot)])
+            .chain(self.before.map(|(_, step)| operand(step)))
             .collect();
         program_call(&self.expiry, arguments)
     }
@@ -55,7 +57,13 @@ impl Loans {
         flow: &flow::Flow,
         local_types: &BTreeMap<&MirLocalId, &Type>,
     ) -> Result<Self, String> {
-        let mut plan = Self::default();
+        let mut plan = Self {
+            returned: cx
+                .returned_loans
+                .get(cx.function)
+                .and_then(|loan| loan.origin),
+            ..Self::default()
+        };
         let mut aliases = BTreeMap::new();
         for (order, &block) in flow.order.iter().enumerate() {
             let node = &mir.blocks[block];
@@ -68,7 +76,7 @@ impl Loans {
                 continue;
             };
             let callee = cx.callee(function)?;
-            let Some(expiry) = standard_library::on_expiry(callee) else {
+            let Some(loan) = cx.returned_loans.get(function) else {
                 continue;
             };
             let local = destination
@@ -84,17 +92,37 @@ impl Loans {
                 let ty = scalar_type(&callee.return_type)?.to_kernel_type();
                 cx.scalar_operands.insert(local.clone(), (slot, None, ty));
             }
+            let mut captures = vec![None; callee.parameters.len()];
+            let mut inputs = Vec::with_capacity(loan.interface.inputs.len());
+            for &argument in &loan.interface.inputs {
+                inputs.push(match argument {
+                    LoanInput::Parameter(position) => {
+                        let step = cx.result_step();
+                        if captures[position].replace(step).is_some() {
+                            return Err("unsupported Rust construct: repeated loan argument".into());
+                        }
+                        operand(step)
+                    }
+                    LoanInput::Usize(value) => {
+                        crate::kernel::program_expression::uint64_literal(value)
+                    }
+                });
+            }
             plan.opened.insert(
                 block,
                 Loan {
                     order,
                     parents: BTreeSet::new(),
-                    inputs: callee.parameters.iter().map(|_| cx.result_step()).collect(),
-                    before: standard_library::expiry_snapshot(callee).map(|_| cx.result_step()),
-                    expiry,
+                    captures,
+                    inputs,
+                    before: loan.snapshot.map(|index| (index, cx.result_step())),
+                    expiry: loan.expiry.clone(),
                     slot,
                 },
             );
+        }
+        if plan.returned.is_some_and(|block| !plan.opens(block)) {
+            return Err("unsupported Rust construct: returned loan has no live origin".into());
         }
         if plan.opened.is_empty() {
             return Ok(plan);
@@ -150,12 +178,16 @@ impl Loans {
                 let end = node.statements.len() + 1;
                 let callee = cx.callee(function)?;
                 let mut parents = BTreeSet::new();
-                for (arg, param) in arguments.iter().zip(&callee.parameters) {
+                for ((arg, param), saved) in arguments
+                    .iter()
+                    .zip(&callee.parameters)
+                    .zip(&plan.opened[&block].captures)
+                {
                     let sources = Self::record_uses(std::iter::once(arg), end, &aliases, last);
                     // A reference passed to the companion must remain live.
                     // A scalar argument, including an index read through a
                     // reference, has already been captured by value.
-                    if matches!(param.value_type, Type::Reference { .. }) {
+                    if saved.is_some() && matches!(param.value_type, Type::Reference { .. }) {
                         parents.extend(sources);
                     }
                 }
@@ -233,6 +265,13 @@ impl Loans {
             targets.sort_unstable();
             targets.dedup();
             let mut live = OrdSet::new();
+            // A returned pointer remains live *through* the exit. Its
+            // caller will run the companion at the last use there.
+            if matches!(node.terminator, T::Return)
+                && let Some(origin) = self.returned
+            {
+                self.activate(&mut live, origin);
+            }
             if let Some((&first, others)) = targets.split_first() {
                 live = entry[first].clone();
                 for &target in others {
@@ -339,17 +378,29 @@ impl Loans {
         let callee = cx.callee(function)?;
         let (mut prefix, values) = cx.prepared_arguments(callee, arguments)?;
         let mut inputs = Vec::new();
-        for ((value, parameter), &step) in
-            values.into_iter().zip(&callee.parameters).zip(&loan.inputs)
+        for ((value, parameter), &step) in values
+            .into_iter()
+            .zip(&callee.parameters)
+            .zip(&loan.captures)
         {
+            let Some(step) = step else {
+                inputs.push(value);
+                continue;
+            };
             let (capture, saved) = cx.capture_operand_at(step, value, &parameter.value_type)?;
             prefix = program_seq(prefix, capture);
             inputs.push(observe_operand(saved));
         }
-        if let Some(step) = loan.before {
-            let ty = standard_library::expiry_snapshot(callee).expect("mutable receiver");
+        if let Some((receiver, step)) = loan.before {
+            let Type::Reference {
+                mutable: true,
+                pointee: ty,
+            } = &callee.parameters[receiver].value_type
+            else {
+                return Err("missing mutable Rust loan receiver".into());
+            };
             let value = crate::kernel::program_expression::typed_load(
-                inputs[0].clone(),
+                inputs[receiver].clone(),
                 scalar_type(ty)?.to_kernel_type(),
             );
             let (capture, _) = cx.capture_operand_at(step, value, ty)?;

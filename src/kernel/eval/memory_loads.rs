@@ -1265,7 +1265,10 @@ fn holds_its_own_read(stored: &ProgramValue, pointer: &Address) -> bool {
         .is_some_and(|read| read.written_read_parts().1 == pointer)
 }
 
-fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -> bool {
+pub(in crate::kernel) fn retained_cell_holds_its_own_read(
+    value: &ExecutionValue,
+    pointer: &Address,
+) -> bool {
     use crate::kernel::execution_value::storage_keys::AddressKey;
     let own_address = |read: WrittenMachineRead| read.written_read_parts().1 == pointer;
     let Some(root) = value.shared() else {
@@ -5724,26 +5727,50 @@ fn call_kept_read_source_point(
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = point
-        .path_link()
-        .recorded_call_havoc(&point.seen_memory())?;
-    let MemoryDerivation::CallHavoc {
-        base,
-        kept_by_caller: Some(kept),
-        ..
-    } = derivation.as_ref()
-    else {
-        return None;
-    };
-    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
+    let path = point.path_link();
+    let call = path.recorded_call_havoc(&point.seen_memory())?;
+    let mut base = kept_call_edge_base(&call, cell, bytes)?;
     let [before] = &*point.path_link().predecessors() else {
         return None;
     };
     // The call starts from the predecessor's state, or from a view of it
     // that named more of its cells there (observing the call's arguments).
     let before_memory = before.memory()?;
-    (before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base))
-        .then(|| ProgramPoint::of_fact(base.memory(), before))
+    let starts_at = |base: &SharedMemory| {
+        before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base)
+    };
+    // A call that hands back memory forgets it in a second edge, over the one
+    // for its inputs, and the caller kept the range across both. Between them
+    // the call may declare the record it returns and claim the allocation it
+    // returns, one step each, which change no byte.
+    let mut steps = path.recorded_steps_before(&base).take(3);
+    while !starts_at(&base) {
+        base = match &*steps.next()? {
+            MemoryDerivation::BlockDeclared { base, .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { base } => base.clone(),
+            edge => kept_call_edge_base(edge, cell, bytes)?,
+        };
+    }
+    Some(ProgramPoint::of_fact(base.memory(), before))
+}
+
+/// The memory a call's edge starts from, when the edge records a range the
+/// caller kept that holds the `bytes` at `cell`.
+fn kept_call_edge_base(
+    edge: &MemoryDerivation,
+    cell: &Address,
+    bytes: u32,
+) -> Option<SharedMemory> {
+    let MemoryDerivation::CallHavoc {
+        base,
+        kept_by_caller: Some(kept),
+        ..
+    } = edge
+    else {
+        return None;
+    };
+    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
+    Some(base.clone())
 }
 
 /// The same pointer read made just before the call its version names, when

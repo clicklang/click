@@ -239,3 +239,35 @@ pub fn replace_copy<C: Copy>(v: &mut Vec<C>, i: usize, b: C) -> C {
     *output = b;
     prior
 }
+
+pub fn update_boxed(v: &mut Vec<Option<Box<Box<u32>>>>, i: usize, x: Box<u32>) {
+    update(v, i, x)
+}
+
+#[derive(Clone, Copy)]
+pub struct Marker;
+
+pub fn replace_marker(v: &mut Vec<Option<Box<Marker>>>, i: usize, x: Marker) -> Marker {
+    let previous_marker = inline_read(v, i, x);
+    update(v, i, x);
+    previous_marker
+}
+
+pub struct Pair {
+    pub left: u32,
+    pub right: u32,
+}
+
+pub fn read_right(v: &Vec<Option<Box<Pair>>>, i: usize, fallback: u32) -> u32 {
+    if let Some(b) = &v[i] {
+        b.right
+    } else {
+        fallback
+    }
+}
+
+pub fn write_right(v: &mut Vec<Option<Box<Pair>>>, i: usize, x: u32) {
+    if let Some(b) = &mut v[i] {
+        b.right = x;
+    }
+}

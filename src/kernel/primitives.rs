@@ -421,6 +421,9 @@ pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::held_read_fingerprint;
 pub(in crate::kernel) use memory_state::indexed_byte_bounds;
 pub(crate) use memory_state::placing_kept_range;
+pub(in crate::kernel) use memory_state::{
+    DroppedBytes, dropped_ranges_entering, join_dropped_objects,
+};
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
 };
@@ -8427,6 +8430,9 @@ pub enum RuntimeError {
     /// `defined(&p[i])`. The address is defined where it stays in its object,
     /// and a state need not know the object's extent.
     ElementAddressDefinedness,
+    /// `defined(..)` of a machine-valued range fold whose step owes a
+    /// condition on its accumulator, over a range that is not constant.
+    FoldStepDefinedness,
     /// Evaluation refused an operation for a reason in Click's own term
     /// representation, not in the program or proof: an internal error.
     /// `operation` names the C operation and `reason` what was refused.
@@ -8885,6 +8891,10 @@ impl RuntimeError {
     /// Why `defined(&p[i])` was refused
     /// ([`Self::ElementAddressDefinedness`]).
     pub const ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim an element's address, which is defined only inside the object the pointer points into: state the bounds of the index, or that the element is defined, `defined(p[i])`";
+
+    /// Why `defined(..)` of a range fold was refused
+    /// ([`Self::FoldStepDefinedness`]).
+    pub const FOLD_STEP_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim a range fold whose step owes a condition on its accumulator, such as `acc + 1` not overflowing, unless the range's bounds are constants: use an `Integer` accumulator, or state the bound the step needs";
 
     /// Why a heap allocation's size was refused, and which sizes are
     /// accepted ([`Self::HeapAllocationSize`]).
@@ -9928,6 +9938,14 @@ impl AllocationSize {
         }
     }
 
+    /// `sizeof(parameter)`, for a type whose size is not known.
+    pub(crate) fn of_type(parameter: crate::kernel::TypeParameterName) -> Self {
+        Self::uint64(
+            StoredMachineTerm::from_root(parameter.size_term())
+                .expect("a type's size is a uint64 term"),
+        )
+    }
+
     /// The byte count as an `int32` or `uint32` literal, when it is one.
     pub(crate) fn constant_bytes(&self) -> Option<u32> {
         self.bytes.as_const()
@@ -10115,6 +10133,11 @@ pub(super) struct HeapMemory {
     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
     /// allocations these carry neither freshness nor deallocation authority.
     pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+    /// The bytes from the start of an object of `uninitialized_objects` that a
+    /// call handed back unwritten. The object may have been recorded first as
+    /// an input the function never wrote. Only grows: whether the bytes were
+    /// written since is asked of `initialized`.
+    pub(super) dropped_objects: HashedOrdMap<Address, DroppedBytes>,
     /// The padding of objects a clause names, unwritten until a store meets
     /// it; see [`object_padding`].
     pub(super) padded_objects: PaddedObjectMap,
@@ -10177,6 +10200,10 @@ impl std::hash::Hash for HeapMemory {
             "uninitialized_objects".hash(state);
             self.uninitialized_objects.hash(state);
         }
+        if !self.dropped_objects.is_empty() {
+            "dropped_objects".hash(state);
+            self.dropped_objects.hash(state);
+        }
         if !self.padded_objects.is_empty() {
             "padded_objects".hash(state);
             self.padded_objects.hash(state);
@@ -10196,6 +10223,7 @@ impl HeapMemory {
             pending_object_classes,
             uninitialized_allocations,
             uninitialized_objects,
+            dropped_objects: _,
             padded_objects: _,
             initialized: _,
             zeroed_allocations: _,
@@ -10237,6 +10265,9 @@ impl HeapMemory {
             && self
                 .uninitialized_objects
                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
+            && self
+                .dropped_objects
+                .eq_relative_to(&other.dropped_objects, &base.dropped_objects)
             && self
                 .padded_objects
                 .eq_relative_to(&other.padded_objects, &base.padded_objects)
@@ -12891,6 +12922,25 @@ impl ResourceOccurrenceId {
     }
 }
 
+/// Records of a path's earlier resources. One pointer in the context holds
+/// them, so that they add nothing to recursive execution frames.
+#[derive(Clone, Default)]
+struct PastHoldings {
+    /// The last value each instance held before this path stopped holding
+    /// it, filed where its owned fact is removed. Proof terms read a retired
+    /// instance's fields from it.
+    retired_instances: PersistentMap<InstanceId, ResourceInstance>,
+    /// For each unwritten object of unknown length, what was held when a clause
+    /// left it unwritten, or `None` where more than one did. A record is a clone
+    /// of the context, which shares its facts.
+    held_when_unwritten: UnwrittenHoldings,
+    /// What the function held as its body started, where a clause of known
+    /// length left memory unwritten. Two entries held then are apart for good.
+    held_at_entry: Option<std::sync::Arc<ResourceContext>>,
+}
+
+type UnwrittenHoldings = PersistentMap<Address, Option<std::sync::Arc<ResourceContext>>>;
+
 /// An immutable resource composition state.
 ///
 /// One pointer-sized storage root keeps recursive execution frames shallow.
@@ -12902,12 +12952,10 @@ pub struct ResourceContext {
     /// from semantic equality, hashing and ordering.
     /// A shared persistent root keeps clones constant-work and never copies facts.
     instance_consumptions: Option<std::sync::Arc<InstanceConsumptions>>,
-    /// The last value each instance held before this path stopped holding
-    /// it, filed where its owned fact is removed. Proof terms read a retired
-    /// instance's fields from it. Like `instance_consumptions`, this is path
+    /// What this path held before. Like `instance_consumptions`, this is path
     /// metadata omitted from semantic equality, hashing and ordering; it
     /// never grants ownership or supplies a fact.
-    retired_instances: Option<std::sync::Arc<PersistentMap<InstanceId, ResourceInstance>>>,
+    past_holdings: Option<std::sync::Arc<PastHoldings>>,
     /// Derived trusted-kernel index. It never supplies ownership evidence.
     memory_equalities: std::sync::Mutex<memory_equality_index::MemoryPairings>,
     pub(super) storage: std::sync::Arc<ResourceContextStorage>,
@@ -12933,7 +12981,7 @@ impl Clone for ResourceContext {
     fn clone(&self) -> Self {
         Self {
             instance_consumptions: self.instance_consumptions.clone(),
-            retired_instances: self.retired_instances.clone(),
+            past_holdings: self.past_holdings.clone(),
             storage: self.storage.clone(),
             framed_origins: self.framed_origins.clone(),
             observable_projection: self.observable_projection.clone(),
@@ -12982,18 +13030,21 @@ impl ResourceContext {
     /// The value `identity` last held before this path stopped holding it.
     /// One lookup; this never grants ownership or supplies a fact.
     pub(crate) fn retired_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
-        self.retired_instances.as_ref()?.get(&identity)
+        self.past_holdings
+            .as_ref()?
+            .retired_instances
+            .get(&identity)
+    }
+
+    fn past_holdings_mut(&mut self) -> &mut PastHoldings {
+        std::sync::Arc::make_mut(self.past_holdings.get_or_insert_with(Default::default))
     }
 
     /// Files `instance` as retired, where its owned fact is removed.
     pub(super) fn record_retired_instance(&mut self, instance: &ResourceInstance) {
-        let map = self
+        self.past_holdings_mut()
             .retired_instances
-            .as_deref()
-            .cloned()
-            .unwrap_or_default()
-            .with_inserted(instance.identity(), instance.clone());
-        self.retired_instances = Some(std::sync::Arc::new(map));
+            .insert(instance.identity(), instance.clone());
     }
 
     pub(super) fn record_instance_consumption(
@@ -15011,6 +15062,26 @@ pub enum ResourceStateSource {
 pub enum ResourceViewSource {
     Covered(usize),
     Projection(usize),
+    /// A verified body passes on a projection it holds on this exact
+    /// input. It must supply the live head and its borrow binding.
+    ForwardedProjection(usize),
+}
+
+impl ResourceViewSource {
+    pub fn input(self) -> usize {
+        match self {
+            Self::Covered(i) | Self::Projection(i) | Self::ForwardedProjection(i) => i,
+        }
+    }
+}
+
+/// What establishes preservation of the transferred allocations and bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum IntactTransfer {
+    Assumed,
+    /// The frontend forwards a library return through a body whose
+    /// only effect is the operation implementing that return.
+    Forwarded,
 }
 
 #[derive(Clone, Debug)]
@@ -15028,9 +15099,9 @@ pub struct ResourceSpec {
     quantity: ResourceQuantity,
     quantity_state_source: ResourceStateSource,
     role: ResourceTransferRole,
-    /// An assumed transfer changes custody without changing the memory
+    /// An intact transfer changes custody without changing the memory
     /// or retiring the allocations the resource covers.
-    pub(in crate::kernel) intact_transfer: bool,
+    pub(in crate::kernel) intact_transfer: Option<IntactTransfer>,
     state_source: ResourceStateSource,
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
@@ -15189,7 +15260,7 @@ impl ResourceSpec {
             quantity,
             quantity_state_source: ResourceStateSource::Current,
             role,
-            intact_transfer: false,
+            intact_transfer: None,
             state_source,
             guard: None,
             view_iteration: None,
@@ -15509,7 +15580,21 @@ impl ResourceSpec {
 
     /// A library promise on a consumed or produced owner. In particular,
     /// this is never a way to turn an owned loan into a read-only one.
-    pub fn with_intact_transfer(mut self) -> Option<Self> {
+    pub fn with_intact_transfer(self) -> Option<Self> {
+        self.intact_owner(IntactTransfer::Assumed)
+    }
+
+    /// A frontend can forward an intact output through a body consisting
+    /// of just the call and reference copies. Only the output owner, never
+    /// a borrowed cell or an input, can be preserved this way.
+    pub fn with_forwarded_transfer(self) -> Option<Self> {
+        if self.role != ResourceTransferRole::Produce {
+            return None;
+        }
+        self.intact_owner(IntactTransfer::Forwarded)
+    }
+
+    fn intact_owner(mut self, transfer: IntactTransfer) -> Option<Self> {
         if self.access != ResourceAccessMode::Own
             || self.role == ResourceTransferRole::Borrow
             || !matches!(
@@ -15520,7 +15605,7 @@ impl ResourceSpec {
         {
             return None;
         }
-        self.intact_transfer = true;
+        self.intact_transfer = Some(transfer);
         Some(self)
     }
 
@@ -15537,7 +15622,15 @@ impl ResourceSpec {
         self
     }
 
-    pub fn with_projected_view_source(mut self, index: usize, input: &Self) -> Option<Self> {
+    pub fn with_projected_view_source(self, index: usize, input: &Self) -> Option<Self> {
+        self.projection(ResourceViewSource::Projection(index), input)
+    }
+
+    pub fn with_forwarded_projection(self, index: usize, input: &Self) -> Option<Self> {
+        self.projection(ResourceViewSource::ForwardedProjection(index), input)
+    }
+
+    fn projection(mut self, source: ResourceViewSource, input: &Self) -> Option<Self> {
         if !input.is_view()
             || input.role != ResourceTransferRole::Borrow
             || input.guard.is_some()
@@ -15549,7 +15642,7 @@ impl ResourceSpec {
         {
             return None;
         }
-        self.view_source = Some(ResourceViewSource::Projection(index));
+        self.view_source = Some(source);
         Some(self)
     }
 
@@ -15803,7 +15896,12 @@ impl ResourceSpec {
 
     pub fn with_role(mut self, role: ResourceTransferRole) -> Self {
         self.role = role;
-        self.intact_transfer &= role != ResourceTransferRole::Borrow;
+        if role == ResourceTransferRole::Borrow
+            || (self.intact_transfer == Some(IntactTransfer::Forwarded)
+                && role != ResourceTransferRole::Produce)
+        {
+            self.intact_transfer = None;
+        }
         self
     }
 

@@ -7,6 +7,7 @@
 //! no memory access, overflow or other definedness obligation.
 
 use super::{Address, AddressBase, AddressOffset, AffineOffset, MachineAtom, OffsetAtom, Variable};
+use crate::kernel::primitives::{PaddedObjectMap, padded_starts_entering};
 use crate::kernel::program_point::ReadKey;
 use crate::kernel::{CarrierWidth, MachineBinaryOp, MachineIntegerType, ProgramPoint};
 use crate::kernel::{OffsetTree, OffsetView};
@@ -399,6 +400,41 @@ pub(super) fn byte_product_stride(
         .then_some((index, i64::from(stride)))
 }
 
+/// The terms of one class that stated equalities name: the words of 64-bit
+/// equalities that mention an address, and the pointers of pointer ones,
+/// with those that start a memory's padded objects. A
+/// read finds in `pointers` the other names of its bytes, also where only
+/// congruence makes them equal to its own.
+#[derive(Clone, Default)]
+pub(super) struct StatedEndpoints {
+    pub(super) words: PersistentSet<MachineAtom>,
+    pub(super) pointers: PersistentSet<Address>,
+}
+
+#[derive(Clone, Default)]
+struct StatedIndex {
+    endpoints: PersistentMap<u64, StatedEndpoints>,
+    /// The padded objects whose starts `endpoints` files beside the pointers
+    /// of equalities: a clause may name one by a load no equality mentions.
+    padded: PaddedObjectMap,
+}
+
+fn union_into_larger<T: Clone + Ord>(
+    left: PersistentSet<T>,
+    right: PersistentSet<T>,
+) -> PersistentSet<T> {
+    let (mut larger, smaller) = if left.len() > right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    for member in smaller.iter() {
+        crate::instrumentation::record_deterministic_work(1);
+        larger = larger.with_value(member.clone());
+    }
+    larger
+}
+
 #[derive(Clone, Default)]
 pub(super) struct TermClasses {
     #[cfg(test)]
@@ -542,6 +578,9 @@ pub(super) struct TermClasses {
     // Retained concrete address evidence follows typed class merges. This
     // disambiguates parameters sharing the external address-space block.
     storage_addresses: PersistentMap<u64, Option<Address>>,
+    // One freed allocation base per address class; see
+    // `EqualityGraph::freed_spellings`.
+    freed_addresses: PersistentMap<u64, Address>,
     // One producer-registered additive spelling per index width and address
     // class. A narrow spelling must not discard the wide coordinate whose
     // bounds justify a borrow. Queries never enumerate class members.
@@ -618,11 +657,11 @@ pub(super) struct TermClasses {
     // An exact read of a program T and the read at the last change to
     // its object. Join them once their enclosing terms are registered.
     pending_parameter_reads: Vec<(u64, u64)>,
-    // The endpoints of recorded true 64-bit equality facts, by class. A
-    // consumer that needs a recorded fact about a word (a pointer recovered
-    // from `word == address(p)`) finds the facts of every word equal to it.
+    // The endpoints of stated equalities, by class: a consumer that needs a
+    // stated fact about a term finds the facts of every term equal to it.
     // A merge moves the smaller set.
-    wide_equation_endpoints: PersistentMap<u64, PersistentSet<MachineAtom>>,
+    // One allocation, as every recursive proof step holds this structure.
+    stated: Arc<StatedIndex>,
     pending_pointer_calls: Vec<(u64, crate::kernel::SharedPureApplication)>,
     pending_pointer_identities: Vec<(u64, crate::kernel::SharedPureApplication)>,
     registering_dependencies: bool,
@@ -1093,6 +1132,14 @@ impl TermClasses {
             .get(&self.root(id))
             .cloned()
             .flatten()
+    }
+
+    pub(super) fn retain_freed_address(&mut self, id: u64, freed: &Address) {
+        self.freed_addresses.insert(self.root(id), freed.clone());
+    }
+
+    pub(super) fn freed_address(&self, id: u64) -> Option<&Address> {
+        self.freed_addresses.get(&self.root(id))
     }
 
     fn merge_address_offsets(&mut self, moved: u64, kept: u64, pending: &mut PendingUnions) {
@@ -1886,46 +1933,64 @@ impl TermClasses {
     }
 
     pub(super) fn record_wide_equation_endpoint(&mut self, id: u64, term: MachineAtom) {
-        let root = self.root(id);
-        let endpoints = self
-            .wide_equation_endpoints
-            .get(&root)
-            .cloned()
-            .unwrap_or_default();
-        if !endpoints.contains(&term) {
-            self.wide_equation_endpoints
-                .insert(root, endpoints.with_value(term));
+        let mut endpoints = self.stated_endpoints_of_class(id);
+        if !endpoints.words.contains(&term) {
+            endpoints.words = endpoints.words.with_value(term);
+            let root = self.root(id);
+            Arc::make_mut(&mut self.stated)
+                .endpoints
+                .insert(root, endpoints);
         }
     }
 
-    /// The recorded equality endpoints in `term`'s class.
-    pub(super) fn wide_equation_endpoints_of_class(&self, id: u64) -> PersistentSet<MachineAtom> {
-        self.wide_equation_endpoints
+    pub(super) fn record_stated_pointer(&mut self, id: u64, pointer: Address) {
+        let mut endpoints = self.stated_endpoints_of_class(id);
+        if !endpoints.pointers.contains(&pointer) {
+            endpoints.pointers = endpoints.pointers.with_value(pointer);
+            let root = self.root(id);
+            Arc::make_mut(&mut self.stated)
+                .endpoints
+                .insert(root, endpoints);
+        }
+    }
+
+    pub(super) fn has_stated_endpoints(&self) -> bool {
+        !self.stated.endpoints.is_empty()
+    }
+
+    /// The starts of padded objects `objects` holds that were not filed when
+    /// this was last asked, or changed since. Visits the changes alone.
+    pub(super) fn padded_starts_to_file(&mut self, objects: &PaddedObjectMap) -> Vec<Address> {
+        if self.stated.padded.diff(objects).next().is_none() {
+            return Vec::new();
+        }
+        let entering = padded_starts_entering(&self.stated.padded, objects)
+            .cloned()
+            .collect();
+        Arc::make_mut(&mut self.stated).padded = objects.clone();
+        entering
+    }
+
+    pub(super) fn stated_endpoints_of_class(&self, id: u64) -> StatedEndpoints {
+        self.stated
+            .endpoints
             .get(&self.root(id))
             .cloned()
             .unwrap_or_default()
     }
 
-    fn merge_wide_equation_endpoints(&mut self, moved: u64, kept: u64) {
-        let Some(moved_endpoints) = self.wide_equation_endpoints.get(&moved).cloned() else {
+    fn merge_stated_endpoints(&mut self, moved: u64, kept: u64) {
+        let Some(moved_endpoints) = self.stated.endpoints.get(&moved).cloned() else {
             return;
         };
-        self.wide_equation_endpoints.remove(&moved);
-        let kept_endpoints = self
-            .wide_equation_endpoints
-            .get(&kept)
-            .cloned()
-            .unwrap_or_default();
-        let (mut larger, smaller) = if moved_endpoints.len() > kept_endpoints.len() {
-            (moved_endpoints, kept_endpoints)
-        } else {
-            (kept_endpoints, moved_endpoints)
+        let endpoints = &mut Arc::make_mut(&mut self.stated).endpoints;
+        endpoints.remove(&moved);
+        let kept_endpoints = endpoints.get(&kept).cloned().unwrap_or_default();
+        let merged = StatedEndpoints {
+            words: union_into_larger(moved_endpoints.words, kept_endpoints.words),
+            pointers: union_into_larger(moved_endpoints.pointers, kept_endpoints.pointers),
         };
-        for endpoint in smaller.iter() {
-            crate::instrumentation::record_deterministic_work(1);
-            larger = larger.with_value(endpoint.clone());
-        }
-        self.wide_equation_endpoints.insert(kept, larger);
+        endpoints.insert(kept, merged);
     }
 
     pub(super) fn thread_handle_of_class(&self, id: u64) -> Option<crate::kernel::ThreadHandleId> {
@@ -2835,7 +2900,7 @@ impl TermClasses {
             self.merge_affine_applications(moved, kept);
             let weight = self.weight(kept) + self.weight(moved);
             self.merge_address_offsets(moved, kept, &mut pending);
-            self.merge_wide_equation_endpoints(moved, kept);
+            self.merge_stated_endpoints(moved, kept);
             if let Some(moved_addresses) = self.addresses_by_offset.get(&moved).cloned() {
                 let mut kept_addresses = self
                     .addresses_by_offset
@@ -2852,6 +2917,10 @@ impl TermClasses {
                 self.addresses_by_offset.insert(kept, kept_addresses);
             }
             self.merge_storage_addresses(moved, kept);
+            if let Some(freed) = self.freed_addresses.get(&moved).cloned() {
+                self.freed_addresses.remove(&moved);
+                self.freed_addresses.insert(kept, freed);
+            }
             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
                 self.numeric_addresses.remove(&moved);
                 self.retain_numeric_address(kept, pointer);

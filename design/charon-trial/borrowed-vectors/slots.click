@@ -372,7 +372,9 @@ fn borrowed_vectors::update<T>(v: &mut Vec<Option<Box<T>>>, i: usize, x: T) {
             fold(Box<T>(p));
             fold(Option<Box<T>>(*slot));
             step_until(function.exit);
-            have *p == x;
+            // The final match reads through its bound pointer at loan expiry.
+            // Name that read even when the ordinary load already reduces to x.
+            have at(call(2).effect, exact(*p)) == x;
         },
     }
 }
@@ -473,4 +475,89 @@ fn borrowed_vectors::replace_copy<C: Copy>(v: &mut Vec<C>, i: usize, b: C) -> C 
     ensures v[i] == b;
     ensures v.len() == old(v.len());
     ensures forall (k: usize) { k < v.len() and k != i implies v[k] == old(v[k]) };
+}
+
+// Instantiate the write at a type that owns a separate allocation.
+fn borrowed_vectors::update_boxed(v: &mut Vec<Option<Box<Box<u32>>>>, i: usize, x: Box<u32>) {
+    consumes Box<u32>(x);
+    requires i < v.len();
+    ensures v.len() == old(v.len());
+    ensures forall (k: usize) { k < v.len() and k != i implies v[k] == old(v[k]) };
+    ensures match v[i] { Option::Some(b) => (*b == x), Option::None => true };
+    ensures v[i] == old(v[i]);
+} by {
+    unfold(Box<u32>(x));
+    have separate(memory(*v), memory(*x));
+    fold(Box<u32>(x));
+    step_until(function.exit);
+    // The returned buffer owner names the header at the call's effect.
+    // Releasing the caller's claim to x cannot change that header.
+    have *v == at(call(0).effect, *v);
+}
+
+// A zero-sized record still has a type and a box in the Some arm.
+fn borrowed_vectors::replace_marker(v: &mut Vec<Option<Box<borrowed_vectors::Marker>>>, i: usize, x: borrowed_vectors::Marker) -> borrowed_vectors::Marker {
+    requires i < v.len();
+    ensures v.len() == old(v.len());
+    ensures v[i] == old(v[i]);
+    ensures forall (k: usize) { k < v.len() and k != i implies v[k] == old(v[k]) };
+    ensures match old(v[i]) { Option::Some(b) => (result == old(*b)), Option::None => (result == x) };
+    ensures match v[i] { Option::Some(b) => (*b == x), Option::None => true };
+}
+
+// The Some arm reads the second field through the borrowed box.
+fn borrowed_vectors::read_right(v: &Vec<Option<Box<borrowed_vectors::Pair>>>, i: usize, fallback: u32) -> u32 {
+    requires i < v.len();
+    ensures match old(v[i]) { Option::Some(p) => (result == old(p.right)), Option::None => (result == fallback) };
+} by {
+    step_until(call(0).entry);
+    let { result: slot } = step();
+    have *slot == old(v[i]);
+    match *slot {
+        Option::None => { step_until(function.exit); },
+        Option::Some(p) => {
+            observe(element_view<Vec<Option<Box<borrowed_vectors::Pair>>>, Option<Box<borrowed_vectors::Pair>>>(slot, *v));
+            observe(Option<Box<borrowed_vectors::Pair>>(*slot));
+            observe(Box<borrowed_vectors::Pair>(p));
+            step_until(function.exit);
+        },
+    }
+}
+
+fn borrowed_vectors::write_right(v: &mut Vec<Option<Box<borrowed_vectors::Pair>>>, i: usize, x: u32) {
+    requires i < v.len();
+    ensures v.len() == old(v.len());
+    ensures v[i] == old(v[i]);
+    ensures forall (k: usize) { k < v.len() and k != i implies v[k] == old(v[k]) };
+    ensures match v[i] { Option::Some(p) => (p.right == x), Option::None => true };
+    ensures match v[i] { Option::Some(p) => (p.left == old(p.left)), Option::None => true };
+} by {
+    step_until(call(0).entry);
+    let { result: slot } = step();
+    have *slot == old(v[i]);
+    match old(v[i]) {
+        Option::None => { step_until(function.exit); },
+        Option::Some(p) => {
+            unfold(Option<Box<borrowed_vectors::Pair>>(*slot));
+            unfold(Box<borrowed_vectors::Pair>(p));
+            // Exclude any trailing padding from each field's range.
+            // Indexing may write the header and slot, both outside the left field.
+            have separate(memory((&p.left)[0..1]), memory(*slot));
+            have separate(memory((&p.left)[0..1]), memory(*v));
+            have p.left == old(p.left);
+            // Writing right leaves the box pointer in the slot intact.
+            have separate(memory((&p.right)[0..1]), memory(*slot));
+            have separate(memory((&p.right)[0..1]), memory(*v));
+            step_until(call(1).entry);
+            have separate(statement(0).statement(0).region(2).footprint, memory(*slot));
+            have *slot == at(statement(0).statement(0).region(2).entry, *slot);
+            have p.right == x;
+            fold(Box<borrowed_vectors::Pair>(p));
+            fold(Option<Box<borrowed_vectors::Pair>>(*slot));
+            step_until(function.exit);
+            have v[i] == Option<Box<borrowed_vectors::Pair>>::Some(p);
+            have p.right == x;
+            have p.left == old(p.left);
+        },
+    }
 }

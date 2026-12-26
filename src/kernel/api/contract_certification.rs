@@ -1032,6 +1032,9 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         RuntimeError::ElementAddressDefinedness => {
             RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
         }
+        RuntimeError::FoldStepDefinedness => {
+            RuntimeError::FOLD_STEP_DEFINEDNESS_MESSAGE.to_string()
+        }
         RuntimeError::ThinPointerRequired { operation } => {
             RuntimeError::thin_pointer_required_message(operation)
         }
@@ -1443,14 +1446,15 @@ pub(crate) fn program_function_contract_entry_with_refusal(
     arguments: &[ProgramExpression],
 ) -> Result<ContractEntry, ContractEntryRefusal> {
     // A proof of consumption alone does not prove that the transferred
-    // allocations and their contents survived. Only an assumed interface
-    // can make that additional promise.
+    // allocations and their contents survived. An authored promise is
+    // restricted to assumed interfaces. A frontend forwarding an intact
+    // output has already established that this call is the only effect.
     for resource in function
         .resource_requires()
         .iter()
         .chain(function.resource_ensures())
     {
-        if resource.intact_transfer {
+        if resource.intact_transfer == Some(crate::kernel::IntactTransfer::Assumed) {
             return Err(ContractEntryRefusal::Unsupported(
                 "moves_in and moves_out require an assumed function interface".into(),
             ));

@@ -571,6 +571,17 @@ impl Elaborator<'_> {
             | SyntaxTerm::Field {
                 field_type: Some(InterfaceType::Parameter(ty)),
                 ..
+            }
+            // A raised field of a local struct records its declared type
+            // only in its load.
+            | SyntaxTerm::Field {
+                field_type: None,
+                lowered:
+                    ProgramExpression::TypedLoad {
+                        value_type: ProgramType::Parameter(ty),
+                        ..
+                    },
+                ..
             } if crate::surface::holds_spec_value(*ty) => Some(*ty),
             SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
                 self.enum_program_value_type(inner, typing)
@@ -1807,8 +1818,8 @@ impl Elaborator<'_> {
         )
     }
 
-    /// Whether a range's endpoints make its item a `uint64`: one endpoint
-    /// is a `uint64`, as for a range fold.
+    /// Whether a range's endpoints make a fold's item a `uint64`: one
+    /// endpoint is a `uint64`.
     pub(super) fn range_bounds_are_uint64(
         &self,
         start: &SyntaxTerm,
@@ -1816,28 +1827,51 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> bool {
         [start, end].into_iter().any(|bound| {
-            let bound_type = self.contract_expression_click_type(bound, typing);
-            // The lowering context may not type `n + 1u64`, though it falls
-            // back to the C declaration of `n` below.
-            if bound_type.is_none()
-                && let SyntaxTerm::Add(left, right)
-                | SyntaxTerm::Subtract(left, right)
-                | SyntaxTerm::Multiply(left, right) = bound
-            {
-                return self.range_bounds_are_uint64(left, right, typing);
-            }
             matches!(
-                bound_type,
-                Some(ClickType::Program(InterfaceType::UInt64(_)))
-            ) || matches!(bound, SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
-                    if self.declarations.c_variable_type(name) == Some(ProgramType::UInt64))
-                || matches!(bound, SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
-                    if value.program_type() == ProgramType::UInt64)
-                // A written cast, `n as uint64`, has the type it names.
-                || matches!(
-                    generics::explicit_cast_click_type(bound),
-                    Some(ClickType::Program(InterfaceType::UInt64(_)))
-                )
+                self.range_bound_type(bound, typing),
+                Some(InterfaceType::UInt64(_))
+            )
+        })
+    }
+
+    /// The type of a range's endpoint, by C's promotions and conversions.
+    /// `None` where it has no static type here.
+    fn range_bound_type(
+        &self,
+        bound: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<InterfaceType> {
+        if let Ok(Some(ClickType::Program(ty))) = self.infer_value_type(bound, typing) {
+            return Some(ty);
+        }
+        let bound_type = self.contract_expression_click_type(bound, typing);
+        // The lowering context may not type `n + 1u64`, though it falls
+        // back to the C declaration of `n` below.
+        if bound_type.is_none()
+            && let SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right) = bound
+        {
+            let [left, right] = [left, right].map(|side| self.range_bound_type(side, typing));
+            return left
+                .or(right)
+                .map(|_| integer_inference::range_item_type(left, right));
+        }
+        // A written cast, `n as uint64`, has the type it names.
+        if let Some(cast) = generics::explicit_cast_click_type(bound) {
+            return cast.interface_type();
+        }
+        bound_type.and_then(|ty| ty.interface_type()).or_else(|| {
+            match bound {
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
+                    self.declarations.c_variable_type(name)
+                }
+                SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+                    Some(value.program_type())
+                }
+                _ => None,
+            }
+            .map(InterfaceType::from)
         })
     }
 
@@ -1877,11 +1911,21 @@ impl Elaborator<'_> {
             }
         };
         let range = |quantifier, start, end, item: &SurfaceBinder, body| {
-            let item_type = if self.range_bounds_are_uint64(start, end, typing) {
-                ProgramType::UInt64
-            } else {
-                ProgramType::Int32
-            };
+            let bounds = [start, end].map(|bound| self.range_bound_type(bound, typing));
+            // An `int32` item under a wider endpoint would leave items out.
+            for (bound, ty) in [start, end].into_iter().zip(bounds) {
+                if !ty.is_some_and(integer_inference::is_machine_integer) {
+                    return SurfaceProposition::Refused {
+                        message: format!(
+                            "the range bound `{}` has no machine integer type here; convert it to one, such as `({} as int32)`",
+                            crate::surface::diagnostics::describe_contract_expression(bound),
+                            crate::surface::diagnostics::describe_contract_expression(bound),
+                        ),
+                    };
+                }
+            }
+            let item_type =
+                integer_inference::range_item_type(bounds[0], bounds[1]).to_kernel_type();
             SurfaceProposition::Range {
                 quantifier,
                 item: item.clone(),

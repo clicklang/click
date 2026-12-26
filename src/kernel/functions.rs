@@ -1301,6 +1301,23 @@ fn recover_candidate_stable_view_resources(
     ))
 }
 
+/// An opaque representation cannot be reconstructed from its token.
+/// A projected head can leave the body only with an existing hold on
+/// the same borrow and backing occurrence as the input selected at entry.
+fn forwards_input_borrow(
+    entry: &ResourceContext,
+    input: &ResourceFact,
+    binding: &BorrowBinding,
+    assumptions: &PureFactContext,
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    binding.viewed == *input
+        && entry
+            .indexed_view_witness(input, assumptions)
+            .and_then(|id| entry.borrow_dependency(id))
+            .is_some_and(|p| p.borrow == binding.borrow && p.support == binding.support)
+}
+
 /// Check the coverage of the named input at a function's own return. The
 /// output expression has already been lowered and the input index is fixed by
 /// the contract. The check never consults other candidate view resources.
@@ -1321,13 +1338,15 @@ pub fn check_produced_view_source(
     let FunctionContractClaimTarget::EnsureResource(output_index) = claim.target() else {
         return Ok(());
     };
-    let Some(ResourceViewSource::Covered(input) | ResourceViewSource::Projection(input)) = function
+    let Some(source) = function
         .resource_ensures()
         .get(*output_index)
         .and_then(|resource| resource.view_source)
     else {
         return Ok(());
     };
+    let input = source.input();
+    let forwarded = matches!(source, ResourceViewSource::ForwardedProjection(_));
     let _checking =
         crate::instrumentation::CheckingWorkScope::new("check produced view coverage", 1);
     let source = &function.resource_requires()[input];
@@ -1372,6 +1391,16 @@ pub fn check_produced_view_source(
                         ReturnedBorrowReason::MissingHold(input.clone()),
                     )
                 })?;
+            if forwarded {
+                if !forwards_input_borrow(entry.resources(), &input, binding, assumptions) {
+                    return Err(produced_view_coverage_error(
+                        resource,
+                        &input,
+                        &binding.viewed,
+                    ));
+                }
+                continue;
+            }
             &binding.viewed
         };
         let covered = explicit_view_coverage(&input, viewed, assumptions)
@@ -1530,7 +1559,7 @@ impl CheckedResourceFact {
             && self
                 .section_index
                 .and_then(|index| interface.resource_requires().get(index))
-                .is_some_and(|clause| clause.intact_transfer)
+                .is_some_and(|clause| clause.intact_transfer.is_some())
     }
 
     /// Associate a checked memory clause with its source without allowing
@@ -4158,18 +4187,18 @@ fn execute_verified_function_applications_with_suspension(
             None
         };
         // Transfer only the typed cells covered by the snapshot equality.
-        let memory = if let Some(effect) = application.interface.representation_copy {
-            transfer_representation_copy_cells(
+        let with_copied_cells = |memory| match application.interface.representation_copy {
+            Some(effect) => transfer_representation_copy_cells(
                 entry_state.memory(),
                 argument_values
                     .native_values()
                     .expect("representation copy arguments"),
                 memory,
                 effect,
-            )
-        } else {
-            memory
+            ),
+            None => memory,
         };
+        let memory = with_copied_cells(memory);
         let memory = if mutex_storage_effects.is_empty() {
             memory
         } else {
@@ -4449,6 +4478,7 @@ fn execute_verified_function_applications_with_suspension(
                     &entry_contract_state,
                     interface,
                     &transfer,
+                    &argument_values,
                     result_identity,
                     &effective_assumptions,
                     &mut variables,
@@ -4456,7 +4486,9 @@ fn execute_verified_function_applications_with_suspension(
                 )?
             };
         if !produced_effects.is_empty() {
-            post_state.stage_memory(memory);
+            // The snapshot equality holds when the call returns, so it also
+            // gives the copied cells back where the forgetting took them.
+            post_state.stage_memory(with_copied_cells(memory));
             worker_effects.extend(produced_effects.iter().cloned());
         }
         // Every value the call writes is in place: the call's effect point,
@@ -5759,6 +5791,10 @@ fn execute_verified_function_applications_with_suspension(
             &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
+        // What the caller holds beside the unwritten ranges the call returned.
+        return_state
+            .resources
+            .retake_unwritten_holdings(caller_state.resources(), post_state.resources());
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
@@ -9509,14 +9545,13 @@ pub(super) fn assumed_mutex_input_reservations(
     super::mutexes::MutexInputReservations::from_ranges_and_guards(ranges, guard_ranges)
 }
 
-/// Retain the checked residual and share the definition table. An access
-/// chooses a folded owner by address before its argument-direct body opens.
 /// The memory of `post_state`, a call's state whose writes are staged, with
 /// nothing known of what the callee hands back, and the ranges forgotten.
 /// The memory still stages the call's own writes, so its effect point
-/// records them and the forgetting together. The callee chose the contents of memory it did not take
-/// from the caller, so no earlier value of it stands. Consumed memory is
-/// forgotten already, and a block the call created has no earlier value.
+/// records them and the forgetting together. The callee chose the contents of
+/// memory it did not take from the caller, so no earlier value of it stands.
+/// Consumed memory is forgotten already, and a block the call created has no
+/// earlier value.
 #[allow(clippy::too_many_arguments)]
 fn forget_produced_memory(
     post_state: &ExecutionState,
@@ -9524,6 +9559,7 @@ fn forget_produced_memory(
     entry: &ExecutionState,
     interface: &FunctionContractInterface,
     transfer: &FunctionResourceTransfer,
+    argument_values: &VerifiedCallArguments,
     result_identity: Variable,
     assumptions: &PureFactContext,
     variables: &mut KernelVariableGenerator,
@@ -9540,9 +9576,12 @@ fn forget_produced_memory(
     // Built only for a loaded pointer or memory to forget: most calls have
     // neither, and it depends on what the caller holds.
     let kept = std::cell::LazyCell::new(|| {
-        let caller_frame = transfer
-            .caller_resources_after_requirements
-            .clone()
+        // The frame the call's own write set is checked against.
+        let caller_frame = caller_state
+            .owners_kept_outside_open_members(
+                &transfer.caller_resources_after_requirements,
+                assumptions,
+            )
             .unchecked_with_facts(escrowed_owners(transfer).iter().cloned());
         call_kept_ownership(
             &caller_frame,
@@ -9567,15 +9606,23 @@ fn forget_produced_memory(
             AddressBase::Load(_) | AddressBase::SliceData(_)
         )
     };
-    let known = if clauses.iter().flat_map(|(_, ranges)| ranges).any(loaded) {
-        produced_memory_ranges(entry, entry, interface, assumptions, budget)?
-    } else {
-        Vec::new()
-    };
-    settle_loaded_ranges(&mut clauses, &known, &held);
-    let known = known
+    let mut at_entry = None;
+    if clauses.iter().flatten().any(loaded) {
+        at_entry = Some(produced_memory_ranges(
+            entry,
+            entry,
+            interface,
+            assumptions,
+            budget,
+        )?);
+    }
+    if let Some(at_entry) = &at_entry {
+        settle_loaded_ranges(&mut clauses, at_entry, &held);
+    }
+    let known = at_entry
         .iter()
-        .flat_map(|(_, ranges)| ranges)
+        .flatten()
+        .flatten()
         .map(MemoryRange::base)
         .collect::<BTreeSet<_>>();
     let placed = |ranges: &[MemoryRange]| {
@@ -9585,16 +9632,15 @@ fn forget_produced_memory(
     };
     let anywhere = || vec![MemoryRange::unnamed_footprint()];
     let mut produced = BTreeSet::new();
-    for (plain, ranges) in &clauses {
+    for ranges in &clauses {
         if placed(ranges) {
             produced.extend(ranges.iter().cloned());
-        } else if *plain {
+        } else {
+            // The clause, a plain range or a named resource alike, hands
+            // back memory at a place the call chose.
             produced = anywhere().into_iter().collect();
             break;
         }
-        // A named resource whose memory hangs off pointers the call may have
-        // changed is not forgotten: the call's footprint bound says every
-        // write lies in its inputs, and does not yet cover such an output.
     }
     let mut produced = produced.into_iter().collect::<Vec<_>>();
     produced.retain(|range| {
@@ -9622,30 +9668,218 @@ fn forget_produced_memory(
             None,
         )
     };
-    let forgotten = forget(&produced);
-    // A plain range whose place is read from memory the call hands back is
-    // another range than the one read before that memory was forgotten.
-    if clauses.iter().any(|(plain, _)| *plain)
-        && !produced.iter().any(MemoryRange::is_unnamed_footprint)
-    {
+    // Memory whose place is read from memory the call hands back is at another
+    // place than the one read before that memory was forgotten.
+    if !produced.iter().any(MemoryRange::is_unnamed_footprint) {
+        let forgotten = forget(&produced);
         let mut after = post_state.clone();
         after.stage_memory(forgotten.clone());
         after.complete_staged_memory();
         let mut reread = produced_memory_ranges(entry, &after, interface, assumptions, budget)?;
         settle_loaded_ranges(&mut reread, &clauses, &held);
-        if clauses
-            .iter()
-            .zip(&reread)
-            .any(|((plain, before), (_, after))| {
-                *plain
-                    && !(before.len() == after.len()
-                        && before.iter().zip(after).all(|(l, r)| l.names_same_bytes(r)))
-            })
-        {
-            return Ok((forget(&anywhere()), anywhere()));
+        if clauses.iter().zip(&reread).any(|(before, after)| {
+            !(before.len() == after.len()
+                && before.iter().zip(after).all(|(l, r)| l.names_same_bytes(r)))
+        }) {
+            produced = anywhere();
+        } else {
+            return Ok((forgotten, produced));
         }
     }
-    Ok((forgotten, produced))
+    // The contract may still say where the memory lies.
+    let probe = memory.clone().with_bounded_call_memory_havoc(
+        variables.next_in(budget)?,
+        &produced,
+        assumptions,
+        Some(&kept),
+        None,
+        &[],
+        None,
+    );
+    // A record passed by value is an object of the caller's, and a contract
+    // reads its fields as they were passed.
+    let passed = interface
+        .parameters()
+        .iter()
+        .zip(argument_values.native_values().unwrap_or_default())
+        .filter_map(|(parameter, value)| {
+            let crate::kernel::LayoutSize::Bytes(bytes) = parameter.aggregate_layout()?.size()
+            else {
+                return None;
+            };
+            Some((bytes, value.pointer()?.address()))
+        });
+    let fields = passed
+        .flat_map(|(bytes, object)| known_cells_of(&memory, object, bytes))
+        .filter(|(cell, _)| held(cell))
+        .collect::<Vec<_>>();
+    let probe = fields.iter().fold(probe, |probe, (cell, value)| {
+        probe.store((*cell).clone(), (*value).clone())
+    });
+    // The pointers the caller passed, in a record or on their own.
+    let passed_pointers = argument_values
+        .native_values()
+        .unwrap_or_default()
+        .iter()
+        .chain(fields.iter().map(|(_, value)| *value))
+        .filter_map(|value| value.pointer())
+        .map(|pointer| pointer.address())
+        .collect::<Vec<_>>();
+    let at_entry = match at_entry {
+        Some(at_entry) => at_entry,
+        None => produced_memory_ranges(entry, entry, interface, assumptions, budget)?,
+    };
+    let places = produced_places_by_contract(
+        post_state,
+        probe,
+        entry,
+        &at_entry,
+        interface,
+        transfer,
+        argument_values,
+        &passed_pointers,
+        assumptions,
+        budget,
+    )?;
+    let Some(mut places) = places else {
+        return Ok((forget(&produced), produced));
+    };
+    if places.is_empty() {
+        return Ok((memory, places));
+    }
+    places.extend(local_alias_ranges(&places, assumptions));
+    Ok((forget(&places), places))
+}
+
+/// The known cells of `memory` in the `bytes` at `object`, one range query.
+fn known_cells_of<'a>(
+    memory: &'a SymbolicMemory,
+    object: &Address,
+    bytes: u32,
+) -> impl Iterator<Item = (&'a Address, &'a ProgramValue)> {
+    let start = object.offset.as_const();
+    start.into_iter().flat_map(move |start| {
+        let at = |offset| object.with_offset(AddressOffset::constant(offset));
+        memory
+            .cells
+            .range(at(start)..at(start.saturating_add(i64::from(bytes))))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    })
+}
+
+/// The places outside the call's inputs where its outputs lie, as its
+/// contract tells them, or `None` when it does not. `probe` is the memory
+/// after the call with nothing known of what the callee could write, so what
+/// the contract's ensures prove there holds in whatever memory the call
+/// leaves. An output range then lies inside an input, which is forgotten
+/// already, or is one the caller could name before the call: the same clause's
+/// `earlier` range, or a fixed-size range at a pointer it passed.
+#[allow(clippy::too_many_arguments)]
+fn produced_places_by_contract(
+    post_state: &ExecutionState,
+    probe: SymbolicMemory,
+    entry: &ExecutionState,
+    earlier: &[Vec<MemoryRange>],
+    interface: &FunctionContractInterface,
+    transfer: &FunctionResourceTransfer,
+    argument_values: &VerifiedCallArguments,
+    passed_pointers: &[&Address],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<Vec<MemoryRange>>> {
+    let mut after = post_state.clone();
+    after.stage_memory(probe);
+    after.complete_staged_memory();
+    let after = with_bound_contract_interface_argument_views(&after, interface, argument_values);
+    let at_entry = entry
+        .clone()
+        .with_resource_context(transfer.callee_resources.clone());
+    let mut facts = ExecutionFacts::new();
+    let (mut stated, admitted) = add_verified_function_ensure_facts_selected_with_interface(
+        &mut facts,
+        &[],
+        &after,
+        &at_entry,
+        interface,
+        interface
+            .contract_ensures_with_identities()
+            .filter(|marked| ensure_reads_no_resource(marked.ensure)),
+        EnsureLowering::Whole,
+        assumptions,
+        budget,
+    )?;
+    for fact in facts.facts_from(admitted) {
+        stated = stated.assume_execution_pure_fact(fact);
+    }
+    let outputs = produced_memory_ranges(entry, &after, interface, &stated, budget)?;
+    let mut places = BTreeSet::new();
+    let mut at_passed_pointers = Vec::new();
+    for (clause, earlier) in outputs.iter().zip(earlier) {
+        for (index, range) in clause.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            if range.is_unnamed_footprint() {
+                return Ok(None);
+            }
+            if transfer
+                .memory_effects
+                .iter()
+                .any(|input| memory_range_covers(input, range, &stated))
+            {
+                continue;
+            }
+            let same = |place: &MemoryRange| {
+                !place.is_unnamed_footprint()
+                    && place
+                        .with_base(range.base().clone())
+                        .names_same_bytes(range)
+                    && stated.pointers_known_equal(place.base(), range.base())
+            };
+            if earlier.len() == clause.len() && same(&earlier[index]) {
+                places.insert(earlier[index].clone());
+                continue;
+            }
+            if range.constant_byte_count().is_none() {
+                return Ok(None);
+            }
+            at_passed_pointers.push(range);
+        }
+    }
+    // Look the rest up by address class, so that each output and each passed
+    // pointer is read once. Registering an address can merge classes, so the
+    // roots are read after all of them are registered.
+    if !at_passed_pointers.is_empty() {
+        let graph = &stated.equality_graph;
+        let class = |address: &Address| {
+            crate::instrumentation::record_deterministic_work(1);
+            graph.address_class(address)
+        };
+        let wanted = at_passed_pointers
+            .iter()
+            .map(|range| class(range.base()))
+            .collect::<Vec<_>>();
+        let passed = passed_pointers
+            .iter()
+            .map(|pointer| class(pointer))
+            .collect::<Vec<_>>();
+        let mut by_class = BTreeMap::new();
+        for (id, pointer) in passed.into_iter().zip(passed_pointers) {
+            if let Some(id) = id {
+                by_class
+                    .entry(graph.address_class_root(id))
+                    .or_insert(*pointer);
+            }
+        }
+        for (id, range) in wanted.into_iter().zip(at_passed_pointers) {
+            let Some(pointer) = id
+                .and_then(|id| by_class.get(&graph.address_class_root(id)))
+                .filter(|pointer| stated.pointers_known_equal(pointer, range.base()))
+            else {
+                return Ok(None);
+            };
+            places.insert(range.with_base((*pointer).clone()));
+        }
+    }
+    Ok(Some(places.into_iter().collect()))
 }
 
 /// Gives each range of `after` whose base was loaded from a cell the caller
@@ -9656,11 +9890,11 @@ fn forget_produced_memory(
 /// places the outputs had before is no evidence, because an output moves
 /// with the pointer it is named by.
 fn settle_loaded_ranges(
-    after: &mut [(bool, Vec<MemoryRange>)],
-    before: &[(bool, Vec<MemoryRange>)],
+    after: &mut [Vec<MemoryRange>],
+    before: &[Vec<MemoryRange>],
     held: &dyn Fn(&Address) -> bool,
 ) {
-    for ((_, after), (_, before)) in after.iter_mut().zip(before) {
+    for (after, before) in after.iter_mut().zip(before) {
         for (after, before) in after.iter_mut().zip(before) {
             let (now, then) = (after.base(), before.base());
             if let (AddressBase::Load(load), AddressBase::Load(earlier)) = (&now.base, &then.base)
@@ -9676,24 +9910,43 @@ fn settle_loaded_ranges(
 }
 
 /// The memory `interface` hands its caller through `produces` clauses, with
-/// the clauses' current arguments read at `state`, clause by clause: whether
-/// the clause is a plain range, and the ranges it names. A clause with no
-/// footprint here gives the unnamed one. Null and string literals are left
-/// out, since nothing ever changes there.
+/// the clauses' current arguments read at `state`, clause by clause. The named
+/// resources it borrows and hands back are included, since the pointers in
+/// their bodies may have changed. A clause with no footprint here gives the
+/// unnamed one. Null and string literals are left out, since nothing ever
+/// changes there.
 pub(in crate::kernel) fn produced_memory_ranges(
     entry: &ExecutionState,
     state: &ExecutionState,
     interface: &FunctionContractInterface,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<(bool, Vec<MemoryRange>)>> {
+) -> ExecutionResult<Vec<Vec<MemoryRange>>> {
     // The callee showed the clauses it produces.
     let established = assumptions.clone().assume_entry_clause_spans();
     let mut clauses = Vec::new();
+    // A resource lent for the call keeps the fields the contract says it
+    // does, so its body may name the same places after the call as before.
+    let unchanged = interface
+        .contract_ensures_with_identities()
+        .filter_map(|marked| {
+            crate::instrumentation::record_deterministic_work(1);
+            unchanged_field_ensure(marked.ensure)
+        })
+        .collect::<BTreeSet<_>>();
     for clause in interface.resource_ensures() {
         crate::instrumentation::record_deterministic_work(1);
-        if clause.role() != ResourceTransferRole::Produce
-            || clause.intact_transfer
+        // A contract that lists its writes says itself what a lent resource
+        // may lose.
+        let returned = interface.resource_derived_mutable_frame()
+            && clause.role() == ResourceTransferRole::Borrow
+            && matches!(
+                clause.term(),
+                ResourceTerm::Composite { .. } | ResourceTerm::Instance { .. }
+            );
+        if !(clause.role() == ResourceTransferRole::Produce || returned)
+            // The contract promises that the call left these contents alone.
+            || clause.intact_transfer.is_some()
             || !matches!(
                 clause.term(),
                 ResourceTerm::Memory(_)
@@ -9722,15 +9975,29 @@ pub(in crate::kernel) fn produced_memory_ranges(
                 assumptions,
             );
             match fact.resource() {
-                Resource::Composite { name, arguments } if instance.is_some() => {
-                    derivation.derive_undecided_instance(name, arguments.native_values().to_vec())
-                }
+                Resource::Composite { name, arguments } if instance.is_some() => derivation
+                    .derive_instance_with_fields(
+                        name,
+                        arguments.native_values().to_vec(),
+                        |index| {
+                            let identity = clause.instance_identity().filter(|_| returned)?;
+                            unchanged
+                                .contains(&(InstanceRef::from(identity), index))
+                                .then(|| {
+                                    entry
+                                        .owned_resource_instance(identity)?
+                                        .fields()
+                                        .get(index)
+                                        .map(ResourceFieldValue::into_native)
+                                })
+                                .flatten()
+                        },
+                    ),
                 _ => derivation.derive(&fact),
             }
         });
         let footprint = footprint.unwrap_or_else(|| vec![MemoryRange::unnamed_footprint()]);
-        clauses.push((
-            matches!(clause.term(), ResourceTerm::Memory(_)),
+        clauses.push(
             footprint
                 .into_iter()
                 .filter(|range| {
@@ -9738,11 +10005,13 @@ pub(in crate::kernel) fn produced_memory_ranges(
                         && !matches!(range.base().base, AddressBase::StringLiteral { .. })
                 })
                 .collect(),
-        ));
+        );
     }
     Ok(clauses)
 }
 
+/// Retain the checked residual and share the definition table. An access
+/// chooses a folded owner by address before its argument-direct body opens.
 pub(super) fn call_kept_ownership(
     residual: &ResourceContext,
     definitions: &Arc<[CompositeResourceDefinition]>,
@@ -10224,18 +10493,20 @@ impl<'a> OwnedFootprintDerivation<'a> {
         self.finish()
     }
 
-    /// The footprint of an instance of `name` whose fields are not known.
-    fn derive_undecided_instance(
+    /// The footprint of an instance of `name`, given the fields that `known`
+    /// has a value for.
+    fn derive_instance_with_fields(
         mut self,
         name: &str,
         arguments: Vec<AlgebraicValue>,
+        known: impl Fn(usize) -> Option<AlgebraicValue>,
     ) -> Option<Vec<MemoryRange>> {
         let definition = self.definition(name)?;
         let fields = definition.instance_schema.as_ref()?.fields().len();
         self.pending.push(OwnedFootprintTask::Instance {
             definition,
             arguments,
-            fields: vec![None; fields],
+            fields: (0..fields).map(known).collect(),
         });
         self.finish()
     }
@@ -10866,6 +11137,15 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
     }))
 }
 
+/// Why a function's loop frames could not be read off its entry clauses.
+#[derive(Debug)]
+pub struct LoopFrameRefusal {
+    pub message: String,
+    /// The contract states a clause that cannot be evaluated at entry, so
+    /// the refusal is the contract's and not an internal failure.
+    pub contract: bool,
+}
+
 /// Establish the inherited loop frame from the one checked entry transition.
 /// The source segments remain attached for diagnostics, but loop execution
 /// consumes these fixed ranges thereafter. In particular, a pointer field
@@ -10875,7 +11155,7 @@ pub fn establish_resource_derived_loop_frames(
     entry: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<ProgramFunction, String>> {
+) -> ExecutionResult<Result<ProgramFunction, LoopFrameRefusal>> {
     if !function.resource_derived_mutable_frame() {
         return Ok(Ok(function));
     }
@@ -10891,23 +11171,49 @@ pub fn establish_resource_derived_loop_frames(
     )? {
         Ok(assumptions) => assumptions,
         Err(error) => {
-            return Ok(Err(format!(
-                "could not evaluate resource quantities: {error}"
-            )));
+            return Ok(Err(LoopFrameRefusal {
+                message: format!("could not evaluate resource quantities: {error}"),
+                contract: false,
+            }));
         }
     };
     for proposition in quantity_assumptions {
         transition_assumptions = transition_assumptions.assume_proposition(proposition);
     }
+    // Evaluated here rather than by the projection, which reports only a
+    // message: a clause the contract itself cannot state is the contract's
+    // error.
+    let transition = match evaluate_function_resource_context_with_metadata(
+        entry,
+        function.contract_interface().resource_requires(),
+        function
+            .contract_interface()
+            .composite_resource_definitions(),
+        &transition_assumptions,
+        budget,
+    )? {
+        Ok((_, checked)) => checked,
+        Err(error) => {
+            return Ok(Err(LoopFrameRefusal {
+                message: format!("could not evaluate resource transition: {error}"),
+                contract: error.is_contract_entry_resource_error(),
+            }));
+        }
+    };
     let projection = match project_contract_memory_effects(
         entry,
         function.contract_interface(),
-        None,
+        Some(&transition),
         &transition_assumptions,
         budget,
     )? {
         Ok(projection) => projection,
-        Err(message) => return Ok(Err(message)),
+        Err(message) => {
+            return Ok(Err(LoopFrameRefusal {
+                message,
+                contract: false,
+            }));
+        }
     };
     fn rewrite(statement: &mut ProgramStatement, ranges: &[MemoryRange]) {
         match statement {
@@ -11127,7 +11433,90 @@ fn add_verified_function_ensure_facts(
         EnsureLowering::Whole,
         effective_assumptions,
         budget,
-    )
+    )?;
+    Ok(())
+}
+
+/// An ensure about the caller's values and memory alone, so it can be stated
+/// before the call's outputs exist. One that observes a named resource, a
+/// count or a lock cannot. An implication places memory only where its premise
+/// is known.
+fn ensure_reads_no_resource(ensure: &SpecProposition) -> bool {
+    spec_tree_all(SpecNode::Proposition(ensure), |node| {
+        crate::instrumentation::record_deterministic_work(1);
+        let observes_resource = match node {
+            SpecNode::Proposition(proposition) => matches!(
+                proposition,
+                SpecProposition::MutexHeld(_)
+                    | SpecProposition::ResourceViewable { .. }
+                    | SpecProposition::ResourceContains { .. }
+                    | SpecProposition::Predicate {
+                        resource_state_dependent: true,
+                        ..
+                    }
+            ),
+            SpecNode::Expression(expression) => matches!(
+                expression,
+                SpecExpression::ResourceField { .. } | SpecExpression::CountedResourceCount { .. }
+            ),
+            SpecNode::Integer(value) => matches!(value, SpecIntegerExpression::ResourceField(_)),
+            SpecNode::Algebraic(value) => {
+                matches!(value.node, SpecAlgebraicExpressionNode::ResourceField(_))
+            }
+            _ => false,
+        };
+        if observes_resource {
+            Visit::Stop(())
+        } else {
+            Visit::Descend
+        }
+    })
+}
+
+/// The field of a named resource an ensure says is what it was before the
+/// call: `r.f == old(r.f)`, written either way round.
+fn unchanged_field_ensure(ensure: &SpecProposition) -> Option<(InstanceRef, usize)> {
+    let (left, right) = match ensure {
+        SpecProposition::Comparison {
+            left:
+                SpecExpression::ResourceField {
+                    projection: left,
+                    program_type,
+                },
+            operator: ComparisonOperator::Equal,
+            right:
+                SpecExpression::ResourceField {
+                    projection: right, ..
+                },
+            // Equal floating-point values can still differ (`0.0 == -0.0`).
+        } if !matches!(program_type, &ProgramType::Float32 | &ProgramType::Float64) => {
+            (left, right)
+        }
+        SpecProposition::IntegerComparison {
+            left: SpecIntegerExpression::ResourceField(left),
+            operator: IntegerComparisonOperator::Equal,
+            right: SpecIntegerExpression::ResourceField(right),
+        } => (left, right),
+        SpecProposition::AlgebraicComparison {
+            left,
+            equal: true,
+            right,
+        } => match (&left.node, &right.node) {
+            (
+                SpecAlgebraicExpressionNode::ResourceField(left),
+                SpecAlgebraicExpressionNode::ResourceField(right),
+            ) => (left, right),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (left.at_entry != right.at_entry
+        && left.identity == right.identity
+        && left.field_index == right.field_index
+        && left.field_index != ResourceFieldProjection::WITNESS
+        && left.children.is_empty()
+        && right.children.is_empty())
+    .then_some((left.identity, left.field_index))
 }
 
 fn return_coordinate_ensure(ensure: &SpecProposition) -> bool {
@@ -11324,10 +11713,10 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     lowering: EnsureLowering,
     effective_assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<()> {
+) -> ExecutionResult<(PureFactContext, usize)> {
     let mut ensures = ensures.peekable();
     if ensures.peek().is_none() {
-        return Ok(());
+        return Ok((effective_assumptions.clone(), 0));
     }
     // Every ensure is lowered under the call's context plus the facts
     // published so far, the earlier ensures' among them. Build that context
@@ -11351,6 +11740,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     let entry_contract_state = opened_entry_state.as_ref().unwrap_or(entry_contract_state);
     let mut ensure_assumptions =
         assumptions_with_path_context(effective_assumptions, facts, obligations);
+    let mut admitted = facts.len();
     while let Some(crate::kernel::primitives::MarkedEnsure {
         ensure,
         identity: registered_identity,
@@ -11512,9 +11902,10 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
                 ensure_assumptions =
                     ensure_assumptions.assume_proposition(fact.proposition().clone());
             }
+            admitted = facts.len();
         }
     }
-    Ok(())
+    Ok((ensure_assumptions, admitted))
 }
 
 /// No fixture in either harness reaches the refutation below; the kernel
@@ -15061,6 +15452,7 @@ fn initialize_produced_memory(
     let mut symbolic_initialized_bytes = Vec::new();
     // Every range whose initialization this sets, conservatively.
     let mut produced_ranges = Vec::new();
+    let mut unwritten_starts = Vec::new();
     // Unwritten ranges first: one of unknown length also drops what a written
     // clause of the same call establishes past its end.
     for resource in [true, false].into_iter().flat_map(|unwritten| {
@@ -15117,10 +15509,12 @@ fn initialize_produced_memory(
         // Mark the same checked bytes at their unique concrete storage
         // anchor, so a descriptor-held alias initializes the original object.
         // This is one indexed address-class lookup, never an alias search.
-        let start = assumptions
-            .equality_graph
-            .storage_address(&range.start_pointer());
+        let storage_address = |at: &Address| assumptions.equality_graph.storage_address(at);
+        let start = storage_address(&range.start_pointer());
         if segment.is_uninitialized() {
+            let effect = byte_span
+                .is_none()
+                .then(|| intern_derivation_base(&mut memory));
             // The evidence may sit under any address stated equal to it.
             let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
             let spellings = unwritten_overlap::spellings_on_its_line(&start, assumptions);
@@ -15140,16 +15534,56 @@ fn initialize_produced_memory(
                         .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
                     for spelling in unwritten_overlap::spellings_on_its_line(&taken, assumptions) {
                         memory = memory.without_written_record(&spelling, span);
+                        // The record of a value of unknown size covers only its
+                        // first bytes, so the others it lost are named.
+                        if memory.is_in_whole_value_block(&spelling) {
+                            memory = memory.with_uninitialized_object(spelling, span);
+                        }
                     }
                 }
             }
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
             }
-            memory = memory.with_uninitialized_object(start, span);
+            // Bytes of the clause that left the object unwritten change nothing
+            // of what its record says.
+            if byte_span.is_none()
+                && !post_state
+                    .resources()
+                    .unwritten_clause_supplies(&start, range, assumptions)
+            {
+                unwritten_starts.push(start.clone());
+            }
+            let dropped = DroppedBytes {
+                size: byte_span
+                    .or_else(|| {
+                        let (first, end) = unwritten_overlap::byte_bounds(range, assumptions)?;
+                        u32::try_from(end.checked_sub(first)?).ok()
+                    })
+                    .unwrap_or(span),
+                range: byte_span.is_none().then(|| range.clone()),
+            };
+            memory = memory.with_dropped_object(start, span, dropped);
+            // The call's effect wrote these bytes; leaving them unwritten
+            // changes the value of no others.
+            if let Some(base) = effect
+                && !memory.same_storage_roots(base.memory())
+            {
+                record_memory_derivation(&mut memory, MemoryDerivation::CellsForgotten { base });
+            }
             continue;
         }
         let Some(byte_span) = byte_span else {
+            // All that a clause left unwritten was written, whatever its length.
+            let spelled = unwritten_overlap::base_spellings(&start, assumptions);
+            for object in spelled.into_iter().chain([storage_address(range.base())]) {
+                if segment.value_runs().is_none()
+                    && !unwritten_starts.contains(&object)
+                    && post_state.resources().is_unwritten_clause(&object, range)
+                {
+                    memory = memory.without_uninitialized_object(&object);
+                }
+            }
             if let Some(padding) = segment.padding() {
                 memory = memory.with_object_padding(&start, None, padding);
             }
@@ -15199,6 +15633,7 @@ fn initialize_produced_memory(
     // effects; the call's exit takes both, and the produced words' equations
     // are made there.
     post_state.stage_memory(memory);
+    post_state.record_unwritten_holdings(unwritten_starts);
     Ok(Ok((
         symbolic_initialized_bytes,
         word_outputs,
@@ -16018,7 +16453,8 @@ fn evaluate_contract_return_resources(
                 .view_source
                 .map(|source| match source {
                     ResourceViewSource::Covered(index) => ReturnedBorrowSource::Input(index),
-                    ResourceViewSource::Projection(index) => {
+                    ResourceViewSource::Projection(index)
+                    | ResourceViewSource::ForwardedProjection(index) => {
                         ReturnedBorrowSource::Projection(index)
                     }
                 })
@@ -22600,7 +23036,11 @@ fn resolve_retained_aggregate_fields(
                     name,
                     SpecExpression::PointerOffset {
                         pointer: Box::new(pointer),
-                        elements: Box::new(SpecExpression::value(int32(bytes))),
+                        elements: Box::new(if i32::try_from(bytes).is_ok() {
+                            SpecExpression::value(int32(bytes))
+                        } else {
+                            SpecExpression::uint64_literal(u64::from(bytes))
+                        }),
                         byte_width: 1,
                     },
                 ))
@@ -25068,6 +25508,8 @@ fn function_outcome_from_body_with_resource_transfer(
         Ok(None) => {}
     }
 
+    // What the body left unwritten is judged by what it held then.
+    let return_resources = return_resources.keeping_unwritten_holdings_of(&state.resources);
     let mut return_state =
         caller_state
             .clone()
@@ -26360,7 +26802,12 @@ mod unwritten_overlap;
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
 pub(in crate::kernel) use call_initialization::opened_padding;
-pub use call_initialization::{memory_range_is_initialized, returned_range_is_initialized};
+pub use call_initialization::{
+    borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
+};
+pub(super) use call_initialization::{
+    dropped_memory_is_written_again, without_drops_written_again,
+};
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
     cell_is_unwritten_through_an_alias, loop_body_loses_written_padding, padded_object_spellings,

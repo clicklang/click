@@ -1075,6 +1075,18 @@ numbers. Two fields of one object are apart by the layout whatever their
 offsets, and each lies inside the object's bytes; a claim that such a size
 or offset is one number does not hold for every `T`.
 
+A call through `Keep<i32>` may run a generic implementation, so one
+answers to the instance blocks too: at each instance of the trait the crate
+names and the implementation covers, its contract, read at the instance's
+types, must imply that instance's interface. A block for `Keep<i32>` may add
+`requires`, and promises that repeat the generic contract's or are one
+comparison it decides, `result <= x` from `result == x`. Others are refused
+even when they follow, such as an `or`, an `implies`, a quantifier or
+arithmetic that relates `result` to `x`: write the promise in the
+implementation's own contract, if it holds for every `T`, or write a concrete
+implementation
+(`charon_generic_implementations_refine_each_instance_block`).
+
 A generic trait's object may carry state, as any trait's does (below). Its
 object is a generic resource of the trait's type parameters,
 `bags::Bag::object<T>`, whose fields are the generic block's functions:
@@ -2319,8 +2331,17 @@ yet and states its own. For a box, `Box<u32>(v)`. For an
 unbounded type parameter it is an opaque resource named by the parameter,
 `T(x)`, which only contracts move: a by-value parameter `x: T` consumes
 `T(x)` from its caller, and a result `-> T` produces `T(result)`, with no
-clause written. Click names a type parameter by its name, so a name is `Copy`
-in every function of a sidecar or in none.
+clause written.
+
+Each function or `impl` declares its own type parameters. The methods of
+`impl<T: Copy> Wrap<T>` inherit its bound. In the same sidecar,
+`duplicate<T: Copy>` writes `x` to an output cell and returns `x`, while
+`discard<T>` consumes `T(x)`. The two functions can appear in either order.
+The compiler's bounds determine what a value owns. A sidecar cannot add
+`Copy` to an unbounded parameter. When `through_box<T: Copy>` calls
+`boxed<T>`, the result owns the allocation and cell. The same generic
+`boxed` body also transfers the payload's resources at owning types.
+
 [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.click)
 verifies `fn boxed<T>(x: T) -> Box<T>` and `fn unboxed<T>(b: Box<T>) -> T`
 for an unbounded `T`, the box holding `T(x)` and `unboxed` returning `*b` with
@@ -2631,7 +2652,9 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 A box can hold a record with a `Drop` implementation, as in `latched`
 above. Import refuses a struct that has both its own `Drop` implementation
 and compiler-generated drop glue for its fields
-("destructor of a struct holding a box").
+("destructor of a struct holding a box"). A struct with its own `Drop`
+that holds a vector is refused too ("destructor of a struct holding a
+vector").
 
 ## Option values
 
@@ -2816,6 +2839,16 @@ entry and exit values. An explicit resource clause for a parameter
 replaces its defaults. In particular, `owns *v;` alone covers the vector
 header. Indexing, pushing and popping also require access to the buffer.
 
+A struct owns the vectors in its fields, `Vec<T>`, `Option<Vec<T>>` or a
+`Result` of one: `m::Log(log)` is `Vec<u32>(log.entries)`. A by-value struct
+parameter consumes it, a struct result produces it, and dropping the struct,
+at the end of its scope or by `drop`, is a call of `mem::drop<m::Log>` that consumes it. A struct whose field is
+built as `Some(v)` holds the option's resource, so a proof folds
+`Option<Vec<u32>>(Option<Vec<u32>>::Some(v))` before the drop, and a
+`Result` field's likewise. In
+[`design/charon-trial/struct-vectors`](https://github.com/clicklang/click/blob/master/design/charon-trial/struct-vectors/logs.click),
+`left` moves one vector out of a struct of two and drops the other.
+
 - `Vec::new()` and `Vec::with_capacity(n)` produce an empty vector.
 - `v.push(x)` moves `T(x)` into the vector. The old vector owner is
   consumed and the extended vector owner returned. The length must be
@@ -2850,6 +2883,37 @@ arm drops the old payload and puts `x` in the same box. The `None`
 arm drops the unused `x`. Both arms preserve the option in the slot.
 When the Rust expression leaves the reference unnamed, the proof can
 bind the index call's result with `let { result: slot } = step();`.
+In the `Some` arm of `update`, `call(2)` returns the loan. The proof
+uses `have at(call(2).effect, exact(*p)) == x;` to name the payload
+read in the final `match`. A plain `*p` can already reduce to `x`,
+leaving only `x == x` for the match to use.
+
+`update_boxed` calls `update` with `T = Box<u32>`. The caller consumes
+`Box<u32>(x)` in either arm. Before the call, it unfolds this resource
+to show that the allocation is separate from the vector header. That
+[separation](tactics/index.md#preservation) lets the proof identify the
+header at exit with the header returned at the call's effect.
+
+The record examples in the same fixture exercise both kinds of loan.
+`read_right` copies one field through `&v[i]`. In
+`match old(v[i]) { Option::Some(p) => (result == old(p.right)), ... }`,
+the declared result of `vec::get<T>` supplies the element type, so the
+arm reads `right` at its offset in `Pair`. In `write_right`, the binding
+from `&mut v[i]` permits a store to `b.right`. The proof keeps `b.left`,
+the box pointer and every other slot unchanged. Neither field access
+requires `Pair: Copy`.
+
+For the call's separation facts, `memory((&p.left)[0..1])` names the
+bytes of one field value. This also works when `memory(p.left)` includes
+padding up to the next field. The same proof works if Rust reorders
+the fields, since their offsets come from the captured layout.
+
+`replace_marker` calls `inline_read` and then `update` on the same slot.
+The first call reborrows the mutable vector as shared. Its borrow ends
+before the second call, even when the copied argument is a zero-sized
+record. Expansion spells the value of this fieldless record as
+`borrowed_vectors::Marker {}`. A record with fields still requires each
+field exactly once.
 
 The importer saves the evaluated arguments and result of the index
 call. It invokes the library's `on_expiry` contract
@@ -2869,10 +2933,8 @@ including on a branch that skips the final access. In `replace_word`,
 the last read through `&v[i][j]` ends both shared loans. The function
 can then write through `&mut v[i][j]` and return the value it read.
 
-These loans are local to a function. Returning a thin reference from a
-user function, carrying a loan across a loop header, or selecting a
-reference from multiple loan origins is outside this importer fragment.
-The existing element type restriction still applies. The importer accepts
+An indexing function can [return its loan](#returning-a-borrowed-element)
+to its caller. The element type restriction still applies. The importer accepts
 type parameters, scalars, boxes and supported algebraic values as direct
 elements. It cannot import a vector of a concrete record type.
 
@@ -2909,6 +2971,51 @@ remains available as `old(v)` in the proof. `twice<C: Copy>` can push
 the same element twice, including a zero-sized `Marker`. An unconstrained
 `T` requires its owner on each push. Borrowing a backing slice, iteration
 and arbitrary element layouts remain outside this interface.
+
+### Returning a borrowed element
+
+Both [Rust getters](https://github.com/clicklang/click/blob/master/design/charon-trial/returned-elements/slots.rs)
+take an index `i: usize`. Their [checked contracts](https://github.com/clicklang/click/blob/master/design/charon-trial/returned-elements/slots.click)
+state `requires i < v.len();` and describe the value the caller can
+read through `result` at return.
+
+| Getter | Vector parameter | Returned expression | Postcondition |
+| --- | --- | --- | --- |
+| `element<T>` | `v: &Vec<T>` | `&v[i]` of type `&T` | `ensures *result == v[i];` |
+| `element_mut<T>` | `v: &mut Vec<T>` | `&mut v[i]` of type `&mut T` | `ensures *result == old(v[i]);` |
+
+Click derives the resource clauses from the [indexing
+interface](library/index.md#vect-methods). The getter proves its bounds,
+value claims and returned resources. An explicit resource clause for
+the borrowed vector or the result replaces the loan defaults. A clause
+for another parameter leaves them in place.
+
+The loan survives the getter's return. The caller can pass on the same
+reference, reborrow it or use it locally. Click saves the actual vector,
+index and pointer at the call and ends the loan on each path after its
+last use. For a mutable loan, the vector then contains the slot's final
+value at the saved index. A write to the caller's index variable cannot
+redirect that write-back.
+
+In the fixture, `read` observes the box in a shared
+`&Option<Box<C>>` and copies its payload. `take` calls
+`element_mut(v, i).take()` on a `Vec<Option<Box<T>>>`. It returns
+`old(v[i])` with its owner, leaves `None` in that slot and preserves the
+length and every other slot. `extract` takes a boxed value through a
+second getter, reuses and drops the vector and recovers the original
+payload. A getter that writes before returning must prove the value
+it leaves in the slot. In `touch` the box pointer stays the same while
+the payload changes to `7`.
+
+The return must trace to a single indexing call, possibly through
+named references, whole-place reborrows and other getters. Each call
+in the chain passes parameters or literal `usize` values. A wrapper can
+reorder its inputs or fix an index, as in `first_mut`. The importer
+refuses a computed index inside the getter, a choice of loan origins,
+a recursive chain or a loan carried across a loop header. A caller can
+compute the index before passing it to the getter. In `take_next`, the
+caller passes `i + 1` to `slot_mut` on a `Vec<Option<Box<u32>>>`. Taking
+that option clears the next slot and leaves `v[i]` unchanged.
 
 ## Tuples
 
@@ -3028,8 +3135,9 @@ can stay live across a call
 (`design/charon-trial/gate-fixtures/reference-across-call`).
 Rustc checks when the parent may be reused. For a [vector element](#vec-values),
 Click also tracks the last use on each path so the library's expiry
-contract can return the slot to the vector. These loans stay within
-one function and cannot cross a loop header.
+contract can return the slot to the vector. A [returned
+element](#returning-a-borrowed-element) transfers this obligation to
+the caller. A live loan cannot cross a loop header.
 
 The trusted boundary includes the pinned compiler, exporter, semantic artifact,
 and its translator. The lock detects stale or changed inputs; it is not an

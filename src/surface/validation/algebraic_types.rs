@@ -1726,17 +1726,14 @@ impl AlgebraicValidator<'_> {
             } => {
                 self.expression(start, variables)?;
                 self.expression(end, variables)?;
-                // The variable has the bounds' type: `(0u64..n)` ranges over
-                // `uint64`, `(0..n)` over `int32`.
-                let mut item_type = InterfaceType::Int32;
-                for bound in [start, end] {
-                    if let Some(ClickType::Program(bound_type)) =
-                        variables.argument_type(bound, self.click_functions, context)?
-                        && bound_type != InterfaceType::Int32
-                    {
-                        item_type = bound_type;
-                    }
-                }
+                let bound = |bound| {
+                    Ok::<_, ClickError>(
+                        variables
+                            .argument_type(bound, self.click_functions, context)?
+                            .and_then(|ty| ty.interface_type()),
+                    )
+                };
+                let item_type = integer_inference::range_item_type(bound(start)?, bound(end)?);
                 let scope = variables.scope();
                 variables.insert(item, item_type);
                 let result = self.proposition(body, variables);
@@ -2204,8 +2201,18 @@ impl AlgebraicValidator<'_> {
             variables.end(scope);
             if let (Some(expected), Some(actual)) = (&result_type, &arm_type) {
                 let compatible = match (expected, actual) {
+                    // A `match` converts no arm, so two integer types are
+                    // incompatible in either order.
                     (ClickType::Program(expected), ClickType::Program(actual)) => {
-                        click_types_compatible(*actual, *expected)
+                        let integer = |ty: &InterfaceType| {
+                            crate::kernel::MachineIntegerType::from_program_type(
+                                ty.to_kernel_type(),
+                            )
+                        };
+                        match (integer(expected), integer(actual)) {
+                            (Some(expected), Some(actual)) => expected == actual,
+                            _ => click_types_compatible(*actual, *expected),
+                        }
                     }
                     _ => expected == actual,
                 };
@@ -3005,6 +3012,16 @@ fn generic_click_types_compatible(actual: &ClickType, expected: &ClickType) -> b
         (ClickType::Program(actual), ClickType::Program(expected)) => {
             click_types_compatible(*actual, *expected)
         }
+        // A value read through `T*` has the program carrier of `T`; a written
+        // `T` is the lexical parameter. Both are the declaration's one `T`.
+        (
+            ClickType::Program(InterfaceType::Parameter(element)),
+            ClickType::Parameter(parameter),
+        )
+        | (
+            ClickType::Parameter(parameter),
+            ClickType::Program(InterfaceType::Parameter(element)),
+        ) => element.is_type_parameter() && element.name() == parameter,
         _ => actual == expected,
     }
 }

@@ -192,20 +192,20 @@ uint8 utf16_literal_to_utf8(const uint8 * const input_pointer, const uint8 * con
     let c = pair_code(v, w);
     ensures 56320 <= v and v <= 57343 implies result == 0;
     ensures (v < 55296 or 57343 < v) implies result == 6;
-    ensures v < 128 implies output_pointer[0] == out + 1u64 and to_integer((let written: uint8* = out; written[0])) == v;
+    ensures v < 128 implies output_pointer[0] == out + 1u64 and defined((let written: uint8* = out; written[0])) and to_integer((let written: uint8* = out; written[0])) == v;
     ensures 128 <= v and v < 2048 implies output_pointer[0] == out + 2u64
-        and to_integer((let written: uint8* = out; written[0])) == 192 + truncating_quotient(v, 64) and to_integer((let written: uint8* = out; written[1])) == 128 + truncating_remainder(v, 64);
+        and defined((let written: uint8* = out; written[0])) and to_integer((let written: uint8* = out; written[0])) == 192 + truncating_quotient(v, 64) and defined((let written: uint8* = out; written[1])) and to_integer((let written: uint8* = out; written[1])) == 128 + truncating_remainder(v, 64);
     ensures 2048 <= v and (v < 55296 or 57343 < v) implies output_pointer[0] == out + 3u64
-        and to_integer((let written: uint8* = out; written[0])) == 224 + truncating_quotient(v, 4096) and to_integer((let written: uint8* = out; written[1])) == 128 + truncating_remainder(truncating_quotient(v, 64), 64)
-        and to_integer((let written: uint8* = out; written[2])) == 128 + truncating_remainder(v, 64);
+        and defined((let written: uint8* = out; written[0])) and to_integer((let written: uint8* = out; written[0])) == 224 + truncating_quotient(v, 4096) and defined((let written: uint8* = out; written[1])) and to_integer((let written: uint8* = out; written[1])) == 128 + truncating_remainder(truncating_quotient(v, 64), 64)
+        and defined((let written: uint8* = out; written[2])) and to_integer((let written: uint8* = out; written[2])) == 128 + truncating_remainder(v, 64);
     ensures 55296 <= v and v <= 56319 and n < 12 implies result == 0;
     ensures 55296 <= v and v <= 56319 and 12 <= n and not (old(input_pointer[6]) == 92u8 and old(input_pointer[7]) == 117u8 and 56320 <= w and w <= 57343) implies result == 0;
     ensures 55296 <= v and v <= 56319 and 12 <= n and old(input_pointer[6]) == 92u8 and old(input_pointer[7]) == 117u8 and 56320 <= w and w <= 57343 implies result == 12
         and output_pointer[0] == out + 4u64
-        and to_integer((let written: uint8* = out; written[0])) == 240 + truncating_quotient(c, 262144)
-        and to_integer((let written: uint8* = out; written[1])) == 128 + truncating_remainder(truncating_quotient(c, 4096), 64)
-        and to_integer((let written: uint8* = out; written[2])) == 128 + truncating_remainder(truncating_quotient(c, 64), 64)
-        and to_integer((let written: uint8* = out; written[3])) == 128 + truncating_remainder(c, 64);
+        and defined((let written: uint8* = out; written[0])) and to_integer((let written: uint8* = out; written[0])) == 240 + truncating_quotient(c, 262144)
+        and defined((let written: uint8* = out; written[1])) and to_integer((let written: uint8* = out; written[1])) == 128 + truncating_remainder(truncating_quotient(c, 4096), 64)
+        and defined((let written: uint8* = out; written[2])) and to_integer((let written: uint8* = out; written[2])) == 128 + truncating_remainder(truncating_quotient(c, 64), 64)
+        and defined((let written: uint8* = out; written[3])) and to_integer((let written: uint8* = out; written[3])) == 128 + truncating_remainder(c, 64);
 } by {
     have viewable(memory(input_pointer[0u64..(input_end - input_pointer) as uint64])) by { observe(input_pointer[0u64..(input_end - input_pointer) as uint64]); }
     have 6u64 <= ((input_end - input_pointer) as uint64) by { close(); }

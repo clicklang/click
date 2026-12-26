@@ -501,7 +501,8 @@ pub(in crate::surface) fn initial_call_state(
     // a second pointer from the raw memory-load term for the pointer slot.
     let memory =
         materialize_symbolic_access_resource_cells(memory, &state, requires, parameter_binding)?;
-    let memory = mark_uninitialized_resource_memory(memory, &state, requires, parameter_binding)?;
+    let (memory, unplaced_padding) =
+        mark_uninitialized_resource_memory(memory, &state, requires, parameter_binding)?;
     let state = state.with_function_entry_memory(memory);
     // Resource endpoints are named under the entry's declared pure premises.
     // Calls still discharge these requirements before transferring ownership.
@@ -513,15 +514,30 @@ pub(in crate::surface) fn initial_call_state(
     );
     let entry_assumptions =
         crate::surface::verification::assumptions_from_propositions(&entry_propositions);
-    let resources = resource_context_from_requirements(
+    let mut opened_padding = Vec::new();
+    let resources = resource_context_visiting_clauses(
         requires,
         parameter_binding,
         &state,
         &entry_assumptions,
         Some(spec_definitions),
+        |index, facts| {
+            // One fact for each segment of a memory clause.
+            for (fact, padding) in facts
+                .iter()
+                .zip(unplaced_padding.get(&index).into_iter().flatten())
+            {
+                if let (Some(range), Some(padding)) = (fact.memory_range(), padding) {
+                    opened_padding.push((range.clone(), padding.clone()));
+                }
+            }
+        },
     )?;
+    let state = state.with_clause_padding(&opened_padding, &entry_assumptions);
     let mut state = crate::kernel::execution_state_with_assumed_mutex_inputs(
-        state.with_resource_context(resources),
+        state
+            .with_resource_context(resources)
+            .recording_unwritten_holdings(),
     );
     if !aggregate_parameters.is_empty() {
         state = crate::kernel::with_resource_keyed_aggregate_proof_inputs(state, function);
@@ -870,18 +886,27 @@ fn materialize_symbolic_access_resource_cells(
     Ok(memory)
 }
 
+/// The padding of each requirement's segments whose objects have no place yet.
+type UnplacedPadding = BTreeMap<usize, Vec<Option<crate::kernel::ObjectPadding>>>;
+
 /// An uninitialized ownership clause or view holds bytes the caller makes no claim to have
 /// initialized, so the proof starts with them unwritten: a read needs a store
 /// or `defined` evidence first, as for a fresh local.
+///
+/// A clause such as `owns o[k][0..1]` names its object by a cell only the
+/// entry's facts allow it to read, so its place is not known yet. Its padding
+/// is returned by the requirement's index, one entry for each segment, to be
+/// marked where the clause itself is lowered.
 fn mark_uninitialized_resource_memory(
     mut memory: SymbolicMemory,
     state: &ExecutionState,
     requires: &[Requirement],
     parameter_binding: ParameterBinding<'_>,
-) -> Result<SymbolicMemory, ClickError> {
+) -> Result<(SymbolicMemory, UnplacedPadding), ClickError> {
     let mut entry_frame = ExecutionState::new();
     entry_frame.keep_memory_of(state);
-    for requirement in requires {
+    let mut unplaced = UnplacedPadding::new();
+    for (index, requirement) in requires.iter().enumerate() {
         let Requirement::Resource(resource) = requirement else {
             continue;
         };
@@ -892,7 +917,7 @@ fn mark_uninitialized_resource_memory(
             ResourceClause::MemoryAggregate { segments, .. } => segments,
             _ => continue,
         };
-        for segment in segments {
+        for (position, segment) in segments.iter().enumerate() {
             if !segment.is_uninitialized() {
                 let Some(padding) = contract_segment_padding(segment) else {
                     continue;
@@ -902,13 +927,18 @@ fn mark_uninitialized_resource_memory(
                     .with_function_entry_memory(memory.clone());
                 memory = match evaluate_requirement_segment(parameter_binding, &state, segment) {
                     Ok(evaluated) => memory.with_range_padding(&evaluated.range, &padding),
-                    // Wide bounds: every object from the base on. A clause
-                    // whose base has no value here is refused below.
+                    // Wide bounds: every object from the base on.
                     Err(_) => {
                         match evaluate_requirement_segment_base(parameter_binding, &state, segment)
                         {
                             Ok(base) => memory.with_object_padding(&base, None, &padding),
-                            Err(_) => continue,
+                            Err(_) => {
+                                unplaced
+                                    .entry(index)
+                                    .or_insert_with(|| vec![None; segments.len()])[position] =
+                                    Some(padding);
+                                continue;
+                            }
                         }
                     }
                 };
@@ -946,23 +976,28 @@ fn mark_uninitialized_resource_memory(
                         (start, span)
                     }
                     // Wide bounds, such as `buffer[0..size]` with a `uint64`
-                    // size: mark from the base, which covers the segment.
+                    // size: mark from the start, or from the base, which covers
+                    // the segment.
                     Err(_) => {
-                        let base =
-                            evaluate_requirement_segment_base(parameter_binding, &state, segment)
-                                .map_err(|message| {
-                                ClickError::new(format!(
-                                    "could not lower `{}`: {message}",
-                                    crate::surface::diagnostics::describe_contract_segment(segment)
-                                ))
-                            })?;
-                        (base, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
+                        let start = evaluate_requirement_segment_start(
+                            parameter_binding,
+                            &state,
+                            segment,
+                            element_width,
+                        )
+                        .map_err(|message| {
+                            ClickError::new(format!(
+                                "could not lower `{}`: {message}",
+                                crate::surface::diagnostics::describe_contract_segment(segment)
+                            ))
+                        })?;
+                        (start, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
                     }
                 };
             memory = memory.with_uninitialized_object(start, span);
         }
     }
-    Ok(memory)
+    Ok((memory, unplaced))
 }
 
 /// Refuses a resource clause whose segment is addressed through a cell the
@@ -1685,12 +1720,33 @@ pub(in crate::surface) fn requirement_definedness_propositions(
     Ok(result)
 }
 
+#[cfg(test)]
 pub(in crate::surface) fn resource_context_from_requirements(
     requires: &[Requirement],
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     base_assumptions: &PureFactContext,
     definitions: Option<SpecDefinitions<'_>>,
+) -> Result<ResourceContext, ClickError> {
+    resource_context_visiting_clauses(
+        requires,
+        parameter_binding,
+        state,
+        base_assumptions,
+        definitions,
+        |_, _| {},
+    )
+}
+
+/// The resources `requires` supplies at entry, showing `visit` each resource
+/// requirement's index and the facts it lowered to.
+fn resource_context_visiting_clauses(
+    requires: &[Requirement],
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    base_assumptions: &PureFactContext,
+    definitions: Option<SpecDefinitions<'_>>,
+    mut visit: impl FnMut(usize, &[ResourceFact]),
 ) -> Result<ResourceContext, ClickError> {
     let mut context = state.resources().clone();
     // One section-local state, moved forward after each owning requirement.
@@ -1704,7 +1760,7 @@ pub(in crate::surface) fn resource_context_from_requirements(
     let clause_parameters = ClauseParameters::new(parameter_binding.parameters, &values, state)
         .with_index(parameter_binding.index)
         .with_definitions(definitions);
-    for requirement in requires {
+    for (index, requirement) in requires.iter().enumerate() {
         // A resource consumed under a condition, `if sizeof(T) != 0 {
         // consumes allocation(b, sizeof(T)); }`, is not held at entry: the
         // call takes it only where its guard holds, and an entry that holds
@@ -1719,17 +1775,17 @@ pub(in crate::surface) fn resource_context_from_requirements(
             // those arguments symbolic here.  The entry context is checked by
             // the kernel section evaluator once all pure requirements and
             // clause supplies are available.
-            context = context.unchecked_with_facts(
-                ClauseLowering {
-                    parameters: &clause_parameters,
-                    entry_state: &lowering_state,
-                    state: &lowering_state,
-                    result: None,
-                    allow_symbolic_resource_arguments: true,
-                    base_assumptions,
-                }
-                .facts(resource)?,
-            );
+            let facts = ClauseLowering {
+                parameters: &clause_parameters,
+                entry_state: &lowering_state,
+                state: &lowering_state,
+                result: None,
+                allow_symbolic_resource_arguments: true,
+                base_assumptions,
+            }
+            .facts(resource)?;
+            visit(index, &facts);
+            context = context.unchecked_with_facts(facts);
             lowering_state = lowering_state.with_resource_context(context.clone());
         }
     }
@@ -3397,6 +3453,8 @@ pub(in crate::surface) fn contract_segment_value_runs(
     }
     let fields = layout.value_byte_runs();
     let size = layout.size_bytes();
+    // A range past 4 GiB is refused where its bytes are counted.
+    count.checked_mul(size)?;
     Some(
         (0..count)
             .flat_map(|index| {

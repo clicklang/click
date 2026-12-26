@@ -5391,6 +5391,7 @@ impl parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
             rust_enum_types: execution.rust_types.carriers.clone(),
             rust_enums: execution.rust_types.enums.clone(),
+            rust_returned_loans: execution.rust_types.returned_loans.clone(),
             rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
@@ -6942,7 +6943,10 @@ fn check_trait_method_implementations(
         // no interface may stand for it.
         // A C++ override another source defines, which no source here
         // verifies, is assumed by its `extern` contract as any function is.
-        let declared_only = !rust && function.prelowered_kernel_function().is_none();
+        // A generic implementation's method at an instance's types has the
+        // generic method's contract, verified once for every type.
+        let declared_only = function.generic_instance().is_some()
+            || (!rust && function.prelowered_kernel_function().is_none());
         if !function_blocks.iter().any(|block| {
             (declared_only || !block.is_external())
                 && block.signature().name() == function.source_name()
@@ -7026,11 +7030,18 @@ fn check_trait_method_implementations(
                 }
                 crate::kernel::OverrideRefusal::Incompatible => String::new(),
             };
+            // A generic implementation is proved once, against the generic
+            // interface, so what an instance's block adds must follow.
+            let guarantees = if function.generic_instance().is_some() {
+                "its contract, the generic implementation's at these types, must imply each of \
+                 the interface's guarantees"
+            } else {
+                "it inherits the interface's guarantees"
+            };
             return Err(ClickError::new(format!(
                 "`{name}` does not refine {interface}: its contract must accept every call the \
-                 interface allows; it inherits the interface's guarantees, and its `requires` \
-                 must follow from the interface's, each clause read exactly or decided as a \
-                 bare comparison{detail}"
+                 interface allows; {guarantees}, and its `requires` must follow from the \
+                 interface's, each clause read exactly or decided as a bare comparison{detail}"
             ))
             .with_proof_refusal(ProofRefusal::Contract)
             .at_declaration(function.name()));
@@ -7326,12 +7337,22 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             })
             .transpose()?;
         for mut spec in specs {
-            if function_block
+            if let Some(transfer) = function_block
                 .ensure_source_clauses
                 .get(index)
-                .is_some_and(|source| function_block.moves_out.contains(source))
+                .and_then(|source| function_block.moves_out.get(source))
             {
-                spec = move_spec(spec)?;
+                spec = match transfer {
+                    crate::kernel::IntactTransfer::Assumed => move_spec(spec)?,
+                    crate::kernel::IntactTransfer::Forwarded => {
+                        spec.with_forwarded_transfer().ok_or_else(|| {
+                            ClickError::new(
+                                "returning an intact resource requires a single produced owner",
+                            )
+                            .with_kind(ClickErrorKind::Type)
+                        })?
+                    }
+                };
             }
             // Instance ownership is identity-borrowed but field-produced: its
             // selected identity comes from entry while its declared fields are
@@ -7342,9 +7363,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             }
             if let Some(source) = ensure.view_source {
                 use crate::kernel::ResourceViewSource;
-                let (ResourceViewSource::Covered(index) | ResourceViewSource::Projection(index)) =
-                    source;
-                let input = view_inputs.get(&index).ok_or_else(|| {
+                let input = view_inputs.get(&source.input()).ok_or_else(|| {
                     ClickError::new(
                         "the selected borrow source must lower to one memory range or composite",
                     )
@@ -7358,6 +7377,14 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                 }
                 spec = match source {
                     ResourceViewSource::Covered(_) => spec.with_view_source(*input),
+                    ResourceViewSource::ForwardedProjection(_) => spec
+                        .with_forwarded_projection(*input, &requires[*input])
+                        .ok_or_else(|| {
+                            ClickError::new(
+                                "forwarding a loan requires a view of its abstract source",
+                            )
+                            .with_kind(ClickErrorKind::Type)
+                        })?,
                     ResourceViewSource::Projection(_) => {
                         if !function_block.is_external() {
                             return Err(ClickError::new(
@@ -9299,6 +9326,33 @@ int32 reader(int32 p[]) {
             "{}",
             error.message()
         );
+    }
+
+    /// `s + n` can only be formed once a clause gives `s[0..n]`. Writing the
+    /// clauses the other way round is the contract's error, whichever step
+    /// evaluates them first.
+    #[test]
+    fn an_offset_base_before_its_object_is_a_contract_error() {
+        for (access, count) in [("views", "m"), ("views", "4"), ("owns", "m")] {
+            let click = format!(
+                "verifying \"reader.c\";\n\nvoid f(uint8 *s, uint64 n, uint64 m) {{\n    {access} (s + n)[0..{count}];\n    {access} s[0..n];\n}}\n"
+            );
+            let error = verify_sources(
+                &click,
+                "void f(unsigned char *s, unsigned long n, unsigned long m) { return; }",
+            )
+            .expect_err("the first clause's base is not known to be in an object");
+            assert!(
+                error.concise_report().starts_with("contract error"),
+                "{access} {count}: {error}"
+            );
+            assert!(
+                error
+                    .message()
+                    .contains("pointer arithmetic left the pointed-to object"),
+                "{error}"
+            );
+        }
     }
 
     /// An owned range assumed equal to the viewed range is not a partition

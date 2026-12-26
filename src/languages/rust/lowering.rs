@@ -8,6 +8,7 @@ mod moves;
 mod ranges;
 #[cfg(test)]
 mod return_call_tests;
+mod returned_loans;
 mod shared_arrays;
 mod tuples;
 use crate::kernel::*;
@@ -843,7 +844,7 @@ pub(super) fn lower_with_types(
         for field in &record.fields {
             if matches!(
                 field.value_type,
-                Type::Enum { .. } | Type::Box { .. } | Type::Parameter { .. }
+                Type::Enum { .. } | Type::Box { .. } | Type::Parameter { .. } | Type::Vec { .. }
             ) && let Some(name) = field.value_type.resource_type_name()
             {
                 layout = layout.with_rust_field_type(&field.name, name);
@@ -883,18 +884,14 @@ pub(super) fn lower_with_types(
             (target.contract_name(), target)
         })
         .collect::<BTreeMap<_, _>>();
-    let function_index = export
-        .functions
-        .iter()
-        .map(|f| (f.name.as_str(), f))
-        .collect::<BTreeMap<_, _>>();
-    let mut names = BTreeSet::new();
+    let function_index = returned_loans::FunctionIndex::new(export)?;
     let layouts = std::sync::Arc::new(layouts);
     let mut functions = Vec::new();
-    for f in &export.functions {
-        if !names.insert(f.name.clone()) {
-            return Err("duplicate Rust function name".into());
-        }
+    for f in export
+        .functions
+        .iter()
+        .chain(function_index.companions.values())
+    {
         let mut function = lower_function(
             export,
             identity,
@@ -910,6 +907,12 @@ pub(super) fn lower_with_types(
         functions.push(function);
     }
     let mut types = super::ValueTypes::default();
+    for (name, loan) in function_index.returns {
+        if loan.origin.is_some() {
+            types.returned_loans.insert(name, loan.interface);
+        }
+    }
+    types.loan_companions = function_index.companions.into_keys().collect();
     for declaration in &export.enums {
         let value_type = ImportedTypes::get(&declaration.name)?;
         types.enums.insert(
@@ -940,12 +943,11 @@ fn lower_function(
     fields: &BTreeMap<(&str, &str), (crate::kernel::LayoutOffset, ProgramType)>,
     layouts: &BTreeMap<String, RecordLayout>,
     records: &BTreeMap<&str, &Record>,
-    functions: &BTreeMap<&str, &Function>,
+    index: &returned_loans::FunctionIndex<'_>,
 ) -> Result<ImportedFunction, String> {
     if !(f.return_type.is_scalar()
         || f.return_type.is_wide_reference()
-        // A scoped library result has an explicit end-of-loan transition.
-        || super::standard_library::on_expiry(f).is_some()
+        || index.returns.contains_key(&f.name)
         || matches!(
             f.return_type,
             Type::Unit
@@ -1095,7 +1097,8 @@ fn lower_function(
         }
         let generic = instance_of.is_some();
         let mut declaration = ImportedFunction::external(return_type, f.name.clone(), parameters)
-            .with_generic_instance(instance_of);
+            .with_generic_instance(instance_of)
+            .with_trait_interface(f.implements.clone());
         if let Some((name, layout)) = return_layout {
             declaration = declaration.with_struct_return(name.clone(), layout.clone());
         }
@@ -1220,7 +1223,8 @@ fn lower_function(
         locals,
         layouts,
         records,
-        functions,
+        functions: &index.functions,
+        returned_loans: &index.returns,
     };
     let lowered = moves::lower(&mut cx, f, mir, &owner)?;
     let regions = lowered
@@ -1334,6 +1338,7 @@ struct Context<'a> {
     layouts: &'a BTreeMap<String, RecordLayout>,
     records: &'a BTreeMap<&'a str, &'a Record>,
     functions: &'a BTreeMap<&'a str, &'a Function>,
+    returned_loans: &'a BTreeMap<String, returned_loans::ReturnedLoan<'a>>,
 }
 impl<'ctx> Context<'ctx> {
     fn slice_reference(&self, name: &MirLocalId) -> Option<(ProgramType, bool)> {

@@ -49,7 +49,11 @@
           "borrowed_vectors::pair",
           "borrowed_vectors::set_flag",
           "borrowed_vectors::replace_word",
-          "borrowed_vectors::replace_copy"
+          "borrowed_vectors::replace_copy",
+          "borrowed_vectors::update_boxed",
+          "borrowed_vectors::replace_marker",
+          "borrowed_vectors::read_right",
+          "borrowed_vectors::write_right"
         ],
         "files": [
           "slots.rs"

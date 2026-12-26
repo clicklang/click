@@ -2134,6 +2134,7 @@ mod tests {
                 layouts: &layouts,
                 records: &records,
                 functions: &functions,
+                returned_loans: &BTreeMap::new(),
             };
             let nodes = (0..mir.blocks.len())
                 .map(|i| {

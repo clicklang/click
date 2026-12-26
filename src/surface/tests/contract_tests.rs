@@ -4006,6 +4006,38 @@ fn a_raised_fact_keeps_no_note_from_an_unneeded_route() {
     }
 }
 
+/// `memcpy(d, ...)` keeps the bounds of `int *d`, which `d as (uint8 *)`
+/// would widen to the allocation. Its facts raise through `Pointer`, so each
+/// lowers back to itself.
+#[test]
+fn a_byte_pointer_that_kept_its_bounds_raises_through_the_untyped_pointer() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/representation_ignores_the_cast_that_names_the_bytes.md",
+    );
+    let programs = crate::source::source_refs(&programs);
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    for name in [".result == ", "representation(", "bytes::equal("] {
+        assert!(
+            lines.iter().any(|line| {
+                line.starts_with("same\t")
+                    && line.contains("(in implicit)")
+                    && line.split('\t').nth(7).is_some_and(|raised| {
+                        raised.contains(name) && raised.contains("((d as Pointer) as (uint8 *))")
+                    })
+            }),
+            "the `{name}` fact keeps the pointer's bounds: {lines:#?}"
+        );
+    }
+    for line in &lines {
+        assert!(
+            !line.starts_with("differs\t") && !line.starts_with("unlowered\t"),
+            "every fact lowers back to itself: {line}"
+        );
+    }
+}
+
 /// On a throw outcome the thrown value raises as `exception`, the name an
 /// `exceptional ensures` clause gives it and lowering binds to it. The
 /// caller's exceptional claim used to leave it unnamed, so its fact did not
