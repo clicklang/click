@@ -1404,6 +1404,8 @@ impl EqualityGraph {
             state.register_blocks([base.base.clone()]);
             let id = state.register_pointer_address(base);
             state.terms.retain_freed_address(id, base);
+            let numeric = state.terms.numeric_address(base);
+            state.terms.retain_freed_address(numeric, base);
             // Every external argument shares one block.
             if base.base != AddressBase::ExternalArgument {
                 let (root, _) = state.find(&base.base);
@@ -3390,8 +3392,18 @@ impl EqualityGraphState {
                 let Some(offset) = part.to_offset_term() else {
                     continue;
                 };
-                let id = self.register_pointer_address(&pointer.with_offset(offset.clone()));
-                if let Some(base) = self.terms.freed_address(id).cloned() {
+                let part_address = pointer.with_offset(offset.clone());
+                let id = self.register_pointer_address(&part_address);
+                // A C comparison equates the two addresses as numbers. Only a
+                // pointer that cannot point into the freed block, such as one
+                // past the end of a distinct one, stays usable.
+                let numeric = self.terms.numeric_address(&part_address);
+                let base = self.terms.freed_address(id).or_else(|| {
+                    self.terms
+                        .freed_address(numeric)
+                        .filter(|base| !base.base.proven_distinct(&pointer.base))
+                });
+                if let Some(base) = base.cloned() {
                     let rest = place
                         .checked_sub(part)
                         .and_then(|rest| rest.to_offset_term());
