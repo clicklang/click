@@ -1,8 +1,6 @@
 //! Token, composite and iterated-clause candidates attached to the graph's
-//! classes of their first argument: an address class, or the class of a value
-//! that is no pointer.
+//! typed address classes.
 use super::*;
-use crate::kernel::ResourceFieldRoot;
 
 /// A token's or composite's family, name and arity, and whether the entry
 /// is owned: an owned requirement is met only by an owner, so owners have
@@ -16,30 +14,14 @@ pub(super) fn payload_is_empty(storage: &ResourceContextStorage) -> bool {
         && storage.index.iterated_by_block.is_empty()
 }
 
-/// The argument a fact is filed under.
-#[derive(Clone, Copy)]
-enum ShapeArgument<'a> {
-    Pointer(&'a Address),
-    Value(ResourceFieldRoot<'a>),
-}
-
-impl ShapeArgument<'_> {
-    fn class(self, graph: &EqualityGraph) -> Option<u64> {
-        match self {
-            Self::Pointer(pointer) => graph.address_class(pointer),
-            Self::Value(value) => Some(graph.value_class(value)),
-        }
-    }
-}
-
-fn shape_argument(fact: &ResourceFact) -> Option<(Shape, ShapeArgument<'_>)> {
+fn shape_pointer(fact: &ResourceFact) -> Option<(Shape, &Address)> {
     // An iterated clause is filed under its element base's class, so a
     // requirement whose base is a different term proven equal (an `old(...)`
     // argument beside a loop-head read) finds it with one class lookup.
     if let Resource::Iterated(iterated) = fact.resource() {
         return Some((
             (fact.family(), String::new(), 0, fact.is_own()),
-            ShapeArgument::Pointer(&iterated.element_base),
+            &iterated.element_base,
         ));
     }
     let (Resource::Token { name, arguments } | Resource::Composite { name, arguments }) =
@@ -47,13 +29,10 @@ fn shape_argument(fact: &ResourceFact) -> Option<(Shape, ShapeArgument<'_>)> {
     else {
         return None;
     };
-    let argument = match arguments.pointer(0) {
-        Some(pointer) => ShapeArgument::Pointer(pointer.address()),
-        None => ShapeArgument::Value(arguments.root(0)?),
-    };
+    let pointer = arguments.pointer(0)?;
     Some((
         (fact.family(), name.clone(), arguments.len(), fact.is_own()),
-        argument,
+        pointer.address(),
     ))
 }
 
@@ -76,10 +55,10 @@ pub(super) struct RegisteredShape {
 
 impl ShapePoints {
     pub(super) fn register(fact: &ResourceFact, graph: &EqualityGraph) -> Option<RegisteredShape> {
-        let (shape, argument) = shape_argument(fact)?;
+        let (shape, pointer) = shape_pointer(fact)?;
         Some(RegisteredShape {
             shape,
-            class: argument.class(graph),
+            class: graph.address_class(pointer),
         })
     }
 
@@ -173,31 +152,16 @@ impl ResourceContext {
         assumptions: &PureFactContext,
         include_owners: bool,
     ) -> Option<ResourceEntryIds> {
-        let (shape, argument) = shape_argument(fact)?;
-        // Before publication no fact has a class, so there is nothing to
-        // register a value for.
-        if matches!(argument, ShapeArgument::Value(_)) && !self.memory_equalities_published() {
-            return None;
-        }
-        let registered = std::cell::Cell::new(None);
-        let (graph, query) = match argument {
-            ShapeArgument::Pointer(pointer) => (
-                graph_for_memory_query(assumptions, pointer),
-                MemoryQuery::Address(pointer),
-            ),
-            ShapeArgument::Value(value) => (
-                assumptions.equality_graph.clone(),
-                MemoryQuery::Value(value, &registered),
-            ),
-        };
-        let index = self.pair_memory_equalities_in_graph(graph, false, Some(query));
+        let (shape, pointer) = shape_pointer(fact)?;
+        let index = self.pair_memory_equalities_in_graph(
+            graph_for_memory_query(assumptions, pointer),
+            false,
+            Some(MemoryQuery::Address(pointer)),
+        );
         if !index.points_initialized {
             return None;
         }
-        let class = match registered.get() {
-            Some(id) => index.graph.address_class_root(id),
-            None => argument.class(&index.graph)?,
-        };
+        let class = index.graph.address_class(pointer)?;
         let bucket = index.shapes.classes.get(&class);
         let entries = |shape: &Shape| {
             bucket

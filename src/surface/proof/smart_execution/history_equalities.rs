@@ -22,6 +22,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let outcome = search_input.focused_outcome_data().is_some();
+        // A local that read the cell earlier names its entry value too.
+        let by_cell;
+        let (target, right) = match right {
+            SyntaxTerm::At { expression, .. }
+                if outcome
+                    && matches!(
+                        expression.as_ref(),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_))
+                    )
+                    && crate::surface::proposition_names_result(target)
+                    && let Some(goal) = search_input.returned_entry_read_goal(left) =>
+            {
+                by_cell = goal;
+                let SyntaxProposition::Comparison { right, .. } = &by_cell else {
+                    unreachable!("the goal by its cell is an equality");
+                };
+                (&by_cell, right)
+            }
+            _ => (target, right),
+        };
         let (current, returned) = match (left, right) {
             (
                 current,

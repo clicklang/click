@@ -4889,7 +4889,10 @@ fn execute_verified_function_applications_with_suspension(
             Ok(resources) => resources,
             Err(error) => {
                 paths.push(FunctionPath::new(
-                    FunctionOutcome::RuntimeError(error),
+                    FunctionOutcome::RuntimeError(with_refused_call_state(
+                        error,
+                        &output_resource_state,
+                    )),
                     facts,
                     obligations,
                 ));
@@ -6386,7 +6389,7 @@ fn exceptional_direct_function_path(
         Ok(resources) => resources,
         Err(error) => {
             return Ok(FunctionPath::new(
-                FunctionOutcome::RuntimeError(error),
+                FunctionOutcome::RuntimeError(with_refused_call_state(error, &post_contract_state)),
                 facts,
                 obligations,
             ));
@@ -12295,18 +12298,16 @@ fn apply_verified_heap_allocation_delta(
     // Every allocation this call returns or keeps is a continuity candidate
     // unless its block is proven distinct: a different block spelling is not
     // a different allocation (two reads of `p->data` are two blocks), and a
-    // missed candidate would assert a free the contract never promised. A
-    // token the caller keeps unfolded was held beside the consumed one, so it
-    // is another block; a kept fold may be what supplied the consumed one.
+    // missed candidate would assert a free the contract never promised. One
+    // the caller keeps was held beside the consumed one, so it is another
+    // block unless it is proven to be the same.
     // The call's own returned tokens, as the contract states them; a token
     // inside a returned composite is not one the caller holds directly.
-    let kept_in_folds = preserved
-        .owned_allocation_tokens()
-        .filter(|fact| !preserved_caller_resources.contains_exact_representation(fact));
     let output_allocations = output
         .owned_allocation_tokens()
-        .chain(kept_in_folds)
-        .filter_map(|fact| {
+        .map(|fact| (fact, false))
+        .chain(preserved.owned_allocation_tokens().map(|fact| (fact, true)))
+        .filter_map(|(fact, kept)| {
             fact.allocation_size().map(|(base, bytes)| {
                 (
                     base.address().clone(),
@@ -12314,6 +12315,7 @@ fn apply_verified_heap_allocation_delta(
                     output_resources
                         .contains_exact_representation(fact)
                         .then_some(fact),
+                    kept,
                 )
             })
         })
@@ -12341,7 +12343,7 @@ fn apply_verified_heap_allocation_delta(
             // `p`), that token continues the consumed one, and its creation
             // anchor returns under the consumed block's name. Only the
             // call's own returned tokens are compared.
-            for (output_base, output_bytes, returned) in &output_allocations {
+            for (output_base, output_bytes, returned, _) in &output_allocations {
                 if let Some(returned) = returned
                     && output_base.base != base.base
                     && matches!(
@@ -12365,12 +12367,12 @@ fn apply_verified_heap_allocation_delta(
         }
         let candidates = output_allocations
             .iter()
-            .filter(|(output_base, _, _)| !base.blocks_proven_distinct(output_base))
+            .filter(|(output_base, ..)| !base.blocks_proven_distinct(output_base))
             .collect::<Vec<_>>();
         let mut continuity_is_undecided = false;
         if !candidates.is_empty() {
             let mut retained = false;
-            for (output_base, output_bytes, returned) in candidates {
+            for (output_base, output_bytes, returned, kept) in candidates {
                 match allocation_continuity(
                     &base,
                     &bytes,
@@ -12388,7 +12390,7 @@ fn apply_verified_heap_allocation_delta(
                         }
                     }
                     AllocationContinuity::Distinct => {}
-                    AllocationContinuity::Undecided(_) => continuity_is_undecided = true,
+                    AllocationContinuity::Undecided(_) => continuity_is_undecided |= !kept,
                     AllocationContinuity::Inconsistent => {
                         return Err(VerifiedAllocationDeltaError::InconsistentReturnedAllocation);
                     }
@@ -22662,6 +22664,26 @@ fn resource_clause_cycle_runtime_error(
     let (index, _) = resource_clause_position(resources, index);
     let (other, _) = resource_clause_position(resources, other);
     annotate_resource_clause_error(error, resource_clause_stall_note(index, other))
+}
+
+/// Keep, on each obligation a call's return left open, the state the call had
+/// reached: the refusal discards that state, and the obligation can read cells
+/// at its point.
+fn with_refused_call_state(error: RuntimeError, reached: &ExecutionState) -> RuntimeError {
+    let RuntimeError::PendingCallObligations(pending) = error else {
+        return error;
+    };
+    let reached = Arc::new(reached.clone());
+    RuntimeError::PendingCallObligations(
+        pending
+            .iter()
+            .cloned()
+            .map(|mut obligation| {
+                obligation.refused_call_state = Some(reached.clone());
+                obligation
+            })
+            .collect(),
+    )
 }
 
 pub(in crate::kernel) fn resource_context_runtime_error(

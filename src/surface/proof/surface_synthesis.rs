@@ -2196,6 +2196,28 @@ impl RaisingSite<'_> {
         let _scope = SurfaceSynthesisScope::enter();
         raise_written_word(operand, self.parameter_binding, self.state, self.names)
     }
+
+    /// `old(cell)` for an operand that is the read of a cell at entry, by the
+    /// cell rather than by a local that holds the value it read.
+    pub(in crate::surface) fn entry_read(
+        &self,
+        operand: MachineOperandView<'_>,
+        format: MachineIntegerType,
+    ) -> Option<SyntaxTerm> {
+        let entry = self.entry?;
+        let _scope = SurfaceSynthesisScope::enter();
+        let read = crate::kernel::written_read_operand(operand)?;
+        let (point, cell, _) = read.written_read_parts();
+        synthesize_point_read(
+            point,
+            cell,
+            format.program_type(),
+            self.parameter_binding,
+            entry,
+            self.names,
+        )
+        .map(|cell| SyntaxTerm::Old(Box::new(cell)))
+    }
 }
 
 /// Re-lower a spelling through the ordinary fixed-state path and require
@@ -8735,9 +8757,9 @@ fn raise_kernel_term_dispatch(
                 let element = term.ty().array_reference_element()?;
                 // An opaque local has no conflicting declared element type.
                 // Raw loads still need the explicit view handled below.
-                // `byte_offset(s, 4)` keeps the type of `s`.
-                let typed = byte_offset_base(&expression);
-                if spelled_declared_type(&typed, parameter_binding, selected).is_some_and(|ty| {
+                // `byte_offset(s, 4)` and `s + 1` keep the type of `s`.
+                let spelled = spelled_pointer_type(&expression, parameter_binding, selected);
+                if spelled.ty.is_some_and(|ty| {
                     ty.is_thin_pointer() && ty != ProgramType::Opaque.ptr() && ty != element.ptr()
                 }) {
                     let expression = synthesize_observation_operand(expression, element.ptr())?;
@@ -16700,11 +16722,10 @@ fn spelled_with_kept_bounds(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    if !program_type.is_character_pointer()
-        || matches!(array, crate::kernel::KernelArrayObject::Allocation)
-    {
+    if !program_type.is_character_pointer() {
         return Some(expression);
     }
+    let whole_allocation = matches!(array, crate::kernel::KernelArrayObject::Allocation);
     let mut inner = &expression;
     while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
         inner = expression;
@@ -16716,16 +16737,24 @@ fn spelled_with_kept_bounds(
         } if shape.target_type == program_type => operand,
         _ => inner,
     };
-    let typed = byte_offset_base(source);
-    if !spelled_declared_type(&typed, parameter_binding, state).is_some_and(|ty| {
+    let spelled = spelled_pointer_type(source, parameter_binding, state);
+    if !spelled.ty.is_some_and(|ty| {
         ty.is_thin_pointer() && !ty.is_character_pointer() && ty != ProgramType::Opaque.ptr()
     }) {
         return Some(expression);
     }
-    let mut kept = synthesize_observation_operand(
-        synthesize_observation_operand(source.clone(), ProgramType::Opaque.ptr())?,
-        program_type,
-    )?;
+    let mut kept = if whole_allocation {
+        // A plain pointer name already has its allocation's view here.
+        if !spelled.displaced && !spelled.names_object {
+            return Some(expression);
+        }
+        synthesize_allocation_byte_view(source.clone(), program_type)?
+    } else {
+        synthesize_observation_operand(
+            synthesize_observation_operand(source.clone(), ProgramType::Opaque.ptr())?,
+            program_type,
+        )?
+    };
     // Put the conversion back inside the selectors the source was read at.
     let mut selectors = Vec::new();
     let mut outer = &expression;
@@ -16745,19 +16774,74 @@ fn spelled_with_kept_bounds(
     Some(kept)
 }
 
-/// The pointer whose type `byte_offset(p, k)` keeps, or the term itself.
-fn byte_offset_base(expression: &SyntaxTerm) -> std::borrow::Cow<'_, SyntaxTerm> {
-    use std::borrow::Cow;
-    match expression {
-        SyntaxTerm::CUnary {
-            operand,
-            op: CUnaryOp::PointerOffsetBytes(_),
-        } => Cow::Borrowed(operand),
-        SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
-            pointer, ..
-        }) => Cow::Owned(SyntaxTerm::ProgramExpression((**pointer).clone())),
-        _ => Cow::Borrowed(expression),
+/// What [`spelled_pointer_type`] reads off a raised pointer spelling.
+struct SpelledPointer {
+    ty: Option<ProgramType>,
+    /// The spelling is an offset from the pointer it names.
+    displaced: bool,
+    /// The spelling names an array or struct local, not a pointer value.
+    names_object: bool,
+}
+
+/// The type a raised pointer spelling has. `p + k`, `&p[k]` and
+/// `byte_offset(p, k)` keep the type of `p`; an array names its first element
+/// and a struct local its own object. This follows only the written spine to
+/// its one name.
+fn spelled_pointer_type(
+    spelled: &SyntaxTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> SpelledPointer {
+    let mut term = spelled;
+    let mut displaced = false;
+    loop {
+        term = match term {
+            SyntaxTerm::Add(pointer, _) | SyntaxTerm::Subtract(pointer, _) => pointer,
+            SyntaxTerm::CUnary {
+                operand,
+                op: CUnaryOp::PointerOffsetBytes(_),
+            } => operand,
+            _ => break,
+        };
+        displaced = true;
     }
+    let mut result = SpelledPointer {
+        ty: spelled_declared_type(term, parameter_binding, state),
+        displaced,
+        names_object: false,
+    };
+    let Some(mut expression) = contract_expression_to_program_expression(term) else {
+        return result;
+    };
+    loop {
+        expression = match expression {
+            ProgramExpression::Add(pointer, _)
+            | ProgramExpression::Subtract(pointer, _)
+            | ProgramExpression::PointerOffsetBytes { pointer, .. } => *pointer,
+            ProgramExpression::AddressOf(place) => match *place {
+                ProgramExpression::Index(pointer, _) => *pointer,
+                _ => return result,
+            },
+            _ => break,
+        };
+        result.displaced = true;
+    }
+    if let ProgramExpression::Variable(name) = &expression
+        && let Some(object) = state.locals().array_object_element_type(name).or_else(|| {
+            state.locals().aggregate_layout(name)?;
+            name.struct_name().map(ProgramType::struct_type)
+        })
+    {
+        result.ty = Some(object.ptr());
+        result.names_object = true;
+    } else {
+        result.ty = spelled_declared_type(
+            &SyntaxTerm::ProgramExpression(expression),
+            parameter_binding,
+            state,
+        );
+    }
+    result
 }
 
 /// The bytes of one struct member, as `decode_signed(&s->y)` reads them. The

@@ -50,6 +50,38 @@ fn integer_parts(proposition: &Proposition) -> Option<[crate::kernel::SharedInte
     }
 }
 
+/// `a == b` for a goal `(a as T) == (b as T)`, or for the `to_integer` of
+/// both conversions, which it proves by congruence.
+fn equality_before_common_conversion(goal: &SyntaxProposition) -> Option<SyntaxProposition> {
+    let SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right,
+    } = goal
+    else {
+        return None;
+    };
+    let observed = (
+        integer_composition::observed_argument(left),
+        integer_composition::observed_argument(right),
+    );
+    let (left, right) = match &observed {
+        (Some(left), Some(right)) => (left, right),
+        _ => (left, right),
+    };
+    let converted = |term: &SyntaxTerm| match term {
+        SyntaxTerm::CUnary {
+            op: CUnaryOp::Cast(CastShape { target_type, .. }),
+            operand,
+            ..
+        } => Some((*target_type, operand.as_ref().clone())),
+        _ => None,
+    };
+    let (left_type, left) = converted(left)?;
+    let (right_type, right) = converted(right)?;
+    (left_type == right_type).then(|| eq(left, right))
+}
+
 fn number(value: impl Into<BigInt>) -> SyntaxTerm {
     super::super::surface_synthesis::integer_typed_expression(surface_signed_integer_literal(
         &value.into(),
@@ -1087,9 +1119,29 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_conditional_bridge_using");
-        let Some((proof, sources)) = Self::rewrite_conditional_arms_using(input, premises)? else {
-            return attempt::candidate_outcome(Self::try_conditional_bound_using(input, premises))
-                .map(Option::flatten);
+        let (proof, sources) = match Self::rewrite_conditional_arms_using(input, premises)? {
+            Some(rewritten) => rewritten,
+            None => {
+                if let Some(closed) =
+                    attempt::candidate_outcome(Self::try_conditional_bound_using(input, premises))?
+                        .flatten()
+                {
+                    return Ok(Some(closed));
+                }
+                let selected = premises
+                    .iter()
+                    .map(|premise| premise.kernel.clone())
+                    .collect::<Vec<_>>();
+                let facts = crate::kernel::proof::PureFactStore::from_ordered(&selected);
+                let known = |guard: &Proposition| facts.pure_known_available(guard);
+                let Some((proof, stated)) = Self::state_selected_arms(input, &selected, &known)?
+                else {
+                    return Ok(None);
+                };
+                let mut sources = premises.to_vec();
+                sources.extend(stated);
+                (proof, sources)
+            }
         };
         if proof.focused_discharged() {
             return Ok(Some(proof));
@@ -1099,13 +1151,33 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .iter()
                 .any(|source| selected_premise_contains_goal(&source.kernel, goal))
         });
+        // A source can state the goal only up to normalization: `if == y` and
+        // `y == other_if` both reduce to `y == y`. `close()` may not see that.
         if selected_goal
-            || Self::known_bridge_using(&proof, &sources)?
+            && let Some(closed) =
+                attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
+        {
+            return Ok(Some(closed));
+        }
+        if Self::known_bridge_using(&proof, &sources)?
             || proof
                 .goal()
                 .is_some_and(crate::kernel::proof::fact_reasoning::computes_leaf)
         {
             return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
+        }
+        if let Some(operands) = proof
+            .goal_spelling()
+            .as_ref()
+            .and_then(equality_before_common_conversion)
+            && let Some(closed) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .apply_step(have(operands, vec![ProofStep::CloseByFact]))
+                    .and_then(|stated| stated.driver().apply_step(ProofStep::CloseByFact)),
+            )?
+        {
+            return Ok(Some(closed));
         }
         if let Some(closed) = Self::try_integer_composition_using(&proof, &sources)? {
             return Ok(Some(closed));
@@ -1114,6 +1186,152 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(Some(closed));
         }
         Self::try_signed_interval_using(&proof, &sources)
+    }
+
+    /// States each premise that reads an `if` whose guard is decided again
+    /// with the selected arm in its place: from
+    /// `(if 1 == 1 { y as int64 } else { x }) == 5i64`, the fact
+    /// `(y as int64) == 5i64`. The routes that read a premise through a
+    /// conversion or an operation do not look through an `if`. `None` when
+    /// no premise has one.
+    fn state_selected_arms(
+        input: &Proof<'a>,
+        premises: &[Proposition],
+        known: &dyn Fn(&Proposition) -> bool,
+    ) -> Result<Option<(Proof<'a>, Vec<CitedPremise>)>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("state_selected_arms");
+        let mut proof = input.clone();
+        let mut stated = Vec::new();
+        let mut remaining = 4096;
+        for premise in premises {
+            if !proof.facts().listed_premise_available(premise, &[], false) {
+                continue;
+            }
+            let mathematical = integer_affine_claim(premise).is_some()
+                && !matches!(premise, Proposition::ConditionIs(condition, _)
+                    if condition.operand_view().comparison().is_some());
+            // Raised from the kernel term, so a branch converted to the
+            // type of the `if` is written with its conversion.
+            let Some(mut claim) = proof.structural_proposition_candidate(premise) else {
+                continue;
+            };
+            while let Some((next, claimed)) =
+                Self::state_selected_arm(&proof, &claim, mathematical, known, &mut remaining)?
+            {
+                proof = next;
+                claim = claimed;
+                stated.push(proof.cite_premise(claim.clone(), "selected arm")?);
+            }
+        }
+        Ok((!stated.is_empty()).then_some((proof, stated)))
+    }
+
+    /// One step of [`Self::state_selected_arms`]: `claim`, an available
+    /// fact, stated with one decided `if` replaced by its arm.
+    fn state_selected_arm(
+        proof: &Proof<'a>,
+        claim: &SyntaxProposition,
+        mathematical: bool,
+        known: &dyn Fn(&Proposition) -> bool,
+        remaining: &mut usize,
+    ) -> Result<Option<(Proof<'a>, SyntaxProposition)>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("state_selected_arm");
+        let SyntaxProposition::Comparison { left, right, .. } = claim else {
+            return Ok(None);
+        };
+        let candidates = conditional_candidates(left, right, mathematical, remaining)
+            .map_err(|message| proof.step_error(message))?;
+        for (expression, _) in candidates {
+            let SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            } = expression
+            else {
+                unreachable!("conditional candidate");
+            };
+            for (guard, arm) in [
+                (condition.as_ref().clone(), then_branch),
+                (SyntaxProposition::Not(condition.clone()), else_branch),
+            ] {
+                let guard =
+                    proof.lower_cited_surface_proposition(&guard, "conditional premise guard")?;
+                if !known(&guard) && !crate::surface::planning::solve::computes_with_known(&guard) {
+                    continue;
+                }
+                let selected = eq(expression.clone(), arm.as_ref().clone());
+                let Some(next) =
+                    crate::surface::lowering::rewrite_click_proposition_by_surface_equality(
+                        claim, &selected,
+                    )
+                else {
+                    continue;
+                };
+                // `if == arm` stays inside the `have` that uses it: beside
+                // the claim it would only be one more fact to search. The
+                // rewrite puts the `if` back, which gives the claim itself.
+                let restore = eq(arm.as_ref().clone(), expression.clone());
+                let established = attempt::candidate_outcome(proof.driver().apply_step(have(
+                    next.clone(),
+                    vec![
+                        have(selected, vec![ProofStep::CloseByFact]),
+                        ProofStep::Rewrite(restore),
+                        ProofStep::CloseByFact,
+                    ],
+                )))?;
+                if let Some(proof) = established {
+                    return Ok(Some((proof, next)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The last strategy of `close()`: states the connected facts that read
+    /// a decided `if` through a conversion with its arm, then closes the goal from them.
+    pub(in crate::surface::proof) fn try_conditional_premises(
+        input: &Proof<'a>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_conditional_premises");
+        /// The most connected facts this strategy restates.
+        const MAX_CONDITIONAL_PREMISES: usize = 16;
+        if SolveFallbackScope::active(SolveFallback::ConnectedFacts)
+            || SolveFallbackScope::active(SolveFallback::ArithmeticSubgoal)
+        {
+            return Ok(None);
+        }
+        let Some(goal) = input.goal() else {
+            return Ok(None);
+        };
+        let Some(_scope) = SolveFallbackScope::enter(SolveFallback::ConditionalPremise) else {
+            return Ok(None);
+        };
+        let premises =
+            crate::kernel::search::proposition_search::connected_premises_with_converted_conditionals(
+                input.facts().assumptions(),
+                goal,
+            )
+            .into_iter()
+            .take(MAX_CONDITIONAL_PREMISES)
+            .collect::<Vec<_>>();
+        let known = |guard: &Proposition| input.facts().pure_known_available(guard);
+        let Some((proof, stated)) = Self::state_selected_arms(input, &premises, &known)? else {
+            return Ok(None);
+        };
+        // A premise that still reads an undecided `if` tells the other
+        // strategies nothing new: searching again would only cost a miss.
+        if stated.iter().all(|stated| {
+            crate::kernel::search::proposition_search::reads_converted_conditional(&stated.kernel)
+        }) {
+            return Ok(None);
+        }
+        if proof.focused_discharged() {
+            return Ok(Some(proof));
+        }
+        Self::try_solve_closure(&proof)
     }
 
     /// Prove an order bound by checking its two selected arms. Try one

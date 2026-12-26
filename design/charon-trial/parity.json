@@ -110,5 +110,10 @@
     "sidecar": "examples/rust-usize/arithmetic.click",
     "outcome": "verified",
     "diagnostic": ""
+  },
+  {
+    "sidecar": "examples/trait-dispatch/cell.click",
+    "outcome": "verified",
+    "diagnostic": ""
   }
 ]

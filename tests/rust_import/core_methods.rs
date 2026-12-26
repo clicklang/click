@@ -138,3 +138,39 @@ fn refuse_mutations(mutations: &[(&str, &str, &str)]) {
         assert!(rendered.contains(expected), "{expected}: {rendered}");
     }
 }
+
+/// The generic body has no Copy bound. The transfer moves an arbitrary
+/// option out of the source slot and leaves no second owner behind.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust generic swap with owned payloads"]
+fn charon_mem_swap_exchanges_owners_once() {
+    let source = include_str!("../../design/charon-trial/generic-swap/swap.click");
+    let p = Project::from_fixture("design/charon-trial/generic-swap");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (from, to, head, expected) in [
+        (
+            "owns *right;",
+            "views *right;",
+            "fn swaps::swap<",
+            "write ownership required",
+        ),
+        (
+            "    ensures result == value;",
+            "    owns Option<Box<T>>(value);\n    produces Option<Box<T>>(result);\n    ensures result == value;",
+            "fn swaps::transfer<",
+            "must return",
+        ),
+    ] {
+        let changed = source.replacen(from, to, 1);
+        assert_ne!(source, changed);
+        let error = verify_rust_proof_after(&changed, &prepared, head)
+            .expect_err("an invalid swap contract");
+        let report = error.report();
+        assert!(report.contains(expected), "{report}");
+    }
+}

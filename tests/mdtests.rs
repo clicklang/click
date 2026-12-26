@@ -45,6 +45,11 @@ const QUARANTINED: &[(&str, &str)] = &[];
 /// libraries stay in the gate so it checks both sides of their imports. Run
 /// one with `MDTEST_FILTER=<name>`.
 const NIGHTLY: &[&str] = &[
+    // Generic callbacks, 0.67–0.94s in focused CLI runs.
+    "generic_callback_effects.md",
+    "generic_callback_missing_instance.md",
+    "generic_callback_read_only.md",
+    "generic_callback_wrong_effect.md",
     // Resource traits, 0.57–1.17s in focused runs.
     "generic_resource_traits.md",
     "generic_resource_traits_c.md",

@@ -3388,6 +3388,10 @@ id = "library.rust.mem::drop"
 path = "reference/library/index.md#memdropt"
 
 [[item]]
+id = "library.rust.mem::swap"
+path = "reference/library/index.md#memswapt"
+
+[[item]]
 id = "library.rust.Option::expect"
 path = "reference/library/index.md#optiont-and-resultt-e-unwrapping"
 
