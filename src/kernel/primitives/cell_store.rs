@@ -2965,10 +2965,22 @@ impl CellStore {
     /// two runs are never live at one slot. So the concrete diff's pointers
     /// are checked one by one, and a run's slots are checked one by one only
     /// when another differing run shares its block.
+    ///
+    /// Two cells differ when their values do. Whether a cell was written or
+    /// observed is part of its identity but not of what a load reads, so two
+    /// cells that differ only in that agree here, on a shared run or not.
     pub(crate) fn differing_cells(&self, other: &Self) -> DifferingCells {
         let concrete_changes = self
             .concrete
             .diff(&other.concrete)
+            .filter(|change| match change {
+                HashedOrdMapChange::Changed(key) => !self
+                    .concrete
+                    .get(key)
+                    .zip(other.concrete.get(key))
+                    .is_some_and(|(left, right)| left.differs_only_in_label(right)),
+                HashedOrdMapChange::Added(_) | HashedOrdMapChange::Removed(_) => true,
+            })
             .map(|change| change.key().clone())
             .collect::<Vec<_>>();
         if self.runs.ptr_eq(&other.runs) {
@@ -4759,6 +4771,38 @@ mod tests {
         );
     }
 
+    /// A cell one store wrote and the other observed at the same value is no
+    /// difference, whether the two stores share their runs or not. The other
+    /// cells still are.
+    #[test]
+    fn a_cell_written_here_and_observed_there_differs_only_by_value() {
+        let global = AddressBase::Concrete("cell-store-label".to_string());
+        let seeded = run(constant(&global, 0), 4, 4, &source(8));
+        let literal = crate::kernel::test_terms::int32_literal_value;
+        let mut written = CellStore::new();
+        seed(&mut written, &mut BTreeMap::new(), seeded.clone());
+        written.insert(seeded.slot_pointer(2), literal(1));
+        let mut observed = written.clone();
+        let label = |value| StoredMemoryValue::from(value).with_observed(true);
+        observed.insert_retained(seeded.slot_pointer(2), label(literal(1)));
+        assert_ne!(written, observed);
+        let mut unshared = observed.clone();
+        unshared.insert(seeded.slot_pointer(0), literal(2));
+        let mut other_value = observed.clone();
+        other_value.insert_retained(seeded.slot_pointer(2), label(literal(5)));
+        let slot = |index| seeded.slot_pointer(index);
+        for (left, right, expected) in [
+            (&written, &observed, vec![]),
+            (&written, &unshared, vec![slot(0)]),
+            (&written, &other_value, vec![slot(2)]),
+            (&unshared, &other_value, vec![slot(0), slot(2)]),
+        ] {
+            assert_eq!(left.differing_pointers(right), expected);
+            assert_eq!(right.differing_pointers(left), expected);
+            assert_eq!(left.same_cells_as(right), expected.is_empty());
+        }
+    }
+
     /// The span cover built afresh from `store`'s runs alone.
     fn cover_of_runs(store: &CellStore) -> imbl::OrdMap<(CoverLine, i64), CoverSegment> {
         let mut fresh = CellStore::new();
@@ -4912,6 +4956,17 @@ mod tests {
                 let unpaired = work(|| {
                     assert_eq!(reseeded.differing_pointers(&store), vec![probe.clone()]);
                 });
+                // The same cell, written in one store and observed in the other.
+                let mut observed = stored.clone();
+                observed.insert_retained(
+                    probe.clone(),
+                    StoredMemoryValue::from(value.clone()).with_observed(true),
+                );
+                let relabelled = work(|| {
+                    assert!(stored.differing_pointers(&observed).is_empty());
+                    assert!(observed.differing_pointers(&stored).is_empty());
+                });
+                assert!(relabelled <= 4, "{name}: {runs} runs, {relabelled}");
                 (runs, loads, stores, diffs, compares, unpaired)
             });
             let (_, loads, stores, diffs, compares, unpaired) = samples[0];
