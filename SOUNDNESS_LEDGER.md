@@ -3232,3 +3232,4 @@ generated in resource bodies. Speed not measured.
 - 17:56 (real, 12-26): 383 full (lane 3) bb590a3fb6 ready with page; 6 corpus files change (2 real, 4 message only); loses 4/21 realistic; ways round for all 7 shapes (arena untested). Next: master merge + corpus commit + gate, lane 26 rerun, cJSON -> USER.
 - 17:58 (real, 12-26): lane 19 on 393 fix: 0/633 false (master 68); true: all 86 pre-#8004 kept, 15 of 46 #8004-only lost, 28 newly gained; 16-set: 12 vs master 14 vs 3 before; p[k] k>=1 break lost; cost +23-52% on such loops, linear. TRUE PROGRAMS LOST vs master -> ASKED USER AGAIN (condition).
 - 17:58 (real, 12-26): 393 PR text saved (pr393.md; fill gate line). Way round for lost: state the have before the break / in otherwise.
+- 17:59 (real, 12-26): p[k]/k>=1 loss is the store rule not deriving k != 0 from k >= 1 (k > 0 works); follow-up there, lane 12. Expected way: state 0 != k (not run).
