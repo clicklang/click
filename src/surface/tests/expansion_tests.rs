@@ -33204,6 +33204,12 @@ fn expansions_around_byte_copies_replay() {
              step(memmove, { before: 0u64, after: 8u64 }); }",
             "as (struct pair *)) as (const uint8 *))",
         ),
+        (
+            "void f(int *a) { memmove(a, a + 1, sizeof(int)); }",
+            "void f(int32* a) { owns a[0..2]; ensures true; } \
+             by { step(memmove, { before: 4u64, after: 0u64 }); }",
+            "requires defined(((((a + 1) as Pointer) as (const uint8 *)) + 4u64))",
+        ),
     ] {
         let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");
         let c = format!("#include <string.h>\n{c}");
