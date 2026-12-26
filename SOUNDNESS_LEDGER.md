@@ -3257,3 +3257,4 @@ generated in resource bodies. Speed not measured.
 - 18:44 (real, 12-26): 395 opened as PR #8053 (standing approval; cJSON 33/33 on 77aafd7a3a). 393 new version building (skip per-exit checks when no cell differs).
 - 18:46 (real, 12-26): combined 386+389+379 gate 11,259/11,261 (2 known-slow 30 s timeouts), mdtests/examples/Clippy ok; timings, sets, audits, page in 1-2 h.
 - 18:53 (real, 12-26): 395+383-if cJSON work +1,747 (+0.001%). Lane 1 now on 394 cac29563f5.
+- 18:53 (real, 12-26): #7710 merged locally with 072c195e39 (f77cc14e08, not pushed), gate+sets running, ~19:30+ UTC. New features (#8049/#8051) reach row 228 too: hidden pointer via nested generic resource (3 forms) and via mutex relock with nested payload accepted on master, refused by the branch; 0 of 4 true lost.
