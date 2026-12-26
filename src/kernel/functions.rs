@@ -1301,6 +1301,23 @@ fn recover_candidate_stable_view_resources(
     ))
 }
 
+/// An opaque representation cannot be reconstructed from its token.
+/// A projected head can leave the body only with an existing hold on
+/// the same borrow and backing occurrence as the input selected at entry.
+fn forwards_input_borrow(
+    entry: &ResourceContext,
+    input: &ResourceFact,
+    binding: &BorrowBinding,
+    assumptions: &PureFactContext,
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    binding.viewed == *input
+        && entry
+            .indexed_view_witness(input, assumptions)
+            .and_then(|id| entry.borrow_dependency(id))
+            .is_some_and(|p| p.borrow == binding.borrow && p.support == binding.support)
+}
+
 /// Check the coverage of the named input at a function's own return. The
 /// output expression has already been lowered and the input index is fixed by
 /// the contract. The check never consults other candidate view resources.
@@ -1321,13 +1338,15 @@ pub fn check_produced_view_source(
     let FunctionContractClaimTarget::EnsureResource(output_index) = claim.target() else {
         return Ok(());
     };
-    let Some(ResourceViewSource::Covered(input) | ResourceViewSource::Projection(input)) = function
+    let Some(source) = function
         .resource_ensures()
         .get(*output_index)
         .and_then(|resource| resource.view_source)
     else {
         return Ok(());
     };
+    let input = source.input();
+    let forwarded = matches!(source, ResourceViewSource::ForwardedProjection(_));
     let _checking =
         crate::instrumentation::CheckingWorkScope::new("check produced view coverage", 1);
     let source = &function.resource_requires()[input];
@@ -1372,6 +1391,16 @@ pub fn check_produced_view_source(
                         ReturnedBorrowReason::MissingHold(input.clone()),
                     )
                 })?;
+            if forwarded {
+                if !forwards_input_borrow(entry.resources(), &input, binding, assumptions) {
+                    return Err(produced_view_coverage_error(
+                        resource,
+                        &input,
+                        &binding.viewed,
+                    ));
+                }
+                continue;
+            }
             &binding.viewed
         };
         let covered = explicit_view_coverage(&input, viewed, assumptions)
@@ -1530,7 +1559,7 @@ impl CheckedResourceFact {
             && self
                 .section_index
                 .and_then(|index| interface.resource_requires().get(index))
-                .is_some_and(|clause| clause.intact_transfer)
+                .is_some_and(|clause| clause.intact_transfer.is_some())
     }
 
     /// Associate a checked memory clause with its source without allowing
@@ -9903,7 +9932,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
             );
         if !(clause.role() == ResourceTransferRole::Produce || returned)
             // The contract promises that the call left these contents alone.
-            || clause.intact_transfer
+            || clause.intact_transfer.is_some()
             || !matches!(
                 clause.term(),
                 ResourceTerm::Memory(_)
@@ -16280,7 +16309,8 @@ fn evaluate_contract_return_resources(
                 .view_source
                 .map(|source| match source {
                     ResourceViewSource::Covered(index) => ReturnedBorrowSource::Input(index),
-                    ResourceViewSource::Projection(index) => {
+                    ResourceViewSource::Projection(index)
+                    | ResourceViewSource::ForwardedProjection(index) => {
                         ReturnedBorrowSource::Projection(index)
                     }
                 })

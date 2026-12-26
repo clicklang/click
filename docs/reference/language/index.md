@@ -2400,6 +2400,11 @@ The clauses apply to unconditional, unit, owned resources. They cannot
 be used in a body proof, even when selecting a previously assumed
 interface for verification. The [Rust vector contracts](../library/index.md#vect-methods)
 apply the promises to the element. The vector slot remains writable.
+For a [Rust getter](../rust.md#returning-a-borrowed-element) that only
+forwards an intact output, Click carries the library's preservation of
+that owner through the call. A store or another call in the getter
+requires proving the returned value and its resources without that
+preservation. The getter cannot declare its own `moves_out` promise.
 In the [C++ example](https://github.com/clicklang/click/blob/master/mdtests/cpp_move_a_generic_owner_through_an_opaque_handle.md),
 two external functions transfer a generic cell through an opaque handle.
 

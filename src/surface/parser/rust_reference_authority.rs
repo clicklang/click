@@ -647,8 +647,8 @@ fn rewrite_function(
     let mut derived = Vec::new();
     for parameter in &parameters {
         let mut written = false;
-        for clause in clauses.iter().filter(|clause| resource_clause(clause)) {
-            if !names(clause, &parameter.name) {
+        for clause in &clauses {
+            if !states_authority(clause, &parameter.name) {
                 continue;
             }
             written = true;
@@ -1021,12 +1021,13 @@ fn scalar_record(layout: &RecordLayout, structs: &BTreeMap<String, RecordLayout>
         })
 }
 
-/// A clause that holds a resource: memory or a declared resource.
-fn resource_clause(clause: &[Spanned]) -> bool {
+/// An explicit resource clause replaces the default for each parameter
+/// it names, including a receiver whose loan the function returns.
+pub(super) fn states_authority(clause: &[Spanned], parameter: &str) -> bool {
     clause.iter().any(|(token, _)| {
         matches!(token, Token::Ident(word)
             if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out" | "allocates"))
-    })
+    }) && names(clause, parameter)
 }
 
 /// Whether `clause` names `parameter` anywhere. A field or path segment of
