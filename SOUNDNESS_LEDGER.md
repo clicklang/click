@@ -3291,3 +3291,4 @@ generated in resource bodies. Speed not measured.
 - 20:01 (real, 12-26): 383 if form ae9fefc00f opened as PR #8055 (standing approval).
 - 20:03 (real, 12-26): 392 cJSON 33/33. READY on user's yes.
 - 20:09 (real, 12-26): 393 bdee77ffd8 lane 19 FINAL good (0 false of ~4,200 random claims; 14 lost remain; 62 gains given up vs faf30c782a, none older). 372 7ad13cc595 lane 19: projects fine, no item +1%; worst shape call between reads 3.3x linear (limit at 96-128 rounds vs >192); 372 now restacked on ae9fefc00f by lane 29, page to come.
+- 20:09 (real, 12-26): check-in. MASTER 0d0c68bf37 (user's #8054 deferred worker calls) -> lane 20 attacks. #8055 in CI. Next check-in 21:05 (trig_01M1VYkNm16euu5Wth8Fx7En).
