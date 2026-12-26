@@ -1496,6 +1496,12 @@ impl EqualityGraph {
             state.push_freed_places(&start, &mut spellings);
             spellings.push(start);
         }
+        // A comparison with a displaced pointer, `q == p + 1`, equates two
+        // numbers. The class of a number keeps one displaced spelling.
+        let displaced = state.terms.numeric_address_spelling(pointer);
+        if displaced != *pointer && !displaced.base.proven_distinct(&pointer.base) {
+            state.push_freed_places(&displaced, &mut spellings);
+        }
         spellings.extend(coordinate.and_then(|coordinate| {
             let base = state.freed_anchors.get(&coordinate.representative)?;
             let (_, delta) = state.find(&base.base);
