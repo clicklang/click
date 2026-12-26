@@ -59,3 +59,5 @@ three lost shapes and their ways round.
 `grown-parts/gen.py` writes claims about the `contains` fact a fold gives when a
 resource grew: `BAD` ones leave out a part and must be refused. `guard_1_ok` is
 refused, because no fact is given for a body with a `forall` clause.
+
+`branch-arm/gen.py`: lane 20's loss, a resource written in one arm of a `branch`.

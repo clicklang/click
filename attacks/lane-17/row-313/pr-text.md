@@ -33,6 +33,25 @@ Some true claims that master accepts are now refused. No checked-in proof is aff
   ```
 
   Moving the `have` after the `with` works. This is nearly all of the 40 losses an independent generator found among 1,156 true programs, on an earlier version of this change.
+- **A claim about a resource opened and written in only one arm of a `branch`**, first used after the join, even when the write leaves its size alone:
+
+  ```c
+  void f(struct s *p, int *x, int c0) { if (c0) { p->n = 1; } nop(); }
+  ```
+  ```click
+  resource buf(p: struct s*) { owns *p; owns p->d[0..p->n]; }
+  void f(struct s* p, int32* x, int32 c0) {
+      owns buf(p); requires aligned(p, 8); requires p->n == 1;
+      requires separate(buf(p), memory(*x));
+      ensures 0 == 0;
+  } by {
+      branch { true => { with (buf(p)) { step(); } } false => { } }
+      have separate(buf(p), memory(*x)) by close();
+      step_until(function.exit); close();
+  }
+  ```
+
+  Each arm dates its claims from a different point. The way round is `branch ensuring { fact separate(buf(p), memory(*x)); }` with a `have` of the claim in both arms. A `have` in each arm without the `ensuring` is not enough.
 - **A claim about a resource that grew.** Before, the old claim stayed usable, which is hole 1. Now the fold says that the parts contain the new resource, and the claim is built from a separation of each part with `separate_star` and `separate_restrict` (`mdtests/a_grown_resource_is_separate_when_its_parts_are.md`). The fold does not say this when a named child was folded into the resource, or when its body has a `forall` clause.
 - **A claim that a cell is separate from both of two resources with fields, after their buffers trade places.** Master accepts it only by the reasoning that also accepts the false claims.
 - **A write inside `with` on a resource with an `if` child whose argument is read from memory**, as in `owns *n; owns d[0..1]; owns opt(d, *n);` where `opt` owns more when its argument is not 1.
@@ -94,6 +113,7 @@ On the previous base, master `d2345f4857` (the gate on `1682ba26c5` is still to 
 - Generated programs, compared with master `758d79d459`: 0 of 690 false ones accepted, where master accepts 343 (24 of the 690 are also refused with the claim left out, so they show nothing). Of 4,077 true ones, 710 that master refuses now verify and 156 that it accepts are now refused: 77 `separate` and 77 `contains` claims about both of two swapped buffers, and 2 of the named-child shape.
 - Repeated openings: 0 of 250 false programs accepted (master accepts all 162 of those compared with it), and all 218 true ones verify.
 - Three independent sets, run on an earlier version, before the fix for repeated openings and the fact about a grown resource, accepted no false claim either.
+- A set that swaps and grows buffers far more often: 0 of 179 false claims accepted (master accepts 52), and 63 of 82 true claims that master verifies still verify. The 19 lost are nearly all of the kinds listed above.
 - Nightly tests were not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
