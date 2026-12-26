@@ -1,0 +1,340 @@
+=== resa F
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { int *q; q = hq(p); }
+int f(void) { int a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; mm(a); return a[0]; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns uninitialized(p[0..1]); } by { fold(Raw(p)); step(); step(); unfold(Raw(q)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== resra T
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { int *q; q = hq(p); *q = 1; }
+int f(void) { int a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; mm(a); return a[0]; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns uninitialized(p[0..1]); } by { fold(Raw(p)); step(); step(); unfold(Raw(q)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== respa T
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { int *q; q = hq(p); *p = 1; }
+int f(void) { int a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; mm(a); return a[0]; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns uninitialized(p[0..1]); } by { fold(Raw(p)); step(); step(); unfold(Raw(q)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== resb F
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { int *q; q = hq(p); }
+int f(void) { int a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; mm(a); return a[0]; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns uninitialized(p[0..1]); } by { fold(Raw(p)); step(); step(); step(); unfold(Raw(q)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== resrb T
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { int *q; q = hq(p); *q = 1; }
+int f(void) { int a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; mm(a); return a[0]; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns uninitialized(p[0..1]); } by { fold(Raw(p)); step(); step(); step(); unfold(Raw(q)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== respb T
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { int *q; q = hq(p); *p = 1; }
+int f(void) { int a[4]; a[0] = 1; a[1] = 1; a[2] = 1; a[3] = 1; mm(a); return a[0]; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns uninitialized(p[0..1]); } by { fold(Raw(p)); step(); step(); step(); unfold(Raw(q)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== nth0 F
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { hr(p); }
+int f(void) { int a = 1; mm(&a); return a; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns Raw(p); }
+int32 f() { ensures 0 == 0; } by { step(); fold(Raw(a.address())); step(); unfold(Raw(a.address())); step_until(function.exit); close(); }
+=== nth1 F
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { hr(p); }
+int f(void) { int a = 1; mm(&a); return a; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns Raw(p); }
+int32 f() { ensures 0 == 0; } by { step(); step(); fold(Raw(a.address())); step(); unfold(Raw(a.address())); step_until(function.exit); close(); }
+=== nthT0 T
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { hr(p); }
+int f(void) { int a = 1; mm(&a); a = 2; return a; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns Raw(p); }
+int32 f() { ensures 0 == 0; } by { step(); fold(Raw(a.address())); step(); unfold(Raw(a.address())); step_until(function.exit); close(); }
+=== nthT1 T
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { hr(p); }
+int f(void) { int a = 1; mm(&a); a = 2; return a; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns Raw(p); }
+int32 f() { ensures 0 == 0; } by { step(); step(); fold(Raw(a.address())); step(); unfold(Raw(a.address())); step_until(function.exit); close(); }
+=== thru F
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { hr(p); }
+void g(int *p) { mm(p); }
+int f(void) { int a = 1; g(&a); return a; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns Raw(p); }
+void g(int32* p) { owns uninitialized(p[0..1]); } by { fold(Raw(p)); step(); unfold(Raw(p)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== thruT T
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p) { hr(p); }
+void g(int *p) { mm(p); *p = 5; }
+int f(void) { int a = 1; g(&a); return a; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p) { owns Raw(p); }
+void g(int32* p) { owns uninitialized(p[0..1]); } by { fold(Raw(p)); step(); unfold(Raw(p)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== pl F
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void g(int *p) { hr(p); }
+int f(void) { int a = 1; g(&a); return a; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void g(int32* p) { owns p[0..1]; } by { fold(Raw(p)); step(); unfold(Raw(p)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== plT T
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void g(int *p) { hr(p); *p = 5; }
+int f(void) { int a = 1; g(&a); return a; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void g(int32* p) { owns p[0..1]; } by { fold(Raw(p)); step(); unfold(Raw(p)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== lvb T
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p, int n) { hn(p, n); if (n == 1) p[0] = 1; }
+int f(void) { int a = 1; mm(&a, 1); return a; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p, int32 n) { requires 0 <= n; requires n <= 1; owns uninitialized(p[0..1]); } by { fold(RawN(p, n)); step(); unfold(RawN(p, n)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
+=== lvF F
+void hr(int *p); void hc(int *p); void hn(int *p, int n); void ho(int *p); void hf(int *p); void hb(int *p); void fr(int *p); int *hq(int *p);
+void mm(int *p, int n) { hn(p, n); if (n == 0) p[0] = 1; }
+int f(void) { int a = 1; mm(&a, 1); return a; }
+---
+resource Raw(p: int32*) { owns uninitialized(p[0..1]); }
+resource Box(p: int32*) { owns p[0..1]; }
+resource Two(p: int32*) { owns uninitialized(p[0..2]); }
+resource RawN(p: int32*, n: int32) { owns uninitialized(p[0..n]); }
+resource Out(p: int32*) { owns Raw(p); }
+resource Off(p: int32*) { owns uninitialized(p[1..2]); }
+extern void hr(int32* p) { owns Raw(p); }
+extern void hc(int32* p) { consumes Box(p); produces Raw(p); }
+extern void hn(int32* p, int32 n) { owns RawN(p, n); }
+extern void ho(int32* p) { owns Out(p); }
+extern void hf(int32* p) { owns Off(p); }
+extern void hb(int32* p) { owns Box(p); }
+extern void fr(int32* p) { consumes uninitialized(p[0..1]); produces Raw(p); }
+extern int32* hq(int32* p) { consumes Raw(p); produces Raw(result); ensures result == p; }
+void mm(int32* p, int32 n) { requires 0 <= n; requires n <= 1; owns uninitialized(p[0..1]); } by { fold(RawN(p, n)); step(); unfold(RawN(p, n)); step_until(function.exit); close(); }
+int32 f() { ensures 0 == 0; }
