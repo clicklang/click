@@ -3181,3 +3181,4 @@ generated in resource bodies. Speed not measured.
 - 15:57 (real, 12-26): ec1d7abe9b CONFLICTS with the free commits (eval/statements.rs, heap_retirement_refusal; lane 12 resolves: keep state arg, drop .resources() in Direct projection). free commits merge on d4c5.
 - 16:01 (real, 12-26): MERGED #8031 #8032 #8028 (350) #8029 (370). Master d33544c84e.
 - 16:04 (real, 12-26): 379 HELD (lane 20): loses 1 shape (2 unfolds open at exit + have between folds); accepts 42 more false (head vs own body at exit) -> lane 17 rebuilds on lane 12's ec1d7abe9b, lands after 386/389 or with series. Three nested with + store: separate(two,cell) still accepted everywhere incl series; checking on ec1d.
+- 16:05 (real, 12-26): check-in: all lanes alive. 27: 326/332 applied on d335 (1b5f8282b), gates queued; range bound d[0..*n+1] in a resource ignores the resource's own facts -> draft +19 loops.rs, USER, after 351. #8036 CI clean. Next check-in ~17:20.
