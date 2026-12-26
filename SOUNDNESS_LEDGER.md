@@ -3050,3 +3050,4 @@ generated in resource bodies. Speed not measured.
 - 07:59 (real, 12-26): EXPAND FIX (lane 21) 716f022fcd ~80 lines, 128 more of 1,023 expand, 0 lost; pr-expand-tail.md; lane 1 trying utf16 step -> NEXT USER LIST.
 - 08:00 (real, 12-26): 13's 7565cb92fc PASS lane 26 (0 of 5,234 false; loses 5 of 848 random correct: ownership after joins/loops). Lane 26 now attacks #8015 4fcf6b0826 then #8019 exit check.
 - 08:03 (real, 12-26): 13 loses ordinary pattern (write after if-arm unwrites: owns p[0] missing) -> must fix before user. Lane 20 attacks 313 series tree de1196f347, then 322.
+- 08:15 (real, 12-26): #8019: cJSON clean, lane 19 scaling clean (worst +23-31% at 32 folds), projects ok; left: total work (~08:50), audits (14), lane 26. 313 series w/o optional gate ok on 1682ba26c5 (2 near-30s timeouts that master has too: rewriting_a_widened_word..., standard_library_theorems..._3 -> slow-test list). Expand: + have-by-close fix, brackets commit separate.
