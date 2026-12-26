@@ -3128,3 +3128,4 @@ generated in resource bodies. Speed not measured.
 - 14:06 (real, 12-26): memmove.patch lane 26: 0/3487 false, +56 true, 4 LOST (two adjoining owners) -> lane 20 to trace.
 - 14:08 (real, 12-26): arms.patch cJSON 33/33 -> READY, ITEM 10 of the open question (pr-arms.md, apply arms.patch on master).
 - 14:11 (real, 12-26): 385 WIDER: no call needed (open R(h), h->d = t, fold, open -> old==new). Cause functions.rs:16864 bind_composite_witness_values hashes no holding for unlabelled resources. Lane 7 building labelled rule for unlabelled (250-350 lines, <=34 checked files could change), branch claude/soundness-07-hidden-names; user decides.
+- 14:13 (real, 12-26): 370 alone costs 0 on a[i] (lane 19) -> ITEM 2 BACK. 372 carries it: 95% is owner search per look-back step; fixable (lane 29).
