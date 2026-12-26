@@ -3026,3 +3026,4 @@ generated in resource bodies. Speed not measured.
 - 05:45 (real, 12-26): ASKED USER (05:45): five = leaks d08a22de6c, 7942 repair 3a8c09e635 (if audits+speed pass), memcpy 78de321289, cJSON 693d00ee07, slow tests+clippy. 350 head f459de5085 gate/audits ok; lanes 26,1 next; idiom prototype building. #7992 B = ed6efe520 local.
 - 05:50 (real, 12-26): #8014 (376) merged. 370 head 904f8d1da7 (gate running).
 - 05:55 (real, 12-26): slow tests+clippy READY f7d4d1c5d1. 7942 repair: audits+work clean, new head coming (own borrow fix). Lane 7's 'Clippy clean' had an -A exception; right: cargo clippy --all-targets -- -D warnings.
+- 05:57 (real, 12-26): lane 20 opened #8015 (375, +61/-10 src) with auto-merge on its own; auto-merge turned OFF by me: 3 kinds of correct program refused (joined branch: no way round), needs user's yes.
