@@ -7,7 +7,7 @@ Title: Check a loop written directly in a `with` block
 - a loop that returns on some or all paths with the fact false: refused with "an opened resource body must be restored with fold before completing the proof";
 - the same inside an `if` arm, in the second of two loops, and in a nested loop.
 
-**Still refused though correct:** a loop inside `with` that returns on one path and continues past the loop on another. The message is the "must be restored with fold" one. Master already refuses the same thing when the loop is in a `branch` in the block. I have not found a way to write such a proof.
+**Still refused though correct:** a loop inside `with` that returns on one path and continues past the loop on another. The message is the "must be restored with fold" one. Master already refuses the same thing when the loop is in a `branch` in the block. Writing `unfold(R(p)); loop { ... } fold(R(p));` in place of the `with` block often works (8 of 13 random programs refused this way).
 
 ```text
 Design check
