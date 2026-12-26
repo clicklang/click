@@ -1099,6 +1099,123 @@ fn assert_at_most_linear_growth(what: &str, samples: &[(usize, usize)], per_item
     }
 }
 
+/// A one-cell resource over pointer parameter `identity`, held folded.
+fn parameter_cell(name: &str, identity: u64) -> ResourceFact {
+    ResourceFact::own_composite(
+        name.into(),
+        vec![crate::kernel::test_terms::int32_pointer(parameter_base(
+            identity,
+        ))],
+    )
+}
+
+fn parameter_word(identity: u64) -> MemoryRange {
+    crate::kernel::test_terms::int32_literal_range(parameter_base(identity), 0, 1)
+}
+
+/// The refusal of a direct `free` of the one-cell block `FIRST_PARAMETER`,
+/// whose memory `kept` no longer owns, and the work it took.
+fn refusal_of_freeing_the_first_parameter(
+    kept: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> (Option<RuntimeError>, usize) {
+    let entry = kept
+        .clone()
+        .unchecked_with_fact(ResourceFact::own_memory(parameter_word(FIRST_PARAMETER)));
+    crate::instrumentation::measure_deterministic_work(|| {
+        crate::kernel::functions::heap_retirement_refusal(
+            &ExecutionState::new().with_resource_context(entry),
+            kept,
+            &parameter_base(FIRST_PARAMETER),
+            &int32_allocation_size(int32_literal(4)),
+            4,
+            assumptions,
+        )
+    })
+}
+
+/// A held `cell(u)` supplies a view of `*u`, and every pointer parameter
+/// shares one block, so a `free` must place each such view outside the freed
+/// block. Its recorded owner answers for it. The views used to be compared
+/// with every held resource each, which refused one free beside 24 cells.
+#[test]
+fn freeing_beside_held_resources_asks_each_view_of_its_own_supplier() {
+    let mut samples = Vec::new();
+    for size in PARAMETER_SIZES {
+        let mut kept = ResourceContext::new();
+        let mut assumptions = PureFactContext::new();
+        for index in 1..=size as u64 {
+            let cell = parameter_cell("cell", FIRST_PARAMETER + index);
+            let word = parameter_word(FIRST_PARAMETER + index);
+            assumptions = assumptions.assume_proposition(Proposition::ResourceContains {
+                parent: Box::new(cell.resource().clone()),
+                child: Box::new(Resource::Memory(word.clone())),
+            });
+            kept = kept
+                .unchecked_with_fact(cell.clone())
+                .unchecked_with_supported_facts(&cell, vec![ResourceFact::view_memory(word)]);
+        }
+        let (refusal, work) = refusal_of_freeing_the_first_parameter(&kept, &assumptions);
+        assert_eq!(refusal, None, "each view lies in a resource still held");
+        samples.push((size, work));
+
+        // A resource can also show memory it only views. Holding it says
+        // nothing about where that memory is, so the free is refused.
+        let looking = parameter_cell("look", FIRST_PARAMETER + size as u64 + 1);
+        let shown = ResourceFact::view_memory(parameter_word(FIRST_PARAMETER + size as u64 + 2));
+        let kept = kept
+            .unchecked_with_fact(looking.clone())
+            .unchecked_with_supported_facts(&looking, vec![shown.clone()]);
+        assert!(
+            matches!(
+                refusal_of_freeing_the_first_parameter(&kept, &assumptions).0,
+                Some(RuntimeError::StaleResourceAfterFree { resource }) if *resource == shown
+            ),
+            "a view its owner does not contain may be of the freed block"
+        );
+    }
+    assert_at_most_linear_growth("one free beside held resources", &samples, 2560);
+}
+
+/// Each owned range left beside a freed block was a member of the same
+/// partition, which settles it without asking the compositions held earlier
+/// on the path. Every state a proof passes through adds one of those, and
+/// each used to be asked about each range.
+#[test]
+fn freeing_beside_owned_ranges_does_not_ask_earlier_compositions() {
+    let mut samples = Vec::new();
+    for size in PARAMETER_SIZES {
+        let mut kept = ResourceContext::new();
+        let mut assumptions = PureFactContext::new();
+        for index in 1..=size as u64 {
+            kept = kept.unchecked_with_fact(ResourceFact::own_memory(parameter_word(
+                FIRST_PARAMETER + index,
+            )));
+            assumptions =
+                assumptions.assume_proposition(Proposition::ResourceComposition(kept.clone()));
+        }
+        let (refusal, work) = refusal_of_freeing_the_first_parameter(&kept, &assumptions);
+        assert_eq!(refusal, None, "owned ranges held beside the block miss it");
+        samples.push((size, work));
+
+        // A path fact that puts a kept range in the block is not overruled.
+        let aliased = assumptions.assume_condition_field(
+            StoredConditionTerm::address_equal(
+                &parameter_base(FIRST_PARAMETER),
+                &parameter_base(FIRST_PARAMETER + 1),
+            ),
+            true,
+        );
+        assert!(
+            refusal_of_freeing_the_first_parameter(&kept, &aliased)
+                .0
+                .is_some(),
+            "a range known to be the freed block is still refused"
+        );
+    }
+    assert_at_most_linear_growth("one free beside owned ranges", &samples, 8);
+}
+
 /// Composing one more parameter object into the frame compares it only
 /// with owned ranges a fact could relate it to: its own root, the roots of
 /// its aliases, and the members of its index term's equality class. The
