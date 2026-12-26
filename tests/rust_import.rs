@@ -4350,6 +4350,19 @@ fn rust_result_refuses_error_conversion_and_unsupported_payloads() {
     }
 }
 
+// A generic function lends an `Option<T>` local whose size it does not know. The
+// callee's `owns *o` hands the whole value back written, so the next callee may
+// read it.
+#[test]
+fn charon_a_generic_option_is_lent_again_after_a_callee_wrote_it() {
+    let source = include_str!("../design/charon-trial/generic-option-loans/loans.click");
+    let p = Project::from_fixture("design/charon-trial/generic-option-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
 const OPTION_REF_SIDECAR: &str = include_str!("../design/charon-trial/option-refs/refs.click");
 
 // A reference to an `Option` reads, writes and matches one `Option` value. A

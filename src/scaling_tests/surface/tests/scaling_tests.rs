@@ -4611,7 +4611,11 @@ fn unfolding_children_with_unwritten_parts(children: usize) -> (String, String) 
     (c_source, click_source)
 }
 
+/// The gate runs the kernel step alone, in
+/// `opening_children_that_hold_unwritten_bytes_is_linear_in_them`.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 21s"]
 fn unfolding_children_with_unwritten_parts_scales_near_linearly() {
     let samples = [4, 8, 16, 32]
         .into_iter()

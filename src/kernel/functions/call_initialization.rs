@@ -1054,6 +1054,14 @@ pub(in crate::kernel) fn segment_claims_whole_cells(
     if segment.is_uninitialized() {
         return false;
     }
+    // One value of an abstract type, whose size only `sizeof` names. A generic
+    // struct is such a type too, but its fields are written one by one.
+    if range.symbolic_object().is_none()
+        && range.parameter_object().is_some()
+        && segment.value_runs().is_none()
+    {
+        return true;
+    }
     let width = range.element_width();
     let is_whole = |runs: &[(u32, u32)]| runs == [(0, width)];
     // One object whose every byte holds a value, as a scalar field does under

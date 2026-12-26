@@ -579,3 +579,52 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
         assert_eq!(second, small[2], "{records}");
     }
 }
+
+/// An unfold records what each folded child claims. The whole proof over C
+/// source runs nightly, as
+/// `unfolding_children_with_unwritten_parts_scales_near_linearly`.
+#[test]
+fn opening_children_that_hold_unwritten_bytes_is_linear_in_them() {
+    let definitions = [CompositeResourceDefinition::new(
+        "raw",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        None,
+        false,
+        vec![uninitialized_cell_spec()],
+        vec![],
+    )];
+    let assumptions = PureFactContext::new();
+    let work = |children: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let addresses = (0..children).map(|index| parameter_address(1_000_000 + index));
+        let children: Vec<_> = addresses
+            .clone()
+            .map(|address| {
+                ResourceFact::own(Resource::Composite {
+                    name: "raw".into(),
+                    arguments: vec![crate::kernel::test_terms::int32_pointer(address).into()]
+                        .into(),
+                })
+            })
+            .collect();
+        let state = ExecutionState::new().with_resource_context(
+            ResourceContext::new().unchecked_with_facts(children.iter().cloned()),
+        );
+        let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::call_initialization::with_folded_body_initialization(
+                state,
+                children.iter(),
+                &definitions,
+                &assumptions,
+            )
+        });
+        for address in addresses {
+            assert!(opened.memory().may_read_uninitialized_object(&address, 4));
+        }
+        work
+    };
+    let samples = [8, 32, 128].map(work);
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{samples:?}");
+    }
+}

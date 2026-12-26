@@ -1,0 +1,23 @@
+{
+  "units": {
+    "generic_option_loans": {
+      "language": "rust",
+      "sources": {
+        "loans.rs": {}
+      },
+      "crate": {
+        "name": "generic_option_loans",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "generic_option_loans::at_u32",
+          "generic_option_loans::constructed",
+          "generic_option_loans::plain"
+        ],
+        "files": [
+          "loans.rs"
+        ]
+      }
+    }
+  }
+}
