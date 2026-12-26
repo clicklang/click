@@ -239,7 +239,7 @@ selected body frontier against the original entry partition, which still
 indexes the owners removed by reservation. The check visits the explicit
 frontier and uses indexed boundary queries. An undecided boundary retains
 its ordinary separation obligation
-(`mdtests/a_resource_whose_cells_moved_onto_an_owner_is_not_lent_apart.md`,
+(`mdtests/an_ownership_boundary_refusal_spells_a_goal_that_pastes_back.md`,
 `mdtests/an_open_resource_is_not_lent_apart_from_its_own_body.md`). Where owned clauses split a
 symbolic owner, each remaining piece is lent whole for the views it covers, so
 a view that may reach into the owned part has no piece to come from
