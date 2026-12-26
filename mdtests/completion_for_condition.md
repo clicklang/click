@@ -16,7 +16,9 @@ target "x86_64-unknown-linux-gnu";
 runtime "modeled-pthread";
 verifying "completion_for_condition.c";
 
-int wait_once(pthread_t h, void **out) {}
+int wait_once(pthread_t h, void **out) {
+    ensures result == 0 or result == 1;
+}
 ```
 
 ```expect

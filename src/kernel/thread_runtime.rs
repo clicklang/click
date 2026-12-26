@@ -343,17 +343,22 @@ fn link(
 fn equals_zero(clause: &super::SpecProposition, name: &super::BindingName) -> bool {
     use super::{ComparisonOperator, ProgramExpression, SpecExpression, SpecProposition};
     let SpecProposition::Comparison {
-        left: SpecExpression::ProgramExpression(ProgramExpression::Variable(actual)),
+        left,
         operator: ComparisonOperator::Equal,
         right,
     } = clause
     else {
         return false;
     };
-    if actual != name {
+    let matches_name = |term: &SpecExpression| matches!(term, SpecExpression::ProgramExpression(ProgramExpression::Variable(actual)) if actual == name);
+    let constant = if matches_name(left) {
+        right
+    } else if matches_name(right) {
+        left
+    } else {
         return false;
-    }
-    match right {
+    };
+    match constant {
         SpecExpression::Value(value)
         | SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => {
             value.pointer().is_some_and(|p| p.is_null())

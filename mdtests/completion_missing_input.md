@@ -35,6 +35,7 @@ int launch(void *job, pthread_t *out) {
 }
 
 void run(struct cell *p) {
+    ensures 1 == 1;
 } by {
     step();
     let { child: pending } = step(launch);
@@ -42,5 +43,5 @@ void run(struct cell *p) {
 ```
 
 ```expect
-fail: missing resource fact
+fail: a required resource is not available
 ```

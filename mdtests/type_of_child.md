@@ -32,7 +32,7 @@ void unpack(int tag, struct slot *s) {
     produces item: type_of(wrapped.element);
 } by {
     let { contents: prior, element: item } = unfold(wrapped);
-    step();
+    step_until(function.exit);
     close();
 }
 

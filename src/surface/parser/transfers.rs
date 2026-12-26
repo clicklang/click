@@ -396,33 +396,39 @@ impl Parser {
     pub(super) fn parse_dependent_transfer(
         &mut self,
         signature: &FunctionSignature,
+        condition: Option<&SyntaxProposition>,
     ) -> Result<bool, ClickError> {
         let callee = signature.name();
-        let success = (self.deferred_types || self.has_thread_contracts)
-            && matches!(&self.tokens[self.position..],
-            [Token::Ident(when), Token::Ident(status), Token::EqualEqual, Token::Number(0),
-            Token::LBrace, Token::Ident(role), Token::Ident(_), Token::Colon,
-            Token::Ident(family), ..] if when == "if" && status == "result"
-                && role == "produces" && family == "completion");
-        if success {
-            self.position += 5;
-        }
-        let role = match self.peek_ident() {
-            Some("owns")
-                if self.has_thread_contracts
-                    && matches!(self.tokens.get(self.position + 3), Some(Token::Ident(word)) if word == "completion") =>
-            {
-                ResourceTransferRole::Borrow
-            }
-            Some("consumes") => ResourceTransferRole::Consume,
-            Some("produces") => ResourceTransferRole::Produce,
-            _ => return Ok(false),
+        let [
+            Token::Ident(keyword),
+            _,
+            Token::Colon,
+            Token::Ident(family),
+            ..,
+        ] = &self.tokens[self.position..]
+        else {
+            return Ok(false);
         };
-        if self.tokens.get(self.position + 2) != Some(&Token::Colon)
-            || !matches!(self.tokens.get(self.position + 3), Some(Token::Ident(word)) if word == "type_of" || word == "optional" || (word == "completion" && (self.deferred_types || self.has_thread_contracts)))
+        let completion =
+            family == "completion" && (self.deferred_types || self.has_thread_contracts);
+        if !completion
+            && (condition.is_some() || !matches!(family.as_str(), "type_of" | "optional"))
         {
             return Ok(false);
         }
+        if !self.deferred_types
+            && self
+                .symbols
+                .declares(names::DeclarationKind::Resource, family)
+        {
+            return Ok(false);
+        }
+        let role = match keyword.as_str() {
+            "owns" if completion => ResourceTransferRole::Borrow,
+            "consumes" => ResourceTransferRole::Consume,
+            "produces" => ResourceTransferRole::Produce,
+            _ => return Ok(false),
+        };
         let start = self.position;
         self.position += 1;
         let name = self.expect_resource_binder("resource binder")?;
@@ -436,12 +442,12 @@ impl Parser {
             self.position += 1;
             self.expect(Token::LParen)?;
         }
-        let completion = self.peek_ident() == Some("completion");
         let source = if completion {
-            if optional || success != (role == ResourceTransferRole::Produce) {
+            let producing = role == ResourceTransferRole::Produce;
+            if producing != condition.is_some() || condition.is_some_and(|c| !zero_result(c)) {
                 return Err(self.error("a completion is produced only under `if result == 0`"));
             }
-            self.parse_completion_type(signature, success)?
+            self.parse_completion_type(signature, producing)?
         } else if optional && self.peek_ident() == Some("Resource") {
             self.expect_ident_spelling("Resource")?;
             if role != ResourceTransferRole::Consume {
@@ -478,9 +484,6 @@ impl Parser {
             self.expect(Token::RParen)?;
         }
         self.expect(Token::Semicolon)?;
-        if success {
-            self.expect(Token::RBrace)?;
-        }
         if self.names.resource_bindings.contains_key(&name)
             || self.names.contains(NameKind::ContractBinding, &name)
         {
@@ -607,6 +610,26 @@ impl Parser {
         }
         Ok(())
     }
+}
+
+/// The ordinary contract parser already owns the conditional block. Only
+/// equality to zero selects the branch that establishes an invocation.
+fn zero_result(condition: &SyntaxProposition) -> bool {
+    let SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right,
+    } = condition
+    else {
+        return false;
+    };
+    let is_result = |term: &SyntaxTerm| match term {
+        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => name == "result",
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => name.is_named("result"),
+        _ => false,
+    };
+    (is_result(left) && contract_literal_number(right) == Some(0))
+        || (is_result(right) && contract_literal_number(left) == Some(0))
 }
 
 fn payload_type(resource: &ResourceClause) -> Option<&ResourceClause> {
@@ -769,6 +792,14 @@ mod tests {
         use runtime::PthreadOperation::{Create, Join};
         let source = runtime::INTERFACE.replace("child:", "invocation:");
         let linked = load_interface(&source).unwrap();
+        let reversed = source
+            .replace("if result == 0", "if (0 == result)")
+            .replace("ensures result == 0", "ensures 0 == result")
+            .replace("requires attr == 0", "requires 0 == attr")
+            .replace("requires retval == 0", "requires 0 == retval");
+        let alternate = load_interface(&reversed).unwrap();
+        assert_eq!(alternate.binding.null_parameter(Join.name()), Some(1));
+        assert_eq!(alternate.binding.null_parameter(Create.name()), Some(1));
         for (op, role, source) in [
             (
                 Create,

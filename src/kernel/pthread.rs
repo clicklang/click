@@ -33,9 +33,17 @@ pub(super) fn execute_paths(
     let Some(interface) = interface else {
         return reject("missing runtime contract");
     };
-    if arguments.len() != interface.parameters().len()
-        || environment.selected_call_contract.is_some()
-    {
+    if arguments.len() != interface.parameters().len() {
+        return Ok(vec![StatementExecutionPath::new(
+            StatementOutcome::RuntimeError(RuntimeError::WrongArity {
+                expected: interface.parameters().len(),
+                actual: arguments.len(),
+            }),
+            Vec::new().into(),
+            Vec::new(),
+        )]);
+    }
+    if environment.selected_call_contract.is_some() {
         return reject("the call does not match the selected runtime declaration");
     }
     let selected = match environment
@@ -733,8 +741,8 @@ fn create_paths(
         budget,
         Some(environment),
     )? {
-        let worker_name = match worker {
-            DeferredWorker::Direct(name) => Some(name),
+        let callback = match worker {
+            DeferredWorker::Direct(name) => Some((name, callback_type)),
             DeferredWorker::Parameter(index) => path.values.get(*index).and_then(|value| {
                 let ProgramValue::Pointer(callback) = value else {
                     return None;
@@ -742,7 +750,7 @@ fn create_paths(
                 let AddressBase::Function(name) = &callback.base else {
                     return None;
                 };
-                (callback.program_type() == callback_type).then_some(name)
+                Some((name, callback.program_type()))
             }),
         };
         let mut call_result = None;
@@ -762,7 +770,7 @@ fn create_paths(
             refusal(
                 "modeled-pthread create requires a writable pthread_t slot, null attributes, and a pointer argument",
             )
-        } else if let Some(worker_name) = worker_name {
+        } else if let Some((worker_name, supplied_type)) = callback {
             let Some(worker) = environment.get_verified_function_rule(worker_name) else {
                 paths.push(StatementExecutionPath::new(
                     refusal(
@@ -773,7 +781,9 @@ fn create_paths(
                 ));
                 continue;
             };
-            if worker.function.function_pointer_type() != callback_type {
+            if supplied_type != callback_type
+                || worker.function.function_pointer_type() != callback_type
+            {
                 paths.push(StatementExecutionPath::new(
                     refusal("modeled-pthread create requires a void *(*)(void *) worker"),
                     path.facts,

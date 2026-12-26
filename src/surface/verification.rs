@@ -5964,8 +5964,9 @@ fn validate_modeled_pthread_calls(
                 && !is_null(&arguments[parameter])
             {
                 return Err(ClickError::new(format!(
-                    "modeled-pthread `{function_name}` in `{source_path}` requires a null pointer for argument {}",
-                    parameter + 1
+                    "modeled-pthread `{function_name}` in `{source_path}` requires a null pointer for argument {} (`{} == 0`)",
+                    parameter + 1,
+                    contract.parameters()[parameter].name()
                 )));
             }
             if let Some(parameter) = runtime.worker_parameter(function_name)
@@ -9103,7 +9104,7 @@ mod modeled_pthread_binding_tests {
             parse_binding(CLICK, &source)
                 .unwrap_err()
                 .message()
-                .contains("null result slot")
+                .contains("null pointer for argument 2 (`retval == 0`)")
         );
     }
 
@@ -9122,7 +9123,7 @@ mod modeled_pthread_binding_tests {
             parse_binding(CLICK, &source)
                 .unwrap_err()
                 .message()
-                .contains("null attributes")
+                .contains("null pointer for argument 2 (`attr == 0`)")
         );
     }
 }

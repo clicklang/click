@@ -6094,7 +6094,7 @@ impl Parser {
                 continue;
             }
             let clause_start = self.here();
-            if self.parse_dependent_transfer(&signature)? {
+            if self.parse_dependent_transfer(&signature, None)? {
                 continue;
             }
             let forwarded_move = self.peek() == Some(&Token::RustLoanMove);
@@ -6192,6 +6192,9 @@ impl Parser {
                         continue;
                     }
                     while self.peek() != Some(&Token::RBrace) {
+                        if self.parse_dependent_transfer(&signature, Some(&condition))? {
+                            continue;
+                        }
                         // `consumes R;` under the condition: consumed exactly
                         // when the condition holds at the call.
                         if self.peek_ident() == Some("consumes") {
@@ -9777,12 +9780,16 @@ impl Parser {
         {
             return Err(self.error(format!("duplicate resource instance binding `{name}`")));
         }
-        let resource =
-            if self.peek_ident() == Some("type_of") && self.peek_next() == Some(&Token::LParen) {
-                self.project_input_type()?
-            } else {
-                self.parse_resource_target(ResourceAccessMode::Own)?
-            };
+        let resource = if self.peek_ident() == Some("type_of")
+            && self.peek_next() == Some(&Token::LParen)
+            && !self
+                .symbols
+                .declares(names::DeclarationKind::Resource, "type_of")
+        {
+            self.project_input_type()?
+        } else {
+            self.parse_resource_target(ResourceAccessMode::Own)?
+        };
         if matches!(resource, ResourceClause::OwnMemory(_))
             && self.in_function_block
             && !self.in_resource_definition
@@ -22520,6 +22527,16 @@ mod layout_query_syntax_tests {
     }
 }
 
+fn contract_literal_number(term: &SyntaxTerm) -> Option<i128> {
+    match term {
+        SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(bits)) => {
+            bits.int32_word()?.word32_constant().map(i128::from)
+        }
+        _ => None,
+    }
+}
+
 /// A contract condition the types decide: one that compares numbers alone,
 /// `4 != 0` as `sizeof(u32) != 0` reads at an instance, or that compares
 /// with 0 the size of a symbolic layout its fields make positive,
@@ -22534,15 +22551,6 @@ fn closed_contract_condition(condition: &SyntaxProposition) -> Option<bool> {
     else {
         return None;
     };
-    let number = |term: &SyntaxTerm| -> Option<i128> {
-        match term {
-            SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(bits)) => {
-                bits.int32_word()?.word32_constant().map(i128::from)
-            }
-            _ => None,
-        }
-    };
     let positive_size = |term: &SyntaxTerm| match term {
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => value
             .machine_word(crate::kernel::MachineIntegerType::UInt64)
@@ -22550,7 +22558,10 @@ fn closed_contract_condition(condition: &SyntaxProposition) -> Option<bool> {
             .is_some_and(|(layout, field)| field.is_none() && layout.size_is_positive()),
         _ => false,
     };
-    let (left, right) = match (number(left), number(right)) {
+    let (left, right) = match (
+        contract_literal_number(left),
+        contract_literal_number(right),
+    ) {
         (Some(left), Some(right)) => (left, right),
         // A positive size against 0 compares as 1 does.
         (None, Some(0)) if positive_size(left) => (1, 0),
