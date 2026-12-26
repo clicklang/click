@@ -498,6 +498,7 @@ local libc++ copy, which is not included.
 | 392 | 7 | a folded resource names its cells through a pointer it only VIEWS (`let q where b->p == q; views b->p; owns q[0..1]`); the caller, owning b->p, changes it; h2 proves result == 1, gcc -O2 gives 0 | not found yet | accepted (also #7710 ac1a453129) | LOW: contradictory contract, no Click caller can satisfy both owns; lane 7 prototype refuses it at entry (~80 lines api.rs), 2 tests' expected text change -> USER |
 | 393 | 19 | `while (n) { *p = -1; break; }` with `invariant *p == old(*p)`: the invariant about the cell is kept after the break that overwrote it; g proves 5, C returns -1. Common shape | exits by condition and by a writing `break` joined with the invariant's memory fact; not traced | accepted (1a66d52592, e3e13af0e9; 41c10c8810 being checked) | URGENT: lane 12 cause+fix, lane 19 bisect |
 | 394 | 21 | C++: a `throw` inside a loop skips the enclosing `catch` (treated as leaving the function); needs `throws int32` on the contract | loop exit vs handler, to be traced | open on 2f7de7ae88 | CONFIRMED (g++ returns 1 with *p == 5; `ensures *p == 1` accepted); lane 21 fixing |
+| 395 | 26 | pointer one past the end of a freed block, known only by contract/condition equality (`id(p + 1)`, `requires q == p + 1`, `*b == p + 1`), still usable after `free(p)` | equality with the block's end does not retire the pointer | open on e3e13af0e9 | CONFIRMED (proves 7, gcc/clang -O2 give 1); lane 29 fixing |
 
 ## Large findings
 
@@ -3205,3 +3206,4 @@ generated in resource bodies. Speed not measured.
 - 16:56 (real, 12-26): #8039 MERGED (master b0a62dfd03, also #8037/#8038 not ours). #8041 opened = free follow-up 2 (5059b8865f), auto-merge; last of the eleven.
 - 16:59 (real, 12-26): row 394 added. C++ front end refuses break/continue/for/range-for/do, so 393 forms limited there.
 - 17:00 (real, 12-26): USER 'yes to all four': #8042 memmove (dc9b74a6d0), #8043 debug-cells/384-crash (bd6f19dcf0), #8044 surface-form (80e6ef52bd) opened, auto-merge; 319 approved incl. 3 losses, after lane 13 merges + rerun.
+- 17:02 (real, 12-26): row 395 added; ahead of 372 for lane 29. 80063f9aad still loses comparisons with globals/statics and `id(a+4)` of a held array -> not standing approval unless kept.
