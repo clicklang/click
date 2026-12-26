@@ -1371,8 +1371,7 @@ fn private_member_body(
     definition: &CompositeResourceDefinition,
     assumptions: &PureFactContext,
 ) -> Result<ResourceContext, &'static str> {
-    let singleton =
-        ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(selected.clone());
+    let singleton = state.resources().isolating(selected, assumptions);
     let definitions = std::slice::from_ref(definition);
     if opening {
         crate::kernel::functions::expand_composite_resource_naming_cells(
@@ -1797,8 +1796,7 @@ impl CheckedResourceRewrite {
             return Err("an authority member cannot use an ordinary wrapper rewrite".into());
         }
         let assumptions = before_facts.assumptions();
-        let singleton =
-            ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(selected.clone());
+        let singleton = before_state.resources().isolating(selected, assumptions);
         let expanded = crate::kernel::functions::expand_composite_resource_fact(
             &singleton,
             selected,
@@ -2237,12 +2235,17 @@ impl CheckedResourceRewrite {
                     .unchecked_with_facts(children.iter().cloned());
                 let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
                 allowed.push(Proposition::ResourceComposition(child_context.clone()));
+                let member_names = crate::kernel::functions::WitnessNames::Held(
+                    before_state.resources(),
+                    selected.resource(),
+                );
                 if let Some(propositions) =
                     crate::kernel::functions::evaluate_composite_resource_relation_propositions(
                         selected,
                         function.composite_resource_definitions(),
                         &after_state.program_point(),
                         &after_state.description(),
+                        member_names,
                         assumptions,
                     )
                 {
@@ -2253,6 +2256,7 @@ impl CheckedResourceRewrite {
                         selected,
                         function.composite_resource_definitions(),
                         &after_state.program_point(),
+                        member_names,
                         assumptions,
                     )
                 {
@@ -2615,8 +2619,7 @@ fn checked_borrowing_fold_hold(
         .and_then(|(occurrence, _)| after_state.resources().borrow_dependency(occurrence))
         .filter(|binding| binding.hold.is_some())
         .ok_or("a borrow hold is not carried by the folded composite")?;
-    let temporary =
-        ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(selected.clone());
+    let temporary = after_state.resources().isolating(selected, assumptions);
     let body = crate::kernel::functions::expand_composite_resource_fact(
         &temporary,
         selected,
@@ -2929,8 +2932,9 @@ impl CheckedResourceObservation {
             (Vec::new(), Vec::new(), Vec::new())
         } else {
             let definition_authority = ResourceFact::own(observed.resource().clone());
-            let temporary = ResourceContext::new_with_equalities(assumptions)
-                .unchecked_with_fact(definition_authority.clone());
+            let temporary = before_state
+                .resources()
+                .isolating(&definition_authority, assumptions);
             let body = crate::kernel::functions::expand_composite_resource_naming_cells(
                 &mut after_state,
                 &temporary,
@@ -3100,6 +3104,10 @@ impl CheckedResourceObservation {
                     observation_authority,
                     function.composite_resource_definitions(),
                     &after_state.program_point(),
+                    crate::kernel::functions::WitnessNames::Held(
+                        before_state.resources(),
+                        observed.resource(),
+                    ),
                     assumptions,
                 )
         {
@@ -3112,6 +3120,7 @@ impl CheckedResourceObservation {
                     function.composite_resource_definitions(),
                     &observed_at,
                     &child_context,
+                    (before_state.resources(), crate::kernel::BodyNames::Held),
                     assumptions,
                 )
         {
@@ -5299,8 +5308,9 @@ fn interface_resources_guard_heap_frees(
                 return false;
             }
             crate::kernel::functions::expand_composite_resource_fact(
-                &ResourceContext::new_with_equalities(arm_facts[arm_index].assumptions())
-                    .unchecked_with_fact(resource.clone()),
+                &arm_states[arm_index]
+                    .resources()
+                    .isolating(resource, arm_facts[arm_index].assumptions()),
                 resource,
                 function.composite_resource_definitions(),
                 &arm_states[arm_index].program_point(),
@@ -7061,6 +7071,10 @@ fn retain_return_context(
                     definition,
                     &published.program_point(),
                     &published.description(),
+                    crate::kernel::functions::WitnessNames::Held(
+                        published.resources(),
+                        held.resource(),
+                    ),
                     executed_under,
                 )
             {
@@ -7073,6 +7087,10 @@ fn retain_return_context(
                     held,
                     definition,
                     &published.program_point(),
+                    crate::kernel::functions::WitnessNames::Held(
+                        published.resources(),
+                        held.resource(),
+                    ),
                     executed_under,
                 )
             {

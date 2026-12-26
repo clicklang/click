@@ -12989,8 +12989,7 @@ impl ExecutionState {
         let body = if definition.contains().is_empty() {
             Vec::new()
         } else {
-            let singleton = ResourceContext::new_with_equalities(assumptions)
-                .unchecked_with_fact(selected.clone());
+            let singleton = self.resources.isolating(selected, assumptions);
             let expanded = crate::kernel::functions::expand_composite_resource_fact(
                 &singleton,
                 selected,

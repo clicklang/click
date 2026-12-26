@@ -1848,7 +1848,8 @@ fn program_function_contract_entry_facts(
             "could not construct the contract entry partition",
             &error,
         )
-    })?;
+    })?
+    .held_as_in(entry_state.resources());
     // The entry partition: a transferred clause and a borrowed `views`
     // clause of this contract denote disjoint memory. The proof side spells
     // the same facts from the same clause list
@@ -2884,6 +2885,10 @@ fn resource_contexts_definitionally_equal_ignoring_counts(
                                     composite_resource_definitions,
                                     point,
                                     &crate::kernel::StateDescription::at_point(point),
+                                    crate::kernel::functions::WitnessNames::Held(
+                                        resources,
+                                        fact.resource(),
+                                    ),
                                     assumptions,
                                 )
                             })

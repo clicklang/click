@@ -61,7 +61,7 @@ pub(crate) use functions::rewrite_resource_instance_selecting_children;
 pub use functions::unfold_resource_instance_naming_cells;
 pub use functions::with_program_function_result;
 pub use functions::{
-    ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
+    BodyNames, ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
     composite_resource_contained_value_domains, instance_body_memory_children,
     instantiate_composite_resource_facts_at, instantiate_composite_resource_facts_in,
     instantiate_private_member_body_facts, lower_composite_resource_condition,

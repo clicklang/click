@@ -1495,6 +1495,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         resource,
         parameter_binding,
         &state,
+        crate::kernel::BodyNames::Held,
         result,
         available_pure_facts.assumptions(),
         resource_environment,
@@ -1540,6 +1541,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             function.composite_resource_definitions(),
             &fact_state.program_point(),
             &contained_resources,
+            (state.resources(), crate::kernel::BodyNames::Held),
             &assumptions,
         )
         .ok_or_else(|| {
@@ -1674,6 +1676,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         parent.resource(),
         compiled,
         fact_state,
+        crate::kernel::BodyNames::Held,
         // The parent is held, so its fold showed the body.
         &available_pure_facts
             .assumptions()
@@ -1842,6 +1845,7 @@ pub(super) fn record_initial_composite_surface_facts(
             resource,
             parameter_binding,
             state,
+            crate::kernel::BodyNames::Held,
             None,
             &assumptions,
             resource_environment,
@@ -2255,6 +2259,7 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
             compiled,
             fact_state,
             contained_resources,
+            crate::kernel::BodyNames::Held,
             propositions.assumptions(),
         )
         .ok_or_else(|| {
@@ -2427,9 +2432,14 @@ fn instantiate_composite_resource_body_from_definition(
 ) -> Result<(SymbolicMemory, ResourceContext), String> {
     // The composite is held, so its fold showed the body's clauses.
     let established = assumptions.clone().assume_entry_clause_spans();
-    let children =
-        crate::kernel::lower_composite_resource_contained(composite, compiled, state, &established)
-            .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;
+    let children = crate::kernel::lower_composite_resource_contained(
+        composite,
+        compiled,
+        state,
+        crate::kernel::BodyNames::Held,
+        &established,
+    )
+    .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;
     let naming_point = state.program_point();
     let mut memory = state.memory().clone();
     let mut resources = ResourceContext::new();
@@ -2695,12 +2705,13 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         .expect("composite_resource_law_definition should require a composite body");
     let mut substitutions =
         resource_argument_substitutions(definition, resource, claim_label, tactic_index)?;
-    extend_substitutions_with_witnesses(
+    let hidden_values = extend_substitutions_with_witnesses(
         &mut substitutions,
         definition,
         resource,
         parameter_binding,
         &state,
+        crate::kernel::BodyNames::Opening,
         result,
         available_pure_facts.assumptions(),
         resource_environment,
@@ -3019,6 +3030,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         }
         state.resources().clone()
     };
+    let mut resources = resources;
+    resources.record_opened_witnesses(abstract_resource.resource(), &hidden_values);
     state = state.with_resource_context(resources);
 
     if already_unfolded && contained_clauses.is_empty() {
@@ -3067,6 +3080,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 spec_definitions,
             )?,
             &state,
+            crate::kernel::BodyNames::Opened,
             &body_assumptions,
         )
         .map_err(|message| {
@@ -3237,6 +3251,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             compiled,
             &fact_state,
             body_authority,
+            crate::kernel::BodyNames::Opened,
             available_pure_facts.assumptions(),
         )
         .ok_or_else(|| {
@@ -3609,12 +3624,13 @@ fn fold_composite_resources_on_outcome_with_facts(
         let resource = &frozen_resource;
         let mut substitutions =
             resource_argument_substitutions(definition, resource, claim_label, path_index)?;
-        extend_substitutions_with_witnesses(
+        let hidden_values = extend_substitutions_with_witnesses(
             &mut substitutions,
             definition,
             resource,
             parameter_binding,
             state,
+            crate::kernel::BodyNames::Folding,
             result,
             pure_facts.assumptions(),
             resource_environment,
@@ -3857,6 +3873,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                     spec_definitions,
                 )?,
                 state,
+                crate::kernel::BodyNames::Folding,
                 pure_facts.assumptions(),
             )
             .map_err(|message| {
@@ -4205,6 +4222,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 target.resource(),
                 compiled,
                 &post_state,
+                crate::kernel::BodyNames::Folding,
                 pure_facts.assumptions(),
             )
             .map_err(refuse)?;
@@ -4230,6 +4248,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 target.resource(),
                 compiled,
                 &post_state,
+                crate::kernel::BodyNames::Folding,
                 pure_facts.assumptions(),
             )
             .map_err(refuse)?
@@ -4505,6 +4524,10 @@ fn fold_composite_resources_on_outcome_with_facts(
                 &abstract_resource,
                 &assumptions,
             );
+            let mut resources = resources;
+            if let Some(occurrence) = inserted_occurrence {
+                resources.record_closed_witnesses(occurrence, &hidden_values);
+            }
             folded_authority_occurrence = inserted_occurrence;
             post_state = Box::new(post_state.with_resource_context(resources));
             if let Some(definition) = authority_control_definition.as_ref() {
@@ -4618,6 +4641,19 @@ fn fold_composite_resources_on_outcome_with_facts(
                     &selected,
                     pure_facts.assumptions(),
                 );
+            // The holding stayed listed while its body was open. It is held
+            // at the values it closed with from here.
+            let mut resources = resources;
+            if !hidden_values.is_empty()
+                && resources
+                    .opened_witnesses(selected.resource())
+                    .is_none_or(|opened| opened[..] != hidden_values[..])
+                && let Some(occurrence) = resources.holding_of(selected.resource())
+            {
+                let (mut renewed, occurrence) = resources.renew_occurrence(occurrence);
+                renewed.record_closed_witnesses(occurrence, &hidden_values);
+                resources = renewed;
+            }
             post_state = Box::new(post_state.with_resource_context(resources));
             if let Resource::Composite { name, arguments } | Resource::Token { name, arguments } =
                 selected.resource()
@@ -4973,17 +5009,18 @@ fn extend_substitutions_with_witnesses(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
+    names: crate::kernel::BodyNames,
     result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
     resource_environment: &ResourceEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     compiled_definitions: Option<&[CompositeResourceDefinition]>,
-) -> Result<(), ClickError> {
+) -> Result<Vec<ProgramValue>, ClickError> {
     let Some(body) = definition.composite_body() else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     if body.witnesses().is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let resource = match resource {
         ResourceClause::Quantified { resource, .. } => resource.as_ref(),
@@ -5005,21 +5042,26 @@ fn extend_substitutions_with_witnesses(
             spec_definitions,
         )?
     };
-    let values =
-        crate::kernel::composite_resource_witness_values(&fact, definitions, state, assumptions)
-            .ok_or_else(|| {
-                ClickError::new(format!(
-                    "could not bind the witnesses of resource `{}`",
-                    definition.name()
-                ))
-            })?;
-    for (witness, value) in body.witnesses().iter().zip(values) {
+    let values = crate::kernel::composite_resource_witness_values(
+        &fact,
+        definitions,
+        state,
+        names,
+        assumptions,
+    )
+    .ok_or_else(|| {
+        ClickError::new(format!(
+            "could not bind the witnesses of resource `{}`",
+            definition.name()
+        ))
+    })?;
+    for (witness, value) in body.witnesses().iter().zip(&values) {
         substitutions.insert(
             witness.name().to_string(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
         );
     }
-    Ok(())
+    Ok(values)
 }
 
 /// Whether `value` is an integer constant, which a requirement spells as its

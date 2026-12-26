@@ -249,6 +249,7 @@ impl<'a> Proof<'a> {
                             selected.resource(),
                             context.function.composite_resource_definitions(),
                             before,
+                            crate::kernel::BodyNames::Folding,
                             before_facts.assumptions(),
                         )
                         .ok()?;

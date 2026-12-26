@@ -83,6 +83,7 @@ fn wide_resource_body_loadability_preserves_native_span() {
         &composite,
         &definitions,
         &state.program_point(),
+        WitnessNames::Held(&ResourceContext::new(), composite.resource()),
         &facts,
     )
     .unwrap();

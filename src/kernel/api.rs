@@ -2607,6 +2607,7 @@ pub fn composite_resource_witness_values(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     source: &ExecutionState,
+    names: BodyNames,
     assumptions: &PureFactContext,
 ) -> Option<Vec<ProgramValue>> {
     let Resource::Composite { name, arguments } = composite.resource() else {
@@ -2633,11 +2634,11 @@ pub fn composite_resource_witness_values(
         .clone()
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads();
-    super::functions::bind_composite_witnesses_with_held(
+    super::functions::bind_composite_witnesses(
         definition,
         &(arguments).native_values(),
         &mut state,
-        source.resources(),
+        names.of(source.resources(), composite.resource()),
         &assumptions,
     )
 }

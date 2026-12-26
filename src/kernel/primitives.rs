@@ -12905,7 +12905,7 @@ impl ResourceOccurrenceId {
         self.ordinal
     }
 
-    fn fresh() -> Self {
+    pub(in crate::kernel) fn fresh() -> Self {
         static NEXT_ARENA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         thread_local! {
             static ALLOCATOR: std::cell::Cell<Option<(u64, u64)>> =
@@ -12928,6 +12928,12 @@ impl ResourceOccurrenceId {
 /// them, so that they add nothing to recursive execution frames.
 #[derive(Clone, Default)]
 struct PastHoldings {
+    /// The values an unlabelled resource's hidden names had when this path
+    /// last opened it. A fold with no better source closes with them; its
+    /// body is checked at them, so a stale one only refuses the fold.
+    opened_witnesses: PersistentMap<Resource, std::sync::Arc<[ProgramValue]>>,
+    /// The values a fold closed each holding with.
+    closed_witnesses: PersistentMap<ResourceOccurrenceId, std::sync::Arc<[ProgramValue]>>,
     /// The last value each instance held before this path stopped holding
     /// it, filed where its owned fact is removed. Proof terms read a retired
     /// instance's fields from it.
@@ -13040,6 +13046,72 @@ impl ResourceContext {
 
     fn past_holdings_mut(&mut self) -> &mut PastHoldings {
         std::sync::Arc::make_mut(self.past_holdings.get_or_insert_with(Default::default))
+    }
+
+    /// The hidden values `resource` had when this path last opened it.
+    pub fn opened_witnesses(&self, resource: &Resource) -> Option<&std::sync::Arc<[ProgramValue]>> {
+        self.past_holdings.as_ref()?.opened_witnesses.get(resource)
+    }
+
+    /// The hidden values the fold that made this holding closed with.
+    pub(in crate::kernel) fn closed_witnesses(
+        &self,
+        occurrence: ResourceOccurrenceId,
+    ) -> Option<&std::sync::Arc<[ProgramValue]>> {
+        self.past_holdings
+            .as_ref()?
+            .closed_witnesses
+            .get(&occurrence)
+    }
+
+    pub fn record_opened_witnesses(&mut self, resource: &Resource, values: &[ProgramValue]) {
+        if !values.is_empty() {
+            self.past_holdings_mut()
+                .opened_witnesses
+                .insert(resource.clone(), values.into());
+        }
+    }
+
+    pub fn record_closed_witnesses(
+        &mut self,
+        occurrence: ResourceOccurrenceId,
+        values: &[ProgramValue],
+    ) {
+        if !values.is_empty() {
+            self.past_holdings_mut()
+                .closed_witnesses
+                .insert(occurrence, values.into());
+        }
+    }
+
+    /// `fact` alone, as this context holds it: the same occurrence, so its
+    /// hidden names are the ones it has here.
+    pub(in crate::kernel) fn isolating(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        let mut alone = Self::new_with_equalities(assumptions);
+        alone.past_holdings = self.past_holdings.clone();
+        let occurrence = self.holding_of(fact.resource());
+        let entry = alone.storage.next_entry_id;
+        alone.insert_fact_with_support_at_entry(
+            fact.clone(),
+            None,
+            None,
+            None,
+            occurrence,
+            entry,
+            false,
+        );
+        alone
+    }
+
+    /// The first occurrence that owns `resource` here, else the first that
+    /// views it. One indexed lookup each.
+    pub fn holding_of(&self, resource: &Resource) -> Option<ResourceOccurrenceId> {
+        self.first_exact_occurrence(&ResourceFact::own(resource.clone()))
+            .or_else(|| self.first_exact_occurrence(&ResourceFact::View(resource.clone())))
     }
 
     /// Files `instance` as retired, where its owned fact is removed.

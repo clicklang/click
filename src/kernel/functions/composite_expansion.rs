@@ -236,6 +236,7 @@ fn expand_composite_body_propositions_at_state(
             &composite,
             definitions,
             &at,
+            WitnessNames::Opened(&expanded, composite.resource()),
             assumptions,
         )
         .ok_or_else(|| internal("could not establish the loadability of its declared members"))?;
@@ -282,6 +283,7 @@ fn expand_composite_body_propositions_at_state(
                 definitions,
                 &at,
                 &state.description(),
+                WitnessNames::Opened(&expanded, composite.resource()),
                 assumptions,
                 anonymous_witnesses.as_deref_mut(),
             )
@@ -297,6 +299,7 @@ fn expand_composite_body_propositions_at_state(
             definitions,
             state.clone(),
             &expanded,
+            WitnessNames::Opened(&expanded, composite.resource()),
             &fact_assumptions,
             anonymous_witnesses.as_deref_mut(),
         )
@@ -383,6 +386,13 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             definition,
             &arguments.native_values(),
             &mut population_state,
+            WitnessNames::Held(
+                state.resources(),
+                &Resource::Composite {
+                    name: name.clone(),
+                    arguments: arguments.clone(),
+                },
+            ),
             assumptions,
         )
         .ok_or_else(|| internal("could not bind the resource witnesses"))?;
@@ -566,6 +576,7 @@ pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
     described: &StateDescription,
+    names: WitnessNames<'_>,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
     composite_resource_relation_propositions(
@@ -573,6 +584,7 @@ pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
         definitions,
         at,
         described,
+        names,
         assumptions,
         None,
     )
@@ -583,6 +595,7 @@ fn composite_resource_relation_propositions(
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
     described: &StateDescription,
+    names: WitnessNames<'_>,
     assumptions: &PureFactContext,
     anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
 ) -> Option<Vec<Proposition>> {
@@ -600,14 +613,12 @@ fn composite_resource_relation_propositions(
         .locals
         .bind_resource_parameters(definition.parameters(), arguments)
         .ok()?;
-    let held = state.resources().clone();
     bind_composite_witness_values(
         definition,
         &(arguments).native_values(),
         &mut state,
-        Some(&held),
+        names,
         assumptions,
-        None,
         anonymous_witnesses,
     )?;
     let mut budget = ExecutionBudget::beside_live_state();
@@ -679,6 +690,7 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    names: WitnessNames<'_>,
     assumptions: &PureFactContext,
 ) -> Option<Vec<MemoryRange>> {
     let Resource::Composite { name, arguments } = composite.resource() else {
@@ -699,6 +711,7 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
         definition,
         &(arguments).native_values(),
         &mut state,
+        names,
         assumptions,
     )?;
     let mut budget = ExecutionBudget::beside_live_state();
@@ -750,10 +763,11 @@ pub(in crate::kernel) fn evaluate_composite_resource_loadable_propositions(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
+    names: WitnessNames<'_>,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
     let ranges =
-        evaluate_composite_resource_memory_ranges(composite, definitions, at, assumptions)?;
+        evaluate_composite_resource_memory_ranges(composite, definitions, at, names, assumptions)?;
     let mut propositions = Vec::new();
     for range in ranges {
         propositions.extend(crate::kernel::admitted_memory_range_span_facts(&range));
@@ -793,6 +807,7 @@ pub(in crate::kernel) fn evaluate_composite_resource_fact_propositions_at_no_sta
         definitions,
         ExecutionState::stateless(),
         resources,
+        WitnessNames::Held(resources, composite.resource()),
         assumptions,
         None,
     )
@@ -821,6 +836,7 @@ pub(crate) fn instantiate_composite_resource_facts(
         definitions,
         &ProgramPoint::starting_at(memory),
         resources,
+        (resources, BodyNames::Held),
         assumptions,
     )
 }
@@ -831,6 +847,7 @@ pub fn instantiate_composite_resource_facts_at(
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
     resources: &ResourceContext,
+    names: (&ResourceContext, BodyNames),
     assumptions: &PureFactContext,
 ) -> Option<InstantiatedCompositeResourceFacts> {
     instantiate_composite_resource_facts_in_state(
@@ -838,6 +855,7 @@ pub fn instantiate_composite_resource_facts_at(
         definitions,
         ExecutionState::at_point(at),
         resources,
+        names.1.of(names.0, composite.resource()),
         assumptions,
         None,
     )
@@ -850,6 +868,7 @@ pub fn instantiate_composite_resource_facts_in(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     resources: &ResourceContext,
+    names: BodyNames,
     assumptions: &PureFactContext,
 ) -> Option<InstantiatedCompositeResourceFacts> {
     instantiate_composite_resource_facts_in_state(
@@ -857,6 +876,7 @@ pub fn instantiate_composite_resource_facts_in(
         definitions,
         state.clone(),
         resources,
+        names.of(state.resources(), composite.resource()),
         assumptions,
         None,
     )
@@ -946,9 +966,8 @@ pub fn lower_composite_resource_required_facts(
         definition,
         &arguments.native_values(),
         &mut state,
-        Some(&held),
+        WitnessNames::Folding(&held, composite.resource()),
         assumptions,
-        None,
         None,
     )
     .ok_or_else(|| format!("could not bind resource `{name}` witnesses"))?;
@@ -990,10 +1009,11 @@ pub fn lower_composite_resource_contained(
     composite: &Resource,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
+    names: BodyNames,
     assumptions: &PureFactContext,
 ) -> Result<Vec<ResourceFact>, String> {
     let (definition, mut state) =
-        bind_composite_resource_body(composite, definitions, state, assumptions)?;
+        bind_composite_resource_body(composite, definitions, state, names, assumptions)?;
     let Resource::Composite { name, .. } = composite else {
         unreachable!("the parameters were bound for a composite");
     };
@@ -1235,10 +1255,11 @@ pub fn composite_resource_contained_value_domains(
     composite: &Resource,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
+    names: BodyNames,
     assumptions: &PureFactContext,
 ) -> Result<Vec<ContainedValueDomain>, String> {
     let (definition, state) =
-        bind_composite_resource_body(composite, definitions, state, assumptions)?;
+        bind_composite_resource_body(composite, definitions, state, names, assumptions)?;
     let assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()
@@ -1307,6 +1328,7 @@ fn bind_composite_resource_body<'d>(
     composite: &Resource,
     definitions: &'d [CompositeResourceDefinition],
     state: &ExecutionState,
+    names: BodyNames,
     assumptions: &PureFactContext,
 ) -> Result<(&'d CompositeResourceDefinition, ExecutionState), String> {
     let (definition, mut state) =
@@ -1319,9 +1341,8 @@ fn bind_composite_resource_body<'d>(
         definition,
         &arguments.native_values(),
         &mut state,
-        Some(&held),
+        names.of(&held, composite),
         assumptions,
-        None,
         None,
     )
     .ok_or_else(|| format!("could not bind resource `{name}` witnesses"))?;
@@ -1338,7 +1359,7 @@ pub fn instantiate_private_member_body_facts(
     assumptions: &PureFactContext,
 ) -> Option<InstantiatedCompositeResourceFacts> {
     let definitions = std::slice::from_ref(definition);
-    let singleton = ResourceContext::new().unchecked_with_fact(composite.clone());
+    let singleton = state.resources().isolating(composite, assumptions);
     let body = expand_composite_resource_fact(
         &singleton,
         composite,
@@ -1355,6 +1376,7 @@ pub fn instantiate_private_member_body_facts(
         definitions,
         fact_state,
         &body,
+        WitnessNames::Opened(&body, composite.resource()),
         &assumptions.clone().require_owned_expression_loads(),
         None,
     )
@@ -1365,6 +1387,7 @@ fn instantiate_composite_resource_facts_in_state(
     definitions: &[CompositeResourceDefinition],
     state: ExecutionState,
     resources: &ResourceContext,
+    names: WitnessNames<'_>,
     assumptions: &PureFactContext,
     anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
 ) -> Option<InstantiatedCompositeResourceFacts> {
@@ -1386,9 +1409,8 @@ fn instantiate_composite_resource_facts_in_state(
         definition,
         &(arguments).native_values(),
         &mut state,
-        Some(resources),
+        names,
         assumptions,
-        None,
         anonymous_witnesses,
     )?;
     let mut result = Vec::new();

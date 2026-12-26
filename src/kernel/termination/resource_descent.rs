@@ -55,6 +55,19 @@ struct WitnessBound {
     owned_epoch: Option<u64>,
 }
 impl ResourceWitnesses {
+    pub(in crate::kernel) fn renew_occurrence(
+        &mut self,
+        occurrence: ResourceOccurrenceId,
+        renewed: ResourceOccurrenceId,
+    ) {
+        if let Some(bound) = self.bounds.get(&occurrence).copied() {
+            self.bounds = self
+                .bounds
+                .without_key(&occurrence)
+                .with_inserted(renewed, bound);
+        }
+    }
+
     fn bound(&self, occurrence: ResourceOccurrenceId) -> Option<WitnessBound> {
         self.bounds.get(&occurrence).copied().filter(|bound| {
             bound

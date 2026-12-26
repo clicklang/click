@@ -3105,7 +3105,7 @@ impl ResourceContext {
         );
     }
 
-    fn insert_fact_with_support_at_entry(
+    pub(super) fn insert_fact_with_support_at_entry(
         &mut self,
         fact: ResourceFact,
         support: Option<ResourceFact>,
@@ -4456,6 +4456,64 @@ impl ResourceContext {
             .iter()
             .next()?;
         self.is_direct_entry(&entry).then(|| self.occurrence(entry))
+    }
+
+    /// The same holding under a new occurrence, whose hidden names are new.
+    /// What was published out of the old one may name its hidden values, so
+    /// none of it is kept. The cost is what the holding supports.
+    pub fn renew_occurrence(
+        self,
+        occurrence: ResourceOccurrenceId,
+    ) -> (Self, ResourceOccurrenceId) {
+        let renewed = ResourceOccurrenceId::fresh();
+        (self.with_occurrence_as(occurrence, renewed), renewed)
+    }
+
+    /// These holdings, each composite one under the occurrence `held` has it
+    /// by: two evaluations of one contract describe one set of holdings, so
+    /// both use one name for each hidden value.
+    pub(in crate::kernel) fn held_as_in(mut self, held: &Self) -> Self {
+        for (fact, _) in self.owned_composite_facts().clone().iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            let pairs = self
+                .owned_occurrences_for_fact(fact)
+                .into_iter()
+                .zip(held.owned_occurrences_for_fact(fact))
+                .collect::<Vec<_>>();
+            for (mine, theirs) in pairs {
+                self = self.with_occurrence_as(mine, theirs);
+            }
+        }
+        self
+    }
+
+    fn with_occurrence_as(
+        mut self,
+        occurrence: ResourceOccurrenceId,
+        renewed: ResourceOccurrenceId,
+    ) -> Self {
+        if self.storage.entry_by_occurrence.contains_key(&renewed) {
+            return self;
+        }
+        let Some(entry) = self.storage.entry_by_occurrence.get(&occurrence).copied() else {
+            return self;
+        };
+        let binding = self.borrow_dependency(occurrence).cloned();
+        let fact = self.remove_entry(entry);
+        self.insert_fact_with_support_occurrence_and_metadata_at(
+            fact,
+            None,
+            None,
+            None,
+            Some(renewed),
+        );
+        if let Some(binding) = binding {
+            self = self.with_borrow_dependency(renewed, binding);
+        }
+        if let Some(witnesses) = &mut self.structural_witnesses {
+            std::sync::Arc::make_mut(witnesses).renew_occurrence(occurrence, renewed);
+        }
+        self
     }
 
     /// Whether no other entry supports this one.

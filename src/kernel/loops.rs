@@ -5956,6 +5956,28 @@ pub(super) fn prepare_loop_top_state(
         top_state = top_state.with_resource_context(refreshed);
         kept_with_frame = Some(withheld);
     }
+    // A loop that declares nothing may take and return whatever is held.
+    if resource_specs.is_empty() && include_mutable_summaries {
+        let hiding = top_state
+            .resources()
+            .facts()
+            .iter()
+            .filter(|held| {
+                crate::instrumentation::record_deterministic_work(1);
+                held.is_own() && hides_values(held, definitions)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let renewed = with_owner_read_authority_rederived(
+            top_state.resources().clone(),
+            &hiding,
+            definitions,
+            &top_state,
+            assumptions,
+            None,
+        );
+        top_state = top_state.with_resource_context(renewed);
+    }
     let (mut body_state, body_failures) = loop_body_resource_context(
         &head_state,
         &top_state,
@@ -6318,6 +6340,18 @@ fn loop_declared_and_withheld_resources(
     Ok(Ok((declared, withheld)))
 }
 
+/// Whether `held` hides values an arbitrary visit may have closed it with
+/// anew, so that the loop's head must not name them as the loop's entry did.
+fn hides_values(held: &ResourceFact, definitions: &[CompositeResourceDefinition]) -> bool {
+    let Resource::Composite { name, .. } = held.resource() else {
+        return false;
+    };
+    definitions
+        .iter()
+        .find(|definition| definition.name() == name)
+        .is_some_and(|definition| !definition.witnesses().is_empty())
+}
+
 /// Holding a resource lets C read the memory it owns directly, and that read
 /// authority is an observation attached to the owner's occurrence. A loop
 /// head derives it again for each owner the loop declares, from the owner's
@@ -6342,14 +6376,18 @@ fn with_owner_read_authority_rederived(
         if matches!(owner.resource(), Resource::Instance(_)) {
             continue;
         }
+        if hides_values(owner, definitions) {
+            for occurrence in resources.owned_occurrences_for_fact(owner) {
+                resources = resources.renew_occurrence(occurrence).0;
+            }
+        }
         let Some((occurrence, _)) = resources.unique_owned_occurrence_for_fact(owner) else {
             continue;
         };
         resources = resources.without_memory_views_supported_by_occurrence(occurrence);
         let derived: Vec<ResourceFact> =
             super::functions::expand_composite_resource_fact_with_children(
-                &ResourceContext::new_with_equalities(assumptions)
-                    .unchecked_with_fact(owner.clone()),
+                &resources.isolating(owner, assumptions),
                 owner,
                 definitions,
                 Some(&head.program_point()),
