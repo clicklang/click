@@ -3375,3 +3375,4 @@ generated in resource bodies. Speed not measured.
 - 22:51 (real, 12-26): #8068 (393) and #8070 merged -> 343 of 396.
 - 22:52 (real, 12-26): 372 READY: f61206df63+fdc0d9e652 (on 8070, merged), +167/-31, gate OK; asked USER with rbtree repair 330f2fbff9. Partly open after: same-array store, >4 steps, loop without declared resources, 377. Lane 29: follow-up for lane 3's gap (stored != left).
 - 22:54 (real, 12-26): #8069 merged. loop-in-with on 393: 0/33 false; refuses two-exit loop whose break writes opened cell (leftover views): lane 12 fixes as 2nd commit after the six-row combination.
+- 22:54 (real, 12-26): 360 still open on master (20 false accepted): asked lane 17 to land its 98-line fix alone on current master (standing approval) while lane 12 builds combination. Fallback 6a264a3fc0 leaves 313/346/348/360 open.
