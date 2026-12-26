@@ -3491,16 +3491,11 @@ pub(in crate::kernel) fn representation_copy_cell_moves(
     if bytes <= 0 {
         return Vec::new();
     }
-    // A checked byte copy requires disjoint ranges, including within one block.
-    let Some(destination_end) = destination_offset.checked_add(bytes) else {
-        return Vec::new();
-    };
-    if source.base == destination.base
-        && source_offset < destination_end
-        && destination_offset < source_offset.saturating_add(bytes)
-    {
+    if destination_offset.checked_add(bytes).is_none() {
         return Vec::new();
     }
+    // The ranges may overlap: each cell is read here from the entry memory,
+    // and stored only after the call has dropped the destination's cells.
     // Constant offsets order before every other offset form and among
     // themselves by value, and a copied cell of positive width starts in
     // `source_offset .. source_offset + bytes`. This range is therefore
@@ -3948,7 +3943,9 @@ fn execute_verified_function_applications_with_suspension(
                 .filter_map(|(index, (bound, guard))| {
                     let ledger = caller_borrows?;
                     let mut requirement = match bound {
-                        Resource::Memory(range) => ledger.memory_access_requirement(range),
+                        Resource::Memory(range) => {
+                            ledger.call_write_requirement(range, &effective_assumptions)
+                        }
                         _ => ledger.resource_access_requirement(bound),
                     }
                     .map(described)?;
@@ -4008,6 +4005,7 @@ fn execute_verified_function_applications_with_suspension(
             verified_call_borrow_requirements(
                 caller_borrows,
                 &transfer.memory_effects,
+                &effective_assumptions,
                 call_site,
                 first_write_ordinal,
                 if suspended.is_some() {
@@ -4089,6 +4087,7 @@ fn execute_verified_function_applications_with_suspension(
             write_requirements.extend(verified_call_borrow_requirements(
                 mutex_ledger,
                 &ranges,
+                &effective_assumptions,
                 call_site,
                 first_mutex_ordinal,
                 CallBorrowEffect::MutexWrite,
@@ -5708,6 +5707,7 @@ fn execute_verified_function_applications_with_suspension(
             obligations.extend(verified_call_borrow_requirements(
                 entry_state.borrow_ledger(),
                 &retired_allocations,
+                assumptions,
                 call_site,
                 first_retirement_ordinal,
                 CallBorrowEffect::WorkerRetirement,
@@ -6033,6 +6033,7 @@ fn execute_verified_function_applications_with_suspension(
         obligations.extend(verified_call_borrow_requirements(
             entry_state.borrow_ledger(),
             &retired_allocations,
+            assumptions,
             call_site,
             first_retirement_ordinal,
             CallBorrowEffect::CallRetirement,
@@ -6073,6 +6074,7 @@ enum CallBorrowEffect {
 fn verified_call_borrow_requirements(
     ledger: Option<&BorrowLedger>,
     effects: &[MemoryRange],
+    assumptions: &PureFactContext,
     call_site: impl FnOnce() -> CallRequirementSite,
     first_ordinal: usize,
     effect: CallBorrowEffect,
@@ -6084,9 +6086,11 @@ fn verified_call_borrow_requirements(
         .iter()
         .enumerate()
         .filter_map(|(index, range)| {
-            ledger
-                .memory_access_requirement(range)
-                .map(|requirement| (index, requirement))
+            match effect {
+                CallBorrowEffect::CallWrite => ledger.call_write_requirement(range, assumptions),
+                _ => ledger.memory_access_requirement(range),
+            }
+            .map(|requirement| (index, requirement))
         })
         .peekable();
     if requirements.peek().is_none() {
@@ -11980,6 +11984,25 @@ fn preserved_heap_retirement_frontier<'a>(
     preserved.heap_retirement_frontier(blocks)
 }
 
+/// One unit of each count held of a resource that hides an allocation.
+fn one_of_each_folded_count(
+    resources: &ResourceContext,
+    interface: &FunctionContractInterface,
+) -> Vec<ResourceFact> {
+    let hides = |name: &str| {
+        interface
+            .composite_resource_definition(name)
+            .is_some_and(|definition| {
+                definition.may_own_allocation() && !definition.witnesses().is_empty()
+            })
+    };
+    resources
+        .owned_folded_of_families(hides)
+        .filter(|held| held.owned_quantity() != Some(1))
+        .map(|held| ResourceFact::own(held.resource().clone()))
+        .collect()
+}
+
 fn apply_verified_heap_allocation_delta(
     entry_state: &ExecutionState,
     input_resources: &ResourceContext,
@@ -12097,16 +12120,22 @@ fn apply_verified_heap_allocation_delta(
             ),
             None => frontier,
         };
-        expand_allocations(
-            frontier.as_ref().unwrap_or(preserved_caller_resources),
-            mutex_state,
-            output_state,
-        )
-        .ok_or_else(|| {
-            VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
-                "could not inspect preserved caller allocation effects at call".to_string(),
-            ))
-        })?
+        let expand = |kept: &ResourceContext| expand_allocations(kept, mutex_state, output_state);
+        expand(frontier.as_ref().unwrap_or(preserved_caller_resources))
+            // A count of units that each hide a block stays folded. One unit shows
+            // the name they share, which this call then cannot have freed.
+            .and_then(|kept| {
+                let units = one_of_each_folded_count(&kept, interface);
+                if units.is_empty() {
+                    return Some(kept);
+                }
+                expand(&kept.unchecked_with_facts(units))
+            })
+            .ok_or_else(|| {
+                VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
+                    "could not inspect preserved caller allocation effects at call".to_string(),
+                ))
+            })?
     };
     // Every allocation this call returns or keeps is a continuity candidate
     // unless its block is proven distinct: a different block spelling is not
@@ -19411,6 +19440,23 @@ fn construct_composite_resource_body_with_source(
             .unchecked_with_fact(resource_clause_read_supply(&child, &evaluation_assumptions));
         child_facts.push(child);
     }
+    // The clauses are one unit's; `n` units hold `n` of each. Units whose
+    // pieces have no stated count, or each name their own witness, stay
+    // folded; a return still shows the memory it may not repeat.
+    if let Some(units) = composite.owned_quantity_stored()
+        && assumptions.signed_constant_known_equal_view(units.operand_view()) != Some(1)
+    {
+        let scaled = child_facts
+            .iter()
+            .map(|child| child.in_units(units, assumptions))
+            .collect::<Option<Vec<_>>>()
+            .filter(|_| definition.witnesses().is_empty());
+        match scaled {
+            Some(scaled) => child_facts = scaled,
+            None if matches!(source_kind, CompositeBodySource::Description) => {}
+            None => return Ok(CompositeBodyConstruction::opaque(context)),
+        }
+    }
     let raw_children = if composite.is_own() {
         child_facts.clone()
     } else {
@@ -20091,25 +20137,10 @@ pub(super) fn function_return_resources_definitionally_established(
             }
         }
     }
-    if !expected.facts().iter().all(|fact| {
-        resource_context_satisfies_definitional_fact(
-            claim_return_state.resources(),
-            fact,
-            definitions,
-            &claim_return_state.program_point(),
-            &assumptions,
-        )
-    }) {
-        return Err(None);
-    }
-    // Definitional validation answers each returned clause from the whole
-    // exit state and so cannot see one exclusive unit counted twice, such as
-    // a folded composite returned beside one of its own body children. The
-    // returned units are one multiset under both resource semantics: consume
-    // them jointly.
-    if jointly_consume_returned_resource_units(
+    if returned_resources_established(
         claim_return_state.resources(),
         &expected,
+        &claim_return_state.program_point(),
         &post_state,
         function.contract_interface(),
         &assumptions,
@@ -20212,6 +20243,32 @@ fn consume_returned_resource_unit(
     result
 }
 
+/// Whether `available` holds everything in `required`. The returned units are
+/// one multiset: each is used up as it is found, so one exclusive unit, or a
+/// folded composite and its own body child, cannot answer for two clauses. That
+/// exchange finds each unit by index and comes first, since it refuses an exit
+/// that still has units to fold before any body is opened. What it accepts is
+/// then checked by definition, which covers views and body facts.
+pub(super) fn returned_resources_established(
+    available: &ResourceContext,
+    required: &ResourceContext,
+    at: &ProgramPoint,
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+) -> bool {
+    jointly_consume_returned_resource_units(available, required, state, interface, assumptions)
+        && required.facts().iter().all(|fact| {
+            resource_context_satisfies_definitional_fact(
+                available,
+                fact,
+                interface.composite_resource_definitions(),
+                at,
+                assumptions,
+            )
+        })
+}
+
 pub(super) fn jointly_consume_returned_resource_units(
     available: &ResourceContext,
     required: &ResourceContext,
@@ -20305,7 +20362,7 @@ fn check_mutex_helper_body_return(
 /// fact published the composite anyway, and every caller then unfolded the
 /// false fact. A composite `available` holds folded was checked when it was
 /// folded, so it needs no second check.
-pub(super) fn resource_context_satisfies_definitional_fact(
+fn resource_context_satisfies_definitional_fact(
     available: &ResourceContext,
     required: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
@@ -20314,6 +20371,17 @@ pub(super) fn resource_context_satisfies_definitional_fact(
 ) -> bool {
     if available.satisfies_fact(required, assumptions) {
         return true;
+    }
+    // One unit's pieces do not make several.
+    if required.owned_quantity_stored().is_some() && !required.owned_quantity_is_unit() {
+        return consume_resource_fact_definitionally(
+            available,
+            required,
+            definitions,
+            at,
+            assumptions,
+        )
+        .is_some();
     }
     let Some(expanded_available) =
         expand_all_composite_resource_facts(available, definitions, at, assumptions)
@@ -20447,7 +20515,7 @@ fn view_range_concretely_loadable(memory: &SymbolicMemory, range: &MemoryRange) 
     })
 }
 
-fn consume_resource_fact_definitionally(
+pub(super) fn consume_resource_fact_definitionally(
     available: &ResourceContext,
     required: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
@@ -23843,24 +23911,6 @@ fn resource_fact_transfer_priority(resource: &ResourceFact) -> u8 {
     }
 }
 
-fn unreturned_allocation_obligation(
-    actual_state: &ExecutionState,
-    returned_resources: &ResourceContext,
-    function: &ProgramFunction,
-    assumptions: &PureFactContext,
-) -> Result<Option<(ResourceFact, Option<ResourceFact>)>, RuntimeError> {
-    let Some(actual) = project_exit_allocations(actual_state, function, assumptions)? else {
-        return Ok(None);
-    };
-    unreturned_allocation_from_projection(
-        actual_state,
-        &actual,
-        returned_resources,
-        function,
-        assumptions,
-    )
-}
-
 fn could_hold_packaged_allocation(state: &ExecutionState, function: &ProgramFunction) -> bool {
     folded_allocation_owners(state.resources(), function)
         .next()
@@ -23946,13 +23996,49 @@ fn project_exit_allocations(
     Ok(holds.then_some(actual))
 }
 
+/// `wrappers` and `units` without each unit of `units` that may own an
+/// allocation and that `wrappers` holds, directly or folded inside.
+fn without_units_inside_wrappers(
+    mut wrappers: ResourceContext,
+    mut units: ResourceContext,
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    assumptions: &PureFactContext,
+) -> (ResourceContext, ResourceContext) {
+    let wanted = folded_allocation_owners(&units, function)
+        .cloned()
+        .collect::<Vec<_>>();
+    for unit in &wanted {
+        let taken = expose_composite_resource_fact(
+            &wrappers,
+            unit,
+            function.composite_resource_definitions(),
+            &state.program_point(),
+            assumptions,
+        )
+        .and_then(|opened| opened.without_fact_incrementally(unit, assumptions));
+        if let Some(rest) = taken
+            && let Some(left) = units.clone().without_fact_incrementally(unit, assumptions)
+        {
+            wrappers = rest;
+            units = left;
+        }
+    }
+    (wrappers, units)
+}
+
+/// An allocation held at an exit that no returned resource accounts for.
 fn unreturned_allocation_from_projection(
     actual_state: &ExecutionState,
-    actual: &ResourceContext,
     returned_resources: &ResourceContext,
     function: &ProgramFunction,
     assumptions: &PureFactContext,
 ) -> Result<Option<(ResourceFact, Option<ResourceFact>)>, RuntimeError> {
+    if !actual_state.resources().has_owned_allocation_tokens()
+        && !could_hold_packaged_allocation(actual_state, function)
+    {
+        return Ok(None);
+    }
     let mut checked_return_frontier = returned_resources.clone();
     {
         for fact in returned_resources.facts() {
@@ -23992,43 +24078,48 @@ fn unreturned_allocation_from_projection(
                 .unchecked_with_fact(supporting.clone());
         }
     }
-    // The returned clause may name the same folded owner as the live state.
-    // Keep that owner's checked expansion: re-reading a pointer in its body
-    // at function exit can give the same cell a later load name than the
-    // allocation token installed by an opaque call. The exact, unique owned
-    // occurrence is required on each side so unrelated or duplicate owners
-    // cannot discharge an allocation obligation.
-    for fact in checked_return_frontier
-        .composite_facts()
-        .filter(|fact| fact.is_own())
-        .cloned()
-        .collect::<Vec<_>>()
-    {
-        if !checked_return_frontier
-            .cached_supported_expansions(&fact)
-            .is_empty()
+    // Each unit held and returned is accounted for as it is, unopened. What
+    // follows compares only what is left: units still held, and clauses whose
+    // pieces are.
+    let held = actual_state.resources().clone();
+    let (unmatched_return, held) = checked_return_frontier.without_shared_units(held, assumptions);
+    let (unreturned, unmatched_return) = held.without_shared_units(unmatched_return, assumptions);
+    // A unit can also be inside a wrapper on the other side. Open that wrapper
+    // only as far as the unit: opened further, two units that hide a block
+    // would show one.
+    let (unmatched_return, unreturned) = without_units_inside_wrappers(
+        unmatched_return,
+        unreturned,
+        actual_state,
+        function,
+        assumptions,
+    );
+    let (unreturned, unmatched_return) = without_units_inside_wrappers(
+        unreturned,
+        unmatched_return,
+        actual_state,
+        function,
+        assumptions,
+    );
+    let unreturned_state = actual_state.clone().with_resource_context(unreturned);
+    let Some(actual) = &project_exit_allocations(&unreturned_state, function, assumptions)? else {
+        return Ok(None);
+    };
+    // What expansion left folded is undecided, recursive, or an instance: it
+    // may hold an allocation that the token walk below cannot see. Each needs
+    // a returned resource of its own, or one in the body of one.
+    let mut unclaimed = unmatched_return;
+    let mut nested = Vec::new();
+    for holder in folded_allocation_owners(actual, function) {
+        match unclaimed
+            .clone()
+            .without_fact_incrementally(holder, assumptions)
         {
-            continue;
+            Some(rest) => unclaimed = rest,
+            None => nested.push(holder),
         }
-        if actual_state
-            .resources()
-            .unique_owned_occurrence_for_fact(&fact)
-            .is_none()
-        {
-            continue;
-        }
-        let expansions = actual_state.resources().cached_supported_expansions(&fact);
-        let [(_, expansion)] = expansions.as_slice() else {
-            continue;
-        };
-        let Some((occurrence, _)) = checked_return_frontier.unique_owned_occurrence_for_fact(&fact)
-        else {
-            continue;
-        };
-        checked_return_frontier = checked_return_frontier
-            .with_cached_supported_expansion_for_occurrence(occurrence, &fact, expansion.clone());
     }
-    let returned_resources = &checked_return_frontier;
+    let returned_resources = &unclaimed;
     let mut returned_read_state = actual_state.clone();
     {
         for fact in returned_resources.facts() {
@@ -24093,51 +24184,32 @@ fn unreturned_allocation_from_projection(
             "could not inspect returned allocation obligations".to_string(),
         ));
     };
-    let mut budget = ExecutionBudget::beside_live_state();
-    let population_bodies = match evaluate_resource_population_body_resources(
-        &returned_resources,
-        actual_state,
-        function.composite_resource_definitions(),
-        assumptions,
-        &mut budget,
-        false,
-    ) {
-        Ok(Ok(resources)) => resources,
-        Ok(Err(error)) => return Err(error),
-        Err(limit) => {
-            return Err(RuntimeError::FunctionContract(format!(
-                "counted population allocation inspection stopped at {}",
-                limit.describe()
-            )));
-        }
-    };
-    let returned_resources = returned_resources
-        .clone()
-        .unchecked_with_facts(population_bodies.facts().iter().cloned());
-    // What expansion left folded is undecided, recursive, or an instance: it
-    // may hold an allocation that the token walk below cannot see.
-    if let Some(holder) = folded_allocation_owners(actual, function).find(|fact| {
-        !checked_return_frontier.satisfies_fact(fact, assumptions)
-            && !returned_resources.satisfies_fact(fact, assumptions)
-    }) {
-        return Err(RuntimeError::UnopenedAllocationHolder {
-            resource: Box::new(holder.clone()),
-        });
+    let mut unclaimed = returned_resources.clone();
+    for holder in nested {
+        unclaimed = unclaimed
+            .without_fact_incrementally(holder, assumptions)
+            .ok_or_else(|| RuntimeError::UnopenedAllocationHolder {
+                resource: Box::new(holder.clone()),
+            })?;
     }
+    // A returned resource answers for one block, so a block named twice is one
+    // too many.
+    let mut answered = std::collections::HashSet::new();
     let allocation = actual
         .owned_allocation_tokens()
         .find(|allocation| {
-            returned_resources
-                .cached_support_exposing_fact(allocation, assumptions)
-                .is_none()
-                && expose_composite_resource_fact(
-                    &returned_resources,
-                    allocation,
-                    function.composite_resource_definitions(),
-                    &actual_state.program_point(),
-                    assumptions,
-                )
-                .is_none()
+            !answered.insert(*allocation)
+                || returned_resources
+                    .cached_support_exposing_fact(allocation, assumptions)
+                    .is_none()
+                    && expose_composite_resource_fact(
+                        &returned_resources,
+                        allocation,
+                        function.composite_resource_definitions(),
+                        &actual_state.program_point(),
+                        assumptions,
+                    )
+                    .is_none()
         })
         .cloned();
     Ok(allocation.map(|allocation| {
@@ -24467,12 +24539,8 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     {
         return Ok(None);
     }
-    let Some(actual) = project_exit_allocations(&output_state, function, assumptions)? else {
-        return Ok(None);
-    };
     let Some((allocation, holder)) = unreturned_allocation_from_projection(
         &output_state,
-        &actual,
         returned_resources,
         function,
         assumptions,
@@ -24625,11 +24693,6 @@ pub(crate) fn unreturned_allocation_at_function_exit(
     {
         return Ok(Ok(None));
     }
-    let actual = match project_exit_allocations(state, function, assumptions) {
-        Ok(Some(actual)) => actual,
-        Ok(None) => return Ok(Ok(None)),
-        Err(error) => return Ok(Err(error)),
-    };
     let Some(argument_values) = arguments
         .iter()
         .map(|argument| match argument {
@@ -24676,7 +24739,6 @@ pub(crate) fn unreturned_allocation_at_function_exit(
     };
     match unreturned_allocation_from_projection(
         &output_state,
-        &actual,
         &returned_resources,
         function,
         assumptions,
@@ -25096,7 +25158,7 @@ fn function_outcome_from_body_with_resource_transfer(
         function.name(),
         "contract resource transition",
         "return allocation obligation check",
-        || unreturned_allocation_obligation(&state, &return_resources, function, assumptions),
+        || unreturned_allocation_from_projection(&state, &return_resources, function, assumptions),
     ) {
         Ok(Some((allocation, resource))) => {
             return Ok((

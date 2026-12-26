@@ -1,12 +1,6 @@
 verifying "arraylist.c";
 import click::integer;
 
-extern void* memmove(void* dest, const void* src, uint64 count) {
-    // The rejection path must never reach this call.
-    requires false;
-    ensures result == dest;
-}
-
 int32 array_list_del_idx(struct array_list *arr, uint64 idx, uint64 count) {
     views arr->length;
     requires idx >= arr->length or to_integer(idx) + to_integer(count) > to_integer(arr->length);
