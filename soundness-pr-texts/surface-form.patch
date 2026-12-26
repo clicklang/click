@@ -1,0 +1,296 @@
+From 4422c683e4ccd1cab707f4e6270db68dee0ea9ac Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 15:50:58 +0000
+Subject: [PATCH] Name the point a refused call reached in its pending goal
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43Kv1gcQVDSvTqXxxME
+---
+diff --git a/mdtests/a_call_refused_at_its_return_names_the_cell_the_callee_left.md b/mdtests/a_call_refused_at_its_return_names_the_cell_the_callee_left.md
+new file mode 100644
+index 000000000..3847aacd4
+--- /dev/null
++++ b/mdtests/a_call_refused_at_its_return_names_the_cell_the_callee_left.md
+@@ -0,0 +1,51 @@
++# A call refused at its return names the cell the callee left
++
++`resize` returns `cells(n, d)`, whose length is the `*n` it leaves behind. It
++promises nothing about that value, so the returned range may reach the two
++cells `f` kept, and the call is refused.
++
++The pending goal reads `*n` after the call's effect. That point is named
++`statement(0).effect`, as it is once the call is accepted, although the refused
++call never records it. The goal holds only by what `resize` ensures: with
++`ensures *n == 0;` the call verifies, and the
++`a_refused_returns_goal_states_the_same_fact_after_the_accepted_call` test
++states the same goal after it.
++
++```c filename=resize.c
++void resize(int *n, int *d);
++
++int f(int *n, int *d) {
++    resize(n, d);
++    return 0;
++}
++```
++
++```click
++resource cells(n: int32*, d: int32*) {
++    owns *n;
++    owns d[0..*n];
++    fact 0 <= *n;
++}
++
++verifying "resize.c";
++
++extern void resize(int32 *n, int32 *d) {
++    owns cells(n, d);
++}
++
++int32 f(int32 *n, int32 *d) {
++    consumes *n;
++    consumes d[0..2];
++    requires *n == 0;
++    ensures result == 0;
++} by {
++    fold(cells(n, d));
++    step();
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: pending goal: separate(memory((d as (int32 *))[0..at(statement(0).effect, n[0])]), memory((d as (int32 *))[0..2]))
++```
+diff --git a/mdtests/a_call_refused_inside_a_branch_names_the_cell_the_callee_left.md b/mdtests/a_call_refused_inside_a_branch_names_the_cell_the_callee_left.md
+new file mode 100644
+index 000000000..7e119d029
+--- /dev/null
++++ b/mdtests/a_call_refused_inside_a_branch_names_the_cell_the_callee_left.md
+@@ -0,0 +1,54 @@
++# A call refused inside a branch names the cell the callee left
++
++The call is the second statement of the `if` body and its result is assigned,
++so its effect point is `statement(0).statement(1).call(resize, 0).effect`. The
++pending goal reads the new `*n` there.
++
++```c filename=resize.c
++int resize(int *n, int *d);
++
++int f(int *n, int *d, int c) {
++    if (c) {
++        c = 0;
++        c = resize(n, d);
++    }
++    return c;
++}
++```
++
++```click
++resource cells(n: int32*, d: int32*) {
++    owns *n;
++    owns d[0..*n];
++    fact 0 <= *n;
++}
++
++verifying "resize.c";
++
++extern int32 resize(int32 *n, int32 *d) {
++    owns cells(n, d);
++}
++
++int32 f(int32 *n, int32 *d, int32 c) {
++    consumes *n;
++    consumes d[0..2];
++    requires *n == 0;
++    ensures 0 == 0;
++} by {
++    fold(cells(n, d));
++    branch {
++        true => {
++            step();
++            step();
++        }
++        false => {
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: at(statement(0).statement(1).call(resize, 0).effect, n[0])
++```
+diff --git a/src/kernel/assumptions.rs b/src/kernel/assumptions.rs
+index b3ad4fb6c..952d895d0 100644
+--- a/src/kernel/assumptions.rs
++++ b/src/kernel/assumptions.rs
+@@ -11250,6 +11250,7 @@ impl ProofObligation {
+             statement_entry_required: false,
+             live_view_write: false,
+             call_requirement_site: None,
++            refused_call_state: None,
+             introductions: None,
+         }
+     }
+@@ -11271,6 +11272,7 @@ impl ProofObligation {
+             statement_entry_required: false,
+             live_view_write: false,
+             call_requirement_site: None,
++            refused_call_state: None,
+             introductions: None,
+         }
+     }
+@@ -11475,6 +11477,11 @@ impl ProofObligation {
+         self
+     }
+ 
++    /// The state the refused call had reached when this obligation arose.
++    pub fn refused_call_state(&self) -> Option<&ExecutionState> {
++        self.refused_call_state.as_deref()
++    }
++
+     pub(super) fn shared_introductions(
+         &self,
+     ) -> Option<&std::sync::Arc<crate::kernel::LoweringIntroductions>> {
+@@ -11536,6 +11543,7 @@ impl ProofObligation {
+             statement_entry_required: self.statement_entry_required,
+             live_view_write: self.live_view_write,
+             call_requirement_site: None,
++            refused_call_state: None,
+             // The chain describes the head nodes of the proposition it was
+             // recorded for. A rewrite adds or removes head nodes, so the
+             // record is dropped rather than left describing another shape.
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index 7b9063be3..3b511088a 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -4862,7 +4862,10 @@ fn execute_verified_function_applications_with_suspension(
+             Ok(resources) => resources,
+             Err(error) => {
+                 paths.push(FunctionPath::new(
+-                    FunctionOutcome::RuntimeError(error),
++                    FunctionOutcome::RuntimeError(with_refused_call_state(
++                        error,
++                        &output_resource_state,
++                    )),
+                     facts,
+                     obligations,
+                 ));
+@@ -6340,7 +6343,7 @@ fn exceptional_direct_function_path(
+         Ok(resources) => resources,
+         Err(error) => {
+             return Ok(FunctionPath::new(
+-                FunctionOutcome::RuntimeError(error),
++                FunctionOutcome::RuntimeError(with_refused_call_state(error, &post_contract_state)),
+                 facts,
+                 obligations,
+             ));
+@@ -22506,6 +22509,26 @@ fn resource_clause_cycle_runtime_error(
+     annotate_resource_clause_error(error, resource_clause_stall_note(index, other))
+ }
+ 
++/// Keep, on each obligation a call's return left open, the state the call had
++/// reached: the refusal discards that state, and the obligation can read cells
++/// at its point.
++fn with_refused_call_state(error: RuntimeError, reached: &ExecutionState) -> RuntimeError {
++    let RuntimeError::PendingCallObligations(pending) = error else {
++        return error;
++    };
++    let reached = Arc::new(reached.clone());
++    RuntimeError::PendingCallObligations(
++        pending
++            .iter()
++            .cloned()
++            .map(|mut obligation| {
++                obligation.refused_call_state = Some(reached.clone());
++                obligation
++            })
++            .collect(),
++    )
++}
++
+ pub(in crate::kernel) fn resource_context_runtime_error(
+     error: ResourceContextValidityError,
+ ) -> RuntimeError {
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index 5f15d9f87..d159a9c4e 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -18261,6 +18261,10 @@ pub struct ProofObligation {
+     /// This is planning metadata only and is excluded from obligation
+     /// equality, hashing, and ordering just like lowering introductions.
+     pub(super) call_requirement_site: Option<std::sync::Arc<CallRequirementSource>>,
++    /// The state a refused call had reached when this obligation arose, whose
++    /// point names the obligation's reads after the call's effect. Diagnostic
++    /// metadata only, excluded from equality, hashing, and ordering.
++    pub(super) refused_call_state: Option<Arc<ExecutionState>>,
+     /// The head chain the lowering that built `proposition` recorded for it,
+     /// outermost first, when the kernel built this obligation from a lowered
+     /// specification proposition.
+diff --git a/src/surface/proof/cursor_execution.rs b/src/surface/proof/cursor_execution.rs
+index 6d220ffac..0aa0f4a7e 100644
+--- a/src/surface/proof/cursor_execution.rs
++++ b/src/surface/proof/cursor_execution.rs
+@@ -2072,9 +2072,20 @@ fn describe_runtime_error_before_statement(
+     if let crate::kernel::RuntimeError::PendingCallObligations(pending) = error {
+         // Spell each goal in its authored form, naming loads by the program
+         // points the execution recorded, so the text pastes back as a `have`.
+-        let _points = super::surface_synthesis::SynthesisRecordedPointsScope::enter(
+-            &execution.presentation.recorded_states,
+-        );
++        // A refused call's effect point is named as an accepted call's is: the
++        // goal's reads after the call are made there.
++        let mut recorded_states = execution.presentation.recorded_states.clone();
++        if let Some(reached) = pending.iter().find_map(|goal| goal.refused_call_state()) {
++            recorded_states.insert(
++                ProgramPointRef {
++                    region: CodeRegionRef::Region(execution.core.frontier.next_statement_index),
++                    kind: ProgramPointKind::Effect,
++                },
++                reached.clone(),
++            );
++        }
++        let _points =
++            super::surface_synthesis::SynthesisRecordedPointsScope::enter(&recorded_states);
+         let entry = execution.core.frontier.execution_start_state(state);
+         return crate::surface::diagnostics::describe_pending_call_obligations(
+             pending,
+diff --git a/src/surface/tests/expansion_tests.rs b/src/surface/tests/expansion_tests.rs
+index f872a1df1..cdbe30f3c 100644
+--- a/src/surface/tests/expansion_tests.rs
++++ b/src/surface/tests/expansion_tests.rs
+@@ -2316,6 +2316,29 @@ fn symbolic_ownership_boundary_refusal_goal_pastes_back_as_a_have() {
+         .unwrap_or_else(|error| panic!("{error}\n{pasted}"));
+ }
+ 
++#[test]
++fn a_refused_returns_goal_states_the_same_fact_after_the_accepted_call() {
++    let (source, sources) =
++        mdtest_sources("mdtests/a_call_refused_at_its_return_names_the_cell_the_callee_left.md");
++    let sources = crate::source::source_refs(&sources);
++    let error = verify_c_sources(&source, &sources)
++        .map_err(|error| error.report())
++        .expect_err("the callee promises nothing about the length it leaves");
++    let goal = error
++        .split_once("pending goal: ")
++        .and_then(|(_, rest)| rest.lines().next())
++        .unwrap_or_else(|| panic!("the refusal names its pending goal:\n{error}"));
++    let clause = "extern void resize(int32 *n, int32 *d) {\n    owns cells(n, d);\n";
++    let call = "    step();\n";
++    assert!(source.contains(clause) && source.contains(call), "{source}");
++    let accepted = source
++        .replace(clause, &format!("{clause}    ensures *n == 0;\n"))
++        .replacen(call, &format!("{call}    have {goal} by close();\n"), 1);
++    verify_c_sources(&accepted, &sources)
++        .map_err(|error| error.report())
++        .unwrap_or_else(|error| panic!("{error}\n{accepted}"));
++}
++
+ #[test]
+ #[cfg(not(feature = "fast-gate"))]
+ #[ignore = "nightly: 1.6s in the parallel gate"]
+-- 
+2.43.0
