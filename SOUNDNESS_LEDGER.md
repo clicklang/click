@@ -3122,3 +3122,4 @@ generated in resource bodies. Speed not measured.
 - 13:50 (real, 12-26): 372 HELD: lane 19: a[i] reads of viewed range after a free ~33,000 units each (refused at 60 rounds, master fine at 64). Checking whether 370 alone (item 2) has it.
 - 13:54 (real, 12-26): #8027 repair fbc166b709 (+19/-3, gate running) -> lane 26 attack + shared hidden name question on master (poss. row 385). One loss left: hidden block tied to a readable pointer + kept block + later call returning the resource.
 - 13:55 (real, 12-26): fbc166b709 WITHDRAWN by lane 29 (proves false equality); narrowing.
+- 13:59 (real, 12-26): 13: 96b84eabd3 local, gate rerun, ~2-3h; true random: master 97/200, branch 152, none lost; 10 grant + 7 keep places each tested.
