@@ -4640,7 +4640,13 @@ fn charon_iterator_loans_outlive_the_cursor_and_require_backing() {
     ProgramVerificationSession::new_program_prepared(source, &prepared)
         .unwrap_or_else(|error| panic!("{}", error.report()));
 
-    for (name, authority) in [("shared", "views *v;"), ("exclusive", "owns *v;")] {
+    for (name, authority) in [
+        ("shared", "views *v;"),
+        ("exclusive", "owns *v;"),
+        // A verified wrapper forwards these same obligations to its caller.
+        ("occupied", "views *v;"),
+        ("exchange", "owns *v;"),
+    ] {
         let head = format!("fn loans::{name}<");
         let start = source.find(&head).unwrap();
         let at = start + source[start..].find('{').unwrap() + 1;
@@ -4669,6 +4675,16 @@ fn charon_iterator_loans_outlive_the_cursor_and_require_backing() {
         "{}",
         error.report()
     );
+
+    // Rust permits the choice, but the caller has no unique backing
+    // receiver to capture for a conditional return.
+    let choice = Project::new(
+        "pub fn choose<'a>(a: &'a Vec<Option<Box<u32>>>, b: &'a Vec<Option<Box<u32>>>, flag: bool) -> std::slice::Iter<'a, Option<Box<u32>>> {
+            if flag { a.iter() } else { b.iter() }
+        }",
+    );
+    let error = choice.refresh().unwrap_err();
+    assert!(error.contains("must forward a single loan"), "{error}");
 
     let escaping = Project::new(
         "pub fn escape(v: &mut Vec<Option<Box<u32>>>) -> Option<&mut Option<Box<u32>>> { v.iter_mut().next() }",

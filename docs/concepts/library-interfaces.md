@@ -165,5 +165,6 @@ A gap is a missing feature in an interface that follows the principles:
   and initialized elements opaquely. The indexing contracts lend a single
   element through `&v[i]` or `&mut v[i]`. The [borrowed iterator contracts](../reference/library/index.md#borrowed-vector-iteration)
   track the source sequence, cursor position and remaining count.
-  Each mutable loan writes back one element at its saved index. Returning
-  the borrowed cursor through a user function remains open.
+  Each mutable loan writes back one element at its saved index. A user function can
+  [return the cursor](../reference/rust.md#returning-a-borrowed-iterator)
+  when it forwards a single loan. Conditional origins remain unsupported.
