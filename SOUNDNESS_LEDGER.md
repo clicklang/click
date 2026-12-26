@@ -492,7 +492,7 @@ local libc++ copy, which is not included.
 | 386 | 12 | inside `with(R)` the open head stays listed beside its exposed body, so `have separate(cell(p), memory(*p))` closes and survives; complete proof, returns 1 where 0 is proved | proves_exact_partition_separation, proves_held_resources_separate | yes | OPEN: lane 12 fixing on plain master |
 | 387 | 26 | stack twin of 383: a pointer to a callee's dead local left in a caller's cell, compared with a fresh local (`q == &n`), is taken as different; with a comparison inside a callee, proves 7 where gcc -O1..-O3 gives 1 | stale pointer not known dead | yes | OPEN: lane 3 checks whether 383's rule covers it |
 | 388 | 20, 29 | (split from 377) a loop pass leaves a freed pointer in a field, element, global or heap cell; later comparisons of it are trusted | loop head/exit unknown cells carry no freed mark | yes | OPEN: plan 150-250 lines (lane 29), after 383-if, 372, 377 |
-| 389 | 12 | an old `separate(R, x)` fact outlives a store inside `with(R)` that grows R (vec(n,d) d[0..*n]) | facts naming a resource are kept over a write to memory its footprint reads | accepted (u11) | lane 12 lifts lane 17's held_since part |
+| 389 | 12 | an old `separate(R, x)` fact outlives a store inside `with(R)` that grows R (vec(n,d) d[0..*n]) | facts naming a resource are kept over a write to memory its footprint reads | accepted (u11) | closed by c96eb184e3 with 386 (lane 12), USER decides |
 | 390 | 14 | `gc(x); ec(x); c = x == 0;`: a call frees a block held under a hidden pointer equal to x (received by a call, or one resource further in); x still usable | the call records the free under the hidden name and ignores the resource's `q == x` | accepted | lane 14 (in #7710's next head; asked for standalone patch) |
 | 391 | 14 | a call consumes `allocation(x - 1, 8)`; `x == 0` accepted afterwards | a pointer into the middle of a freed block is not recognised | accepted | lane 14 (same) |
 
@@ -3173,3 +3173,4 @@ generated in resource bodies. Speed not measured.
 - 15:48 (real, 12-26): #8015 MERGED (375). 378 opened as PR #8036.
 - 15:49 (real, 12-26): 383 if form c3c5b4d65a (29; +64/-14): 8/20 forms on master alone; gate running; lane 26 after 386, then lane 1; standing approval if lossless. Eight PRs in queue, #8036 CI.
 - 15:51 (real, 12-26): lane 27: no-Surface-form fix local ecbcd3dfe2 (+51/-5), finishing tests/gate -> USER next list; then d[0..*n+1] unclassified internal error.
+- 15:51 (real, 12-26): 386+389 -> c96eb184e3 (lane 12, ~128 src): 0/160 false; loses 5 true aimed (o052/54/55 + separation stated inside after a write to a local); gate running; lanes 26, 20 attack; USER.
