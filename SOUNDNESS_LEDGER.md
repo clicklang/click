@@ -3248,3 +3248,4 @@ generated in resource bodies. Speed not measured.
 - 18:18 (real, 12-26): 393 9febb6bd8e cJSON work +6,995 (+0.004%); rbtree cost not visible there.
 - 18:22 (real, 12-26): 322 fix rebased on 3f49a2dddf: Rust losses 46 -> 2 (search took element from goal; both expected back with value-class (b)); C still 332 (2 shapes, ways round: contract stored(k,x); branch ensuring); gate/Clippy/audits running; 642 false C rerun pending; page to come.
 - 18:25 (real, 12-26): 394 pushed cac29563f5 (claude/soundness-21-loop-throw-handler), gate exit 0 no checked-in proof changed; random 0/335 false, 228/235 true (7 = two throws to one handler). Expansion/audits/Clippy/C++ import running. ASKED USER (item 3).
+- 18:27 (real, 12-26): combined 386+389+379 cJSON work +367 units, clean. Only lane 17 gate/audits/page left. 77aafd7a3a building in lane 1, verdict ~18:41.
