@@ -2384,6 +2384,16 @@ impl Parser {
                 std::mem::take(&mut parser.positions),
                 &parser.locals_by_function,
             );
+            // Only the compiler can establish Copy. Sidecar bounds are
+            // checked against their own signature when it is parsed.
+            let copy = parser
+                .rust_copy_parameters
+                .values()
+                .flatten()
+                .cloned()
+                .collect();
+            let (tokens, positions) =
+                rust_type_resources::scope_copy_parameters(tokens, positions, &copy);
             let (tokens, positions) = rust_generic_functions::write_returned_loans(
                 tokens,
                 positions,
@@ -2421,6 +2431,7 @@ impl Parser {
                 written,
                 &parser.struct_layouts,
                 &layouts.rust_enums,
+                copy,
             )?;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
             parser.tokens = tokens;
