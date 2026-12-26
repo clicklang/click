@@ -812,3 +812,57 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
         );
     }
 }
+
+/// Asks whether a pointer displaced from a freed block through equalities is
+/// freed, as the chain of displacements it ends, and its class, grow.
+#[test]
+fn a_freed_pointer_query_through_displacements_ignores_the_chain_and_the_class() {
+    let place = |id: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(985_000 + id)),
+        )
+    };
+    let mut samples = Vec::new();
+    for count in [16, 64, 256] {
+        let mut facts = PureFactContext::new();
+        for index in 0..count {
+            let alias = Address::symbolic(Variable(986_000 + index));
+            for (left, right) in [
+                (place(index + 1), place(index).offset_by_bytes(4)),
+                (alias, place(1)),
+            ] {
+                facts = facts.assume_proposition(Proposition::condition_is(
+                    StoredConditionTerm::address_equal(&left, &right),
+                    true,
+                ));
+            }
+        }
+        let freed = place(0);
+        let memory = SymbolicMemory::new()
+            .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(int32_literal(8)))
+            .expect("a fresh claim")
+            .free_heap_block(&freed, &facts)
+            .expect("a live block");
+        let near = Address::symbolic(Variable(986_000));
+        let far = place(count);
+        let ask = || {
+            assert_eq!(
+                memory.deallocated_heap_allocation_equal_to(&near, &facts),
+                Some(freed.clone())
+            );
+            assert_eq!(
+                memory.deallocated_heap_allocation_equal_to(&far, &facts),
+                None
+            );
+        };
+        // The first query files the free.
+        ask();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(ask);
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
+        "{samples:?}"
+    );
+}

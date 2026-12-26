@@ -118,6 +118,7 @@ const NIGHTLY: &[&str] = &[
     "cpp_generic_stack_is_a_container.md",
     "a_bounded_symbolic_read_of_an_initialized_local_array_is_initialized.md", // 0.6s
     "a_frame_holds_across_a_write_at_a_64_bit_index.md",                       // 0.7s
+    "a_freed_cell_is_not_dereferenced_through_another_owner_after_a_loop.md",  // 1.2s
     "a_freed_cell_is_not_read_through_another_owner_after_a_loop.md",          // 1.2s
     "a_pointer_saved_before_a_loop_is_not_read_through_the_owner_after_it.md", // 1.0s
     "a_read_back_across_a_store_that_misses_its_cell_is_the_earlier_store.md", // 0.5s

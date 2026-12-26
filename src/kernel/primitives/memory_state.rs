@@ -6309,15 +6309,15 @@ impl SymbolicMemory {
                     crate::kernel::reasoning::shared_pointer_byte_offset_from_base(spelling, &base);
                 let at_end = distance.is_some()
                     && size.byte_operand().try_retain(MachineIntegerType::Int32) == distance;
-                let offset = spelling
+                let outside = spelling
                     .offset_from_base(&base)
-                    .and_then(|by| by.as_const());
-                let outside = offset.is_some_and(|offset| {
-                    offset < 0
-                        || size
-                            .constant_bytes()
-                            .is_some_and(|size| offset >= i64::from(size))
-                });
+                    .and_then(|by| assumptions.indexed_byte_displacement(&by))
+                    .is_some_and(|(low, high)| {
+                        high < 0
+                            || size
+                                .constant_bytes()
+                                .is_some_and(|size| low >= i64::from(size))
+                    });
                 (!at_end && !outside).then_some(base)
             })
     }

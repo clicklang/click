@@ -143,6 +143,17 @@ where the freed one ended
 (`mdtests/a_live_neighbour_of_a_freed_block_is_compared.md`). When the
 verifier cannot tell whether the place is inside, it refuses the use.
 
+A place at a variable index, `r == p + n`, is outside when a constant or a
+constant bound is known for `n`: `n == 3`, `n >= 3` or `n < 0` for a block of
+three elements
+(`mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md`).
+A lower bound on an unsigned 64-bit `n` is not used yet; state its exact value.
+
+Up to three displacements are followed between a pointer and the block, with any
+equalities between them, such as `u == r` and `r == p + 1`
+(`mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md`).
+A use reached only through a longer chain is not refused.
+
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning. That includes a pointer returned by a call whose contract does not say
 which block it points into. It also includes a pointer read from memory after

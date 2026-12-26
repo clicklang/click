@@ -613,6 +613,10 @@ pub fn logical_pointer_read_cell(value: &Address) -> Option<crate::kernel::Kerne
         &load.defining_address,
     ))
 }
+/// How many places are asked for a freed block: a pointer's own, then each one
+/// it was displaced from.
+const FREED_PLACES: usize = 4;
+
 impl EqualityGraph {
     /// Naming consumes producer definitions, but cannot ask for stored-value
     /// equations: establishing those equations itself calls the naming walk.
@@ -1408,7 +1412,7 @@ impl EqualityGraph {
         }
     }
 
-    /// Up to four spellings of `pointer`, through the equalities this graph
+    /// A few spellings of `pointer`, through the equalities this graph
     /// holds, that may lie in one of the `freed` allocations. They select what
     /// to ask the memory and prove nothing. After [`Self::file_freed`] a query
     /// is a fixed number of lookups. A class keeps the last freed base it is
@@ -1430,17 +1434,50 @@ impl EqualityGraph {
             .cloned()
             .into_iter()
             .collect();
-        if let Some(sum) = additive {
-            // `sum` is its left operand displaced: find that operand's class.
-            if let OffsetView::Add(left, right) = sum.offset.view() {
-                let id = state.register_pointer_address(&sum.with_offset(left.clone()));
-                spellings.extend(state.terms.freed_address(id).map(|base| {
-                    base.with_offset(AddressOffset::raw_add(base.offset.clone(), right.clone()))
-                }));
+        let coordinate = state.canonical(pointer);
+        // A call's result has a base of its own. Its equality to a pointer the
+        // caller passed in gives its place among the caller's pointers.
+        let (outside, delta) = state.find(&AddressBase::ExternalArgument);
+        let translated = coordinate.as_ref().and_then(|at| {
+            let offset = (at.representative == outside)
+                .then(|| at.offset.checked_sub(&delta))??
+                .to_offset_term()?;
+            Some(Address::new(AddressBase::ExternalArgument, offset))
+        });
+        for start in additive.into_iter().chain(translated) {
+            let mut place = start.clone();
+            let mut displaced: Option<AddressOffset> = None;
+            for _ in 0..FREED_PLACES {
+                let id = state.register_pointer_address(&place);
+                if let Some(base) = state.terms.freed_address(id) {
+                    let offset = match displaced {
+                        Some(by) => AddressOffset::raw_add(base.offset.clone(), by),
+                        None => base.offset.clone(),
+                    };
+                    spellings.push(base.with_offset(offset));
+                    break;
+                }
+                // A sum is its left operand displaced: go on from that operand.
+                if !matches!(place.offset.view(), OffsetView::Add(..)) {
+                    let sum = state.terms.additive_address(id).or_else(|| {
+                        let offset = state.terms.additive_offset(&place.offset, false)?;
+                        Some(place.with_offset(offset))
+                    });
+                    let Some(sum) = sum else { break };
+                    place = sum;
+                }
+                let OffsetView::Add(left, right) = place.offset.view() else {
+                    break;
+                };
+                displaced = Some(match displaced {
+                    Some(outer) => AddressOffset::raw_add(right.clone(), outer),
+                    None => right.clone(),
+                });
+                place = place.with_offset(left.clone());
             }
-            spellings.push(sum);
+            spellings.push(start);
         }
-        spellings.extend(state.canonical(pointer).and_then(|coordinate| {
+        spellings.extend(coordinate.and_then(|coordinate| {
             let base = state.freed_anchors.get(&coordinate.representative)?;
             let (_, delta) = state.find(&base.base);
             let offset = coordinate.offset.checked_sub(&delta)?.to_offset_term()?;
