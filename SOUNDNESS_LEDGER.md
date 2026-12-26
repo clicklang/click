@@ -3037,3 +3037,4 @@ generated in resource bodies. Speed not measured.
 - 06:36 (real, 12-26): ASKED USER (06:35): #350 f459de5085 and 370 904f8d1da7 (370 if cJSON passes). 350 through resources: 18 false refused, 10 correct lost, same kind at fold.
 - 06:40 (real, 12-26): 372 local c4bc99b760 (128 net, on 370+376, no loss), in checks. 376 folded form: one-line fix but needs a unit test's expected result changed (e511990e4c) -> USER decision later, evidence first.
 - 06:46 (real, 12-26): 377 is separate from 372; design (lane 29): mark loop unknown of an assigned local as possibly freed if freed at iteration end; 100-150 lines, prototype after 372. 80/80 refused with 370+376+372. #7992 B: 12 real losses of 272 (6 of '18' false; #7992 itself 148). #8019 total work clean, only exits. 370 cJSON clean.
+- 06:54 (real, 12-26): #7992 B head ed6efe5203 (+268/-5 search), gate/audits ok, text pr-conditional-premises.md; lanes 1 (cJSON) + 26 -> next USER list.
