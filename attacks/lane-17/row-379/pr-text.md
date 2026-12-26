@@ -40,7 +40,16 @@ Design check
 
 ## Testing
 
-TO FILL IN when the gate has finished.
+On this commit (tree aa6c054490), against master 1a66d52592:
+
+- Unit tests with `fast-gate`: 11,235 of 11,238 passed. The other three reached their 30-second limit on a loaded machine: two in `raise_lower_audit` and `standard_library_theorems_are_proved_by_their_own_entry_point_3`. Run alone they pass in 20 to 28 seconds; an earlier master (1682ba26c5) takes 24 to 29 on the same machine.
+- All mdtests and all example projects pass.
+- Clippy fails on `src/surface/proof/driver/claims.rs:4001` (`u32::try_from` on a `u32`), which is on master and not changed here.
+- 1,766 attack programs: the same results as master.
+- 1,530 generated programs that swap, grow and refold buffers: one changes, a false claim that is now refused.
+- Expanded proofs replay for seven programs with a scope open at the exit.
+- TO FILL IN: the other generated sets and the raise-lower and fact-stability audits.
+- Not run: the nightly suite and cJSON.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
