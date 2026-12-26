@@ -619,6 +619,15 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
                     describe_interface_type(InterfaceType::from(right))
                 ))
             }
+            // The statement asks for a claim this fold cannot make; the
+            // message says what to write instead.
+            None if matches!(
+                refusal.dropped_runtime_error,
+                Some(crate::kernel::RuntimeError::FoldStepDefinedness)
+            ) =>
+            {
+                StatedPropositionRefusal::Evaluation(refusal.message)
+            }
             None => StatedPropositionRefusal::Lowering(refusal.message),
         },
     })?;

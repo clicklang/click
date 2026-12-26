@@ -2550,21 +2550,93 @@ void check(struct link* node, struct sized* other) {
                 "model_pointer_fold_rejects_wrong_back_link.md",
                 include_str!("../../../mdtests/model_pointer_fold_rejects_wrong_back_link.md"),
             ),
-            (
-                "a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md",
-                include_str!(
-                    "../../../mdtests/a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md"
-                ),
-            ),
+            ("cell.md", CELL_REWRITTEN_THROUGH_A_BOUND_POINTER),
         ] {
             let records = round_trip_records(name, text);
+            let rewritten = |goal: &str| {
+                records
+                    .iter()
+                    .any(|row| row[4] == "rewrite" && row[6].starts_with(goal))
+            };
             assert!(
-                records.iter().any(|row| row[2] == "condition:PointerEqual"),
-                "{records:#?}"
+                rewritten("*((char *)"),
+                "no goal reads the cell through the pointer's bound name: {records:#?}"
             );
+            if name == "cell.md" {
+                assert!(
+                    rewritten("*((char *)nn + 8) == old(")
+                        && rewritten("*((char *)nn + 8) == at(loop(0).head, "),
+                    "no goal reads an earlier version of the cell: {records:#?}"
+                );
+            }
             assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
         }
     }
+
+    /// The false claim makes `close()` rewrite the cell's address through `nn`,
+    /// at the function's entry and at the loop's head. One owned cell keeps that
+    /// search short; the mdtest for a store after a call spends its whole budget.
+    const CELL_REWRITTEN_THROUGH_A_BOUND_POINTER: &str = r#"# A cell rewritten through a bound pointer
+
+```c filename=cell.c
+struct node { unsigned long word; struct node *right; };
+void f(struct node *n) {
+    while (1) {
+        n->right = 0;
+        n = 0;
+        break;
+    }
+}
+```
+
+```click
+verifying "cell.c";
+
+spec enum Anchor {
+    At(struct node*, struct node*)
+}
+
+resource frame(n: struct node*) {
+    field anchor: Anchor;
+    match anchor {
+        Anchor::At(nn, saved) => {
+            fact n == nn;
+            fact n->right == saved;
+            owns n->right;
+        },
+    }
+}
+
+void f(struct node* n) {
+    consumes state: frame(n);
+    ensures true;
+} by {
+    match state.anchor {
+        Anchor::At(nn, saved) => {
+            loop {
+                owns state: frame(n);
+                invariant state.anchor == Anchor::At(nn, saved);
+                invariant n == old(n);
+                decreases 0;
+                initialize by { close(); }
+                maintain by {
+                    unfold(state);
+                    step();
+                    have n->right == saved by close();
+                    step(); step();
+                }
+            }
+            step_until(function.exit);
+            close();
+        },
+    }
+}
+```
+
+```expect
+fail: `have` failed for `n->right == saved`
+```
+"#;
 
     #[test]
     fn an_opened_witness_can_name_the_address_of_an_entry_read() {
@@ -6695,6 +6767,9 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         for raised in [
             "(if flag == true { x } else { 3u64 }) == x",
             "(if flag == true { 3u64 } else { wide_step(x) }) == wide_step(x)",
+            "(if flag == true { x } else { (y & 1u64) }) == x",
+            "(if flag == true { x } else { ((y as int32) as uint64) }) == x",
+            "(if flag == true { x } else { ~y }) == x",
             "(if (~z as uint64) < (y as uint64) { z } else { 3u64 }) == 3u64",
         ] {
             assert!(

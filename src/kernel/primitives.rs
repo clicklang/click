@@ -7817,6 +7817,9 @@ pub(super) enum CallInitialization {
         destination: Address,
         bytes: u32,
     },
+    /// A copy whose source bytes are all written fills what an earlier call lost
+    /// at this address of borrowed memory.
+    Rewritten(Address),
     Forget(Vec<(Address, u32)>),
     /// A copy initializes this span but for the bytes of its source's padding
     /// nothing wrote, given as offsets and lengths.
@@ -8456,6 +8459,9 @@ pub enum RuntimeError {
     /// `defined(&p[i])`. The address is defined where it stays in its object,
     /// and a state need not know the object's extent.
     ElementAddressDefinedness,
+    /// `defined(..)` of a machine-valued range fold whose step owes a
+    /// condition on its accumulator, over a range that is not constant.
+    FoldStepDefinedness,
     /// Evaluation refused an operation for a reason in Click's own term
     /// representation, not in the program or proof: an internal error.
     /// `operation` names the C operation and `reason` what was refused.
@@ -8914,6 +8920,10 @@ impl RuntimeError {
     /// Why `defined(&p[i])` was refused
     /// ([`Self::ElementAddressDefinedness`]).
     pub const ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim an element's address, which is defined only inside the object the pointer points into: state the bounds of the index, or that the element is defined, `defined(p[i])`";
+
+    /// Why `defined(..)` of a range fold was refused
+    /// ([`Self::FoldStepDefinedness`]).
+    pub const FOLD_STEP_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim a range fold whose step owes a condition on its accumulator, such as `acc + 1` not overflowing, unless the range's bounds are constants: use an `Integer` accumulator, or state the bound the step needs";
 
     /// Why a heap allocation's size was refused, and which sizes are
     /// accepted ([`Self::HeapAllocationSize`]).

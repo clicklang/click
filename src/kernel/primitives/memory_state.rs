@@ -5630,6 +5630,12 @@ impl SymbolicMemory {
         self.with_uninitialized_object(pointer, size)
     }
 
+    /// How many bytes a call lost at `pointer`, where that many is known.
+    pub(in crate::kernel) fn bytes_dropped_at(&self, pointer: &Address) -> Option<u32> {
+        let dropped = self.heap.dropped_objects.get(pointer)?;
+        dropped.range.is_none().then_some(dropped.size)
+    }
+
     /// What was dropped at `pointer` was written again.
     pub(in crate::kernel) fn without_dropped_object(mut self, pointer: &Address) -> Self {
         std::sync::Arc::make_mut(&mut self.heap)
@@ -6581,6 +6587,47 @@ impl SymbolicMemory {
             .map(|(base, _)| base.clone());
         crate::instrumentation::record_deterministic_work(visited);
         found
+    }
+
+    /// [`Self::deallocated_heap_allocation_holding`] for a pointer that a
+    /// known equality places in the freed block, such as the result of a call
+    /// whose `ensures` gives it. A live neighbour's address may equal the freed
+    /// block's end, so a place known to be outside the block does not count.
+    pub(in crate::kernel) fn deallocated_heap_allocation_equal_to(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+    ) -> Option<Address> {
+        assumptions
+            .equality_graph
+            .freed_spellings(pointer, &self.heap.deallocated_allocations)
+            .iter()
+            .find_map(|spelling| {
+                let base = self.deallocated_heap_allocation_holding(spelling, assumptions)?;
+                let size = self.heap.deallocated_allocations.get(&base)?;
+                let distance =
+                    crate::kernel::reasoning::shared_pointer_byte_offset_from_base(spelling, &base);
+                let at_end = distance.is_some()
+                    && size.byte_operand().try_retain(MachineIntegerType::Int32) == distance;
+                let outside = spelling
+                    .offset_from_base(&base)
+                    .and_then(|by| assumptions.indexed_byte_displacement(&by))
+                    .is_some_and(|(low, high)| {
+                        high < 0
+                            || size
+                                .constant_bytes()
+                                .is_some_and(|size| low >= i64::from(size))
+                    });
+                (!at_end && !outside).then_some(base)
+            })
+    }
+
+    /// File this memory's freed allocations in a context that outlives one
+    /// evaluation, so that each is filed once on a path and not once per use.
+    pub fn retain_freed_allocations(&self, assumptions: &PureFactContext) {
+        assumptions
+            .equality_graph
+            .file_freed(&self.heap.deallocated_allocations);
     }
 
     /// Registers the exact base named by an allocation contract. Unlike a
@@ -7870,6 +7917,9 @@ impl SymbolicMemory {
                 std::sync::Arc::make_mut(&mut self.heap)
                     .initialized
                     .record(destination, *bytes);
+            }
+            Some(CallInitialization::Rewritten(object)) => {
+                self = self.without_dropped_object(object);
             }
             Some(CallInitialization::Forget(spans)) => {
                 for (start, bytes) in spans {

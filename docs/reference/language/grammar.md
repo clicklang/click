@@ -546,9 +546,10 @@ generic theorem requiring that same instance.
 See [forwarding and shared concrete arguments](https://github.com/clicklang/click/blob/master/mdtests/bound_law_forwarding.md)
 and [a range proof over an arbitrary type](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md).
 
-## Generic resources in standalone Click
+## Generic resources in standalone Click and C sidecars
 
-A resource can bind distinct, unbounded type parameters. Supply the full
+In standalone proofs and [C sidecars](c.md#generic-resources), a resource
+can bind distinct type parameters. Supply the full
 type list at each use, including in `fold` and `unfold`. A type argument
 selects a resource even when no value argument mentions the type.
 `payload<Integer>()` and `payload<Option<Integer>>()` grant different
@@ -571,6 +572,61 @@ such as `Option<Integer>` at the use outside the generic body. This keeps
 recursive resource declarations from generating successively larger types.
 Use algebraic types in model fields. The ordinary restrictions on resource
 value parameters still apply.
+
+### Resource bounds
+
+Use `T: Copy` when a resource requires a copyable value and
+`T: TrivialDrop` when it requires a value with no automatic cleanup.
+An unbounded parameter has neither guarantee. In the supported profiles
+`Copy` implies `TrivialDrop`. A resource can forward a requirement from
+its own parameter. Click checks this when reading the generic body, even
+if all callers supply the same concrete type.
+
+The [entry example](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_bounds.md)
+forwards both its copyable key and its payload model to a resource
+requiring only `TrivialDrop`. The [reverse direction](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_bounds_missing.md)
+fails. These requirements restrict which instances can be used. They
+never copy a permission or run a destructor.
+
+| Source | Evidence accepted by a resource |
+| --- | --- |
+| Standalone Click and C | Machine arithmetic types, object pointers and `Integer` satisfy both bounds. Pure algebraic models satisfy `TrivialDrop`. |
+| C++ | Supported scalar template arguments satisfy both. An unconstrained class template parameter supplies neither. |
+| Rust | Scalars and compiler-confirmed `Copy` parameters satisfy both. An arbitrary struct or container needs an unbounded resource. |
+
+For a pointer, the bound concerns the pointer value. Copying its address
+leaves the allocation permission with its owner. Use an unbounded
+resource for a payload that needs destruction and account for its
+ownership in the destructor contract. These built-in resource checks
+are separate from [pure bounds](#generic-calls) and their instances.
+
+### User-defined bounds on resources
+
+A resource can also require a [pure bound](#bound-laws) and use its methods
+in facts about model fields. For example, `resource item<K: Stocked>()`
+can state `fact amount == Price::cost<K>(key);` when `Stocked<K>` extends
+`Price<K>`. A nested `ticket<K>` requiring `Price` receives the same
+evidence. Use `+` to combine independent requirements, as in
+`cells<T: Copy + Label>`.
+
+In the [price example](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits.md),
+the implementations for `int32` and `uint32` charge different amounts.
+Each proves the positive price law. Opening the two resources in one
+proof exposes the corresponding prices. Click checks that each concrete
+type has a unique instance with the required method signatures and law
+proofs. It rejects [missing evidence in a generic body](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits_forward.md)
+and [a proof of a weaker law](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits_law.md).
+
+Selection uses the logical type. The [C](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_traits_c.md)
+and [C++](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md)
+examples use `int` and `int32` for the same instance. A Rust scalar
+such as `u32` selects the instance for `uint32`. Imported C++ and Rust
+uses support scalar arguments and forwarding between resource binders.
+A source-language trait or method with the same name supplies no Click
+instance. Program calls still need their own contracts. For a method
+that depends on a memory read, the examples apply it to the entry value
+in the postcondition. The usual restrictions on opening a resource
+with opaque calls over current memory still apply.
 
 ## Generic calls
 

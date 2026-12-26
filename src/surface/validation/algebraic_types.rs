@@ -1275,6 +1275,7 @@ pub(super) fn validate_algebraic_type_uses(
         })?;
     }
     for definition in local.resource_definitions() {
+        let type_bounds = local.bounds.resource_scope(definition.name());
         let Some(body) = definition.composite_body() else {
             continue;
         };
@@ -1292,7 +1293,7 @@ pub(super) fn validate_algebraic_type_uses(
                 AlgebraicValidator {
                     catalog,
                     datatypes,
-                    type_bounds: &no_bounds,
+                    type_bounds,
                     click_functions,
                     predicates: predicate_types,
                     definitions: &definitions,
@@ -1304,7 +1305,7 @@ pub(super) fn validate_algebraic_type_uses(
                 AlgebraicValidator {
                     catalog,
                     datatypes,
-                    type_bounds: &no_bounds,
+                    type_bounds,
                     click_functions,
                     predicates: predicate_types,
                     definitions: &definitions,
@@ -2201,8 +2202,18 @@ impl AlgebraicValidator<'_> {
             variables.end(scope);
             if let (Some(expected), Some(actual)) = (&result_type, &arm_type) {
                 let compatible = match (expected, actual) {
+                    // A `match` converts no arm, so two integer types are
+                    // incompatible in either order.
                     (ClickType::Program(expected), ClickType::Program(actual)) => {
-                        click_types_compatible(*actual, *expected)
+                        let integer = |ty: &InterfaceType| {
+                            crate::kernel::MachineIntegerType::from_program_type(
+                                ty.to_kernel_type(),
+                            )
+                        };
+                        match (integer(expected), integer(actual)) {
+                            (Some(expected), Some(actual)) => expected == actual,
+                            _ => click_types_compatible(*actual, *expected),
+                        }
                     }
                     _ => expected == actual,
                 };

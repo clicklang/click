@@ -7580,6 +7580,13 @@ pub(in crate::surface) fn composite_resource_definitions(
     // unrelated resources cannot accidentally share a carrier identity.
     let mut next_integer_binding_variable = 0u64;
     for definition in resource_environment.definitions.values() {
+        let spec_definitions = SpecDefinitions {
+            type_bounds: spec_definitions
+                .functions
+                .bounds
+                .resource_scope(definition.name()),
+            ..spec_definitions
+        };
         // An unmatched body's named children are split out of its clauses
         // and facts, as each matched arm's are.
         let unmatched_scope = validation::resource_unmatched_body_scope(definition, |name| {

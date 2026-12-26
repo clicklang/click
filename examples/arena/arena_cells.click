@@ -3251,7 +3251,6 @@ void arena_write(struct region* region, int32 index, int32 value) {
     have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(region->arena->live_regions)));
     have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(*region)));
     step();
-    have defined((let data: int32* = at(statement(2).entry, region->arena->data); data[at(statement(2).entry, region->start + index)])) by { close(); }
     have separate(statement(2).footprint, memory(region->arena)) by { close(); }
     have region->arena == at(statement(2).entry, region->arena) by {
         close();

@@ -17,11 +17,11 @@ fn nested_type_uses_select_only_their_resource_block() {
                 tokens,
                 positions,
                 BTreeSet::new(),
-                rust_concrete,
+                Frontend::Rust(&BTreeSet::new()),
                 &BTreeMap::new(),
             )
         });
-        let (tokens, _, _) = result.unwrap();
+        let (tokens, _, _, _) = result.unwrap();
         let instances = tokens.windows(4).filter(|w|
             matches!(w, [Token::Ident(name), Token::LessThan, Token::Ident(t), Token::GreaterThan]
                 if name.ends_with("<Option<Box<T>>>") && t == "T")
@@ -79,6 +79,76 @@ fn click_resource_instances_grow_with_written_uses() {
                     })
                     .count();
                 assert_eq!(definitions, 1);
+            }
+        }
+    }
+}
+
+/// The C sidecar goes through the ordinary item parser, including symbolic
+/// layout operands. A second spelling of int32 must reuse its instance.
+#[test]
+fn c_resource_layouts_scale_with_declarations_and_uses() {
+    use std::fmt::Write;
+    for count in [16, 64, 256] {
+        let mut source = String::from(
+            "verifying \"slots.c\"; resource block<T: Copy>(p: T*) {
+                owns allocation(p, sizeof(T)); owns *p;
+                fact sizeof(T) >= alignof(T);
+            }",
+        );
+        for i in 0..count {
+            write!(
+                source,
+                "abstract resource unused{i}<T>(p: T*);
+                 contract void Use{i}(int32* p, int32* q) {{
+                    owns block<int>(p); views block<int32>(q);
+                 }}"
+            )
+            .unwrap();
+        }
+        let mut parser = Parser::new(&source).unwrap();
+        let length = parser.tokens.len();
+        let (file, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.parse_file_items(&[]).unwrap()
+        });
+        assert_eq!(file.resource_definitions().len(), count + 2);
+        assert!(
+            (length..=64 * length).contains(&work),
+            "n={count}, work={work}"
+        );
+    }
+}
+
+#[test]
+fn resource_bounds_scale_with_written_edges_including_a_missing_bound() {
+    use std::fmt::Write;
+    for count in [16, 64, 256] {
+        let mut source = String::from("abstract resource leaf<T: TrivialDrop>();");
+        for i in 0..count {
+            write!(
+                source,
+                "resource holder{i}<T: Copy>() {{ owns leaf<T>(); }}
+                contract void Use{i}() {{ owns holder{i}<uint32>(); }}"
+            )
+            .unwrap();
+        }
+        for missing in [false, true] {
+            if missing {
+                source.push_str("resource bad<T>() { owns leaf<T>(); }");
+            }
+            let mut parser = Parser::new(&source).unwrap();
+            let length = parser.tokens.len();
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                parser.expand_click_resources()
+            });
+            assert!(
+                (length / 2..=8 * length).contains(&work),
+                "n={count}, work={work}"
+            );
+            if missing {
+                assert!(result.unwrap_err().message().contains("T: TrivialDrop"));
+            } else {
+                result.unwrap();
             }
         }
     }
