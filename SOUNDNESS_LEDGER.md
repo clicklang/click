@@ -3065,3 +3065,4 @@ generated in resource bodies. Speed not measured.
 - 09:16 (real, 12-26): row 379 new. 378: 27-line join fix, testing. 313 series final lane 20 counts: 3/510 false (all 379), 52/217 correct lost (corrected).
 - 09:25 (real, 12-26): #8019 merged.
 - 09:36 (real, 12-26): 372 PASS lane 26 (0/1,650 lost; 4/1,031 false, struct-copy form open -> lane 29).
+- 09:44 (real, 12-26): 4 nightly guard_conditionals failures ARE #7992 (uint32 literal arms written bare); small fix goes on B; B final head pending on master 1a66d52592.
