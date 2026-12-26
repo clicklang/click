@@ -1,0 +1,22 @@
+{
+  "units": {
+    "removal": {
+      "language": "rust",
+      "sources": { "slots.rs": {} },
+      "crate": {
+        "name": "removal",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "removal::pop",
+          "removal::remove",
+          "removal::pop_slot",
+          "removal::remove_slot",
+          "removal::middle",
+          "removal::recover"
+        ],
+        "files": ["slots.rs"]
+      }
+    }
+  }
+}

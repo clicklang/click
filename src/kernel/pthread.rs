@@ -100,43 +100,23 @@ fn mutex_paths(
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
     use super::ResourceFamily;
     let initializing = op == MutexOperation::Init;
-    let expected_arity = op.interface().parameters().len();
-    let selected = environment.selected_call_binders.as_ref();
-    let selected_is_valid = selected.is_none_or(|transport| {
-        let state = op.state_binding().map(|(id, _)| id);
-        let has_state = state.is_some_and(|id| transport.bindings.instance(id).is_some());
-        matches!(&transport.target, CallBinderTarget::Function(name) if name.as_ref() == function_name)
-            && transport.arity == expected_arity
-            && (initializing || state.is_none() || has_state)
-            && transport.bindings.len() == op.authorities().count() + usize::from(has_state)
-            && op.authorities().all(|spec| {
-                spec.binding_identity()
-                    .is_some_and(|id| transport.bindings.contains(id))
-            })
-            && transport
-                .bindings
-                .iter()
-                .map(|(_, actual)| actual)
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                == transport.bindings.len()
-    });
-    let selected_authority = |family| {
-        let transport = selected?;
-        let (id, _) = op
-            .authorities()
-            .find(|spec| spec.family() == family)?
-            .mutex_authority_binding()?;
-        transport.bindings.mutex_authority(id)
-    };
-    let selected_state = || selected?.bindings.instance(op.state_binding()?.0);
+    let interface = environment
+        .thread_runtime
+        .as_ref()
+        .and_then(|runtime| runtime.interface(function_name));
     let refusal = |message: &str| {
         StatementOutcome::RuntimeError(RuntimeError::FunctionContract(message.to_string()))
     };
+    let Some(interface) = interface else {
+        return Ok(vec![StatementExecutionPath::new(
+            refusal("missing runtime contract"),
+            Vec::new().into(),
+            Vec::new(),
+        )]);
+    };
     if state.pending_thread_create.is_some()
         || environment.selected_call_contract.is_some()
-        || arguments.len() != expected_arity
-        || !selected_is_valid
+        || arguments.len() != interface.parameters().len()
     {
         return Ok(vec![StatementExecutionPath::new(
             refusal(
@@ -146,6 +126,34 @@ fn mutex_paths(
             Vec::new(),
         )]);
     }
+    let selected = match environment
+        .selected_call_binders
+        .as_deref()
+        .map(|map| interface.explicit_call_bindings(function_name, map, false))
+        .transpose()
+    {
+        Ok(bindings) => bindings,
+        Err(message) => {
+            return Ok(vec![StatementExecutionPath::new(
+                refusal(message),
+                Vec::new().into(),
+                Vec::new(),
+            )]);
+        }
+    };
+    let selected_authority = |family| {
+        let bindings = selected?;
+        let (id, _) = interface
+            .named_transfers()
+            .find(|spec| spec.family() == family)?
+            .authority_binding()?;
+        bindings.authority(id)
+    };
+    let selected_state = || {
+        let bindings = selected?;
+        let transfer = interface.dependent_transfers().first()?;
+        bindings.instance(transfer.identity)
+    };
     let mut paths = Vec::new();
     for mut path in super::functions::evaluate_program_arguments_paths(
         state,
@@ -212,7 +220,12 @@ fn mutex_paths(
                 };
                 let context = context.and_then(|context| {
                     context
-                        .consume_initialized_storage(mutex.address(), MUTEX_STORAGE_BYTES, &current)
+                        .consume_initialized_storage(
+                            mutex.address(),
+                            MUTEX_STORAGE_BYTES,
+                            selected_authority(ResourceFamily::Memory),
+                            &current,
+                        )
                         .map_err(|message| RuntimeError::FunctionContract(message.to_string()))
                 });
                 context.and_then(|context| {
@@ -222,7 +235,7 @@ fn mutex_paths(
                     };
                     let live = super::mutexes::live_resource(&next, mutex.address(), false)
                         .expect("successful initialization establishes lifetime authority");
-                    next.bind_named_mutex_authority(output, &live)
+                    next.bind_named_authority(output, &live)
                         .map(|next| (next, evidence))
                         .map_err(|_| {
                             RuntimeError::FunctionContract(
@@ -230,122 +243,42 @@ fn mutex_paths(
                             )
                         })
                 })
-            } else if state.preserves_mutex_protocols
-                && matches!(op, MutexOperation::Lock | MutexOperation::Unlock)
-                && (op == MutexOperation::Lock
-                    || state
-                        .resources
-                        .mutex_use_candidate_at(mutex.address())
-                        .is_some()
-                    || state.opaque_mutex_acquisitions.is_some())
-            {
-                let acquiring = op == MutexOperation::Lock;
-                let usage = state.resources.mutex_use_candidate_at(mutex.address());
-                let access_matches =
-                    selected_authority(ResourceFamily::MutexUse).is_none_or(|identity| {
-                        state.resolve_named_mutex_authority(identity) == usage && usage.is_some()
-                    });
-                let guard_matches = acquiring
-                    || selected_authority(ResourceFamily::MutexGuard).is_none_or(|identity| {
-                        matches!((state.resolve_named_mutex_authority(identity),
-                        super::mutexes::guard_resource(state, mutex.address(), false)),
-                        (Some(actual), Some(expected)) if actual == &expected)
-                    });
-                if !access_matches {
-                    Err(RuntimeError::MissingMutexUse {
-                        mutex: mutex.address().clone(),
-                    })
-                } else if !guard_matches {
-                    Err(RuntimeError::MissingMutexGuard {
+            } else if op == MutexOperation::Destroy {
+                if selected_authority(ResourceFamily::MutexLive).is_some_and(|identity| {
+                    !matches!(
+                        (
+                            state.resolve_named_authority(identity),
+                            super::mutexes::live_resource(state, mutex.address(), false)
+                        ),
+                        (Some(actual), Some(expected)) if actual == &expected
+                    )
+                }) {
+                    Err(RuntimeError::MissingMutexLive {
                         mutex: mutex.address().clone(),
                     })
                 } else {
-                    let definition = usage
-                        .and_then(|fact| match fact.resource() {
-                            Resource::MutexUse(usage) => usage.protected.as_ref(),
-                            _ => None,
-                        })
-                        .and_then(|description| {
-                            environment
-                                .modeled_mutex_definitions
-                                .get(description.family())
-                        });
-                    super::mutexes::opaque_runtime_transition_with_payload(
-                        state,
-                        mutex.address(),
-                        acquiring,
-                        &current,
-                        definition,
-                        &environment.modeled_mutex_definition_list,
-                        selected_state(),
-                        budget,
-                    )
-                    .map_err(|error| error.into_runtime_error(mutex.address()))
-                    .and_then(|(next, evidence)| {
-                        if !acquiring {
-                            return Ok((next, evidence));
-                        }
-                        let Some(output) = selected_authority(ResourceFamily::MutexGuard) else {
-                            return Ok((next, evidence));
-                        };
-                        let guard = super::mutexes::guard_resource(&next, mutex.address(), false)
-                            .expect("checked acquisition establishes its guard");
-                        next.bind_named_mutex_authority(output, &guard)
-                            .map(|next| (next, evidence))
-                            .map_err(|_| {
-                                RuntimeError::FunctionContract(
-                                    "mutex guard output could not bind its owned authority".into(),
-                                )
-                            })
-                    })
+                    super::mutexes::MutexContext::new(state.clone())
+                        .destroy_selected(
+                            mutex.address(),
+                            selected_state(),
+                            selected_authority(ResourceFamily::Memory),
+                            &current,
+                        )
+                        .map(super::mutexes::MutexContext::into_runtime_transition)
+                        .map_err(|error| error.into_runtime_error(mutex.address()))
                 }
             } else {
-                let context = super::mutexes::MutexContext::new(state.clone());
-                let result = if selected.is_some()
-                    && matches!(op, MutexOperation::Lock | MutexOperation::Unlock)
-                {
-                    Err(RuntimeError::FunctionContract(
-                        "named mutex lock and unlock require an assumed mutex_use protocol".into(),
-                    ))
-                } else if op == MutexOperation::Lock {
-                    (|| {
-                        let (fresh, _) = freshen_shared_mutex_payload(
-                            state,
-                            mutex.address(),
-                            &current,
-                            environment,
-                            budget,
-                        )?;
-                        let acquired = super::mutexes::MutexContext::new(fresh)
-                            .acquire_current(mutex.address(), &current)
-                            .map_err(|error| error.into_runtime_error(mutex.address()))?;
-                        Ok(acquired)
-                    })()
-                } else if op == MutexOperation::Unlock {
-                    context
-                        .release_current(mutex.address(), &current)
-                        .map_err(|error| error.into_runtime_error(mutex.address()))
-                } else {
-                    let selected_live = selected_authority(ResourceFamily::MutexLive);
-                    if selected_live.is_some_and(|identity| {
-                        !matches!(
-                            (
-                                state.resolve_named_mutex_authority(identity),
-                                super::mutexes::live_resource(state, mutex.address(), false)
-                            ),
-                            (Some(actual), Some(expected)) if actual == &expected
-                        )
-                    }) {
-                        Err(RuntimeError::MissingMutexLive {
-                            mutex: mutex.address().clone(),
-                        })
-                    } else {
-                        context
-                            .destroy(mutex.address(), &current)
-                            .map_err(|error| error.into_runtime_error(mutex.address()))
-                    }
-                };
-                result.map(super::mutexes::MutexContext::into_runtime_transition)
+                mutex_exchange(
+                    state,
+                    mutex.address(),
+                    op == MutexOperation::Lock,
+                    selected_authority(ResourceFamily::MutexUse),
+                    selected_authority(ResourceFamily::MutexGuard),
+                    selected_state(),
+                    &current,
+                    environment,
+                    budget,
+                )
             };
             let transition = transition.and_then(|(next, evidence)| {
                 if op != MutexOperation::Unlock {
@@ -422,6 +355,134 @@ fn mutex_paths(
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+/// Resolve exactly the named permission and guard, if present. The
+/// transition moves the payload once, whether the caller holds an
+/// initialization or an assumed protocol from a function contract.
+fn mutex_exchange(
+    state: &ExecutionState,
+    mutex: &Address,
+    acquiring: bool,
+    access: Option<super::AuthorityId>,
+    guard: Option<super::AuthorityId>,
+    payload: Option<super::InstanceId>,
+    assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
+    budget: &mut ExecutionBudget,
+) -> Result<
+    (
+        ExecutionState,
+        super::borrows::CheckedBorrowCallEvidenceSequence,
+    ),
+    RuntimeError,
+> {
+    let missing = || RuntimeError::MissingMutexUse {
+        mutex: mutex.clone(),
+    };
+    let source = access
+        .map(|id| {
+            let fact = state.resolve_named_authority(id).ok_or_else(missing)?;
+            match fact.resource() {
+                Resource::MutexUse(usage) if usage.mutex == *mutex => Ok(fact),
+                Resource::MutexLive(_)
+                    if !state.preserves_mutex_protocols
+                        && super::mutexes::live_resource(state, mutex, false).as_ref()
+                            == Some(fact) =>
+                {
+                    Ok(fact)
+                }
+                _ => Err(missing()),
+            }
+        })
+        .transpose()?;
+    if payload.is_none()
+        && source.is_some_and(|fact| match fact.resource() {
+            Resource::MutexUse(usage) => usage.protected.is_some(),
+            Resource::MutexLive(_) => state
+                .mutex_ledger
+                .as_ref()
+                .is_some_and(|ledger| ledger.protected_type(mutex).is_some()),
+            _ => false,
+        })
+    {
+        return Err(RuntimeError::FunctionContract(
+            "the selected permission requires a named state transfer".into(),
+        ));
+    }
+    if !acquiring
+        && let Some(id) = guard
+        && !matches!((state.resolve_named_authority(id),
+            super::mutexes::guard_resource(state, mutex, false)),
+            (Some(actual), Some(expected)) if actual == &expected)
+    {
+        return Err(RuntimeError::MissingMutexGuard {
+            mutex: mutex.clone(),
+        });
+    }
+    let (next, evidence) = if state.preserves_mutex_protocols
+        && (acquiring
+            || source.is_some()
+            || state.resources.mutex_use_candidate_at(mutex).is_some()
+            || state.opaque_mutex_acquisitions.is_some())
+    {
+        let definition = source
+            .or_else(|| state.resources.mutex_use_candidate_at(mutex))
+            .and_then(|fact| match fact.resource() {
+                Resource::MutexUse(usage) => usage.protected.as_ref(),
+                _ => None,
+            })
+            .and_then(|description| {
+                environment
+                    .modeled_mutex_definitions
+                    .get(description.family())
+            });
+        super::mutexes::opaque_runtime_transition_with_selected_use(
+            state,
+            mutex,
+            acquiring,
+            assumptions,
+            definition,
+            &environment.modeled_mutex_definition_list,
+            payload,
+            budget,
+            source,
+            super::mutexes::ProtocolSite::Own,
+        )
+        .map_err(|error| error.into_runtime_error(mutex))?
+    } else {
+        let context = if acquiring {
+            let (fresh, _) =
+                freshen_shared_mutex_payload(state, mutex, assumptions, environment, budget)?;
+            super::mutexes::MutexContext::new(fresh).acquire_selected(
+                mutex,
+                source,
+                payload,
+                assumptions,
+            )
+        } else {
+            super::mutexes::MutexContext::new(state.clone()).release_selected(
+                mutex,
+                source,
+                payload,
+                assumptions,
+            )
+        };
+        context
+            .map_err(|error| error.into_runtime_error(mutex))?
+            .into_runtime_transition()
+    };
+    if acquiring && let Some(output) = guard {
+        let fact = super::mutexes::guard_resource(&next, mutex, false)
+            .expect("checked acquisition establishes its guard");
+        let next = next.bind_named_authority(output, &fact).map_err(|_| {
+            RuntimeError::FunctionContract(
+                "mutex guard output could not bind its owned authority".into(),
+            )
+        })?;
+        return Ok((next, evidence));
+    }
+    Ok((next, evidence))
 }
 
 fn modeled_pthread_handle_store(
@@ -700,8 +761,7 @@ fn create_paths(
                                         success.mutex_input_reservations.clone();
                                     neutral.opaque_mutex_acquisitions =
                                         success.opaque_mutex_acquisitions.clone();
-                                    neutral.named_mutex_authorities =
-                                        success.named_mutex_authorities.clone();
+                                    neutral.named_authorities = success.named_authorities.clone();
                                     neutral = modeled_pthread_indeterminate_handle(
                                         neutral,
                                         output_slot,
@@ -817,4 +877,9 @@ fn join_paths(
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../scaling_tests/kernel/pthread.rs");
 }

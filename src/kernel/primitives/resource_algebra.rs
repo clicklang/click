@@ -9313,7 +9313,7 @@ impl ResourceContext {
         bytes: u32,
         assumptions: &PureFactContext,
     ) -> bool {
-        self.owned_storage_access(pointer, None, bytes, assumptions)
+        self.owned_storage_access(pointer, None, bytes, None, assumptions)
             .is_some()
     }
 
@@ -9324,7 +9324,7 @@ impl ResourceContext {
         bytes: u32,
         assumptions: &PureFactContext,
     ) -> bool {
-        self.owned_storage_access(pointer, Some(provenance), bytes, assumptions)
+        self.owned_storage_access(pointer, Some(provenance), bytes, None, assumptions)
             .is_some()
     }
 
@@ -9336,7 +9336,19 @@ impl ResourceContext {
         bytes: u32,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
-        let access = self.owned_storage_access(pointer, None, bytes, assumptions)?;
+        self.without_selected_storage(pointer, bytes, None, assumptions)
+    }
+
+    /// A selector names a particular owned occurrence. The access index
+    /// determines the owner of the requested bytes in either form.
+    pub(in crate::kernel) fn without_selected_storage(
+        self,
+        pointer: &Address,
+        bytes: u32,
+        selected: Option<&ResourceFact>,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        let access = self.owned_storage_access(pointer, None, bytes, selected, assumptions)?;
         self.without_fact_delaying_normalization(&access, assumptions)
     }
 
@@ -9345,12 +9357,15 @@ impl ResourceContext {
         pointer: &Address,
         provenance: Option<(&Address, Option<&Address>)>,
         bytes: u32,
+        selected: Option<&ResourceFact>,
         assumptions: &PureFactContext,
     ) -> Option<ResourceFact> {
         let entries = self.write_access(pointer, bytes, assumptions)?;
         let entry = entries.entry();
         crate::instrumentation::record_deterministic_work(1);
-        if !self.fact(entry).has_proven_positive_quantity(assumptions) {
+        if selected.is_some_and(|required| required != self.fact(entry))
+            || !self.fact(entry).has_proven_positive_quantity(assumptions)
+        {
             return None;
         }
         let address = entries.address()?;

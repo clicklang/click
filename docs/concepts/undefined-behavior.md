@@ -137,15 +137,22 @@ A known equality ties a pointer to the freed block as well: the result of a
 call whose contract ensures `result == x`, a parameter with `requires r == p`,
 or a pointer equal to a place inside the block. The equality can be learned
 before or after the free
-(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). A pointer whose
-known place is outside the block stays usable, since a live object can start
-where the freed one ended
-(`mdtests/a_live_neighbour_of_a_freed_block_is_compared.md`). When the
+(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). The block's end
+is a place in it
+(`mdtests/a_pointer_to_the_end_of_a_freed_block_is_not_usable.md`). When the
 verifier cannot tell whether the place is inside, it refuses the use.
 
+A pointer known to be in a live object, or at its end, stays usable, since a
+live object can start where the freed one ended: static storage, or an object
+the function owns or views part of
+(`mdtests/a_live_object_at_the_end_of_a_freed_block_stays_usable.md`). Pointer
+equality must say which object that is; two addresses a comparison found equal
+do not.
+
 A place at a variable index, `r == p + n`, is outside when a constant or a
-constant bound is known for `n`: `n == 3`, `n >= 3` or `n < 0` for a block of
-three elements
+constant bound is known for `n`: `n == 4`, `n > 3` or `n < 0` for a block of
+three elements. At `n >= 3` it may be the end, and stays usable only if it is
+in a live object
 (`mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md`).
 A lower bound on an unsigned 64-bit `n` is not used yet; state its exact value.
 

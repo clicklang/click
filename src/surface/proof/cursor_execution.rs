@@ -4282,7 +4282,7 @@ fn enum_switch_proof_match(
         ),
         ProgramExpression::StepResult { step, .. } => (
             crate::surface::diagnostics::step_result_expression(*step)?,
-            "field".into(),
+            format!("field_{step}"),
             state.step_result(*step)?,
         ),
         _ => return None,

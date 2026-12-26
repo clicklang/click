@@ -127,8 +127,9 @@ shadowing local, incompatible redeclaration, or kernel target cannot provide
 the binding. The first model accepts only null create attributes, a direct
 worker function, and a null join-result slot.
 The verified artifact and incremental session bind the selected declarations
-and the trusted specification in `src/languages/c/modeled_pthread_spec.md` by
-digest; verification reports it as the `runtime` assumption, and proof
+and the [pthread interface](../library/index.md#pthread-contracts) together
+with the trusted specification in `src/languages/c/modeled_pthread_spec.md` by
+digest. Verification reports the `runtime` assumption, and proof
 profiling reports it too.
 
 The selection states a conditional client assumption about create and join:
@@ -320,6 +321,10 @@ A Click sidecar can declare `resource buffer<T>(p: T*)` and use it with
 several C pointer types. Write the type argument explicitly at each use.
 For example, `buffer<int32>(p)` expects an `int32*`. In the resource body,
 `sizeof(T)` and `alignof(T)` use the layout of the selected type.
+A body can also pass `Option<T>` to a child resource. The
+[nested ticket example](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_composition_c.md)
+opens a cell at `int` and returns the memory permission and the
+`ticket<Option<int32>>` separately.
 
 The [optional pointer example](https://github.com/clicklang/click/blob/master/mdtests/c_generic_resources_optional_pointer.md)
 uses null for an empty slot. For a non-null pointer, the resource owns the
