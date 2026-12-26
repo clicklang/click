@@ -3134,3 +3134,4 @@ generated in resource bodies. Speed not measured.
 - 14:19 (real, 12-26): lane 12: borrow footprint omits nested folded children of a viewed resource; free is covered by retirement check; lane 12 testing stores/calls/realloc on master for a hole. Viewed folded free: B unsound, A or C.
 - 14:20 (real, 12-26): value-class lookup 638581d911 gate ok; lanes 26, 1 check; one existing fixture's message changes -> NEXT LIST (text in notification 91a8a5dc).
 - 14:30 (real, 12-26): memmove.patch v2 saved (keeps master's base unless negative start); 985 false 0; +20/-2 of 1,600 random; gate running; lane 26 rerun 1,265, lane 1. 385 also proves a plain int unchanged.
+- 14:31 (real, 12-26): 385 prototype (lane 7): 33/34 let files unchanged, 1 lost (a_loop_may_lend_one_of_two_hidden_blocks); name lost across calls taking R, loops declaring R or declaring nothing + writing.
