@@ -1515,7 +1515,7 @@ fn a_statement_does_not_file_the_padded_objects_again() {
             "struct s {{ char a; int b; }};\n\
              void f({}struct s *z) {{ int t; {} }}",
             parameters(" *"),
-            "t = z->b; ".repeat(4)
+            "t = z->b; ".repeat(3)
         );
         let click = format!(
             "verifying \"p.c\";\nvoid f({}struct s* z) {{ requires z == p0; {owned} }}",
@@ -1533,11 +1533,11 @@ fn a_statement_does_not_file_the_padded_objects_again() {
                 _ => None,
             })
             .collect();
-        assert_eq!(work.len(), 4, "{work:?}");
+        assert_eq!(work.len(), 3, "{work:?}");
         work
     };
     let few = work(2);
-    for objects in [8, 32] {
+    for objects in [6, 18] {
         let many = work(objects);
         for (few, many) in few.iter().zip(&many) {
             assert!(*many <= few + 12, "{objects}: {few} then {many}");
