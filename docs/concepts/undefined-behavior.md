@@ -164,9 +164,8 @@ whose contract does not say which block it points into, and a pointer read from
 memory after the free, such as `b->p` under `requires b->p == p`.
 
 The exception is `==` or `!=` with an allocation the function made or a call
-returned to it. If an older pointer equals it, that pointer may have
-been kept from a freed block, perhaps by a caller, and a compiler may assume the
-two differ. The
+returned to it. An older pointer that equals it may have been kept from a freed
+block, perhaps by a caller, and a compiler may assume the two differ. The
 comparison is refused with `comparison of a new allocation with a pointer that
 is not shown to point to a live object`, whether or not the function frees
 anything
@@ -187,10 +186,10 @@ Otherwise compare before the free
 
 This also refuses some correct code: a new node compared with a pointer the
 function does not own, although nothing was freed. So is a block an arena hands
-out, compared with a pointer the caller kept, unless a contract says
-`ensures result == p`. A `viewable` pointer, or one
-only known not to be null, is not shown to point to a live object. Knowing that
-the two addresses are equal does not allow the comparison either
+out, compared with a pointer the caller kept, unless a contract says `ensures
+result == p`. A `viewable` pointer, or one only known not to be null, is not
+shown to point to a live object. Knowing that the two addresses are equal does
+not allow the comparison either
 (`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
 
 Known unsound gaps remain, where the verifier does not see that one side is a
