@@ -3002,3 +3002,4 @@ generated in resource bodies. Speed not measured.
 - 03:51 (real, 12-26): USER YES TO ALL: #7992, #7994, 373 (PR #8010), lane 27 push of 350 branch. #7994 + #8010 auto-merge on. #7992 HELD only for lane 1 cJSON on merge with master 26c96f1b80 (parse-string-mixed:798 near budget).
 - 03:54 (real, 12-26): row 375 new (374->375 found). #7994 enqueued. Lane 13 merged with a78fc3c50e, pushed (tip of its branch), full suite starting; loan-through-resource closed there (+15 lines, one small loss).
 - 04:00 (real, 12-26): 374 done at d09d01bfa9 on old base (0 false, gate 11138); moves onto lane 13's next gated head. lane 17 tree with chain cJSON 33/33.
+- 04:04 (real, 12-26): 313 series: lane 19 clean (ring-buffer +2.2%, rbtree -5.5%, resource size change +27-32% that step). LATER LIST: on master a write/call costs ~960/2,170 units per extra OWNED INSTANCE held (linear scan), lane 19 reducing.
