@@ -224,7 +224,7 @@ from owned pieces is
 viewed one, or an owned piece inside a viewed frontier) are refused at
 planning as proven overlaps. A lent composite the caller holds is apart from
 the caller's other owners by the partition, found by one lookup of its
-occurrence in `ExecutionState::owner_partition`, and needs no boundary check
+occurrence in `ExecutionState::held_partition`, and needs no boundary check
 (`mdtests/a_call_may_view_a_resource_beside_an_unrelated_owner.md`). This takes
 a definition that owns every cell its footprint is read from
 (`footprint_reads_only_owned_cells`), so that the body is still the one the
