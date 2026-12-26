@@ -3276,3 +3276,4 @@ generated in resource bodies. Speed not measured.
 - 19:35 (real, 12-26): row 397 (new, #8051), found by lane 13 merging; small fix + 4 mdtests; gate on eb3275631c, then I open under standing approval.
 - 19:35 (real, 12-26): 393 bdee77ffd8 lane 19 first verdict: all projects as expected incl. rbtree 26/26, no item +1%; 0 false so far (739 nested, ~40 aimed at skip); big random sets running.
 - 19:36 (real, 12-26): #7710 f77cc14e08 WITHDRAWN (accepted a UAF master refuses; its row 391 lines); now depends on lane 23's 391 fix landing first; PR head ac1a453129 fine. 5th #8051 witness of row 228 (named storage).
+- 19:37 (real, 12-26): 393 bdee77ffd8 cJSON 33/33; work soon. Lane 1 order: 392, 391, 372, 383 full.
