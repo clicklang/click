@@ -2987,3 +2987,4 @@ generated in resource bodies. Speed not measured.
 - 02:52 (real, 12-26): 328 merged tree f7a168107f testing. NEXT LIST: #7942 repair (lane 7 e6ca59ed84, +52/-8, 0/210), slow tests PR (8bbc6801fb, tests only; text soundness-repro/slow-tests/pr-text.md on soundness-07-repros), #7992 B.
 - 02:56 (real, 12-26): #7994 a640e4199d cJSON 33/33 no cost; waits only for lane 26. #7992 B a8d337b8e1 all checks clean.
 - 03:08 (real, 12-26): #7994 a640e4199d lane 26 PASS -> ASKED USER (with #7992, 373). 360 fix ready (lane 17), 313 series small repair + gate.
+- 03:09 (real, 12-26): lane 20: no false claim in #8000/#8005 (~120 programs). Later list: #8005 diagnostic leaks __rust_copy_1_T and doesn't name the missing Copy bound.
