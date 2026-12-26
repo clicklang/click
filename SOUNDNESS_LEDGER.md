@@ -2938,3 +2938,4 @@ generated in resource bodies. Speed not measured.
 - 00:10 (real, 12-26): 373 READY fa76aa1f31 (claude/soundness-21-abstract-contains; 134 lines front end; gate 11,179 + Clippy ok; audits running); lane 20 attacks; then USER.
 - 00:11 (real, 12-26): USER YES to #7996 (two losses); ready + auto-merge.
 - 00:19 (real, 12-26): #7996 MERGED (368), master ed45b94972. 315 fixed of 374.
+- 00:23 (real, 12-26): 373 NOT ready: lane 20 bypass via 'ensures not separate(box(c), memory(..))' proves 0 == 1 on the fix; also mixed resource (owns memory + abstract) documented only. Lane 21 extends; lane 20 replays. #7985 repair: claude/soundness-04-separation-classes, lane 1 cJSON.
