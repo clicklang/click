@@ -3153,3 +3153,4 @@ generated in resource bodies. Speed not measured.
 - 15:07 (real, 12-26): 621bf20c3f + 6e108982a9 lane 19 CLEAN (0 false, 0 newly refused, no item >1%); cJSON 33/33. READY for next list after item 9.
 - 15:10 (real, 12-26): #7710 freed-pointer hole = 15 programs (soundness-repro/7710 at 7ee4dca2bb, lane 7); +2 unlisted losses (r+1 while folded; proof if with call in both arms). LOW: resource hiding only allocation(q,4) with caller holding cells + extern free -> *x readable after (master).
 - 15:14 (real, 12-26): value-class 638581d911 lane 26 CLEAN (0/3,510 false, +146, 0 lost); lane 1 pending. 6e108982 cJSON +88 clean -> ITEM 11 (621bf20c3f+6e108982a9 after item 9). LATER LIST: internal error 'could not establish stable authority for a contract input view' for a view of something owned twice in contract (master).
+- 15:14 (real, 12-26): 4272b55c05 DROPPED (lane 20: false program via contains + shared name). #7710 = only repair for #8027's losses.
