@@ -745,6 +745,7 @@ impl FunctionContractInterface {
             parameters,
             proof_parameters: Default::default(),
             value_parameters: Vec::new(),
+            dependent_transfers: Default::default(),
             resource_requires: Vec::new(),
             resource_ensures: Vec::new(),
             resource_transfer_rule: Default::default(),
@@ -762,7 +763,7 @@ impl FunctionContractInterface {
             opaque_contract_supported: true,
             composite_resource_definitions: Default::default(),
             composite_definitions_need_entry_cases: false,
-            ordinary_abstract_families: Vec::new(),
+            ordinary_abstract_families: Arc::default(),
             predicate_unfoldings: Vec::new(),
             predicate_unfolding_clauses: PredicateUnfoldingClauses::default(),
             recursion_measure: Vec::new(),
@@ -1223,6 +1224,23 @@ impl FunctionContractInterface {
         Some(self)
     }
 
+    /// Each named clause once. An `owns` postcondition returns the same
+    /// binding, so only a producing postcondition declares a new one.
+    pub fn named_transfers(&self) -> impl Iterator<Item = &ResourceSpec> {
+        self.resource_requires
+            .iter()
+            .chain(
+                self.resource_ensures
+                    .iter()
+                    .filter(|spec| spec.role() == ResourceTransferRole::Produce),
+            )
+            .filter(|spec| spec.binding_identity().is_some())
+    }
+
+    pub fn dependent_transfers(&self) -> &[DependentTransfer] {
+        &self.dependent_transfers
+    }
+
     pub fn resource_requires(&self) -> &[ResourceSpec] {
         &self.resource_requires
     }
@@ -1646,7 +1664,8 @@ impl FunctionContractInterface {
         .or_else(|| {
             whole(
                 ResourceDefinitions,
-                self.composite_resource_definitions == other.composite_resource_definitions
+                self.dependent_transfers == other.dependent_transfers
+                    && self.composite_resource_definitions == other.composite_resource_definitions
                     && self.predicate_unfoldings == other.predicate_unfoldings,
             )
         })
@@ -1697,7 +1716,8 @@ impl FunctionContractInterface {
                         && left.pointee_constant == right.pointee_constant
                 })
             && self.resource_constructors == other.resource_constructors
-            && self.composite_resource_definitions == other.composite_resource_definitions
+            && self.dependent_transfers == other.dependent_transfers
+                    && self.composite_resource_definitions == other.composite_resource_definitions
     }
 
     pub(crate) fn has_same_predicate_unfoldings(&self, other: &Self) -> bool {
@@ -2005,6 +2025,35 @@ impl ProgramFunction {
         self
     }
 
+    /// An abstract exchange is proved with the permission and guard alone.
+    /// Its body cannot inspect the assertion. At a call it must forward
+    /// exactly the assertion carried by that same permission, in the same
+    /// direction as the guard.
+    pub fn with_dependent_transfers(
+        mut self,
+        transfers: &[DependentTransfer],
+    ) -> Result<Self, &'static str> {
+        if transfers.is_empty() {
+            return Ok(self);
+        }
+        let [transfer] = transfers else {
+            return Err("a checked guard transfer has exactly one associated payload");
+        };
+        let interface = Arc::make_mut(&mut self.contract_interface);
+        let helper = super::super::mutexes::helper_contracts::classify(interface)?
+            .ok_or("an abstract payload must travel with its guard")?;
+        if helper.payload.is_some()
+            || helper.guard.role() != transfer.role
+            || transfer.optional
+            || transfer.source
+                != TransferSource::Payload(helper.access.binding_identity().expect("named access"))
+        {
+            return Err("an abstract payload must travel with its guard and permission");
+        }
+        interface.dependent_transfers = transfers.into();
+        Ok(self)
+    }
+
     pub fn with_resource_constructors(mut self, constructors: Vec<ResourceSpec>) -> Self {
         Arc::make_mut(&mut self.contract_interface).resource_constructors = constructors;
         self
@@ -2185,7 +2234,7 @@ impl ProgramFunction {
     pub fn with_ordinary_abstract_families(mut self, mut families: Vec<String>) -> Self {
         families.sort();
         families.dedup();
-        Arc::make_mut(&mut self.contract_interface).ordinary_abstract_families = families;
+        Arc::make_mut(&mut self.contract_interface).ordinary_abstract_families = families.into();
         self
     }
 

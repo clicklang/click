@@ -577,20 +577,18 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
                     binding.name
                 )));
             }
+            // An owned occurrence has no model fields. This holds for
+            // named memory even in a file that declares fielded resources.
+            if binding.identity.authority().is_some() {
+                bindings.insert(binding.identity, binding.clone());
+                continue;
+            }
             let ResourceClause::Declared { name, .. } = resource.as_ref() else {
                 return Err(ClickError::new(
                     "named ownership requires a declared resource",
                 ));
             };
-            if matches!(
-                name.as_str(),
-                "mutex_live"
-                    | "mutex_guard"
-                    | "mutex_use"
-                    | "authority"
-                    | "publisher"
-                    | "subscriber"
-            ) {
+            if matches!(name.as_str(), "authority" | "publisher" | "subscriber") {
                 bindings.insert(binding.identity, binding.clone());
                 continue;
             }
@@ -612,21 +610,11 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
             {
                 if let Some(entry) = bindings.get(&binding.identity) {
                     *binding = entry.clone();
-                } else {
+                } else if binding.identity.instance().is_some() {
                     let ResourceClause::Declared { name, .. } = resource.as_ref() else {
                         unreachable!()
                     };
-                    if matches!(
-                        name.as_str(),
-                        "mutex_live"
-                            | "mutex_guard"
-                            | "mutex_use"
-                            | "authority"
-                            | "publisher"
-                            | "subscriber"
-                    ) {
-                        // Primitive authority binders have no model-field
-                        // schema, whether they are inputs or new outputs.
+                    if matches!(name.as_str(), "authority" | "publisher" | "subscriber") {
                         continue;
                     }
                     binding.schema = Some(
@@ -2091,6 +2079,8 @@ fn annotate_function(
         .with_callee_static_storage(parsed_kernel_function.callee_static_storage().to_vec())
         .with_string_literals(parsed_kernel_function.string_literals().to_vec())
         .with_resource_summary(resource_requires, resource_ensures)
+        .with_dependent_transfers(&function_block.dependent_transfers)
+        .map_err(ClickError::new)?
         .with_fresh_result_allocation(function_block.allocates_result())
         .with_resource_constructors(resource_constructors)
         .with_prepared_composite_resource_definitions(
