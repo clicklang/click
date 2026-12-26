@@ -3998,7 +3998,7 @@ fn units_still_to_fold(
     }
     Some(ResourceClause::Quantified {
         quantity: SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(
-            u32::try_from(missing).ok()?,
+            missing,
         )),
         resource: resource.clone(),
     })
