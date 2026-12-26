@@ -5149,10 +5149,15 @@ impl ResourceContext {
                 .then(|| self.occurrence(entry));
         }
         let range = required.memory_view_range()?;
-        if self.storage.facts.len() == 1 {
-            let (entry, available) = self.storage.facts.iter().next()?;
+        // When there is only one live occurrence, its exact base bucket
+        // suffices. An alias still needs the caller's class lookup below.
+        if self.storage.facts.len() == 1
+            && let Some(entries) = self.storage.index.memory_by_base.get(range.base())
+            && let Some(entry) = entries.owned_values().next()
+        {
+            let available = self.fact(entry);
             if available.is_view() && resource_fact_entails(available, required, assumptions) {
-                return Some(self.occurrence(*entry));
+                return Some(self.occurrence(entry));
             }
         }
         let candidates = self.memory_fact_candidates(range, false, assumptions);
