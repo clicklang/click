@@ -1,4 +1,4 @@
-From b74fe3d976dc9db67c64cdf82bf16f455aac23fe Mon Sep 17 00:00:00 2001
+From 82fbc28385b7002b5fef3c46b27cfb616589e121 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 14:39:40 +0000
 Subject: [PATCH 1/2] Withdraw what an opened resource published until its
@@ -223,10 +223,10 @@ index 0000000000..655c9f381f
 +pass
 +```
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 42ea62aec2..42ced5e057 100644
+index 547516ff70..e32dcbac2e 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
-@@ -4548,6 +4548,56 @@ impl ResourceContext {
+@@ -4464,6 +4464,56 @@ impl ResourceContext {
          self
      }
  
@@ -284,7 +284,7 @@ index 42ea62aec2..42ced5e057 100644
          self.storage
              .index
 diff --git a/src/kernel/proof/execution.rs b/src/kernel/proof/execution.rs
-index 5ba0a93417..1dc6dc443b 100644
+index d3f510cf43..ce621b3172 100644
 --- a/src/kernel/proof/execution.rs
 +++ b/src/kernel/proof/execution.rs
 @@ -1527,7 +1527,10 @@ impl CheckedResourceRewrite {
@@ -378,10 +378,10 @@ index 5ba0a93417..1dc6dc443b 100644
          // source. The binding names that source, not a view of the head.
          // Children are projections of the head's own occurrence, removed
 diff --git a/src/scaling_tests/kernel/population_access/tests.rs b/src/scaling_tests/kernel/population_access/tests.rs
-index 15dee581b1..2b2f874f36 100644
+index 2f800eca38..43db0dd386 100644
 --- a/src/scaling_tests/kernel/population_access/tests.rs
 +++ b/src/scaling_tests/kernel/population_access/tests.rs
-@@ -144,3 +144,57 @@ fn an_open_member_is_not_separate_from_its_body() {
+@@ -93,3 +93,57 @@ fn an_open_member_leaves_the_kept_frame_without_a_scan() {
          "{samples:?}"
      );
  }
@@ -440,10 +440,10 @@ index 15dee581b1..2b2f874f36 100644
 +    );
 +}
 diff --git a/src/surface/proof/resources.rs b/src/surface/proof/resources.rs
-index c1e57c05d5..8fc5f4eb04 100644
+index c76619b87e..6011dca8fb 100644
 --- a/src/surface/proof/resources.rs
 +++ b/src/surface/proof/resources.rs
-@@ -2956,10 +2956,16 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
+@@ -2951,10 +2951,16 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
          // Opening exposes the population body but does not consume one of its
          // units. Keeping the folded unit in the context is also essential for
          // certifying execution against the enclosing function contract.
@@ -461,7 +461,7 @@ index c1e57c05d5..8fc5f4eb04 100644
      } else {
          state
              .resources()
-@@ -4578,6 +4584,16 @@ fn fold_composite_resources_on_outcome_with_facts(
+@@ -4618,6 +4624,16 @@ fn fold_composite_resources_on_outcome_with_facts(
                      &selected,
                      pure_facts.assumptions(),
                  );
@@ -482,7 +482,7 @@ index c1e57c05d5..8fc5f4eb04 100644
 2.43.0
 
 
-From 77bd3c275e79dac5ef30418c5350e7e2f329d2a4 Mon Sep 17 00:00:00 2001
+From 00f277e1f5c76b91c18e3c4d99e5b5d6e75031e5 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 18:31:34 +0000
 Subject: [PATCH 2/2] Test that an open resource does not lend bytes left
