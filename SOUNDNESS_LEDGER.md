@@ -3109,3 +3109,4 @@ generated in resource bodies. Speed not measured.
 - 12:42 (real, 12-26): 383: option D REJECTED (stored comparison still false); widened B being recounted (2/8,681 provisional).
 - 12:52 (real, 12-26): expand fix 53ac3944c1 READY (lane 1: 33/33, both expansions verify) -> USER item 8. 379 first fix failed gate; corrected one gating.
 - 12:54 (real, 12-26): REGRESSION from #8027 (lane 20): correct programs refused when a call frees a hidden block while caller holds folded blk(x), then a call returns b(0) (6/60 random correct); lane 29 repairing first. 378 bit-fields: no hole (0/202). memmove cause 1 fix 6f9a6ebfb9 (lane 20, 19 lines) -> NEXT LIST; patch requested.
+- 12:55 (real, 12-26): B b7ee756a24 ALL CHECKS PASS (lane 26 0/2,305 + 0/2,719 false; none lost). All eight items ready for the user's yes.
