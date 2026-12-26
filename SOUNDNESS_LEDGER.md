@@ -2984,3 +2984,4 @@ generated in resource bodies. Speed not measured.
 - 02:46 (real, 12-26): 322 e86cf139fb: quadratic call cost fixed (now ~2x master per call, +1 unit per local); full run started; then merge master (conflict terms.rs). Total ~+1,530 lines without scaling tests.
 - 02:46 (real, 12-26): 373 404f060dd0 READY (gate, Clippy, audits, lane 20); ASKED USER with #7992.
 - 02:50 (real, 12-26): rows 308,331,342,345,347,352,353 confirmed refused on a48a601faa (lane 4) -> 322 fixed. Internal error on owns uninitialized(o[k][0..1]): +45/-20 prototype, later list. Lane 1 to run 373.
+- 02:52 (real, 12-26): 328 merged tree f7a168107f testing. NEXT LIST: #7942 repair (lane 7 e6ca59ed84, +52/-8, 0/210), slow tests PR (8bbc6801fb, tests only; text soundness-repro/slow-tests/pr-text.md on soundness-07-repros), #7992 B.
