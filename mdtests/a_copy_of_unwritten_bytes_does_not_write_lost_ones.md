@@ -28,5 +28,5 @@ void rewrite(uint8* a) {
 ```
 
 ```expect
-fail: the function borrows `uninitialized(a[0..4])`, and a call it made returned bytes of it unwritten that the function's caller may have written; write them again before returning
+fail: representation copy with a possibly uninitialized source
 ```
