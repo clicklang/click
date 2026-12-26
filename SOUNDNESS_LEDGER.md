@@ -3370,3 +3370,4 @@ generated in resource bodies. Speed not measured.
 - 22:44 (real, 12-26): #8066 (397) merged -> 342 of 396.
 - 22:44 (real, 12-26): 322 970d1c84 cJSON 33/33; work ~23:06.
 - 22:48 (real, 12-26): 322 970d1c8429 superseded: r[i] after >5 calls gives up (from #8046); lane 16 repairs on top of #8070's record. Gate 11,294/11,295; C 0/642 false, 333 lost; Rust 0/160 lost.
+- 22:48 (real, 12-26): 398 fixed locally (lane 14), +117/-7, all forms refused; loses sw2 with true contract (false twin) -> ASK USER when gate done. Lane 20 to attack.
