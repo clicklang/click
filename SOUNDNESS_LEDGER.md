@@ -3188,3 +3188,4 @@ generated in resource bodies. Speed not measured.
 - 16:16 (real, 12-26): MERGED #8033, #8034 (master 41c10c8810). Free follow-up 1 = PR #8039; then 6e108982a9 (pr-free-folded.md) after it merges.
 - 16:17 (real, 12-26): ROW 393 URGENT. loop-in-with (27) makes a new form of it: hold until 393 fixed. Asked user: memmove + debug-cells.
 - 16:19 (real, 12-26): #8036 MERGED (378). Master 1c8aa05937.
+- 16:24 (real, 12-26): 383 real version (3): loop if, address split, resource field, witness, list result refused; still open: address-class member, 2nd list node, added nodes, loop-held; 5 corpus files, 4/21 realistic. 387 separately: +1 file, loses 5 ordinary (stack buffer compare) -> leave out unless USER wants. Gate+audit, then push, lane 26.
