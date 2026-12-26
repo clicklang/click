@@ -3105,3 +3105,4 @@ generated in resource bodies. Speed not measured.
 - 12:26 (real, 12-26): #7710 now ac1a453129 local (gate 11,243 ok); losses for the user: loop calling lend with owns r(0) needs loop `owns r(0)`; two-level fold at exit needs explicit fold. Lane 12 fully free.
 - 12:28 (real, 12-26): B lane 1 DONE +0.13%; only lane 26 left.
 - 12:37 (real, 12-26): 383 options (lane 3): A refuses 8/21 small correct, misses 2 routes; B breaks 2/8,681 files, misses compares in callees; C weak; D (compare w/ pointer not shown live = unknown answer) promising, being counted, ~2h.
+- 12:39 (real, 12-26): 377 READY 009127ad56 (390 lines -> USER; 0/2,543 lost; to 20, 19, 26). 383 if form 5dc23d3c0e (+14/-2; 20/20 false refused, 14/14 kept), asked for it on plain master (standing approval). 380 call part works.
