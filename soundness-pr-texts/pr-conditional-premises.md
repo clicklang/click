@@ -13,6 +13,8 @@ When a premise reads an `if` through a conversion and the guard is decided, `clo
 
 It also fixes an internal error: for `(if 1 == 1 { y } else { w }) == (if g == 1 { y } else { y })`, with `y` int32 and `w` int64, the search planned a step that Click's own check refused.
 
+**It also repairs four nightly tests that #7992 broke.** After `rewrite(x, 9u32)`, a goal such as `to_integer(k) + to_integer(if y == 8u32 { x } else { 3u32 }) <= to_integer(k) + 9` failed with "no Click spelling". `rewrite` left a plain word in the arm, and since #7992 no written literal lowers to that. It now puts in the literal that `9u32` lowers to. The same repair fixes a call argument, `same(x)`, that already failed before #7992. `~x` in that position still fails, as it did before.
+
 **What it restores.** One-premise theorems over an `if` with a constant guard, for every pair of int32, uint32, int64 and uint64:
 
 | Of the 272 that master proved before #7992 | Refused by master now | Refused here |
@@ -30,13 +32,14 @@ For the other eight I found no way round unless `0 <= y` is known. The same step
 
 ```text
 Design check
-- Part: the search behind close() and deduce (slow)
+- Part: the search behind close() and deduce (slow); the literal rewrite puts into a goal (fast)
 - Why this part: reading a premise through a decided if is reasoning, not lowering or checking
-- Fast: not touched
+- Fast: rewrite reads only its own replacement; constant work, no lookup, no new scaling test
 - Slow:
-  - When: close()'s last strategy, tried only after every other one has missed; once per close(), not nested
+  - When: close()'s last strategy, tried only after every other one has missed; never inside itself, though one close() can try it for more than one of its sub-goals
   - Bound: at most 16 facts connected to the goal that read an if through a conversion; 4,096 steps over their terms in all; then one more solve, skipped when every restated premise still reads an undecided `if`. All of it runs under the tactic's own work budget
   - Cost, measured on a goal that fails: 9,000 units with one such premise, 11,400 with 2, 17,500 with 4, 29,800 with 8, 53,400 with 16 and 67,900 with 32, on top of about 480,000 for the whole run
+  - Budget: in 19 of 6,000 random programs, all refused by master too, a failing close() ends with an exhausted budget instead of naming the goal. The restated premise is a new fact there, so the second solve is not skipped
   - Past the bound: with 17 connected premises of this form, the one that matters can be missed; the author then writes the have
   - Expansion: writes the have below, which an author can write
   - Scaling tests: a_conditional_premise_is_stated_beside_unrelated_conditionals (4, 16, 64) and a_miss_restates_a_bounded_number_of_connected_conditionals (32, 64, 128)
@@ -44,7 +47,7 @@ Design check
 - Failure: the ordinary close() or deduce miss, naming the goal
 ```
 
-`click expand` writes this for the theorem above, and it verifies:
+`click expand` writes this for the theorem above:
 
 ```click
 have k <= ((y as int32) as int64) by {
@@ -57,17 +60,19 @@ have k <= ((y as int32) as int64) by {
 close();
 ```
 
-**Checks**, on ed6efe5203 with master f7a2f9213 merged in:
-- `scripts/check.sh` with Charon: 11,220 tests passed, and the 5 separate fixture tests.
-- Both audits: the same failing entries as that master.
-- 618 checked-in `.click` files: the same result as that master (385 verify; 233 fail on both when run alone).
-- Clippy: 3 errors, all from master, in two test files this change does not touch.
-- cJSON: 33 of 33 verify, with 0.03% more checking work.
-- An independent set, compared with that master: 0 of 2,305 false claims accepted; of 3,110 correct ones, 454 more verify and none is lost. 258 expansions of gained proofs verify on both.
-- 29 of those programs, with a nested `if` whose inner guard is not directly known, now run out of budget where master answered "could not prove". None verified before. Failing searches take up to about 4 times as long, at most about 2 seconds.
-- Not run: the nightly suite.
+**Checks**, on b7ee756a24 with master 1a66d52592 merged in:
+- `scripts/check.sh` with Charon: 11,243 tests passed, and the 5 separate fixture tests.
+- The four nightly tests that fail on master, and the other eight of their family: pass.
+- Clippy: one error, `useless_conversion` at `src/surface/proof/driver/claims.rs:4001`. It is already in master and this change doesn't touch that file. Because of it, Clippy did not reach the targets that build on the `click-verifier` library.
+- Both audits: exit 0, with the same recorded entries as master.
+- 618 checked-in `.click` files: the same result as master, 385 accepted by both.
+- Not run: the rest of the nightly suite.
 
-Size: +277/-5 in the verifier, +10/-1 in the search-boundary lists, +11 in docs, +299 in tests.
+Two independent checks ran on b0003b728e, before the `rewrite` repair:
+- Random programs, against master f7a2f9213: 0 of 2,305 false ones accepted, all 1,886 correct ones that master verifies still verify, 453 more verify, and the 16 internal errors master gives are gone. About 7% more time in total.
+- cJSON, against master 66dee714: 33 of 33 verify, with 0.14% more tactic work. The largest rises in one step are 146,772 to 177,156 units and 385,456 to 415,149, both far below the limit.
+
+Size against master: +296/-9 in the verifier, +10/-1 in the search lists, +11 in a design note, +356 in tests. No existing test or expected output changes.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
