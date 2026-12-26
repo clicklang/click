@@ -1009,7 +1009,6 @@ fn a_freed_block_is_found_beside_any_number_of_displaced_pointers() {
         forks.windows(2).all(|pair| pair[1] <= pair[0] * 2),
         "{forks:?}"
     );
-    println!("queries {samples:?}, admission each {admissions:?}, forks {forks:?}");
     assert!(
         admissions.windows(2).all(|pair| pair[1] <= pair[0] * 2),
         "{admissions:?}"
