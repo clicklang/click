@@ -170,18 +170,7 @@ impl ResourceContext {
             let Some(published) = &cache.published else {
                 return Unsupported;
             };
-            let current = std::sync::Arc::ptr_eq(&published.resources, &self.storage);
-            let one_delta =
-                std::sync::Arc::ptr_eq(&published.resources.origin, &self.storage.origin)
-                    && Self::history_tail_is(
-                        self.storage
-                            .history
-                            .as_ref()
-                            .and_then(|change| change.parent.as_ref()),
-                        published.resources.history.as_ref(),
-                    );
             if !published.points_initialized
-                || !(current || one_delta)
                 || published.graph.input_key().root()
                     != assumptions.equality_graph.input_key().root()
             {
@@ -191,8 +180,12 @@ impl ResourceContext {
         let source = graph_for_memory_query(assumptions, range.base());
         let source_key = source.input_key();
         let index = self.pair_memory_equalities_in_graph(
-            source,
-            true,
+            if source_key == assumptions.equality_graph.input_key() {
+                &assumptions.equality_graph
+            } else {
+                &source
+            },
+            false,
             Some(MemoryQuery::Address(range.base())),
         );
         if !index.points_initialized
@@ -201,7 +194,7 @@ impl ResourceContext {
         {
             return Unsupported;
         }
-        if let Some(class) = index.graph.address_class(range.base())
+        if let Some(class) = index.query.class(range.base())
             && let Some(entry) = index.symbolic.boundary_overlap(class, range)
             && checked_pair(
                 self.storage.facts.get(&entry).expect("selected owner"),
@@ -212,7 +205,7 @@ impl ResourceContext {
         {
             return Overlap(entry);
         }
-        if let Some(class) = index.graph.address_class(range.base())
+        if let Some(class) = index.query.class(range.base())
             && let Some((intervals, unknown)) = index
                 .symbolic
                 .boundary_parts(class, self.storage.index.boundary_memory_count)

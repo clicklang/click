@@ -291,6 +291,23 @@ read region among them
 temporary for a call held this way
 (`mdtests/an_unbound_call_result_is_reported_by_its_call.md`).
 
+When `R` collects a [completion](../concepts/resources.md#thread-completions),
+`R.result` still names the collecting call's status. The worker's return is
+`R.completion.result`, a `void *` in the modeled pthread interface. The
+projection selects a value at that same call. Use `R.exit` to name the
+program point. In `mdtests/completion_result.md`, the helper collects
+the second invocation before a direct join collects the first.
+
+<!-- verified-example: mdtests/completion_result.md -->
+```click
+    have call(pthread_join, 1).completion.result == p by close();
+    have call(wait_for, 0).completion.result == q by close();
+```
+
+Launching the worker or preserving the right gives the call no collected
+return value (`mdtests/completion_result_before_join.md`,
+`mdtests/completion_result_preserved.md`).
+
 A call's region also names the callee's copy of each by-value aggregate
 argument. As C specifies, the argument is copied into a parameter object
 before the call; that copy is an atomic region of its own (the object's

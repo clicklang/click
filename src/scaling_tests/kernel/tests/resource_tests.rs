@@ -547,6 +547,9 @@ fn stored_child_arguments_require_owned_memory() {
     let mut samples = Vec::new();
     for size in [16, 32, 64, 128] {
         let mut framed = open.clone();
+        // Cloning detaches the builder. Publish the unrelated frame as it
+        // is constructed, so the measurement covers the child fold itself.
+        framed.resources.synchronize_memory_equalities(&assumptions);
         for i in 0..size {
             let other = Address::new(
                 AddressBase::ExternalArgument,

@@ -11,10 +11,16 @@
         "features": [],
         "roots": [
           "loans::wrapped",
+          "loans::items",
+          "loans::items_mut",
           "loans::occupied",
           "loans::shared",
           "loans::exclusive",
-          "loans::exchange"
+          "loans::exchange",
+          "loans::shared_one",
+          "loans::exclusive_one",
+          "loans::shared_loop",
+          "loans::exclusive_loop"
         ],
         "files": [
           "slots.rs"

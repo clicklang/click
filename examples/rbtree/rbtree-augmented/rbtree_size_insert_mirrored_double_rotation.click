@@ -385,7 +385,11 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have aligned(parent, 8) by {
                         rewrite(parent, node); close();
                     }
+                    let kept_right_child = fold(mirrored_link(&g->rb_right), { child: g->rb_right });
+                    let kept_left_child = fold(mirrored_link(&node->rb_left), { child: g });
                     step();
+                    unfold(kept_left_child);
+                    unfold(kept_right_child);
                     have gparent == g by close();
                     have g->rb_right == 0 by { close(); }
                     let g_right = fold(sized_at(0), { model: SizedTree::Empty });
@@ -467,7 +471,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(sized_left(SizedTree::Node(g, node, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)), SizedTree::Empty);
                         rewrite(sized_value(SizedTree::Empty), 0); close();
                     }
+                    let kept_root = fold(sized_rotation_saved_link(&root->rb_node), { child: node });
                     let { checked: second } = step(RotateTreeLeft, { tree: second_rotated });
+                    unfold(kept_root);
                     have sized_shape(second.model) == sized_mirrored_double_after(g, p, node) by {
                         rewrite(sized_shape(second.model), sized_shape(SizedTree::Node(node, 0, Color::Black, 2, SizedTree::Node(g, node, Color::Red, 3, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))));
                         reveal(sized_shape(SizedTree::Node(node, 0, Color::Black, 2, SizedTree::Node(g, node, Color::Red, 3, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))));

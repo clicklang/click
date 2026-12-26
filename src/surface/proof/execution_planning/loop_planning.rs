@@ -1719,17 +1719,11 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             if !seen_nested_returns.insert(Arc::as_ptr(nested) as usize) {
                 continue;
             }
-            let (value, state) = match &pending.outcome {
-                FunctionOutcome::Return { value, state } => {
-                    (crate::kernel::LoopExitValue::Returned(value.clone()), state)
-                }
-                FunctionOutcome::Throw { value, state } => {
-                    (crate::kernel::LoopExitValue::Thrown(value.clone()), state)
-                }
-                _ => return Err(ClickError::new("nested loop exit has no outcome value")),
-            };
+            let (value, state) = pending
+                .loop_exit()
+                .ok_or_else(|| ClickError::new("nested loop exit has no outcome value"))?;
             return_exits.push(
-                LoopReturnExit::from_store(value, (**state).clone(), &pending.pure_facts)
+                LoopReturnExit::from_store(value, state.clone(), &pending.pure_facts)
                     .with_borrow_evidence(pending.borrow_evidence.clone()),
             );
             let mut nested = (**nested).clone();

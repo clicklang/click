@@ -8,6 +8,15 @@ The same is true of C++ and Rust, whose coverage is described in
 [language coverage](../coverage.md) summarizes all three side by side. When C syntax appears inside Surface
 Click, this documentation calls that syntax a **C fragment**.
 
+## Source names
+
+A `verifying` source named `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.C` or `.H`
+is C++, which Click reads only from a [capture](../cli/capture.md). It is
+refused as C, in a unit whose `language` is `c` too
+(`mdtests/a_cpp_source_is_not_read_as_c.md`). A `.h` header can belong to
+either language and is read as C: a claim proved about it holds for the C
+programs that include it, not for C++ ones.
+
 ## C implementation target
 
 A C target is a target triple and a mode. The one supported triple is
@@ -137,8 +146,10 @@ the proof holds for any C library that implements the specification. Click
 does not verify the host's pthread library. The first checked
 create/join transitions support one unresolved create, scalar local work, and
 an owner-authorized store to disjoint external memory before its status branch.
-The selector alone does not prove a concurrent parent; the worker and every
-parent path still need proofs.
+A successful create produces a [completion right](../../concepts/resources.md#thread-completions).
+The parent may name it and select it at join. A call without a map uses the
+right identified by the handle. The worker and every parent path still need
+proofs.
 
 Click does not check for deadlock. Two threads that take the same two mutexes
 in opposite order verify, and each is claimed to return, although the program

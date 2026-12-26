@@ -33283,6 +33283,8 @@ fn byte_copies_from_typed_places_round_trip() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.84s in CI replaying a complete lifecycle and the generic helper without search"]
 fn named_projected_transfers_replay_without_search() {
     for (fixture, claim, calls) in [
         (
@@ -33308,5 +33310,41 @@ fn named_projected_transfers_replay_without_search() {
         }
         without_implicit_solve(|| verify_c_sources(&expanded, &files))
             .unwrap_or_else(|e| panic!("{fixture}: {}\n{expanded}", e.report()));
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 15s locally expanding both forwarding bodies and replaying both clients"]
+fn named_invocations_replay_with_their_selected_completions() {
+    for (fixture, function, bindings) in [
+        ("completion_helpers", "launch", &["child: started"][..]),
+        ("completion_helpers", "wait_for", &["child: task"]),
+        (
+            "completion_helpers",
+            "run",
+            &["pending: writing", "task: writing"],
+        ),
+        ("completion_reverse", "run", &["child: two", "child: one"]),
+    ] {
+        let (source, files) = mdtest_sources(&format!("mdtests/{fixture}.md"));
+        let files = crate::source::source_refs(&files);
+        let file = expansion::parse_source_with_c_layouts(&source, &files).unwrap();
+        let claim = file
+            .function_blocks()
+            .iter()
+            .find(|block| block.signature().name() == function)
+            .unwrap()
+            .contract_claim_label();
+        let expanded = expand_c_claim_source_by_label(&source, &files, claim.as_str())
+            .unwrap_or_else(|e| panic!("{fixture}: {}", e.report()));
+        for &binding in bindings {
+            assert!(
+                expanded.contains(binding),
+                "missing {binding} in {expanded}"
+            );
+        }
+        replay_expanded_claim(&source, &expanded, &files, claim.as_str())
+            .unwrap_or_else(|e| panic!("{fixture}: {e}\n{expanded}"));
     }
 }

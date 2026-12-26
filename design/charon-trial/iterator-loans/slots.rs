@@ -23,8 +23,16 @@ pub fn exclusive<T>(v: &mut Vec<Option<Box<T>>>) -> bool {
     }
 }
 
+pub fn items<T>(v: &Vec<T>) -> std::slice::Iter<'_, T> {
+    v.iter()
+}
+
+pub fn items_mut<T>(v: &mut Vec<T>) -> std::slice::IterMut<'_, T> {
+    v.iter_mut()
+}
+
 pub fn exchange<T>(v: &mut Vec<Option<Box<T>>>) {
-    let mut it = v.iter_mut();
+    let mut it = items_mut(v);
     if let Some(first) = it.next() {
         if let Some(second) = it.next() {
             drop(it);
@@ -34,7 +42,7 @@ pub fn exchange<T>(v: &mut Vec<Option<Box<T>>>) {
 }
 
 pub fn occupied<T>(v: &Vec<Option<Box<T>>>) -> bool {
-    let mut it = v.iter();
+    let mut it = items(v);
     match it.next() {
         Some(slot) => match slot {
             Some(_) => true,
@@ -42,4 +50,42 @@ pub fn occupied<T>(v: &Vec<Option<Box<T>>>) -> bool {
         },
         None => false,
     }
+}
+
+pub fn shared_one<T>(v: &Vec<Option<Box<T>>>) -> bool {
+    let mut it = v.iter();
+    match it.next() {
+        Some(_) => match it.next() {
+            Some(_) => false,
+            None => true,
+        },
+        None => false,
+    }
+}
+
+pub fn exclusive_one<T>(v: &mut Vec<Option<Box<T>>>) -> bool {
+    let mut it = v.iter_mut();
+    match it.next() {
+        Some(_) => match it.next() {
+            Some(_) => false,
+            None => true,
+        },
+        None => false,
+    }
+}
+
+pub fn shared_loop<T>(v: &Vec<Option<Box<T>>>) -> bool {
+    let mut seen = false;
+    for _item in v.iter() {
+        seen = true;
+    }
+    seen
+}
+
+pub fn exclusive_loop<T>(v: &mut Vec<Option<Box<T>>>) -> bool {
+    let mut seen = false;
+    for _item in v.iter_mut() {
+        seen = true;
+    }
+    seen
 }

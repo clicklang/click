@@ -275,8 +275,10 @@ fn modeled_pthread_calls_cannot_fall_back_to_ordinary_function_rules() {
         assert_eq!(paths.len(), 1);
         assert!(matches!(
             &paths[0].outcome,
-            StatementOutcome::RuntimeError(RuntimeError::FunctionContract(message))
-                if message.contains("assigned four-argument call")
+            StatementOutcome::RuntimeError(RuntimeError::WrongArity {
+                expected: 4,
+                actual: 0,
+            })
         ));
     }
 }
@@ -300,6 +302,46 @@ fn spawn(
         .unwrap()
         .unwrap();
     (next, handle)
+}
+
+#[test]
+fn a_completion_and_a_memory_segment_cannot_share_a_proof_name() {
+    let (worker, termination) = certify_worker(thread_reader_function());
+    let mut ids = crate::kernel::ResourceBinderIds::default();
+    let name = ids.authority();
+    let start = |context: &ThreadContext| {
+        let mut pending = context
+            .prepare_create(
+                &worker,
+                Some(&termination),
+                ProgramValue::pointer(pointer(0)),
+                &PureFactContext::new(),
+                &ExecutionEnvironment::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap()
+            .unwrap();
+        assert!(pending.take_obligations().is_empty());
+        pending.success_as(Some(name))
+    };
+    let fact = ResourceFact::own_memory(range(1, 0, 2));
+    let input = ResourceFact::own_memory(range(0, 0, 1));
+    let available = ResourceContext::new().unchecked_with_fact(input);
+    let original =
+        parent(2).with_resource_context(available.clone().unchecked_with_fact(fact.clone()));
+    let named = original.clone().bind_named_authority(name, &fact).unwrap();
+    assert!(start(&ThreadContext::new(named.clone()).unwrap()).is_err());
+    let lent = named.with_resource_context(available);
+    assert!(lent.resolve_named_authority(name).is_none());
+    assert!(start(&ThreadContext::new(lent).unwrap()).is_err());
+    let (running, _) = start(&ThreadContext::new(original).unwrap()).unwrap();
+    assert!(start(&running).is_err());
+    let state = running.parent();
+    assert!(state.clone().bind_named_authority(name, &fact).is_err());
+    state
+        .clone()
+        .bind_named_authority(ids.authority(), &fact)
+        .unwrap();
 }
 
 #[test]

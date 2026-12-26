@@ -2879,8 +2879,17 @@ fn instantiate_dependent_transfers(
         [transfer] => transfer,
         _ => return Err("unsupported dependent transfer combination"),
     };
+    if matches!(transfer.source, super::TransferSource::Completion { .. })
+        && transfer.role == ResourceTransferRole::Borrow
+    {
+        return Ok(None);
+    }
     let super::TransferSource::Payload(input) = transfer.source else {
-        return Err("a deposit requires its declaring runtime");
+        return Err(if transfer.source.is_invocation() {
+            "a completion transfer requires a checked invocation"
+        } else {
+            "a deposit requires its declaring runtime"
+        });
     };
     let bindings = &environment
         .selected_call_binders
@@ -2901,12 +2910,12 @@ fn instantiate_dependent_transfers(
         _ => return Err("the selected authority carries no protected type"),
     };
     let Some(description) = description else {
-        if bindings.instance(transfer.identity).is_some() {
+        if bindings.get(transfer.identity).is_some() {
             return Err("an opaque or empty permission has no separately named state");
         }
         return Ok(None);
     };
-    if bindings.instance(transfer.identity).is_none() {
+    if bindings.get(transfer.identity).is_none() {
         return Err("the selected permission requires a named state transfer");
     }
     if !description.resource_arguments().is_empty() {
@@ -2943,7 +2952,10 @@ fn instantiate_dependent_transfers(
         }
     }
     let spec = ResourceSpec::instance(
-        transfer.identity,
+        transfer
+            .identity
+            .instance()
+            .ok_or("expected an instance transfer")?,
         transfer.name.clone(),
         description.schema().clone(),
         resource,
@@ -3025,8 +3037,8 @@ fn execute_verified_function_rule(
     )
 }
 
-/// Prepare one worker summary with its ownership still withheld. Only the
-/// internal thread transition calls this; pthread declarations are not wired.
+/// Prepare one worker summary for a deferred invocation. The completion
+/// holds its outputs until the caller collects that exact invocation.
 pub(super) fn suspend_verified_worker(
     caller_state: &ExecutionState,
     rule: &VerifiedFunctionRule,
@@ -3401,7 +3413,11 @@ pub(crate) fn function_instance_binders(
             Some((family.to_owned(), arity, identity))
         })
         .collect::<Vec<_>>();
-    crate::kernel::primitives::FunctionInstanceBinders { consumed, produced }
+    crate::kernel::primitives::FunctionInstanceBinders {
+        consumed,
+        produced,
+        forward: function.forwarded_invocation.clone(),
+    }
 }
 
 /// A function exit at which a `produces` binder is held under no name takes
@@ -4261,12 +4277,8 @@ fn execute_verified_function_applications_with_suspension(
             // Stable views escrow their owned backing outside the residual.
             // The checked borrow plan protects that backing from the callee's
             // writes just as it protects the remaining caller-owned frame.
-            let caller_frame = caller_state
-                .owners_kept_outside_open_members(
-                    &transfer.caller_resources_after_requirements,
-                    &effective_assumptions,
-                )
-                .unchecked_with_facts(escrowed_owners(&transfer).iter().cloned());
+            let caller_frame =
+                caller_frame_during_call(caller_state, &transfer, &effective_assumptions);
             let kept = call_kept_ownership(
                 &caller_frame,
                 &interface.composite_resource_definitions,
@@ -4570,6 +4582,8 @@ fn execute_verified_function_applications_with_suspension(
                     super::mutexes::ProtocolSite::InCall {
                         entry: caller_state,
                     },
+                    // The state in progress holds only what the call was given.
+                    || caller_frame_during_call(caller_state, &transfer, &effective_assumptions),
                 ) {
                     Ok((fresh, ranges)) => {
                         worker_effects.extend(ranges);
@@ -5764,6 +5778,13 @@ fn execute_verified_function_applications_with_suspension(
             facts.extend(additional_facts.into_iter().skip(entry_fact_count));
         }
 
+        // Both kinds of return keep the very value the postconditions
+        // describe. A suspended call withholds it until collection.
+        let returned_value = || {
+            ExecutionValue::from(result)
+                .retain_pointer_result()
+                .retain_float_result()
+        };
         if let Some(completions) = suspended.as_deref_mut() {
             // A worker's guarantees are published at its join, against the
             // ledger the worker completion carries; lower its population
@@ -5872,7 +5893,7 @@ fn execute_verified_function_applications_with_suspension(
                 Some(super::threads::WorkerCreation {
                     parent_after_create: after.return_to(parent),
                     worker: worker.clone(),
-                    definitions: interface.composite_resource_definitions().to_vec(),
+                    definitions: interface.composite_resource_definitions.clone(),
                     deferred: deferred_exchange.clone(),
                 })
             };
@@ -5896,8 +5917,10 @@ fn execute_verified_function_applications_with_suspension(
                     output_resources,
                     &post_state,
                     worker_effects,
-                    facts,
-                    post_state.mutex_ledger.clone(),
+                    super::threads::WorkerReturn {
+                        facts,
+                        result: returned_value().into(),
+                    },
                     creation,
                 )
                 .with_entry_partition(transfer.returned_entry_partition),
@@ -6183,10 +6206,7 @@ fn execute_verified_function_applications_with_suspension(
             budget,
         )?;
         let outcome = FunctionOutcome::Return {
-            value: ExecutionValue::from(result)
-                .retain_pointer_result()
-                .retain_float_result()
-                .into(),
+            value: returned_value().into(),
             state: Box::new(return_state),
         };
         if let Some(function) = evidence {
@@ -7122,6 +7142,30 @@ fn prepare_verified_function_call<'a>(
     }
     let path_assumptions =
         assumptions_with_path_context(assumptions, &arguments_path.facts, &argument_obligations);
+    for transfer in contract_interface.dependent_transfers() {
+        let super::TransferSource::Completion { handle } = transfer.source else {
+            continue;
+        };
+        // No loan leaves the parent at a preserving call. Authenticate the
+        // already evaluated argument and the selected proof name together.
+        let selected = resource_application
+            .and_then(|call| call.bindings.get(transfer.identity))
+            .and_then(ResourceBinder::authority);
+        let invocation = arguments_path
+            .values
+            .get(handle)
+            .and_then(|v| super::threads::ThreadHandle::resolve_value(v, &path_assumptions));
+        let (ResourceTransferRole::Borrow, Some(handle), Some(ledger)) =
+            (transfer.role, invocation, &caller_state.thread_ledger)
+        else {
+            return Ok(Err(resource_call_failure(
+                "no live completion right for this handle",
+            )));
+        };
+        if let Err(reason) = ledger.selected_right(handle, selected) {
+            return Ok(Err(resource_call_failure(reason)));
+        }
+    }
     if let Some(application) = resource_application {
         entry_state.resource_bindings = Some(application.bindings.clone());
         // The bound instances are clauses of one contract, so they are
@@ -8724,7 +8768,7 @@ impl FunctionContractInterface {
         });
         let dependent = self.dependent_transfers().iter().map(|t| {
             (
-                ResourceBinder::Instance(t.identity),
+                t.identity,
                 t.role,
                 t.optional || matches!(t.source, super::TransferSource::Payload(_)),
             )
@@ -9750,12 +9794,7 @@ fn forget_produced_memory(
     // neither, and it depends on what the caller holds.
     let kept = std::cell::LazyCell::new(|| {
         // The frame the call's own write set is checked against.
-        let caller_frame = caller_state
-            .owners_kept_outside_open_members(
-                &transfer.caller_resources_after_requirements,
-                assumptions,
-            )
-            .unchecked_with_facts(escrowed_owners(transfer).iter().cloned());
+        let caller_frame = caller_frame_during_call(caller_state, transfer, assumptions);
         call_kept_ownership(
             &caller_frame,
             &interface.composite_resource_definitions,
@@ -14372,9 +14411,13 @@ fn prepare_contract_resource_transfer_unexplained(
             BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Plan),
         ))));
     }
-    // In particular, preparing several pure callback interfaces must not
-    // repeatedly enumerate the caller's unrelated resource frame.
-    if interface.resource_requires().is_empty() && !preserve_explicit_representation {
+    // Ordinary calls without inputs can skip planning. A deferred call
+    // still needs a participant and a checked partition, even when its
+    // footprint is empty. The planner visits only the declared inputs.
+    if purpose != ResourceTransitionPurpose::SuspendedWorker
+        && interface.resource_requires().is_empty()
+        && !preserve_explicit_representation
+    {
         return Ok(Ok(FunctionResourceTransfer {
             helper_call: None,
             borrowed_inputs: Vec::new(),
@@ -16542,6 +16585,21 @@ fn escrowed_owners(transfer: &FunctionResourceTransfer) -> &[ResourceFact] {
         .as_ref()
         .map(|plan| plan.escrowed_owners())
         .unwrap_or_default()
+}
+
+/// What the caller keeps owning while the call runs, which nothing the call
+/// may write lies in: its residual, and the backing of the views it lent.
+fn caller_frame_during_call(
+    caller_state: &ExecutionState,
+    transfer: &FunctionResourceTransfer,
+    assumptions: &PureFactContext,
+) -> ResourceContext {
+    caller_state
+        .owners_kept_outside_open_members(
+            &transfer.caller_resources_after_requirements,
+            assumptions,
+        )
+        .unchecked_with_facts(escrowed_owners(transfer).iter().cloned())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -21394,8 +21452,12 @@ fn evaluate_resource_clauses_in_section(
         )?;
         match outcome {
             Ok(resource) => {
-                evaluation_resources =
-                    with_resource_clause_supply(evaluation_resources, &resource, assumptions);
+                // Only later clauses can read this scratch prefix. Waiters
+                // build their own supply from the complete list below.
+                if index + 1 < resources.len() {
+                    evaluation_resources =
+                        with_resource_clause_supply(evaluation_resources, &resource, assumptions);
+                }
                 supplied.push(resource.clone());
                 evaluated[index] = Some(resource);
             }

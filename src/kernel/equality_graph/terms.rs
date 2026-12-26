@@ -400,21 +400,6 @@ pub(super) fn byte_product_stride(
         .then_some((index, i64::from(stride)))
 }
 
-/// A read [`TermClasses::pending_parameter_reads`] holds.
-#[derive(Clone, Debug)]
-enum PendingParameterRead {
-    /// An exact read, and the read at the last change to its object.
-    Unchanged((u64, u64)),
-    /// A read whose source may lie before a call
-    /// ([`crate::kernel::eval::call_kept_parameter_read_source`]).
-    AcrossCall(
-        u64,
-        ProgramPoint,
-        crate::kernel::Address,
-        crate::kernel::AlgebraicType,
-    ),
-}
-
 /// The terms of one class that stated equalities name: the words of 64-bit
 /// equalities that mention an address, and the pointers of pointer ones,
 /// with those that start a memory's padded objects. A
@@ -658,20 +643,9 @@ pub(super) struct TermClasses {
     // `uint32` reads still to be related to their cell's `int32` read by σ
     // (R-mem at 32 bits).
     pending_unsigned_word_reads: Vec<(u64, ProgramPoint, crate::kernel::Address)>,
-    // Scalar reads, by node, whose version is a call the caller kept the
-    // cell across, to be united with the same read made before that call
-    // ([`crate::kernel::eval::call_kept_scalar_read_source`]): the node,
-    // the read's point and cell, its kind and width in bytes.
-    pending_call_kept_reads: Vec<(
-        u64,
-        ProgramPoint,
-        crate::kernel::Address,
-        crate::kernel::LoadKind,
-        u32,
-    )>,
-    // Reads of a type parameter's or library type's value, to join with
-    // their sources once their enclosing terms are registered.
-    pending_parameter_reads: Vec<PendingParameterRead>,
+    // An exact read of a program T and the read at the last change to
+    // its object. Join them once their enclosing terms are registered.
+    pending_parameter_reads: Vec<(u64, u64)>,
     // The endpoints of stated equalities, by class: a consumer that needs a
     // stated fact about a term finds the facts of every term equal to it.
     // A merge moves the smaller set.
@@ -1920,36 +1894,9 @@ impl TermClasses {
                 self.join(MergeRule::ReadTransport, (signed, cast));
                 continue;
             }
-            // A read whose version is a call the caller kept the cell across
-            // is the same read made before that call: unconditional edge
-            // metadata, one indexed lookup, one read interned, one union.
-            if let Some((id, point, pointer, kind, bytes)) = self.pending_call_kept_reads.pop() {
-                crate::instrumentation::record_deterministic_work(1);
-                let Some(source) = crate::kernel::eval::call_kept_scalar_read_source(
-                    &point, &pointer, kind, bytes,
-                ) else {
-                    continue;
-                };
-                let source = self.intern_selected_read(&source);
-                self.join(MergeRule::ReadTransport, (id, source));
+            if let Some(pair) = self.pending_parameter_reads.pop() {
+                self.join(MergeRule::ReadTransport, pair);
                 continue;
-            }
-            match self.pending_parameter_reads.pop() {
-                Some(PendingParameterRead::Unchanged(pair)) => {
-                    self.join(MergeRule::ReadTransport, pair);
-                    continue;
-                }
-                Some(PendingParameterRead::AcrossCall(id, point, pointer, ty)) => {
-                    crate::instrumentation::record_deterministic_work(1);
-                    if let Some(source) =
-                        crate::kernel::eval::call_kept_parameter_read_source(&point, &pointer, &ty)
-                    {
-                        let source = self.intern_algebraic_read(&source, &pointer, ty);
-                        self.join(MergeRule::ReadTransport, (id, source));
-                    }
-                    continue;
-                }
-                None => {}
             }
             let Some((id, point, pointer, kind)) = self.pending_scalar_reads.pop() else {
                 break;

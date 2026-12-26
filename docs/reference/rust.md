@@ -3004,17 +3004,82 @@ mutable references remain usable after `drop(it)`. The
 [proof](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.click)
 opens the two item resources, swaps the slots and closes both resources.
 The vector regains its owner after the last outstanding loan expires.
-The mutable range contract preserves length and leaves the final element
-values unspecified. The verifier can use the remaining count at the
-call's effect. Carrying that count to the next call can fail, even when
-proving that a second call on a one-element vector returns `None`.
+Each cursor records its original sequence and the index of its next
+element. The item at that index initially holds the original value.
+When a mutable item expires, its final value replaces just that entry in
+the current sequence. The saved cursor supplies the index even after
+the iterator has moved. For two or more elements, `exchange` proves the
+exact sequence with entries zero and one exchanged. A shorter vector
+is unchanged.
+
+`shared_one` and `exclusive_one` prove that a one-element vector yields
+`Some` followed by `None`. In a `for` loop over `v.iter()` or `v.iter_mut()`,
+the compiler calls `into_iter` before the first test. The local `iter`
+names the cursor in the loop proof. Use `vec::remaining(iter)` or
+`vec::remaining_mut(iter)` as the decreasing measure. Each item loan
+must end before the next pass. The range loan survives until loop exit.
 
 Loan tracking also follows local moves, construction and extraction of
 an `Option` containing a reference. In `wrapped`, extracting the reference
-and calling `take` updates the original indexed slot. Returning an iterator
-or a loan packaged inside an enum from a user function is unsupported.
-This interface covers explicit `next()` calls. Integer slice loops use
-the separate slice iterator support.
+and calling `take` updates the original indexed slot.
+Integer slice loops use the separate slice iterator support.
+
+### Returning an optional vector element
+
+A function can forward a single optional loan from a borrowed vector.
+
+```rust
+pub fn lookup<T>(v: &Vec<T>, i: usize) -> Option<&T> {
+    v.get(i)
+}
+
+pub fn lookup_mut<T>(v: &mut Vec<T>, i: usize) -> Option<&mut T> {
+    v.get_mut(i)
+}
+```
+
+For a `usize` index, `Some` gives the caller access to the element at
+that index. A miss returns `None` and leaves the vector unchanged.
+When a mutable loan ends, the final value replaces just the borrowed
+slot. The shared methods `first()` and `last()` return `None` exactly
+when the vector is empty.
+
+See the [Rust examples](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.rs)
+and [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.click).
+In `take`, the outer `Option` reports whether the index exists.
+The inner `Option<Box<T>>` reports whether that slot holds a box.
+
+The [contracts](library/index.md#optional-vector-elements) apply to
+direct vector access through the compiler's temporary slice conversion.
+Click must be able to trace the result to one call on the inputs.
+Choosing between different loans on separate branches or returning
+an item from a local iterator's `next()` is unsupported.
+
+### Returning a borrowed iterator
+
+A function can return a shared or mutable iterator over a borrowed vector.
+
+```rust
+pub fn items<T>(v: &Vec<T>) -> std::slice::Iter<'_, T> {
+    v.iter()
+}
+
+pub fn items_mut<T>(v: &mut Vec<T>) -> std::slice::IterMut<'_, T> {
+    v.iter_mut()
+}
+```
+
+In a Click signature, write `Iter<T>` or `IterMut<T>`. Click follows the
+iterator back to the vector parameter and derives the resource clauses
+from its borrow. The function proves the cursor's source, position and
+remaining count in its own contract. A return that chooses between
+different loans is unsupported.
+
+In the [caller proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.click),
+`occupied` reads the first element returned by `items` on a
+`Vec<Option<Box<T>>>`. The caller of `items_mut` can drop the iterator
+before swapping two yielded elements. Each element still writes back to
+its original index. The last outstanding loan restores the vector owner.
 
 ### Returning a borrowed element
 

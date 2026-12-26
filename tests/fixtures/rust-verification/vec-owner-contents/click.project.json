@@ -20,7 +20,10 @@
           "vb::inner",
           "vb::maybe",
           "vb::plain",
+          "vb::poke",
           "vb::popped",
+          "vb::set",
+          "vb::visited",
           "vb::wide"
         ],
         "files": [

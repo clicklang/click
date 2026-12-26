@@ -290,8 +290,13 @@ impl Flow {
             let mut header_steps = Vec::new();
             while let T::Goto { target } | T::Call { target, .. } = mir.blocks[test].terminator {
                 crate::instrumentation::record_deterministic_work(1);
-                if let T::Call { result, .. } = &mir.blocks[test].terminator {
-                    header_steps.push(*result);
+                if let T::Call {
+                    result,
+                    destination,
+                    ..
+                } = &mir.blocks[test].terminator
+                {
+                    header_steps.push((*result, destination.as_ref()));
                 }
                 if target >= exit
                     || target == header
@@ -304,25 +309,47 @@ impl Flow {
                 headers.push(target);
                 test = target;
             }
-            let T::If {
-                ref condition,
-                then_target,
-                else_target,
-            } = mir.blocks[test].terminator
-            else {
-                return Err("MIR loop requires a conditional while header".into());
+            // A borrowed result keeps its local for the expiry call. Its
+            // two-way enum dispatch can serve directly as the loop test.
+            let dispatch;
+            let (condition, then_target, else_target) = match &mir.blocks[test].terminator {
+                T::If {
+                    condition,
+                    then_target,
+                    else_target,
+                } => (condition, *then_target, *else_target),
+                T::Switch {
+                    scrutinee: value @ E::Local { .. },
+                    cases,
+                    otherwise: None,
+                } if !header_steps.is_empty() && cases.len() == 2 => {
+                    let crate::languages::rust::schema::SwitchLabel::Variant { name } =
+                        &cases[0].label
+                    else {
+                        return Err("MIR loop requires an enum dispatch".into());
+                    };
+                    dispatch = E::VariantIs {
+                        value: Box::new(value.clone()),
+                        variant: name.clone(),
+                    };
+                    (&dispatch, cases[0].target, cases[1].target)
+                }
+                _ => return Err("MIR loop requires a conditional while header".into()),
             };
-            // A header may call only the one function whose result its test
-            // reads, as a `for` loop over a crate's own iterator calls `next`.
             let header_calls = !header_steps.is_empty();
-            if header_calls
-                && !matches!(
-                    (header_steps.as_slice(), condition),
-                    ([Some(step)], E::VariantIs { value, .. })
-                        if matches!(value.as_ref(), E::CallResult { call, keeps: true, .. } if call == step)
-                )
-            {
-                return Err("MIR loop requires a conditional while header".into());
+            if header_calls {
+                let valid = match (header_steps.as_slice(), condition) {
+                    ([(Some(step), None)], E::VariantIs { value, .. }) => {
+                        matches!(value.as_ref(), E::CallResult { call, keeps: true, .. } if call == step)
+                    }
+                    ([(None, Some(local))], E::VariantIs { value, .. }) => {
+                        matches!(value.as_ref(), E::Local { name } if name == *local)
+                    }
+                    _ => false,
+                };
+                if !valid {
+                    return Err("MIR loop requires a conditional while header".into());
+                }
             }
             let body_on_true = membership[root(&mut parents, then_target)] == Some(header);
             if body_on_true == (membership[root(&mut parents, else_target)] == Some(header)) {
