@@ -2977,6 +2977,70 @@ fn apply_pointer_object_nonnull_guard(
     apply_pointer_provenance_guard(is_null, false, facts, obligations, assumptions, apply)
 }
 
+/// Whether `pointer` points into an object that no free ended: static storage,
+/// or an object the held resources own or view a nonempty part of. The two
+/// must be one object by pointer equality: a comparison that found equal
+/// addresses does not count. A fixed number of keyed lookups.
+pub(in crate::kernel) fn points_into_live_object(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let storage = assumptions.equality_graph.storage_address(pointer);
+    if match &storage.base {
+        AddressBase::Concrete(name) => name != "null",
+        AddressBase::StaticObject { .. } | AddressBase::StringLiteral { .. } => true,
+        _ => false,
+    } {
+        return true;
+    }
+    let holds = |pointer: &Address| {
+        let fact = state
+            .resources()
+            .memory_object_evidence(pointer, assumptions);
+        fact.is_some_and(|fact| {
+            fact.memory_range().is_some_and(|range| {
+                assumptions
+                    .pointer_in_block(pointer, &range.base().base)
+                    .is_some_and(|pointer| {
+                        range.base().object_identity() == pointer.object_identity()
+                    })
+                    && range_is_nonempty(range, |condition| {
+                        decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &condition)
+                            == Some(true)
+                    })
+            }) && (!fact.is_own() || fact.has_proven_positive_quantity(assumptions))
+        })
+    };
+    // A call's result has a base of its own. Its equality to a place in an
+    // object the caller passed in names that object.
+    holds(pointer)
+        || pointer.base != AddressBase::ExternalArgument
+            && assumptions
+                .equality_graph
+                .passed_place_terms(pointer)
+                .iter()
+                .any(holds)
+}
+
+fn range_is_nonempty(
+    range: &MemoryRange,
+    decide: impl FnOnce(StoredConditionTerm) -> bool,
+) -> bool {
+    decide(match range.wide_bound_operands() {
+        Some((start, end)) => StoredConditionTerm::written_unsigned_word64_order_views(
+            CompareRelation::LessThan,
+            start,
+            end,
+        ),
+        None => StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [range.start_operand(), range.end_operand()],
+        ),
+    })
+}
+
 fn pointer_has_object_provenance_evidence(
     state: &ExecutionState,
     pointer: &Address,
@@ -2992,18 +3056,7 @@ fn pointer_has_object_provenance_evidence(
         };
         (!fact.is_own() || fact.has_proven_positive_quantity(assumptions))
             && decide(pointer_object_identity_condition(pointer, range.base()))
-            && decide(match range.wide_bound_operands() {
-                Some((start, end)) => StoredConditionTerm::written_unsigned_word64_order_views(
-                    CompareRelation::LessThan,
-                    start,
-                    end,
-                ),
-                None => StoredConditionTerm::word32_compare_views(
-                    MachineIntegerType::Int32,
-                    CompareRelation::LessThan,
-                    [range.start_operand(), range.end_operand()],
-                ),
-            })
+            && range_is_nonempty(range, decide)
     };
     state
         .resources()
