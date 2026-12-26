@@ -3007,9 +3007,9 @@ impl Parser {
     ) -> Result<ClickFile, ClickError> {
         self.index_default_source_aliases();
         let generic_resources = self.index_algebraic_variant_fields();
-        if generic_resources && self.language == SourceLanguage::C
-            && !self.tokens.windows(2).any(|w| matches!(w, [Token::Ident(keyword), Token::String(_)] if keyword == "verifying"))
-        {
+        // Standalone proofs and C sidecars both write Click types.
+        // Rust and C++ have already expanded their imported instances.
+        if generic_resources && self.language == SourceLanguage::C {
             self.expand_click_resources()?;
         }
         let mut imports = Vec::new();
@@ -4487,7 +4487,7 @@ impl Parser {
         {
             return Err(self.error("a resource's type parameters are abstract types"));
         }
-        // A standalone Click resource can use the same rigid parameters
+        // A Click resource can use the same rigid parameters
         // as a theorem, including in algebraic model fields.
         if self.language == SourceLanguage::C && name.contains('<') {
             let (parameters, _) = self.parse_click_type_parameters()?;
@@ -7706,6 +7706,18 @@ impl Parser {
         )))
     }
 
+    /// Read an abstract value or pointer with its binder still in scope.
+    /// Resource annotations and layout operands must refer to the same T.
+    fn parse_bound_program_type(&mut self, parameter: &str) -> InterfaceType {
+        let mut ty = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(parameter));
+        self.position += 1;
+        while self.peek() == Some(&Token::Star) {
+            self.position += 1;
+            ty = ty.ptr();
+        }
+        ty
+    }
+
     fn parse_type(&mut self) -> Result<ParsedType, ClickError> {
         let mut is_constant = if self.peek_ident() == Some("const") {
             self.position += 1;
@@ -7713,6 +7725,21 @@ impl Parser {
         } else {
             false
         };
+        // In a Click resource, sizeof(T) and alignof(T) are symbolic
+        // until the resource is instantiated at a concrete type.
+        if self.in_resource_definition
+            && self.language == SourceLanguage::C
+            && let Some(name) = self.peek_ident()
+            && self.names.contains(NameKind::TypeParameter, name)
+        {
+            let name = name.to_owned();
+            return Ok(ParsedType {
+                interface_type: self.parse_bound_program_type(&name),
+                constant: is_constant,
+                pointee_constant: false,
+                reference: false,
+            });
+        }
         // Opaque standard exception values have no addressable layout.
         if self.verifies_cpp()
             && (self.peek_ident() == Some("std::ios_base::failure")
@@ -8089,24 +8116,13 @@ impl Parser {
         }
         if self.names.contains(NameKind::TypeParameter, name) {
             let name = name.to_string();
-            self.position += 1;
-            if self.peek() == Some(&Token::Star) {
-                self.position += 1;
-                let mut ty =
-                    InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name)).ptr();
-                while self.peek() == Some(&Token::Star) {
-                    self.position += 1;
-                    ty = ty.ptr();
-                }
-                return Ok((ClickType::Program(ty), None));
-            }
-            if self.in_resource_definition {
-                let parameter = crate::kernel::TypeParameterName::intern(&name);
+            if self.in_resource_definition || self.peek_next() == Some(&Token::Star) {
                 return Ok((
-                    ClickType::Program(InterfaceType::Parameter(parameter)),
+                    ClickType::Program(self.parse_bound_program_type(&name)),
                     None,
                 ));
             }
+            self.position += 1;
             return Ok((ClickType::Parameter(name), None));
         }
         let application = self.parse_algebraic_type_application()?;

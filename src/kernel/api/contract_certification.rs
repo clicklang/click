@@ -1032,6 +1032,9 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         RuntimeError::ElementAddressDefinedness => {
             RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
         }
+        RuntimeError::FoldStepDefinedness => {
+            RuntimeError::FOLD_STEP_DEFINEDNESS_MESSAGE.to_string()
+        }
         RuntimeError::ThinPointerRequired { operation } => {
             RuntimeError::thin_pointer_required_message(operation)
         }

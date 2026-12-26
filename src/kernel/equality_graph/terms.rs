@@ -593,6 +593,9 @@ pub(super) struct TermClasses {
     // Retained concrete address evidence follows typed class merges. This
     // disambiguates parameters sharing the external address-space block.
     storage_addresses: PersistentMap<u64, Option<Address>>,
+    // One freed allocation base per address class; see
+    // `EqualityGraph::freed_spellings`.
+    freed_addresses: PersistentMap<u64, Address>,
     // One producer-registered additive spelling per index width and address
     // class. A narrow spelling must not discard the wide coordinate whose
     // bounds justify a borrow. Queries never enumerate class members.
@@ -1144,6 +1147,14 @@ impl TermClasses {
             .get(&self.root(id))
             .cloned()
             .flatten()
+    }
+
+    pub(super) fn retain_freed_address(&mut self, id: u64, freed: &Address) {
+        self.freed_addresses.insert(self.root(id), freed.clone());
+    }
+
+    pub(super) fn freed_address(&self, id: u64) -> Option<&Address> {
+        self.freed_addresses.get(&self.root(id))
     }
 
     fn merge_address_offsets(&mut self, moved: u64, kept: u64, pending: &mut PendingUnions) {
@@ -2934,6 +2945,10 @@ impl TermClasses {
                 self.addresses_by_offset.insert(kept, kept_addresses);
             }
             self.merge_storage_addresses(moved, kept);
+            if let Some(freed) = self.freed_addresses.get(&moved).cloned() {
+                self.freed_addresses.remove(&moved);
+                self.freed_addresses.insert(kept, freed);
+            }
             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
                 self.numeric_addresses.remove(&moved);
                 self.retain_numeric_address(kept, pointer);

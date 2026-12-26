@@ -546,9 +546,10 @@ generic theorem requiring that same instance.
 See [forwarding and shared concrete arguments](https://github.com/clicklang/click/blob/master/mdtests/bound_law_forwarding.md)
 and [a range proof over an arbitrary type](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md).
 
-## Generic resources in standalone Click
+## Generic resources in standalone Click and C sidecars
 
-A resource can bind distinct, unbounded type parameters. Supply the full
+In standalone proofs and [C sidecars](c.md#generic-resources), a resource
+can bind distinct, unbounded type parameters. Supply the full
 type list at each use, including in `fold` and `unfold`. A type argument
 selects a resource even when no value argument mentions the type.
 `payload<Integer>()` and `payload<Option<Integer>>()` grant different
