@@ -1129,6 +1129,7 @@ fn a_returned_temporary_renames_a_pointer_read_only_once_a_callee_receives_it() 
 /// A call that may write memory no clause names asks only about the cells the
 /// caller does not hold, however many it does, once the first such call has
 /// placed them. One whose range the caller gave up since is asked about again.
+/// Nor does it visit the locals whose address is never taken.
 #[test]
 fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
     use crate::kernel::primitives::{CallKeptOwnership, CallKeptRanges};
@@ -1137,6 +1138,11 @@ fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
     let mut samples = Vec::new();
     for count in [4u64, 16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
+        let registries = crate::kernel::primitives::capture_block_registries();
+        let private = |index: u64| format!("private_{index}");
+        crate::kernel::primitives::set_never_address_taken_locals(
+            (0..count).map(|index| private(index).into()).collect(),
+        );
         let context = PureFactContext::new();
         let block = |index: u64| {
             Address::new(
@@ -1151,6 +1157,10 @@ fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
             memory = memory
                 .with_block(block(index).base.clone(), 8)
                 .store(block(index), value());
+        }
+        for index in 0..count {
+            let slot = SymbolicMemory::local_pointer(&private(index));
+            memory = memory.with_block(slot.base.clone(), 4).store(slot, value());
         }
         let owned = |held: std::ops::Range<u64>| {
             ResourceContext::new().unchecked_with_facts(
@@ -1196,7 +1206,12 @@ fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
         assert_eq!(second.known_value(&block(0)), Some(value()));
         assert_eq!(second.known_value(&block(count)), None);
         assert_eq!(third.known_value(&block(0)), None);
+        for index in 0..count {
+            let slot = SymbolicMemory::local_pointer(&private(index));
+            assert_eq!(third.known_value(&slot), Some(value()));
+        }
         samples.push((repeated, given_up));
+        crate::kernel::primitives::restore_block_registries(&registries);
     }
     assert!(
         samples.iter().all(|sample| *sample == samples[0]),

@@ -1245,8 +1245,8 @@ pub(crate) struct CellStore {
     unheld_index: std::sync::Mutex<Option<UnheldIndex>>,
 }
 
-/// The cells and whole runs outside the parameter block that no flat owned
-/// range of `resources` holds by structure alone. A call that may write memory
+/// The cells and whole runs outside the parameter block, less the slots the
+/// call's pointers cannot reach, that no flat owned range of `resources` holds by structure alone. A call that may write memory
 /// no clause names keeps every other one, so it asks about these only. Caught
 /// up by diffing the maps and ranges it was taken from.
 #[derive(Clone, Default)]
@@ -1779,14 +1779,24 @@ impl CellStore {
     /// [`UnheldIndex`] for `resources`: the cost is the cells, runs and owned
     /// ranges changed since this store's lineage last asked, and the entries
     /// in the blocks of those ranges.
-    fn unheld_by(&self, resources: &crate::kernel::ResourceContext) -> UnheldIndex {
+    fn unheld_by(
+        &self,
+        resources: &crate::kernel::ResourceContext,
+        through_pointer: bool,
+    ) -> UnheldIndex {
+        // A slot whose address is never taken is out of any pointer's reach.
+        let concrete = if through_pointer {
+            self.caught_up_pointer_reachable()
+        } else {
+            self.concrete.clone()
+        };
         let mut guard = self.unheld_index.lock().unwrap();
         let mut index = guard.take().unwrap_or_default();
         let ranges = resources.flat_owned_memory_ranges();
         let mut cells = index
             .from
             .0
-            .diff(&self.concrete)
+            .diff(&concrete)
             .map(|change| change.key().clone())
             .collect::<BTreeSet<_>>();
         let mut runs = index
@@ -1805,7 +1815,7 @@ impl CellStore {
         for block in &blocks {
             crate::instrumentation::record_deterministic_work(1);
             let block = AliasCandidates::only_block(block);
-            cells.extend(block.entries(&self.concrete).map(|(key, _)| key.clone()));
+            cells.extend(block.entries(&concrete).map(|(key, _)| key.clone()));
             runs.extend(block.entries(&self.runs).map(|(key, _)| key.clone()));
         }
         let facts = PureFactContext::new();
@@ -1817,8 +1827,7 @@ impl CellStore {
         };
         for key in cells {
             if key.base == AddressBase::ExternalArgument
-                || self
-                    .concrete
+                || concrete
                     .get(&key)
                     .is_none_or(|value| holds(&key, value.cell_extent()))
             {
@@ -1840,7 +1849,7 @@ impl CellStore {
                 index.runs.insert(key, ());
             }
         }
-        index.from = (self.concrete.clone(), self.runs.clone(), ranges.clone());
+        index.from = (concrete, self.runs.clone(), ranges.clone());
         *guard = Some(index.clone());
         index
     }
@@ -1864,7 +1873,7 @@ impl CellStore {
         let guard = self.prepare_parameter_partition(resources, None);
         let index = guard.as_ref().expect("prepared partition");
         let ordinary = candidates.excluding_external_arguments();
-        let unheld = held_stay.then(|| self.unheld_by(resources));
+        let unheld = held_stay.then(|| self.unheld_by(resources, through_pointer));
         let mut cells = if let Some(unheld) = &unheld {
             ordinary
                 .entries(&unheld.cells)
