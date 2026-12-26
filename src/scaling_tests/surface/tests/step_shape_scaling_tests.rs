@@ -3367,3 +3367,43 @@ fn an_exit_folds_a_missing_unit_without_working_over_unrelated_resources() {
         "eight folds beside 4 to 16 boxes: {beside_memory:?}"
     );
 }
+
+/// Reads of `a[i]` after a free are followed back across the stores and
+/// calls between them. The cell is placed in `a` once a read, not again for
+/// each step, and each step is taken once.
+#[test]
+fn a_read_at_an_index_after_a_free_costs_about_what_it_costs_before_one() {
+    let work = |step: &str, rounds: usize, freed_first: bool| {
+        let body = lines(rounds, |_| format!("    {step} r = a[i] == q;"));
+        let (first, last) = if freed_first {
+            ("free(b);", "")
+        } else {
+            ("", "free(b);")
+        };
+        let c = format!(
+            "#include <stdlib.h>
+extern void look(int *q);
+void f(int *b, int *q, int **a, int n, int i) {{ {first} int r = 0;
+{body}
+{last} }}"
+        );
+        let click = "verifying \"a.c\";
+extern void look(int32* q) { owns *q; }
+void f(int32* b, int32* q, int32** a, int32 n, int32 i) {
+    consumes allocation(b, 4); consumes b[0..1]; owns *q; views a[0..n];
+    requires 0 <= i and i < n; requires n <= 1000;
+} by { step_until(function.exit); close(); }";
+        let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(click, &[("a.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("{rounds} rounds: {}", error.report()));
+        tactics.iter().map(|sample| sample.work).sum::<usize>()
+    };
+    for (step, times) in [("*q = 1;", 3), ("look(q);", 1)] {
+        let costs = [4, 8, 16].map(|rounds| (work(step, rounds, true), work(step, rounds, false)));
+        assert!(
+            costs.iter().all(|(after, before)| *after <= times * before),
+            "`{step}`: work after and before the free: {costs:?}"
+        );
+    }
+}

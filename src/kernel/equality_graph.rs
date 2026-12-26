@@ -1265,12 +1265,7 @@ impl EqualityGraph {
     pub(in crate::kernel) fn additive_address(&self, pointer: &Address) -> Option<Address> {
         let id = self.address_class(pointer)?;
         let mut state = self.state.lock().expect("equality graph");
-        state.terms.additive_address(id).or_else(|| {
-            state
-                .terms
-                .additive_offset(&pointer.offset, false)
-                .map(|offset| pointer.with_offset(offset))
-        })
+        state.additive_address(id, pointer)
     }
 
     /// The same checked address in a retained wide-index coordinate, when
@@ -1418,18 +1413,22 @@ impl EqualityGraph {
     /// holds, that may lie in one of the `freed` allocations. They select what
     /// to ask the memory and prove nothing. After [`Self::file_freed`] a query
     /// is a fixed number of lookups. A class keeps the last freed base it is
-    /// given.
+    /// given. A caller that goes on to ask about the pointer `followed` was
+    /// read as before the last step leaves out finding that read here.
     pub(in crate::kernel) fn freed_spellings(
         &self,
         pointer: &Address,
         freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+        followed: bool,
     ) -> Vec<Address> {
-        let Some(class) = self.address_class(pointer) else {
-            return Vec::new();
-        };
-        let additive = self.additive_address(pointer);
+        if !followed {
+            self.address_class(pointer);
+        }
         self.file_freed(freed);
         let mut state = self.state.lock().expect("equality graph");
+        let id = state.register_pointer_address(pointer);
+        let class = state.terms.class_root(id);
+        let additive = state.additive_address(class, pointer);
         let mut spellings: Vec<_> = state
             .terms
             .freed_address(class)
@@ -3394,6 +3393,14 @@ impl EqualityGraph {
 }
 
 impl EqualityGraphState {
+    fn additive_address(&mut self, id: u64, pointer: &Address) -> Option<Address> {
+        self.terms.additive_address(id).or_else(|| {
+            self.terms
+                .additive_offset(&pointer.offset, false)
+                .map(|offset| pointer.with_offset(offset))
+        })
+    }
+
     /// Add the freed blocks that `pointer` is a displacement from, each with
     /// that displacement. A place is a sum of terms, one of which may be the
     /// freed pointer. If none is, each term with a known equal sum is replaced
