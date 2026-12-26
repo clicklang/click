@@ -3697,7 +3697,7 @@ pub(super) fn decode_with_interfaces(
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
     }
-    let krate = data.translated;
+    let mut krate = data.translated;
     let opts = &krate.options;
     let mut expected = charon_lib::options::CliOpts {
         ullbc: true,
@@ -3794,6 +3794,7 @@ pub(super) fn decode_with_interfaces(
             return Err("Rust single-file import requires exactly one locked source file".into());
         }
     }
+    closures::scope_parameters(&mut krate);
     let mut adapter = Adapter {
         cargo: &cargo,
         crate_mode: crate_config.is_some(),

@@ -988,10 +988,13 @@ fn owned_value(
     let [(Token::Ident(name), _)] = tokens else {
         return None;
     };
-    (name
-        .chars()
-        .next()
-        .is_some_and(|first| first.is_ascii_uppercase())
+    // Scoped parameters can begin with an underscore. The type resource
+    // writer resolves the grant to nothing for a compiler-proven Copy.
+    ((crate::languages::rust::names::scoped_parameter_source(name).is_some()
+        || name
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_uppercase()))
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && rust_syntax::rust_scalar_type(name).is_none()
         && !callable_type_parameters.contains(name)

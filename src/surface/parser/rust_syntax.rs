@@ -1114,6 +1114,8 @@ impl Parser {
         if let Some(copy) = self.rust_copy_parameters.get(name)
             && let Some(parameter) = self.rust_copy_bounds.difference(copy).next()
         {
+            let parameter = crate::languages::rust::names::scoped_parameter_source(parameter)
+                .unwrap_or(parameter);
             return Err(self.error(format!(
                 "`{parameter}: Copy` is not a bound of `{}` in the Rust source; write the type \
                  parameter with the bounds the source gives it",
