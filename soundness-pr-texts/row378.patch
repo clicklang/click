@@ -1,0 +1,267 @@
+From 46fb9801ffbe078166c1ff2043781220d39cd43a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 09:40:10 +0000
+Subject: [PATCH] Join a `_Bool` local to a raw byte when an arm wrote one
+
+A join gave a `_Bool` local the arms disagree on a fresh value whose byte is
+0 or 1, whatever the arms had written. The joined cell now holds a fresh byte
+unless every arm's byte is 0 or 1 by how it was written.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43Jg1nd1gBCEuupqdMw
+---
+ ...d_bool_local_byte_is_not_assumed_0_or_1.md |  49 ++++++++
+ ...ool_local_keeps_the_byte_its_arms_state.md | 106 ++++++++++++++++++
+ src/kernel/api.rs                             |  46 ++++++--
+ 3 files changed, 194 insertions(+), 7 deletions(-)
+ create mode 100644 mdtests/a_joined_bool_local_byte_is_not_assumed_0_or_1.md
+ create mode 100644 mdtests/a_joined_bool_local_keeps_the_byte_its_arms_state.md
+
+diff --git a/mdtests/a_joined_bool_local_byte_is_not_assumed_0_or_1.md b/mdtests/a_joined_bool_local_byte_is_not_assumed_0_or_1.md
+new file mode 100644
+index 0000000000..e6b796031f
+--- /dev/null
++++ b/mdtests/a_joined_bool_local_byte_is_not_assumed_0_or_1.md
+@@ -0,0 +1,49 @@
++# A joined `_Bool` local's byte is not assumed 0 or 1
++
++Both arms leave 2 in `o`. The join gives `o` a fresh value, which must not
++say more about the byte than the arms do.
++
++```c filename=join.c
++void set(unsigned char *p) { *p = 2; }
++
++int f(int n) {
++    _Bool o;
++    if (n) { o = 0; set((unsigned char *)&o); }
++    else   { o = 1; set((unsigned char *)&o); }
++    return 7;
++}
++```
++
++```click
++verifying "join.c";
++
++void set(uint8* p) {
++    owns *p;
++    ensures *p == 2u8;
++}
++
++int32 f(int32 n) {
++    ensures false;
++} by {
++    step();
++    branch ensuring {
++        fact (&o as (uint8*))[0] == 2u8;
++    } {
++        true => {
++            step();
++            step();
++        }
++        false => {
++            step();
++            step();
++        }
++    }
++    have false by close();
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: could not establish `false`
++```
+diff --git a/mdtests/a_joined_bool_local_keeps_the_byte_its_arms_state.md b/mdtests/a_joined_bool_local_keeps_the_byte_its_arms_state.md
+new file mode 100644
+index 0000000000..a6da5afed0
+--- /dev/null
++++ b/mdtests/a_joined_bool_local_keeps_the_byte_its_arms_state.md
+@@ -0,0 +1,106 @@
++# A joined `_Bool` local keeps the byte its arms state
++
++`two` writes the byte itself on both arms and states it at the join, so the
++byte read after the join is that one. In `one` a single arm writes it, and the
++arms state a bound. In `typed` every arm stores a `_Bool`, so the byte is 0 or
++1 without a stated fact.
++
++```c filename=join.c
++void set2(unsigned char *p) { *p = 2; }
++void set1(unsigned char *p) { *p = 1; }
++int get(const unsigned char *p) { return *p; }
++
++int two(int n) {
++    _Bool o = 0;
++    if (n) set2((unsigned char *)&o); else set2((unsigned char *)&o);
++    return get((const unsigned char *)&o);
++}
++
++int one(int n, _Bool o) {
++    if (n) set1((unsigned char *)&o); else o = 0;
++    int byte = get((const unsigned char *)&o);
++    return byte;
++}
++
++int typed(int n) {
++    _Bool o;
++    if (n) o = 1; else o = 0;
++    return get((const unsigned char *)&o);
++}
++```
++
++```click
++verifying "join.c";
++
++void set2(uint8* p) {
++    owns *p;
++    ensures *p == 2u8;
++}
++
++void set1(uint8* p) {
++    owns *p;
++    ensures *p == 1u8;
++}
++
++int32 get(const uint8* p) {
++    views *p;
++    ensures result == (*p as int32);
++}
++
++int32 two(int32 n) {
++    ensures result == 2;
++} by {
++    step();
++    step();
++    branch ensuring {
++        fact (&o as (uint8*))[0] == 2u8;
++    } {
++        true => {
++            step();
++        }
++        false => {
++            step();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++
++int32 one(int32 n, bool o) {
++    ensures result <= 1;
++} by {
++    branch ensuring {
++        fact (&o as (uint8*))[0] <= 1u8;
++    } {
++        true => {
++            step();
++            have (&o as (uint8*))[0] <= 1u8 by close();
++        }
++        false => {
++            step();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++
++int32 typed(int32 n) {
++    ensures result <= 1;
++} by {
++    step();
++    branch {
++        true => {
++            step();
++        }
++        false => {
++            step();
++        }
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/api.rs b/src/kernel/api.rs
+index 242f1e8d1c..46aa494240 100644
+--- a/src/kernel/api.rs
++++ b/src/kernel/api.rs
+@@ -2362,19 +2362,37 @@ fn abstract_execution_state_for_join_across_with_policy(
+                 .iter()
+                 .all(|sibling| sibling.locals.get(name) == Some(value)),
+         };
++        // What the cell holds where it is not the value itself.
++        let mut raw_byte = None;
+         let abstract_value = if stable {
+             value.clone()
+         } else {
+             if *program_type == ProgramType::Void {
+                 continue;
+             }
+-            program_type
+-                .symbolic_binding(join_variable(&mut variables, &mut budget)?)
+-                .expect("array objects use LocalBinding::ArrayObject")
+-                .into()
++            let variable = join_variable(&mut variables, &mut budget)?;
++            if *program_type == ProgramType::Bool
++                && !sibling_states
++                    .iter()
++                    .all(|sibling| holds_boolean_local(sibling, slot))
++            {
++                // An arm wrote the byte raw, so it can be other than 0 or 1.
++                // The cell holds the byte, and the local is its test.
++                let byte = ProgramType::UInt8
++                    .symbolic_binding(variable)
++                    .expect("a byte has a symbolic value");
++                let truth = StoredConditionTerm::nonzero_test(&byte).expect("a byte has a test");
++                raw_byte = Some(ExecutionValue::from(byte));
++                ProgramValue::of_stored_bool(truth).into()
++            } else {
++                program_type
++                    .symbolic_binding(variable)
++                    .expect("array objects use LocalBinding::ArrayObject")
++                    .into()
++            }
+         };
+         preserved_blocks.insert(slot.base.clone());
+-        abstract_objects.push((name.clone(), abstract_value, *program_type));
++        abstract_objects.push((name.clone(), abstract_value, raw_byte, *program_type));
+     }
+ 
+     let interface_preserved = InterfacePreservedBlocks {
+@@ -2439,8 +2457,9 @@ fn abstract_execution_state_for_join_across_with_policy(
+             abstract_state.set_memory(memory);
+         }
+     }
+-    for (name, value, program_type) in abstract_objects {
+-        sync_retained_stack_local(&mut abstract_state, &name, &value);
++    for (name, value, raw_byte, program_type) in abstract_objects {
++        let cell = raw_byte.as_ref().unwrap_or(&value);
++        sync_retained_stack_local(&mut abstract_state, &name, cell);
+         abstract_state
+             .locals
+             .set_retained_typed_with_all_qualifiers(
+@@ -2497,6 +2516,19 @@ fn abstract_execution_state_for_join_across_with_policy(
+     })
+ }
+ 
++/// Whether the byte of the `_Bool` local at `slot` is 0 or 1 in `state` by
++/// how it was written. No fact is consulted, so the joined value is the same
++/// whatever the arms have proved; an interface fact can restate the bound.
++fn holds_boolean_local(state: &ExecutionState, slot: &Address) -> bool {
++    crate::instrumentation::record_deterministic_work(1);
++    !crate::kernel::primitives::local_byte_can_be_written(slot)
++        || crate::kernel::eval::holds_boolean_byte(
++            &state.program_point(),
++            slot,
++            &PureFactContext::new(),
++        )
++}
++
+ /// One identity for a join abstraction, from the execution's single counter.
+ fn join_variable(
+     variables: &mut KernelVariableGenerator,
+-- 
+2.43.0

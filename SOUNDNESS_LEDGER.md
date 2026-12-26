@@ -3073,3 +3073,4 @@ generated in resource bodies. Speed not measured.
 - 10:10 (real, 12-26): 378 fix (lane 20, +39/-7 on #8015): 0/677 false (28 before), 38 correct lost w/ way round -> NEEDS USER YES; lane 26 attacking; patch text requested. 13: 7dbae327ca gate ok, attacks+audits, then merge 1a66d52592.
 - 10:12 (real, 12-26): 326/332 local 827ec8cbd (lane 27; +605/-106): 0/94 false, loses 2/104 + 4 hand-found kinds, all w/ ways round; on top of 350. Lane 27 needs USER yes even to push it -> NEXT LIST. B a922be9bc gate running (12 nightly pass).
 - 10:14 (real, 12-26): utf16 patch caa908f745 READY (33/33), pr-utf16.md -> NEXT LIST.
+- 10:22 (real, 12-26): 378 patch saved (row378.patch, base 4fcf6b0826; apply with git apply --recount), pr378.md; loses 38/180 aimed correct, 12 gained. Awaiting lane 26, then USER.
