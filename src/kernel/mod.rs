@@ -67,7 +67,9 @@ pub use functions::{
     instantiate_private_member_body_facts, lower_composite_resource_condition,
     lower_composite_resource_contained, lower_composite_resource_required_facts,
 };
-pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
+pub use functions::{
+    borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
+};
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;
 mod iterated;

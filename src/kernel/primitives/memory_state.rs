@@ -4958,6 +4958,59 @@ fn union_of_unwritten_objects<'a>(
     Ok(union)
 }
 
+/// Bytes calls handed back unwritten at one address.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(in crate::kernel) struct DroppedBytes {
+    /// All of them lie in this many bytes from the address.
+    pub(in crate::kernel) size: u32,
+    /// All of them lie in this range too, where one was dropped whose length
+    /// is not a constant.
+    pub(in crate::kernel) range: Option<MemoryRange>,
+}
+
+impl DroppedBytes {
+    /// What either one holds.
+    fn with(&self, other: &Self) -> Self {
+        Self {
+            size: self.size.max(other.size),
+            range: (self.range == other.range)
+                .then(|| self.range.clone())
+                .flatten(),
+        }
+    }
+}
+
+/// The ranges `after` records as dropped and `before` does not record so.
+/// Visits only what differs.
+pub(in crate::kernel) fn dropped_ranges_entering<'a>(
+    before: &'a HashedOrdMap<Address, DroppedBytes>,
+    after: &'a HashedOrdMap<Address, DroppedBytes>,
+) -> impl Iterator<Item = &'a MemoryRange> {
+    before
+        .diff(after)
+        .filter_map(|change| after.get(change.key())?.range.as_ref())
+}
+
+/// What one path dropped is dropped after a join. Visits only what differs.
+pub(in crate::kernel) fn join_dropped_objects<'a>(
+    first: &HashedOrdMap<Address, DroppedBytes>,
+    others: impl Iterator<Item = &'a HashedOrdMap<Address, DroppedBytes>>,
+) -> HashedOrdMap<Address, DroppedBytes> {
+    let mut joined = first.clone();
+    for other in others {
+        for change in first.diff(other) {
+            let pointer = change.key();
+            let both = match (other.get(pointer), joined.get(pointer)) {
+                (Some(one), Some(two)) => one.with(two),
+                (Some(one), None) | (None, Some(one)) => one.clone(),
+                (None, None) => continue,
+            };
+            joined.insert(pointer.clone(), both);
+        }
+    }
+    joined
+}
+
 /// The union of the arms' sets, visiting only what an arm holds that the
 /// first does not, or the reverse.
 fn union_of_arm_sets<'a, K>(
@@ -5492,9 +5545,9 @@ impl SymbolicMemory {
         let marked = self.heap.uninitialized_objects.get(pointer);
         if marked.is_some_and(|size| *size != 0) {
             let base = intern_derivation_base(&mut self);
-            std::sync::Arc::make_mut(&mut self.heap)
-                .uninitialized_objects
-                .insert(pointer.clone(), 0);
+            let heap = std::sync::Arc::make_mut(&mut self.heap);
+            heap.uninitialized_objects.insert(pointer.clone(), 0);
+            heap.dropped_objects.remove(pointer);
             record_memory_derivation(&mut self, MemoryDerivation::CellsForgotten { base });
         }
         self
@@ -5506,6 +5559,66 @@ impl SymbolicMemory {
         objects
             .filter(|(_, size)| **size == Self::UNBOUNDED_UNWRITTEN_SPAN)
             .map(|(start, _)| start)
+    }
+
+    /// The same for memory a call handed back unwritten, on top of what is
+    /// recorded: a longer object at the address stays as long as it was.
+    /// `dropped` bounds the bytes at least as closely as `size` does.
+    pub(in crate::kernel) fn with_dropped_object(
+        mut self,
+        pointer: Address,
+        size: u32,
+        dropped: DroppedBytes,
+    ) -> Self {
+        let objects = &self.heap.uninitialized_objects;
+        let unwritten = objects.get(&pointer).is_some_and(|held| *held >= size);
+        let held = self.heap.dropped_objects.get(&pointer);
+        let dropped = held.map_or_else(|| dropped.clone(), |held| held.with(&dropped));
+        if held == Some(&dropped) {
+            return self.with_uninitialized_object(pointer, size);
+        }
+        // Where the bytes were unwritten already, every load reads what it
+        // read before.
+        let base = unwritten.then(|| intern_derivation_base(&mut self));
+        std::sync::Arc::make_mut(&mut self.heap)
+            .dropped_objects
+            .insert(pointer.clone(), dropped);
+        if let Some(base) = base {
+            record_memory_derivation(&mut self, MemoryDerivation::CellsForgotten { base });
+            return self;
+        }
+        self.with_uninitialized_object(pointer, size)
+    }
+
+    /// What was dropped at `pointer` was written again.
+    pub(in crate::kernel) fn without_dropped_object(mut self, pointer: &Address) -> Self {
+        std::sync::Arc::make_mut(&mut self.heap)
+            .dropped_objects
+            .remove(pointer);
+        self
+    }
+
+    /// The objects of which more was dropped than at `earlier`, each with what
+    /// was. Visits what differs between the two.
+    pub(in crate::kernel) fn objects_dropped_since(
+        &self,
+        earlier: &Self,
+    ) -> Vec<(Address, DroppedBytes)> {
+        let (before, after) = (&earlier.heap.dropped_objects, &self.heap.dropped_objects);
+        let grown = before.diff(after).filter_map(|change| {
+            crate::instrumentation::record_deterministic_work(1);
+            let start = change.key();
+            Some((start.clone(), after.get(start)?.clone()))
+        });
+        grown.collect()
+    }
+
+    /// This memory with `object` as the only one unwritten.
+    pub(in crate::kernel) fn with_only_unwritten_object(&self, object: Address, size: u32) -> Self {
+        let mut memory = self.clone();
+        std::sync::Arc::make_mut(&mut memory.heap).uninitialized_objects =
+            [(object, size)].into_iter().collect();
+        memory
     }
 
     /// Drops the evidence that the `size` bytes at `pointer` were written: a
@@ -7191,6 +7304,11 @@ impl SymbolicMemory {
         )
         .map_err(|base| format!("interface arms disagree on unwritten object size at {base:?}"))?;
 
+        let dropped_objects = join_dropped_objects(
+            &first.heap.dropped_objects,
+            others.iter().map(|memory| &memory.heap.dropped_objects),
+        );
+
         let padded_objects = super::object_padding::join_padded_objects(
             &first.heap.padded_objects,
             others.iter().map(|memory| &memory.heap.padded_objects),
@@ -7411,6 +7529,7 @@ impl SymbolicMemory {
             pending_object_classes,
             uninitialized_allocations,
             uninitialized_objects,
+            dropped_objects,
             padded_objects,
             initialized,
             zeroed_allocations,

@@ -1682,6 +1682,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             && (boundary.back_edge_state().is_some() || boundary.exits_at_head())
         {
             if let Some(reason) = preservation.unabstracted_write(
+                environment.function.contract_interface(),
                 boundary.state(),
                 environment.function.composite_resource_definitions(),
                 boundary.prepared_edge().assumptions(),
