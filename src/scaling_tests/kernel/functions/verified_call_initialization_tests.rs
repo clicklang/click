@@ -1122,3 +1122,51 @@ fn a_rewritten_loss_is_asked_about_once_per_value() {
         "{values:?}"
     );
 }
+
+/// Asking whether a copy refills what a call lost looks up its destination and
+/// steps once over each value of its source, whatever else was lost beside it.
+#[test]
+fn a_copy_over_lost_bytes_visits_only_its_own_source() {
+    let work = |lost: u32, values: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (source, destination) = (parameter_address(990_000), parameter_address(990_001));
+        let mut memory = SymbolicMemory::new();
+        for index in 0..lost {
+            let object = parameter_address(1_000_000 + u64::from(index));
+            memory = memory.with_dropped_object(object, 4, dropped_bytes(4));
+        }
+        let size = values * 4;
+        memory = memory.with_dropped_object(destination.clone(), size, dropped_bytes(size));
+        for index in 0..values {
+            let value = ProgramValue::int32_literal(index);
+            memory = memory.store(source.offset_by_bytes(index * 4), value);
+        }
+        let state = ExecutionState::new().with_memory(memory);
+        let assumptions = PureFactContext::new();
+        let refills = |bytes: u32| {
+            lost_object_a_copy_refills(
+                state.memory(),
+                &state.memory_point(),
+                &destination,
+                &source,
+                Some(i64::from(bytes)),
+                &assumptions,
+            )
+        };
+        assert_eq!(refills(size - 1), None);
+        let (lost, work) = crate::instrumentation::measure_deterministic_work(|| refills(size));
+        assert_eq!(lost.as_ref(), Some(&destination));
+        work
+    };
+    let beside = [8, 32, 128, 512].map(|lost| work(lost, 4));
+    assert!(
+        beside.iter().all(|&work| work <= beside[0] * 2),
+        "{beside:?}"
+    );
+    let values = [32, 64, 128, 256].map(|values| work(8, values));
+    assert!(values[1] > values[0], "{values:?}");
+    assert!(
+        values[3] - values[2] <= (values[1] - values[0]) * 6,
+        "{values:?}"
+    );
+}
