@@ -7167,6 +7167,7 @@ pub(in crate::surface) fn describe_callback_source(expression: &syntax::CExpress
 thread_local! {
     static REFERENCE_RESULT_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PROOF_LITERAL_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WRITTEN_PROOF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Spell null pointers and narrow integers as typed, parseable proof source.
@@ -7181,6 +7182,22 @@ impl ProofLiteralSourceScope {
 impl Drop for ProofLiteralSourceScope {
     fn drop(&mut self) {
         PROOF_LITERAL_SOURCE.with(|slot| slot.set(self.0));
+    }
+}
+
+/// Print proof text for a file, without the parentheses its parser does not
+/// need. Messages keep them: a reader is helped by `(a + 1) & b`.
+pub(super) struct WrittenProofScope(bool);
+
+impl WrittenProofScope {
+    pub(super) fn enter() -> Self {
+        Self(WRITTEN_PROOF.with(|slot| slot.replace(true)))
+    }
+}
+
+impl Drop for WrittenProofScope {
+    fn drop(&mut self) {
+        WRITTEN_PROOF.with(|slot| slot.set(self.0));
     }
 }
 
@@ -8242,13 +8259,50 @@ pub(super) fn describe_binary_program_expression(
         operations.push((operator, right));
         first = next;
     }
+    let operand = |operand| {
+        chain_operand(
+            describe_program_expression(operand),
+            program_operation_level(operand),
+            level,
+        )
+    };
     describe_left_associative_chain(
-        describe_program_expression(first),
+        operand(first),
         operations
             .into_iter()
             .rev()
-            .map(|(operator, right)| (operator, describe_program_expression(right))),
+            .map(|(operator, right)| (operator, operand(right))),
     )
+}
+
+fn program_operation_level(expression: &ProgramExpression) -> Option<u8> {
+    binary_program_operation(expression)
+        .and_then(|(_, operator, _)| left_associative_level(operator))
+}
+
+fn contract_operation_level(expression: &SyntaxTerm) -> Option<u8> {
+    match expression {
+        SyntaxTerm::ProgramExpression(expression) => program_operation_level(expression),
+        SyntaxTerm::Add(..) => left_associative_level("+"),
+        SyntaxTerm::Subtract(..) => left_associative_level("-"),
+        _ => binary_contract_operation(expression, None)
+            .and_then(|(_, operator, ..)| left_associative_level(operator)),
+    }
+}
+
+/// `text`, an operand of a chain of `chain` operators. An operation of a
+/// tighter level carries its own parentheses, which proof text written to a
+/// file leaves out: `(a >> 1 | b)` nested in itself would otherwise print
+/// twice as deep as its source and could exceed the parser's limit.
+fn chain_operand(text: String, level: Option<u8>, chain: Option<u8>) -> String {
+    let tighter = chain.is_some() && level > chain;
+    match text
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+    {
+        Some(inner) if tighter && WRITTEN_PROOF.with(std::cell::Cell::get) => inner.to_string(),
+        _ => text,
+    }
 }
 
 /// The precedence level of a left-associative operator, which is the same in
@@ -9285,20 +9339,21 @@ fn describe_contract_chain(expression: &SyntaxTerm, context: Option<InterfaceTyp
     let (mut first, operator, right, mut context) =
         binary_contract_operation(expression, context).expect("the caller matched an operation");
     let level = left_associative_level(operator);
-    let mut operations = vec![(
-        operator,
-        describe_expression_in_context(right, true, context),
-    )];
+    let operand = |operand, context| {
+        chain_operand(
+            describe_expression_in_context(operand, true, context),
+            contract_operation_level(operand),
+            level,
+        )
+    };
+    let mut operations = vec![(operator, operand(right, context))];
     while let Some((next, operator, right, operands)) = binary_contract_operation(first, context)
         && left_associative_level(operator) == level
     {
-        operations.push((
-            operator,
-            describe_expression_in_context(right, true, operands),
-        ));
+        operations.push((operator, operand(right, operands)));
         (first, context) = (next, operands);
     }
-    let mut output = describe_expression_in_context(first, true, context);
+    let mut output = operand(first, context);
     for (operator, right) in operations.into_iter().rev() {
         output.push(' ');
         output.push_str(operator);
@@ -9317,7 +9372,11 @@ fn describe_additive_operand(expression: &SyntaxTerm, context: Option<InterfaceT
         SyntaxTerm::Multiply(..) | SyntaxTerm::Divide(..) | SyntaxTerm::Remainder(..) => {
             describe_contract_chain(expression, context)
         }
-        _ => describe_expression_in_context(expression, false, context),
+        _ => chain_operand(
+            describe_expression_in_context(expression, false, context),
+            contract_operation_level(expression),
+            left_associative_level("+"),
+        ),
     }
 }
 

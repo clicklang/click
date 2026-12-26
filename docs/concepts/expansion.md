@@ -20,6 +20,11 @@ parsing, and round-trip validation must agree on the resulting proof. An expansi
 failure, a rewrite that doesn't verify, or disagreement with profile or audit
 is a tooling defect to investigate.
 
+A written script's implicit tail is selected at the script's closing brace, and
+its steps are added after the last written tactic. When that tactic is a split
+whose arms all returned, nothing may follow it, so the expansion rewrites the
+split with each arm's own steps in place.
+
 Generated C branch conditions retain the C operation's meaning. In particular,
 a comparison of two data pointers compares their addresses; it does not become
 a contract equality of pointer values. When one execution step produces terminal
