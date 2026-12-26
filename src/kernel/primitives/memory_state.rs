@@ -6426,9 +6426,29 @@ impl SymbolicMemory {
     pub(in crate::kernel) fn is_new_heap_object(&self, pointer: &Address) -> bool {
         let start = pointer.object_base();
         self.heap.pending_allocations.contains_key(&start)
-            || (matches!(start.base, AddressBase::Heap(_))
-                || self.heap.returned_allocations.contains(&start))
+            || self.heap.returned_allocations.contains(&start)
+            || matches!(start.base, AddressBase::Heap(_))
                 && self.heap.live_allocations.contains_key(&start)
+    }
+
+    /// Records that each of `starts` may be the start of a block a call
+    /// returned. No byte changes.
+    pub(in crate::kernel) fn with_returned_starts(mut self, starts: Vec<Address>) -> Self {
+        if starts
+            .iter()
+            .all(|start| self.heap.returned_allocations.contains(start))
+        {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .returned_allocations
+            .extend(starts);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
     }
 
     /// Whether no allocation has been freed in this state, or may have been

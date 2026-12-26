@@ -5373,6 +5373,32 @@ fn execute_verified_function_applications_with_suspension(
             continue;
         };
         facts.extend(allocation_effects);
+        // The expansion above stops at an undecided condition, such as whether
+        // `result` is null in `list(result)`. The pointer such a resource is
+        // about may then be to a block the call made.
+        let owns_blocks = |name: &str| {
+            interface
+                .composite_resource_definition(name)
+                .is_some_and(CompositeResourceDefinition::may_own_allocation)
+        };
+        let returned = output_resources
+            .owned_folded_of_families(owns_blocks)
+            .filter_map(|fact| fact.resource().first_pointer_argument())
+            .filter(|pointer| {
+                matches!(
+                    pointer.base,
+                    AddressBase::Symbolic(_) | AddressBase::Load(_)
+                ) && !argument_values
+                    .native_values()
+                    .into_iter()
+                    .flatten()
+                    .any(|value| {
+                        matches!(value, ProgramValue::Pointer(value) if value.address() == *pointer)
+                    })
+            })
+            .map(|pointer| pointer.object_base())
+            .collect();
+        memory = memory.with_returned_starts(returned);
         // The call's exit: its allocation effects and the initialization of
         // the memory it produces, staged together and reached from its effect
         // point. Everything above reads the effect point.

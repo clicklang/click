@@ -6916,7 +6916,13 @@ pub(super) fn apply_program_equality(
                     .iter()
                     .any(|pointer| pointer.base.is_possibly_empty_heap());
                 let distinct = live_objects_differ(state, &left, &right, may_be_empty, assumptions)
-                    || live_object_differs_from_null(state, &left, &right, assumptions);
+                    || live_object_differs_from_null(state, &left, &right, assumptions)
+                        && assumptions
+                            .decide_boolean_operand(
+                                program_pointer_comparison_condition(left.clone(), right.clone())
+                                    .producer_view(),
+                            )
+                            .is_none();
                 if let Some((holders, separation)) =
                     compared_pointer_holders_composition(state, &left, &right, assumptions)
                 {
@@ -7530,23 +7536,44 @@ fn compares_with_possibly_stale_pointer(
     right: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
-    let memory = state.memory();
-    let unshown = match (
-        memory.is_new_heap_object(left),
-        memory.is_new_heap_object(right),
-    ) {
-        (true, false) => right,
-        (false, true) => left,
+    // A resource may own the block under another name than the compared value.
+    let is_new = |pointer: &Address| {
+        state.memory().is_new_heap_object(pointer)
+            || state
+                .resources()
+                .owned_spelling(pointer, assumptions)
+                .is_some_and(|owned| state.memory().is_new_heap_object(&owned))
+    };
+    let (unshown, new) = match (is_new(left), is_new(right)) {
+        (true, false) => (right, left),
+        (false, true) => (left, right),
         // Two new allocations are both known, and two others may be anything.
         _ => return false,
     };
     !object_is_live(state, unshown, assumptions)
-        && !is_known_null(unshown, assumptions)
-        && assumptions
-            .decide_boolean_operand(
-                program_pointer_comparison_condition(left.clone(), right.clone()).producer_view(),
-            )
-            .is_none()
+        && ![unshown, new]
+            .into_iter()
+            .any(|pointer| is_known_null(pointer, assumptions))
+        && !answer_does_not_use_equality(left, right, assumptions)
+}
+
+/// Whether the facts show that two compared pointers have different addresses,
+/// or that they are one pointer. Two that only have equal addresses may be to
+/// a new block and to the freed one it replaced, so that is not enough: a proof
+/// may assume it for one of its cases.
+fn answer_does_not_use_equality(
+    left: &Address,
+    right: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let decide = |condition: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(condition.producer_view())
+    };
+    decide(program_pointer_comparison_condition(
+        left.clone(),
+        right.clone(),
+    )) == Some(false)
+        || decide(StoredConditionTerm::address_equal(left, right)) == Some(true)
 }
 
 /// Whether the live object of `pointer` has a byte there: a readable one, one

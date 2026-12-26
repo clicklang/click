@@ -10185,8 +10185,8 @@ pub(super) struct HeapMemory {
     /// it waits for. An index of that map, so comparisons and hashes of heap
     /// states leave it out.
     pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
-    /// The entries of `live_allocations` that a call returned, under any
-    /// block spelling. An allocation this function makes itself has a heap
+    /// The starts of blocks a call returned ownership of, or may have in a
+    /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
     pub(super) returned_allocations: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells

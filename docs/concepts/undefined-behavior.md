@@ -171,7 +171,8 @@ is not shown to point to a live object`, whether or not the function frees
 anything
 (`mdtests/a_new_block_is_not_compared_with_a_pointer_kept_from_a_free.md`,
 `mdtests/a_new_block_is_not_compared_with_a_field_that_may_be_stale.md`). It is
-allowed when the facts decide it, and when the older pointer is:
+allowed when the facts show that the addresses differ or that the two are one
+pointer, and when the older pointer is:
 
 - to an object the function owns or views
   (`mdtests/a_new_block_is_compared_with_a_viewed_pointer.md`);
@@ -183,10 +184,24 @@ allowed when the facts decide it, and when the older pointer is:
 Otherwise compare before the free
 (`mdtests/a_pointer_compared_before_the_free_keeps_the_answer.md`).
 
-Two known unsound gaps remain. A function that compares two pointers it is
-given may be passed a new allocation and a stale pointer, or read the stale one
-from memory. And `(uintptr_t)q == (uintptr_t)n` is not checked: C compares two
-integers there, but GCC may still take the pointers to differ.
+This also refuses some correct code: a new node compared with a pointer the
+function does not own, although nothing was freed. A `viewable` pointer, or one
+only known not to be null, is not shown to point to a live object. Knowing that
+the two addresses are equal does not allow the comparison either
+(`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
+
+Known unsound gaps remain, where the verifier does not see that one side is a
+new allocation or does not check the comparison:
+
+- in a function given both pointers, or that reads them from memory;
+- with a block inside a resource a call returned that its contract does not
+  show at the call, such as a list's second node, or one a loop's resources
+  own;
+- with a pointer known to have only the same address as the new one, by
+  `(uintptr_t)k == (uintptr_t)n`;
+- in `(uintptr_t)q == (uintptr_t)n`: C compares two integers there, but GCC may
+  still take the pointers to differ;
+- of a new local's address with a pointer to a local that has ended.
 
 After branches that join under one interface, a block freed in either branch
 counts as freed.
