@@ -393,10 +393,14 @@ fn framing_producer_leaves_non_direct_ownership_opaque() {
 
 #[test]
 fn fresh_resource_publication_tracks_late_equalities_and_persistent_deltas() {
-    let (_, _, _, branch, sibling) = fixture();
+    let (_, _, _, _, sibling) = fixture();
     let original = ResourceContext::new_with_equalities(&sibling)
         .unchecked_with_fact(coverage_piece(881_000, 0, 1));
     let alias = Address::symbolic(Variable(881_002));
+    let branch = sibling.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&Address::symbolic(Variable(881_001)), &alias),
+        true,
+    );
     assert!(!original.satisfies_fact(&coverage_piece(881_002, 0, 1), &sibling));
     assert!(
         original
@@ -406,6 +410,7 @@ fn fresh_resource_publication_tracks_late_equalities_and_persistent_deltas() {
     let descendant = original
         .clone()
         .unchecked_with_fact(coverage_piece(881_003, 0, 1));
+    descendant.publish_memory_changes_from(&original, &branch);
     let consumed = descendant
         .without_fact_incrementally(&coverage_piece(881_002, 0, 1), &branch)
         .unwrap();

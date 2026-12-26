@@ -2791,8 +2791,6 @@ pub enum MemoryIndexBuild {
     GraphOrigin,
     ResourceHistory,
     AddressClasses,
-    PointerClasses,
-    ColdEntries,
     ColdPointerMerges,
 }
 
