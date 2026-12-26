@@ -2961,3 +2961,4 @@ generated in resource bodies. Speed not measured.
 - 01:18 (real, 12-26): #7992 A 165bfab92c lane 26 PASS: 0/607 + 0/242 false (master 2, 11), correct 442/501 vs master 269, 6 lost. Owed: lane 1 cJSON, lane 19.
 - 01:21 (real, 12-26): 335 on pair: gate 11,191 + Clippy ok; no lost shape in cJSON/json-c/Bitcoin proofs; memcpy cure (~23 lines) = separate follow-up for the user. #8002 in queue.
 - 01:22 (real, 12-26): 373 404f060dd0 lane 20 CLEAN; documented gap stays (container with memory + false trusted contract). Awaiting lane 21 gate/text -> USER.
+- 01:23 (real, 12-26): pair new head 29cdcb2a55 (+master 395ee5a2f9 incl. #8001 symbolic joins), gate/Clippy/audits running, lane 26 reruns random sets there; s1_lp_n2 accepted by the pair (loop form; master accepts the loop-free form).
