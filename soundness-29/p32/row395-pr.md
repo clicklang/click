@@ -61,13 +61,14 @@ block ends.
 
 - `scripts/check.sh` passes: 11,258 tests, then 5 more, including all mdtests
 - Clippy passes
-- the fact-stability and raise-lower audits exit 0 on every mdtest that uses
-  `free` or `realloc`
+- the fact-stability audit finds nothing on the mdtests that use `free` or
+  `realloc`. The raise-lower audit lists 8 facts there that come back in another
+  form; a build without this change lists 8 on the same programs
 - those ran before the docs edit in this commit; `scripts/check.sh --docs-only`
   passes with it
 
 The nightly suite was not run. A separate set of 46 false programs has 4 still
-accepted, all of the first form above; no correct program in that set, or of
+accepted, all of the first form above. No correct program in that set, or of
 1,301 random ones, is lost.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
