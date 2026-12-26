@@ -3379,3 +3379,4 @@ generated in resource bodies. Speed not measured.
 - 22:55 (real, 12-26): rbtree repair 330f2fbff9 all checks DONE; waits only for USER. Six rows patch now e2967ffaa6; 0/510+0/157 false; 61 lost 55 gained; join way round: branch ensuring. Lane 19: new baseline + 372 on current master.
 - 22:57 (real, 12-26): check-in; next 23:53. User opened #8073 (fork memory indexes with caller's graph): may unblock 322's scaling test (lane 16 checks). #8072 in queue behind user's #8071.
 - 22:59 (real, 12-26): 322 local on #8070: r[i] after calls 32 OK / 40 not (master 128), quadratic search; C seed 13 back; gate running. #8073 conflicts with #8069 (told user: take theirs).
+- 23:00 (real, 12-26): #8072 merged. Lane 29 follow-up fc85278213 (46 lines, on 1c95464bd5, independent of 372): stored tests vs freed p, q==p+1; loses live neighbour q==p+1 unmentioned (way round views q[0..1]) -> USER after gate.
