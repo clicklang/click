@@ -207,6 +207,14 @@ A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning, with one exception below. That includes a pointer returned by a call
 whose contract does not say which block it points into.
 
+When a call takes the allocation at `x` and returns one, `ensures result != x`
+says that the block at `x` did not come back, so it counts as freed
+(`mdtests/a_pointer_is_not_usable_after_a_call_returns_another_block.md`,
+`mdtests/a_pointer_stays_usable_beside_a_call_that_returns_another_block.md`).
+If the contract does not say whether `result` is `x`, pointers into the block at
+`x` are not refused, which is a known unsound gap. Write `ensures result == x`
+or `ensures result != x` where one of them holds.
+
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
 `requires b->p == p`, `b->p` is refused after `free(p)`
