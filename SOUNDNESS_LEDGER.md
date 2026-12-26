@@ -483,6 +483,7 @@ local libc++ copy, which is not included.
 | 377 | 26 | SEVERE: a loop forgets that a pointer was freed: a local a loop assigns, which ends up holding a freed pointer, is usable after the loop; 7 is proved, gcc -O1..-O3 prints 1 | loop havoc drops the link to the freed block (maybe the loop form of 372) | master a78fc3c50e | OPEN, lane 29 design after 372 |
 | 378 | 26 | SEVERE: after an explicit `branch` joins, the byte of a `_Bool` local or parameter is taken as 0 or 1 though both arms wrote 2 through a raw pointer; proves `ensures false` | join drops the written byte (being traced) | master f7a2f92133 | OPEN, lane 20, on top of #8015 |
 | 379 | 20 | SEVERE: after a `with` opens and closes a resource, a postcondition `separate(buf(p), memory(a[0]))` is accepted though `buf(p)` owns `a[0]`; with `contains(...)` two opposite claims are proved | the postcondition check, cause open; lane 17's series closes only the plain form | master 1682ba26c5 | OPEN, lane 17 first |
+| 380 | 29 | SEVERE: a list-freeing loop runs while an unassigned local `q` still points at the first node; `q` stays usable; 7 is proved, gcc -O2/-O3 returns 1 | blocks freed out of a folded resource are not linked to other pointers | master 66dee714e9 | OPEN, lane 29 after 377 |
 
 ## Large findings
 
@@ -3068,3 +3069,4 @@ generated in resource bodies. Speed not measured.
 - 09:44 (real, 12-26): 4 nightly guard_conditionals failures ARE #7992 (uint32 literal arms written bare); small fix goes on B; B final head pending on master 1a66d52592.
 - 09:46 (real, 12-26): B b0003b728e PASS lane 26 (19/6,000 still budget errors, all missed on master). 313 series: optional commit is NEEDED (saves contains claims), total work/projects clean; 2 findings open + 379. Master growth: one free beside 32 held cells exceeds step budget; K frees quadratic (lane 19 reducing) -> later list.
 - 09:49 (real, 12-26): master perf: one free beside >=24 plain resources refused (owned_memory_ranges_separate_from quadratic); K frees w/ open resource (separated_owned_members). Lane 12 prototypes; USER decision before PR.
+- 10:01 (real, 12-26): row 380 new. 376 folded 7345d6a1f5 (gate ok) with lanes 26+1, then PR under standing approval (pr376-folds.md). 377 prototype works. 7992 B cJSON 33/33 on b0003b728e.
