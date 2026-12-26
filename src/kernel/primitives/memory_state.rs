@@ -3400,7 +3400,9 @@ fn recorded_operand_holding(operand: MachineOperandView<'_>) -> Option<(u64, Opt
     ))
 }
 
-fn can_designate_automatic_storage(slot: &Address) -> bool {
+/// Whether `slot` is storage a pointer can reach: a value-only parameter's is
+/// not ([`SymbolicMemory::value_parameter_pointer`]).
+pub(in crate::kernel) fn can_designate_automatic_storage(slot: &Address) -> bool {
     slot.base.is_local_block() && !slot.base.starts_with("local:value-parameter:")
 }
 
