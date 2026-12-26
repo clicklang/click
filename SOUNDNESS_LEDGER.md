@@ -484,6 +484,7 @@ local libc++ copy, which is not included.
 | 378 | 26 | SEVERE: after an explicit `branch` joins, the byte of a `_Bool` local or parameter is taken as 0 or 1 though both arms wrote 2 through a raw pointer; proves `ensures false` | join drops the written byte (being traced) | master f7a2f92133 | OPEN, lane 20, on top of #8015 |
 | 379 | 20 | SEVERE: after a `with` opens and closes a resource, a postcondition `separate(buf(p), memory(a[0]))` is accepted though `buf(p)` owns `a[0]`; with `contains(...)` two opposite claims are proved | the postcondition check, cause open; lane 17's series closes only the plain form | master 1682ba26c5 | OPEN, lane 17 first |
 | 380 | 29 | SEVERE: (also in straight code: a call consuming a `match` fold) a list-freeing loop runs while an unassigned local `q` still points at the first node; `q` stays usable; 7 is proved, gcc -O2/-O3 returns 1 | blocks freed out of a folded resource are not linked to other pointers | master 66dee714e9 | OPEN, lane 29 after 377 |
+| 381 | 29 | a call that frees its block and returns another (`allocation(result, 4)`) leaves an alias `q == p` usable; clang -O2 returns 1, Click proves 7 (attacks/returned-block R_ne.md, R_may.md) | produced allocation treated as possibly the consumed one | yes | R_ne: lane 29 with 380; R_may: loses correct programs, count then USER |
 
 ## Large findings
 
