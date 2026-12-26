@@ -3452,6 +3452,10 @@ id = "library.rust.Vec::push"
 path = "reference/library/index.md#vect-methods"
 
 [[item]]
+id = "library.rust.Vec::remove"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
 id = "library.rust.Vec::with_capacity"
 path = "reference/library/index.md#vect-methods"
 
