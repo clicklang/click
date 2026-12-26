@@ -45,7 +45,7 @@ fn a_loop_exit_join_visits_only_changed_bindings_and_cells() {
         };
         let facts = ExecutionFacts::new();
         let mut requirements = Vec::new();
-        let ((joined, restatements), work) =
+        let ((joined, restatements, writes), work) =
             crate::instrumentation::measure_deterministic_work(|| {
                 abstract_loop_exit_states(
                     &head,
@@ -69,6 +69,10 @@ fn a_loop_exit_join_visits_only_changed_bindings_and_cells() {
         assert_eq!(joined.memory().cells, memory.cells);
         assert!(requirements.is_empty());
         assert_eq!(restatements.len(), 2);
+        assert_eq!(
+            writes.iter().map(|(cell, _)| cell).collect::<BTreeSet<_>>(),
+            BTreeSet::from([&left_only, &right_only])
+        );
         assert!(restatements.iter().all(|exit| exit.equations.len() == 1));
 
         // A later exit may hold a cache entry the successor never had.
@@ -114,6 +118,69 @@ fn a_loop_exit_join_visits_only_changed_bindings_and_cells() {
         }),
         "(exit join, cell selection) work at 4/16/64/256 shared bindings and cells: {work:?}"
     );
+}
+
+/// The write of a differing cell costs the invariants' own terms and the
+/// cells that may alias it, not the cells the state holds elsewhere.
+#[test]
+fn writing_a_differing_exit_cell_does_not_visit_unrelated_cells() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let written = SymbolicMemory::global_pointer("written");
+    let kept = SymbolicMemory::global_pointer("kept");
+    let work = [4u32, 16, 64, 256].map(|size| {
+        let mut memory = SymbolicMemory::new()
+            .with_block(written.base.clone(), 4)
+            .with_block(kept.base.clone(), 4)
+            .with_block("shared", 4 * size);
+        for index in 0..size {
+            let pointer = Address::new(
+                AddressBase::from("shared"),
+                AddressOffset::constant(i64::from(index) * 4),
+            );
+            memory = memory.store(pointer, int32(index));
+        }
+        let state = ExecutionState::new().with_memory(memory);
+        let read = |state: &ExecutionState, pointer| {
+            cached_symbolic_storage_cell_value(&state.program_point(), pointer, ProgramType::Int32)
+                .unwrap()
+        };
+        let mut invariants = crate::kernel::proof::PersistentSequence::default();
+        for pointer in [&written, &kept] {
+            invariants.push(
+                program_value_comparison_proposition(
+                    &read(&state, pointer),
+                    ComparisonOperator::Equal,
+                    &int32(5),
+                )
+                .unwrap(),
+            );
+        }
+        let exits = [
+            (state.clone(), ExecutionFacts::new()),
+            (
+                state
+                    .clone()
+                    .with_memory(state.memory().clone().store(written.clone(), int32(1))),
+                ExecutionFacts::new(),
+            ),
+        ];
+        let kept_value = read(&state, &kept);
+        let (joined, work) = crate::instrumentation::measure_deterministic_work(|| {
+            with_differing_exit_cells_written(
+                state,
+                &exits,
+                vec![(written.clone(), int32(9))],
+                &invariants,
+                &PureFactContext::new(),
+            )
+        });
+        assert_eq!(joined.memory().known_value(&written), Some(int32(9)));
+        assert_eq!(joined.memory().known_value(&kept), Some(kept_value));
+        assert_eq!(joined.memory().cells.len(), size as usize + 2);
+        work
+    });
+    eprintln!("exit cell write work at 4/16/64/256 unrelated cells: {work:?}");
+    assert!(work[0] > 0 && work.iter().all(|&units| units <= work[0] + 16));
 }
 
 #[test]

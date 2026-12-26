@@ -640,7 +640,18 @@ pub(super) fn scoped_loop_exit_facts(
             .function_block
             .structural_clauses()
             .for_loop(loop_index)
-            .map_or_else(Vec::new, loop_exit_claims)
+            .map_or_else(Vec::new, |clause| {
+                let invariants = clause
+                    .items()
+                    .iter()
+                    .filter(|_| exits.len() > 1)
+                    .map(|item| (item.proposition(), true));
+                loop_exit_claims(clause)
+                    .into_iter()
+                    .map(|claim| (claim, false))
+                    .chain(invariants)
+                    .collect()
+            })
     } else {
         Vec::new()
     };
@@ -711,17 +722,20 @@ pub(super) fn scoped_loop_exit_facts(
                 scope.lower_surface_proposition(claim, "written loop exit fact")
             })
         };
-        for claim in claims {
+        for (claim, invariant) in claims {
             let Ok(joined) = lower(&outer, claim) else {
                 continue;
             };
-            if addresses_in_scope(&joined)
-                && (0..exits.len()).all(|index| {
-                    let exit = exit_scope(index);
-                    lower(exit, claim)
-                        .is_ok_and(|lowered| exit.facts().has_stated_conjunct(&lowered))
+            let holds_at = |index: usize| {
+                let exit = exit_scope(index);
+                lower(exit, claim).is_ok_and(|lowered| {
+                    exit.facts().has_stated_conjunct(&lowered)
+                        || invariant
+                            && (exit.facts().pure_known_available(&lowered)
+                                || exit.facts().assumptions().proves_exact(&lowered))
                 })
-            {
+            };
+            if addresses_in_scope(&joined) && (0..exits.len()).all(holds_at) {
                 written_exports.insert(joined);
             }
         }

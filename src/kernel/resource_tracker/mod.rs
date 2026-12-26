@@ -1025,17 +1025,44 @@ thread_local! {
 pub struct ResourceRead {
     pub resource: OwnedResource,
     pub point: ProgramPoint,
+    /// How a scalar read decodes the cell; `None` for a pointer's cell.
+    pub(crate) kind: Option<LoadKind>,
 }
 
 /// The resources a proposition reads, in traversal order.
 ///
-/// This is a diagnostic-only traversal of the shapes a memory-reading fact
-/// takes. A shape it does not know contributes no read, so a refusal built on
-/// it simply has nothing to say — it never says something false.
+/// This is a traversal, for diagnostics and [`scalar_cells_read_by`], of the
+/// shapes a memory-reading fact takes. A shape it does not know contributes no
+/// read, so a refusal built on it simply has nothing to say — it never says
+/// something false.
 pub fn reads_of_proposition(fact: &Proposition) -> Vec<ResourceRead> {
     let mut reads = Vec::new();
     collect_proposition_reads(fact, &mut reads);
     reads
+}
+
+/// The scalar cells a proposition reads outside any quantifier, each with the
+/// kind it is read as. A conjunct of another shape contributes none, so a
+/// caller may only learn less from a missing cell.
+pub(in crate::kernel) fn scalar_cells_read_by(fact: &Proposition) -> Vec<(Address, LoadKind)> {
+    let mut reads = Vec::new();
+    match fact {
+        Proposition::And(left, right) => {
+            return [left, right]
+                .into_iter()
+                .flat_map(|fact| scalar_cells_read_by(fact))
+                .collect();
+        }
+        Proposition::ConditionIs(..) => collect_proposition_reads(fact, &mut reads),
+        _ => {}
+    }
+    reads
+        .into_iter()
+        .filter_map(|read| match read.resource {
+            OwnedResource::Cell { pointer, .. } => Some((pointer, read.kind?)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn collect_proposition_reads(fact: &Proposition, reads: &mut Vec<ResourceRead>) {
@@ -1145,9 +1172,24 @@ pub fn internal_version_mismatch(
 }
 
 fn push_read(reads: &mut Vec<ResourceRead>, resource: OwnedResource, point: ProgramPoint) {
-    let read = ResourceRead { resource, point };
-    if !reads.contains(&read) {
-        reads.push(read);
+    push_read_as(reads, resource, point, None);
+}
+
+fn push_read_as(
+    reads: &mut Vec<ResourceRead>,
+    resource: OwnedResource,
+    point: ProgramPoint,
+    kind: Option<LoadKind>,
+) {
+    if !reads
+        .iter()
+        .any(|read| read.resource == resource && read.point == point)
+    {
+        reads.push(ResourceRead {
+            resource,
+            point,
+            kind,
+        });
     }
 }
 
@@ -1552,13 +1594,14 @@ fn push_scalar_read(
     let point = at
         .point_for_read(&read.pointer, read.kind)
         .unwrap_or_else(|| at.for_exact_read());
-    push_read(
+    push_read_as(
         reads,
         OwnedResource::Cell {
             pointer: read.pointer,
             bytes: read.bytes.into(),
         },
         point,
+        Some(read.kind),
     );
 }
 

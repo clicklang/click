@@ -1713,6 +1713,7 @@ fn join_loop_exits(
         .iter()
         .all(|other| exit_state.eq_with_memories_from(other, head.top.memory()));
     let mut join_requirements = Vec::new();
+    let mut differing_cells = Vec::new();
     let (mut exit_state, restatements, mismatch) = if invariant_state_unchanged {
         (exit_state, unchanged(), None)
     } else {
@@ -1736,19 +1737,20 @@ fn join_loop_exits(
             variables,
             budget,
         ) {
-            Ok((state, restatements)) => (state, restatements, None),
+            Ok((state, restatements, writes)) => {
+                differing_cells = writes;
+                (state, restatements, None)
+            }
             Err(mismatch) => (exit_state, unchanged(), Some(mismatch)),
         }
     };
     if mismatch.is_none() {
         exit_state.join_loop_exit_program_points(&states);
     }
-    let source_exits = exit_fact_scope.map(|_| {
-        exits
-            .iter()
-            .map(|(state, facts, _, _, _)| (state.clone(), facts.clone()))
-            .collect::<Vec<_>>()
-    });
+    let source_exits = exits
+        .iter()
+        .map(|(state, facts, _, _, _)| (state.clone(), facts.clone()))
+        .collect::<Vec<_>>();
     let (mut facts, mut obligations, borrow_evidence) = join_loop_exit_paths(
         exits
             .into_iter()
@@ -1766,7 +1768,16 @@ fn join_loop_exits(
             .collect(),
         mode,
     )?;
-    if let Some((scope, source_exits)) = exit_fact_scope.zip(source_exits) {
+    if !differing_cells.is_empty() {
+        exit_state = with_differing_exit_cells_written(
+            exit_state,
+            &source_exits,
+            differing_cells,
+            invariant_propositions,
+            assumptions,
+        );
+    }
+    if let Some(scope) = exit_fact_scope {
         let (admitted, written_exports) = scope(
             &exit_state,
             &head.top,
@@ -1808,6 +1819,65 @@ fn join_loop_exits(
         obligations,
         borrow_evidence,
     })
+}
+
+/// The joined state `state` after a write of an unknown value to each cell
+/// some exit holds differently from another.
+///
+/// The joined point still has the first exit's memory, where a read of a cell
+/// another exit wrote would be its value at the first exit. After the write
+/// that read is a new one. A cell the invariants read keeps its value when
+/// each exit's own facts and ownership separate it from the cells that exit
+/// holds, by the evidence a C store keeps a cell on.
+///
+/// Costs the invariants' terms, and one store per exit and differing cell.
+fn with_differing_exit_cells_written(
+    state: ExecutionState,
+    exits: &[(ExecutionState, ExecutionFacts)],
+    differing_cells: Vec<(Address, ProgramValue)>,
+    invariants: &crate::kernel::proof::PersistentSequence<Proposition>,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let point = state.program_point();
+    let mut observed = invariants
+        .iter()
+        .flat_map(crate::kernel::resource_tracker::scalar_cells_read_by)
+        .filter_map(|(pointer, kind)| {
+            let kind = kind.scalar_read_type()?;
+            let value = cached_symbolic_storage_cell_value(&point, &pointer, kind)?;
+            Some((pointer, value))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut read = state.memory().clone();
+    for (pointer, value) in &observed {
+        read = read.materialize_named_cell(pointer.clone(), value.clone());
+    }
+    for (exit, facts) in exits {
+        if observed.is_empty() {
+            break;
+        }
+        let context = assumptions_with_path_context(assumptions, facts, &[]);
+        let owner = crate::kernel::eval::current_store_owner(exit, &context);
+        let context = context.with_store_owner(owner);
+        let written = differing_cells
+            .iter()
+            .filter(|(pointer, _)| exit.memory().cells.contains_key(pointer))
+            .fold(read.clone(), |memory, (pointer, value)| {
+                crate::instrumentation::record_deterministic_work(1);
+                memory.store_invalidating_with_context(pointer.clone(), value.clone(), &context)
+            });
+        observed.retain(|pointer, value| written.cells.get(pointer).as_ref() == Some(value));
+    }
+    let mut memory =
+        differing_cells
+            .into_iter()
+            .fold(state.memory().clone(), |memory, (pointer, value)| {
+                memory.store_invalidating_with_context(pointer, value, assumptions)
+            });
+    for (pointer, value) in observed {
+        memory = memory.materialize_named_cell(pointer, value);
+    }
+    state.with_memory(memory)
 }
 
 /// Associate only this producer's surviving facts with the original clause
@@ -1873,6 +1943,10 @@ mod loop_invariant_correspondence_tests;
 ///   declared binder — the loop body owns nothing else — and which a proof
 ///   after the loop therefore reads back through that binder's model.
 ///
+/// The returned writes are the cells some exit holds differently from another,
+/// each with the value the successor gives it, for the caller to store once
+/// the exits' points are joined.
+///
 /// The returned restatement is per exit: it pins every fresh name to the value
 /// that exit reached, so the caller's disjunction says exactly "the successor
 /// is what one of these exits reached" and never more, and it renames the
@@ -1900,7 +1974,14 @@ fn abstract_loop_exit_states(
     join_requirements: &mut Vec<ProofObligation>,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> Result<(ExecutionState, Vec<LoopExitRestatement>), String> {
+) -> Result<
+    (
+        ExecutionState,
+        Vec<LoopExitRestatement>,
+        Vec<(Address, ProgramValue)>,
+    ),
+    String,
+> {
     // This join already restates and exports each exit's facts. Index that
     // explicit input once per exit, shared by all binder equality checks;
     // never rebuild the path context for each binder or argument.
@@ -2019,7 +2100,30 @@ fn abstract_loop_exit_states(
     }) {
         return Err(mismatch);
     }
-    Ok((successor, restatements))
+    // Every byte an exit wrote inside the loop is in one of `cells` or held
+    // alike by every exit, unless an exit has forgotten a cell or called a
+    // function. The bookkeeping join has then replaced the forget mark, and
+    // the successor's memory is already related to no other.
+    let mut writes = Vec::new();
+    if successor.memory().forgotten == rebound[0].memory().forgotten {
+        for pointer in &cells {
+            crate::instrumentation::record_deterministic_work(rebound.len());
+            // Exits can hold one address at two widths; the write covers both.
+            let held = rebound
+                .iter()
+                .filter_map(|state| state.memory().cells.get(pointer))
+                .max_by_key(|value| value.byte_width())
+                .expect("a differing cell is held by some exit");
+            let value = match successor.memory().cells.get(pointer) {
+                Some(value) if value.byte_width() == held.byte_width() => value.clone(),
+                _ => fresh_loop_local_value(held.program_type(), variables, budget)
+                    .map_err(exhausted_identities)?
+                    .ok_or("a cell only one exit wrote has no abstract value of its type")?,
+            };
+            writes.push((pointer.clone(), value));
+        }
+    }
+    Ok((successor, restatements, writes))
 }
 
 fn loop_exit_argument_contexts(

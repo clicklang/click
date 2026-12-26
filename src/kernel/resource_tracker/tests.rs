@@ -535,6 +535,14 @@ fn a_store_after_a_forgotten_observation_refuses_load_equality() {
     });
 }
 
+/// [`word_cell_read`] of a scalar, which records how the cell is decoded.
+fn word_scalar_read(name: &str, point: &ProgramPoint, kind: LoadKind) -> ResourceRead {
+    ResourceRead {
+        kind: Some(kind),
+        ..word_cell_read(name, point)
+    }
+}
+
 /// The read of the eight-byte cell at offset 0 of `name`, named at `point`.
 /// A read whose producer recorded no width keeps the conservative
 /// pointer-word width, eight bytes.
@@ -545,6 +553,7 @@ fn word_cell_read(name: &str, point: &ProgramPoint) -> ResourceRead {
             bytes: 8.into(),
         },
         point: point.clone(),
+        kind: None,
     }
 }
 
@@ -578,8 +587,8 @@ fn stored_scalar_dependencies_visit_the_selected_cells_in_order_without_export()
         SharedIntegerTerm::from(t::integer_observation(MachineIntegerType::Int32, root).unwrap());
     let observed = Term::Integer(StoredIntegerTerm::from_root(integer.root().clone()).unwrap());
     let expected = [
-        word_cell_read("global:g", &point),
-        word_cell_read("global:h", &point),
+        word_scalar_read("global:g", &point, LoadKind::Int32),
+        word_scalar_read("global:h", &point, LoadKind::Int32),
     ];
     for term in [program, observed] {
         let machine_exports = KernelTermExport::machine_export_count();
@@ -627,8 +636,8 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
     // read of the condition.
     let at_entry = ProgramPoint::at(&memory);
     let expected = [
-        word_cell_read("global:g", &at_entry),
-        word_cell_read("global:h", &at_entry),
+        word_scalar_read("global:g", &at_entry, LoadKind::Int32),
+        word_scalar_read("global:h", &at_entry, LoadKind::Int32),
     ];
     assert_eq!(native, expected);
     assert_eq!(shared, expected);
@@ -651,9 +660,9 @@ fn shared_offset_condition_resource_reads_keep_native_right_first_order() {
     assert_eq!(
         actual,
         [
-            word_cell_read("global:h", &at_entry),
-            word_cell_read("global:g", &at_entry),
-            word_cell_read("local:f:i", &at_entry),
+            word_scalar_read("global:h", &at_entry, LoadKind::Int32),
+            word_scalar_read("global:g", &at_entry, LoadKind::Int32),
+            word_scalar_read("local:f:i", &at_entry, LoadKind::Int32),
         ]
     );
 }
@@ -680,10 +689,10 @@ fn raw_pointer_condition_reads_keep_block_and_displacement_order() {
         actual,
         [
             word_cell_read("local:f:pointer_left", &at_entry),
-            word_cell_read("global:h", &at_entry),
-            word_cell_read("global:g", &at_entry),
+            word_scalar_read("global:h", &at_entry, LoadKind::Int32),
+            word_scalar_read("global:g", &at_entry, LoadKind::Int32),
             word_cell_read("local:f:pointer_right", &at_entry),
-            word_cell_read("local:f:i", &at_entry),
+            word_scalar_read("local:f:i", &at_entry, LoadKind::Int32),
         ]
     );
 }
@@ -721,11 +730,11 @@ fn complete_pointer_conditions_keep_read_order() {
         actual,
         [
             word_cell_read("local:f:pointer_left", &at_entry),
-            word_cell_read("global:h", &at_entry),
-            word_cell_read("global:g", &at_entry),
+            word_scalar_read("global:h", &at_entry, LoadKind::Int32),
+            word_scalar_read("global:g", &at_entry, LoadKind::Int32),
             word_cell_read("local:f:pointer_right", &at_entry),
-            word_cell_read("local:f:i", &at_entry),
-            word_cell_read("local:f:count", &at_entry),
+            word_scalar_read("local:f:i", &at_entry, LoadKind::Int32),
+            word_scalar_read("local:f:count", &at_entry, LoadKind::Bits64),
         ]
     );
 }
@@ -933,11 +942,13 @@ fn contract_offset_reads_keep_order_and_distinct_versions() {
         [
             ResourceRead {
                 resource: cell.clone(),
-                point: after
+                point: after,
+                kind: Some(LoadKind::Int32),
             },
             ResourceRead {
                 resource: cell,
-                point: before
+                point: before,
+                kind: Some(LoadKind::Int32),
             },
         ],
     );

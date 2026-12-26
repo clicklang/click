@@ -15,7 +15,7 @@ mod statements;
 pub(in crate::kernel) mod typed_reads;
 mod undefined_site;
 pub(in crate::kernel) use statements::{
-    aggregate_copy_bounds_duty, end_scope_automatic_lifetimes,
+    aggregate_copy_bounds_duty, current_store_owner, end_scope_automatic_lifetimes,
     missing_aggregate_copy_read_resource, rebase_resolved_allocation,
     refresh_locals_a_pointer_may_reach, refresh_scalar_local_after_memory_store,
     refresh_scalar_local_from_memory, retire_automatic_storage_owner, return_authority_refusal,
