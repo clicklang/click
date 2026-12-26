@@ -4328,6 +4328,7 @@ fn execute_program_loop_exit_paths(
                 // The head already accounts for these writes, and the exit's
                 // record starts there or at a resource they cannot reach.
                 state.continue_held_since(&exit);
+                state.keep_witness_names_of(&exit);
             }
         }
     }
@@ -5955,6 +5956,15 @@ pub(super) fn prepare_loop_top_state(
         );
         top_state = top_state.with_resource_context(refreshed);
         kept_with_frame = Some(withheld);
+    }
+    // The body holds none of the resources outside the loop's declarations, so
+    // a loop that declares nothing but memory leaves those hiding what they hid.
+    if !resource_specs.is_empty()
+        && resource_specs.iter().all(|spec| {
+            spec.family() == ResourceFamily::Memory || spec.access() != ResourceAccessMode::Own
+        })
+    {
+        top_state.keep_witness_names_of(&entry_state);
     }
     let (mut body_state, body_failures) = loop_body_resource_context(
         &head_state,

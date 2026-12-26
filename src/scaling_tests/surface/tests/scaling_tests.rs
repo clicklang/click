@@ -13954,7 +13954,7 @@ fn freed_hidden_blocks_sample(freed: usize, chain: usize, unrelated: usize) -> S
 /// following the body's own equalities, each once.
 #[test]
 fn naming_freed_hidden_blocks_is_linear_in_the_freed_bodies() {
-    let sizes = [2, 4, 8];
+    let sizes = [1, 2, 4, 8];
     for (label, sample) in [
         (
             "freed blocks",
