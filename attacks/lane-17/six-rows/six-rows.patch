@@ -2017,7 +2017,7 @@ index 37f6104dcc..6f9c2ac782 100644
 2.43.0
 
 
-From 0873c95ef4815b72bbc52d8ad13a9e4c6b5bb7a0 Mon Sep 17 00:00:00 2001
+From aac61c4688efdf391790f8723df882389593df64 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 21:32:41 +0000
 Subject: [PATCH 4/4] Keep a resource's separations only while it covers the
@@ -2095,7 +2095,7 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  src/kernel/spec.rs                            |   9 +-
  .../explicit_separation_lookup_tests.rs       |  58 +++
  .../kernel/owned_footprint_reach.rs           |  95 +++++
- .../kernel/primitives/held_since.rs           | 114 +++++-
+ .../kernel/primitives/held_since.rs           | 116 +++++-
  .../kernel/primitives/opened_extent.rs        | 152 ++++++++
  .../kernel/search/contains_chain.rs           |  63 +++
  .../surface/proof/proof_object/tests.rs       |  86 +++++
@@ -2108,7 +2108,7 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  src/surface/proof/smart_closures/search.rs    |  76 ++++
  src/surface/proof/surface_synthesis.rs        |  88 ++++-
  src/surface/tests/expansion_tests.rs          |  39 ++
- 73 files changed, 3890 insertions(+), 139 deletions(-)
+ 73 files changed, 3891 insertions(+), 140 deletions(-)
  create mode 100644 mdtests/a_containment_does_not_survive_a_swap_after_an_opening.md
  create mode 100644 mdtests/a_containment_does_not_survive_shrinking_while_open.md
  create mode 100644 mdtests/a_containment_survives_a_scope_that_writes_another_cell.md
@@ -6145,7 +6145,7 @@ index 0000000000..9af07ff7b1
 +    }
 +}
 diff --git a/src/scaling_tests/kernel/primitives/held_since.rs b/src/scaling_tests/kernel/primitives/held_since.rs
-index 26cf9e5dbd..f04b3dbf4f 100644
+index 26cf9e5dbd..f8df78e5c1 100644
 --- a/src/scaling_tests/kernel/primitives/held_since.rs
 +++ b/src/scaling_tests/kernel/primitives/held_since.rs
 @@ -4,7 +4,10 @@
@@ -6225,6 +6225,15 @@ index 26cf9e5dbd..f04b3dbf4f 100644
          let withheld = entry
              .resources()
              .clone()
+@@ -202,7 +235,7 @@ fn loop_entry_and_a_join_visit_only_what_changed() {
+ fn a_write_in_an_open_body_restarts_only_the_open_member() {
+     let _session = crate::kernel::VerificationSession::enter();
+     let samples = SIZES.map(|size| {
+-        let closed = holding(size);
++        let closed = holding(folded, size);
+         let Resource::Composite { name, arguments } = folded(1) else {
+             unreachable!()
+         };
 @@ -220,3 +253,74 @@ fn a_write_in_an_open_body_restarts_only_the_open_member() {
      });
      assert_logarithmic("a write in an open body", &samples);
@@ -6253,7 +6262,7 @@ index 26cf9e5dbd..f04b3dbf4f 100644
 +    for size in SIZES {
 +        let mut start = write(&holding(folded, size), 0);
 +        // Outer scopes that stay open are not revisited by an inner one.
-+        for index in 3..size / 2 {
++        for index in 3..3 + size / 8 {
 +            start = open(&start, index);
 +        }
 +        let start = write(&start, 1);

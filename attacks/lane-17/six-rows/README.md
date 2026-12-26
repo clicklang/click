@@ -1,9 +1,9 @@
 # Rows 313, 346, 348, 386, 389 and 379 as one change
 
 `six-rows.patch` is four commits on master `31f1eb2458`. Apply it with
-`git am`; the resulting tree is `7aa8c012d548d3f5d2598ac90ca4e633214fdc6e`.
+`git am`; the resulting tree is `c18802244664f2d6d8fae6d4cc00a39beee5302d`.
 
-**Status: builds, not gated yet.** The new mdtests give their expected results.
+**Status: builds with its tests, not gated yet.** The new mdtests give their expected results.
 
 1. to 3. The combined patch of `../combined-386-389-379` (rows 386, 389, 379).
 4. *Keep a resource's separations only while it covers the same memory* (rows
