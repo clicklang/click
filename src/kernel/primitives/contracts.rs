@@ -1473,14 +1473,15 @@ impl FunctionContractInterface {
     }
 
     /// Whether a call leaves what abstract owners hold as it was: a clause is
-    /// `moves_in` or `moves_out`, or the contract is a reference
-    /// conversion's, which runs no code.
+    /// `moves_in` or `moves_out` (written on an assumed interface, or given
+    /// by the frontend to a body that only forwards such a call), or the
+    /// contract is a reference conversion's, which runs no code.
     pub(crate) fn keeps_abstractly_held_memory(&self) -> bool {
         self.resource_requires
             .iter()
             .chain(&self.resource_ensures)
             .any(|clause| {
-                clause.intact_transfer
+                clause.intact_transfer.is_some()
                     || matches!(clause.term(),
                         ResourceTerm::Token { name, .. } | ResourceTerm::Composite { name, .. }
                             if super::is_reference_loan_family(name))

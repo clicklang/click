@@ -636,7 +636,27 @@ pub(super) fn after_steps(
     };
     let effects =
         std::iter::successors(Some(step), |step| step.previous.as_deref()).collect::<Vec<_>>();
+    // A call that may write memory no clause names changed everything a read
+    // could name at its effect. The blocks its exit then retires are ones the
+    // callee held, so retiring them changes no byte the caller can read.
+    let mut finishing = before.call_effect
+        && before
+            .steps
+            .as_deref()
+            .and_then(|steps| steps.call_tail.as_ref()?.call.as_ref())
+            .is_some_and(|(call, _)| {
+                matches!(&**call, MemoryDerivation::CallHavoc { mutable_ranges, .. }
+                    if mutable_ranges.iter().any(MemoryRange::is_unnamed_footprint))
+            });
     for effect in effects.into_iter().rev() {
+        match &*effect.step {
+            MemoryDerivation::ContractAllocationRetired { .. } if finishing => {
+                crate::instrumentation::record_deterministic_work(1);
+                continue;
+            }
+            MemoryDerivation::ContractAllocationClaimsChanged { .. } => {}
+            _ => finishing = false,
+        }
         index.apply(&effect.step, touch);
     }
     index
