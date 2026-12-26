@@ -43,16 +43,23 @@ No existing test was changed.
 
 ## Checks
 
-On 3a8c09e635, on master 26c96f1b80:
+On 6256276f6d, on master 72dfa1815d:
 
-- Gate, with Charon: 11,214 of 11,215 passed. `charon_core_methods_verify_against_their_library_contracts` timed out at 30 s with the machine busy; alone it passes in 12.1 s.
-- Clippy and formatting: clean.
+- Gate, with Charon: all 11,229 tests passed.
+- `cargo clippy --all-targets -- -D warnings` and formatting: clean.
 - 210 programs that write, take and refill a generic value, through a pointer and in a local: no false one is accepted.
 - #8009's 50 claims: the same verdicts as without this change.
 
+On 3a8c09e635, an earlier head with the same change, compared with its base 26c96f1b80:
+
+- Fact-stability audit, three runs of each: the same `differs` (1) and `refused` (242) lines.
+- Raise-lower audit, three runs of each: the same 128 failures, none new.
+- Work: +19 of 8.7 million on 22 Rust examples and trials, and +0.3% to +0.4% on a function that refills 4 to 32 generic locals.
+- Time: 0.4% to 2.4% more than the base over the same 22 in three comparisons. The base differed from itself by 0.1% and 2.4%.
+
 On 13095ed58b, an earlier head with the same change, compared with its base 88986c6660: the 277 sidecars have the same verdicts.
 
-Not run: the nightly suites, the fact-stability audit, and a speed comparison.
+Not run: the other nightly suites.
 
 ## Design check
 
@@ -60,7 +67,7 @@ Not run: the nightly suites, the fact-stability audit, and a speed comparison.
 - Why this part: a store and a call's effect decide which bytes are written.
 - Fast: a store looks up its own address among the recorded unwritten clauses, and only when the value's size is unknown and something is unwritten. A produced clause looks up its own block, and visits only that block's unwritten objects. Scaling tests: the new one, and `a_length_only_the_facts_bound_is_checked_by_direct_lookups` for the clause lookup.
 - Slow: not touched.
-- Fact-stable: reads no facts.
+- Fact-stable: reads no facts. The audit is unchanged.
 - Failure: the existing "has not initialized every byte of it".
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
