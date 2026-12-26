@@ -861,7 +861,7 @@ fn materialize_symbolic_access_resource_cells(
         let Requirement::Resource(resource) = requirement else {
             continue;
         };
-        match resource {
+        match resource.without_name() {
             // A resource held only under a condition seeds nothing: its
             // memory is not known to be held at entry.
             ResourceClause::Conditional { .. } | ResourceClause::Named { .. } => {}
@@ -910,7 +910,7 @@ fn mark_uninitialized_resource_memory(
         let Requirement::Resource(resource) = requirement else {
             continue;
         };
-        let segments = match resource {
+        let segments = match resource.without_name() {
             ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
                 std::slice::from_ref(segment)
             }
@@ -3331,7 +3331,7 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
 ) -> Result<Vec<(String, ConcreteMemoryRangeSeed)>, ClickError> {
-    let segments = match resource {
+    let segments = match resource.without_name() {
         ResourceClause::Conditional { .. } => return Ok(vec![]),
         ResourceClause::Named { .. } => return Ok(vec![]),
         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {
