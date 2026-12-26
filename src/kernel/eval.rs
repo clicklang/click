@@ -188,6 +188,7 @@ pub use memory_loads::registered_load_kind_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::registered_load_origin_for_variable;
 pub use memory_loads::registered_load_read_for_variable;
+pub(in crate::kernel) use memory_loads::retained_cell_holds_its_own_read;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory_loads::with_load_variable_registry_capacity;
 pub(in crate::kernel) use memory_loads::with_read_over_write_operand;

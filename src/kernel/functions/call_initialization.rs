@@ -688,12 +688,21 @@ fn may_hold_unwritten_storage(
     // A call's input is apart from unwritten bytes as a read of it would be:
     // by the caller's clause that supplies it.
     let meets_unwritten = || {
-        let (Some(bytes @ 1..), Asked::Lent(Some(resources))) = (bytes, asked) else {
-            return if bytes.is_none() && start.base == AddressBase::ExternalArgument {
+        let (Some(bytes), Asked::Lent(Some(resources))) = (bytes, asked) else {
+            return match asked {
+                Asked::Lent(Some(caller)) => {
+                    super::unwritten_overlap::input_may_meet_unwritten_object(
+                        memory,
+                        range,
+                        caller,
+                        assumptions,
+                    )
+                }
                 // The range question below places the objects of this block.
-                memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
-            } else {
-                memory.may_read_uninitialized_object(&start, tracked_width)
+                _ if bytes.is_none() && start.base == AddressBase::ExternalArgument => {
+                    memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
+                }
+                _ => memory.may_read_uninitialized_object(&start, tracked_width),
             };
         };
         let meets = |&(offset, length): &(u32, u32)| {
@@ -708,7 +717,8 @@ fn may_hold_unwritten_storage(
             )
         };
         // The fields are asked one by one only when the whole may meet some.
-        memory.has_unwritten_objects()
+        bytes != 0
+            && memory.has_unwritten_objects()
             && meets(&(0, bytes))
             && value_runs.is_none_or(|runs| runs.iter().any(meets))
     };
@@ -758,7 +768,7 @@ fn check_range_initialization(
     let bytes = range.constant_byte_count();
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
         || may_hold_unwritten_storage(memory, range, value_runs, asked, assumptions);
-    if !tracked {
+    if !tracked || (bytes.is_none() && super::unwritten_overlap::is_empty(range, assumptions)) {
         return true;
     }
     let width = range.element_width();
@@ -782,19 +792,54 @@ fn check_range_initialization(
         }
         // A length known only at the call: every byte from the start to the
         // end of a constant-size object covers it.
-        (None, _) => match (
-            start.offset.as_const(),
-            memory.block_allocation_size(&start.base),
-        ) {
-            (Some(offset), Some(size)) => size
-                .constant_bytes()
-                .and_then(|size| u32::try_from(i64::from(size) - offset).ok())
-                .is_some_and(|rest| {
-                    rest == 0 || memory.has_initialized_bytes_under(&start, rest, assumptions)
-                }),
-            _ => false,
-        },
+        (None, _) => {
+            (match (
+                start.offset.as_const(),
+                memory.block_allocation_size(&start.base),
+            ) {
+                (Some(offset), Some(size)) => size
+                    .constant_bytes()
+                    .and_then(|size| u32::try_from(i64::from(size) - offset).ok())
+                    .is_some_and(|rest| {
+                        rest == 0 || memory.has_initialized_bytes_under(&start, rest, assumptions)
+                    }),
+                _ => false,
+            }) || bounded_range_is_initialized(memory, point, range, assumptions, asked)
+        }
     }
+}
+
+/// A length known only at the call, whose ends the facts bound: the longest
+/// range they allow passes, as a call of that constant length would.
+fn bounded_range_is_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+    asked: Asked<'_>,
+) -> bool {
+    let Some((first, end)) = super::unwritten_overlap::byte_bounds(range, assumptions) else {
+        return false;
+    };
+    let length = end.saturating_sub(first);
+    if length <= 0 {
+        return true;
+    }
+    // A range's bounds are signed 32-bit indices.
+    let Some(length) = i32::try_from(length)
+        .ok()
+        .and_then(|length| u32::try_from(length).ok())
+    else {
+        return false;
+    };
+    let offset = AddressOffset::add(range.base().offset.clone(), AddressOffset::constant(first));
+    let longest = MemoryRange::new_with_element_width(
+        range.base().with_offset(offset),
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(length),
+        1,
+    );
+    check_range_initialization(memory, point, &longest, None, assumptions, asked)
 }
 
 /// The bytes written, or each `width`-byte element of them written or
