@@ -1631,7 +1631,9 @@ in the destination. Typed assignment supplies no padding bits: the
 destination may keep a padding byte or take the source's, so the byte is
 written afterwards only where both were
 (`mdtests/a_struct_assignment_leaves_written_padding_unwritten.md`). A local's
-padding is always unwritten after it.
+padding is always unwritten after it. This holds under every name of the object that
+the facts imply, stated or not
+(`mdtests/a_struct_assignment_through_an_implied_equal_pointer_leaves_padding_unwritten.md`).
 
 A character pointer cast from the address of a local record observes that
 record's representation. A byte write initializes all eight bits of its

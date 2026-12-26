@@ -290,6 +290,42 @@ impl AffineOffset {
         self.terms.is_empty()
     }
 
+    fn symbolic_part(&self) -> Self {
+        Self {
+            constant: 0,
+            terms: self.terms.clone(),
+        }
+    }
+
+    /// This offset in the block the parameters share, as a displacement from
+    /// each parameter it could start at, that parameter leading. Empty when a
+    /// term is subtracted: `h` is `d + (h - d)`, which is no name for it.
+    fn from_parameters(&self) -> Vec<Address> {
+        if self.terms.values().any(|coefficient| *coefficient < 0) {
+            return Vec::new();
+        }
+        self.terms
+            .iter()
+            .filter(|(_, coefficient)| **coefficient == 1)
+            .filter_map(|(atom, coefficient)| {
+                let mut root = Self::default();
+                root.add_atom(atom.clone(), *coefficient)?;
+                let displacement = self.checked_sub(&root)?;
+                let root = root.to_offset_term()?;
+                let root = match root.view() {
+                    OffsetView::Add(_, only) => only.clone(),
+                    _ => root,
+                };
+                let root = Address::new(AddressBase::ExternalArgument, root);
+                crate::kernel::assumptions::parameter_partition_variable(&root)?;
+                Some(root.with_offset(AddressOffset::add(
+                    root.offset.clone(),
+                    displacement.to_offset_term()?,
+                )))
+            })
+            .collect()
+    }
+
     /// Candidate key for addresses that differ only in their constant part.
     /// Hash collisions are not equality evidence; callers check occurrences.
     pub(in crate::kernel) fn origin_fingerprint(&self) -> u64 {
@@ -723,6 +759,12 @@ struct EqualityGraphState {
         AddressBase,
         crate::persistent::PersistentMap<AddressBase, AffineOffset>,
     >,
+    /// The members of a class, by representative and the symbolic part of the
+    /// member's displacement: those in one entry are a constant apart. The
+    /// parameters share a block, so a class can hold every loaded pointer
+    /// related to any of them, and an entry selects the ones near one.
+    lines:
+        crate::persistent::PersistentMap<ClassLine, crate::persistent::PersistentSet<AddressBase>>,
     // Weight includes application uses, so repeatedly joining a fresh block
     // to one with many parents never reindexes the large side.
     weights: crate::persistent::PersistentMap<AddressBase, usize>,
@@ -739,6 +781,10 @@ struct EqualityGraphState {
     load_signatures: crate::persistent::PersistentMap<AddressBase, LoadSignature>,
     offset_parts: crate::persistent::PersistentMap<OffsetPart, u64>,
 }
+
+/// The addresses of one class a constant apart: its representative, and the
+/// symbolic part of their displacement from it.
+pub(in crate::kernel) type ClassLine = (AddressBase, AffineOffset);
 
 /// `base(moved) = base(kept) + moved_from_kept` at one trusted class merge.
 /// The graph has already checked and closed the equality before recording
@@ -3223,6 +3269,62 @@ impl EqualityGraph {
         blocks
     }
 
+    /// Other names of `pointer` that its class shows directly: from each
+    /// block a constant away, and from the parameters. Unlike
+    /// [`Self::pointer_spellings`] this visits no other member of the class.
+    /// `listed` holds the lines already answered for: another name of the same
+    /// address is on one of them and has nothing to add.
+    pub(in crate::kernel) fn nearby_names(
+        &self,
+        pointer: &Address,
+        listed: &mut std::collections::BTreeSet<ClassLine>,
+    ) -> Vec<Address> {
+        let mut state = self.state.lock().expect("equality graph");
+        state.register_blocks([pointer.base.clone()]);
+        let Some(CanonicalPointer {
+            representative,
+            offset,
+        }) = state.canonical(pointer)
+        else {
+            return Vec::new();
+        };
+        let line = (representative, offset.symbolic_part());
+        if !listed.insert(line.clone()) {
+            return Vec::new();
+        }
+        let mut names = Vec::new();
+        let mut name = |block: &AddressBase, delta: i128| {
+            crate::instrumentation::record_deterministic_work(1);
+            if *block != pointer.base
+                && *block != AddressBase::ExternalArgument
+                && let Some(constant) = offset.constant.checked_sub(delta)
+                && let Ok(constant) = i64::try_from(constant)
+            {
+                names.push(Address::new(
+                    block.clone(),
+                    AddressOffset::constant(constant),
+                ));
+            }
+        };
+        if line.1.is_constant() {
+            name(&line.0, 0);
+        }
+        if let Some(on_line) = state.lines.get(&line) {
+            for member in on_line.iter() {
+                name(member, state.find(member).1.constant);
+            }
+        }
+        if pointer.base != AddressBase::ExternalArgument {
+            let (root, delta) = state.find(&AddressBase::ExternalArgument);
+            if root == line.0
+                && let Some(offset) = offset.checked_sub(&delta)
+            {
+                names.extend(offset.from_parameters());
+            }
+        }
+        names
+    }
+
     pub(in crate::kernel) fn pointer_spellings(&self, pointer: &Address) -> Vec<Address> {
         if !self.pointer_is_classed(&pointer.base) {
             return Vec::new();
@@ -3629,6 +3731,11 @@ impl EqualityGraphState {
         self.storage_anchors.remove(&moved);
         crate::instrumentation::record_deterministic_work(deltas.len());
         let mut kept_members = self.members.get(&kept).cloned().unwrap_or_default();
+        if let Some(members) = self.members.get(&moved) {
+            for (_, delta) in members {
+                self.lines.remove(&(moved.clone(), delta.symbolic_part()));
+            }
+        }
         self.weights
             .insert(kept.clone(), self.weight(&moved) + self.weight(&kept));
         self.weights.remove(&moved);
@@ -3639,6 +3746,9 @@ impl EqualityGraphState {
             }
             self.parent
                 .insert(member.clone(), (kept.clone(), delta.clone()));
+            let line = (kept.clone(), delta.symbolic_part());
+            let on_line = self.lines.get(&line).cloned().unwrap_or_default();
+            self.lines.insert(line, on_line.with_value(member.clone()));
             kept_members.insert(member, delta);
         }
         self.members.remove(&moved);
@@ -4850,6 +4960,48 @@ mod tests {
             assert!(delta.terms.is_empty());
             assert!(classes.are_equal(&at(symbolic(1), 0), &restated));
         }
+    }
+
+    #[test]
+    fn nearby_names_lead_with_a_parameter_and_leave_out_the_others() {
+        let parameter = |id| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                crate::kernel::test_terms::scaled_int32_root(index(id), 1),
+            )
+        };
+        let element = |pointer: Address| {
+            let displacement = crate::kernel::test_terms::scaled_int32_root(index(9), 8);
+            pointer.with_offset(AddressOffset::add(pointer.offset.clone(), displacement))
+        };
+        let mut classes = EqualityGraph::default();
+        // `a == p + 8`, `b == a`, `c == p + 8 * i` and `d == q`.
+        let (p, q) = (parameter(1), parameter(2));
+        classes.add_equality(&at(symbolic(1), 0), &p.offset_by_bytes(8));
+        classes.add_equality(&at(symbolic(2), 0), &at(symbolic(1), 0));
+        classes.add_equality(&at(symbolic(3), 0), &element(p.clone()));
+        classes.add_equality(&at(symbolic(4), 0), &q);
+        let names = |pointer: &Address| {
+            let mut names = classes.nearby_names(pointer, &mut Default::default());
+            names.sort();
+            names
+        };
+        let sorted = |mut names: Vec<Address>| {
+            names.sort();
+            names
+        };
+        assert_eq!(
+            names(&at(symbolic(2), 4)),
+            sorted(vec![at(symbolic(1), 4), p.offset_by_bytes(12)])
+        );
+        assert_eq!(
+            names(&p),
+            sorted(vec![at(symbolic(1), -8), at(symbolic(2), -8)])
+        );
+        assert_eq!(names(&q), [at(symbolic(4), 0)]);
+        assert_eq!(names(&at(symbolic(3), 0)), [element(p)]);
+        // One block holds every parameter, but this one equals none of them.
+        assert!(names(&parameter(3)).is_empty());
     }
 
     #[test]

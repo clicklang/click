@@ -132,3 +132,46 @@ fn a_store_visits_each_name_of_its_object_once() {
         assert_eq!(work(4, unrelated), work(4, 1), "{unrelated}");
     }
 }
+
+/// The parameters share a block, so every loaded pointer equal to any of them
+/// is in one class. A name that follows by substitution is looked up there.
+#[test]
+fn an_implied_name_costs_the_same_beside_pointers_equal_to_other_parameters() {
+    let work = |names: u64, unrelated: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (_, start) = opened(None);
+        let loaded = |id: u64| {
+            Address::new(
+                AddressBase::Symbolic(Variable(id)),
+                AddressOffset::constant(0),
+            )
+        };
+        let mut assumptions = PureFactContext::new();
+        for id in 0..names {
+            assumptions
+                .equality_graph
+                .add_equality(&loaded(77_000 + id), &start);
+        }
+        for id in 0..unrelated {
+            assumptions
+                .equality_graph
+                .add_equality(&loaded(78_000 + id), &parameter(79_000 + id));
+        }
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::functions::padded_object_spellings(&start, &assumptions)
+        });
+        assert_eq!(found.len() as u64, names + 1);
+        work
+    };
+    let (one, two) = (work(1, 1), work(2, 1));
+    let expected = work(4, 1);
+    for unrelated in [16, 256] {
+        assert_eq!(work(4, unrelated), expected, "{unrelated}");
+    }
+    for names in [16, 64] {
+        assert!(
+            work(names, 1) <= one + (two - one) * (names as usize - 1),
+            "{names}"
+        );
+    }
+}

@@ -308,7 +308,7 @@ pub(in crate::kernel) fn read_may_meet_unwritten_padding(
     assumptions: &PureFactContext,
 ) -> bool {
     memory.has_padded_objects()
-        && base_spellings(pointer, assumptions)
+        && padded_object_spellings(pointer, assumptions)
             .iter()
             .any(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)))
 }
@@ -346,7 +346,7 @@ pub(in crate::kernel) fn loop_body_loses_written_padding(
     let memory = head.memory();
     let readable = |at: &Address| !read_may_meet_unwritten_padding(memory, at, 1, assumptions);
     end.padded_objects_changed_since(memory).any(|objects| {
-        base_spellings(&objects.start, assumptions)
+        padded_object_spellings(&objects.start, assumptions)
             .iter()
             .any(|start| {
                 let ranges = || head.resources().owned_memory_ranges_from_root(start);
@@ -512,6 +512,16 @@ pub(super) fn bytes_are_written(
 /// indexed lookup, and each root pointer is visited once, so facts that
 /// contradict each other cannot extend the chain without end.
 pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> Vec<Address> {
+    spellings_by(base, assumptions, |_| Vec::new())
+}
+
+/// [`base_spellings`], where a link is also one of the `derived` names of a
+/// root pointer.
+fn spellings_by(
+    base: &Address,
+    assumptions: &PureFactContext,
+    mut derived: impl FnMut(&Address) -> Vec<Address>,
+) -> Vec<Address> {
     let mut spellings = vec![base.clone()];
     let mut roots = BTreeSet::from([base.object_base()]);
     let mut next = 0;
@@ -521,7 +531,8 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
         let root = pointer.object_base();
         let displacement = pointer.offset_from_base(&root);
         let through_root = displacement.into_iter().flat_map(|displacement| {
-            assumptions.exact_pointer_aliases(&root).map(move |alias| {
+            let stated = assumptions.exact_pointer_aliases(&root).cloned();
+            stated.chain(derived(&root)).map(move |alias| {
                 let offset = AddressOffset::add(alias.offset.clone(), displacement.clone());
                 alias.with_offset(offset)
             })
@@ -539,12 +550,20 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
     spellings
 }
 
-/// Every name the facts give an address in padded objects.
+/// Every name the facts give an address in padded objects: those stated, and
+/// those that follow by substitution, as `h->q` names `d` when `h == g` and
+/// `g->q == d`. Padding is recorded under names alone, so a missed one would
+/// read bytes nothing wrote.
 pub(in crate::kernel) fn padded_object_spellings(
     address: &Address,
     assumptions: &PureFactContext,
 ) -> Vec<Address> {
-    base_spellings(address, assumptions)
+    let mut listed = BTreeSet::new();
+    spellings_by(address, assumptions, |pointer| {
+        assumptions
+            .equality_graph
+            .nearby_names(pointer, &mut listed)
+    })
 }
 
 /// `base_spellings`, and the pointer as spelled from any pointer a constant

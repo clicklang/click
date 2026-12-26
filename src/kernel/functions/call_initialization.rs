@@ -309,7 +309,7 @@ fn copied_padding(
     }
     let bytes = bytes.and_then(|bytes| u32::try_from(bytes).ok());
     let width = bytes.unwrap_or(u32::MAX);
-    let spellings = super::unwritten_overlap::base_spellings(source, assumptions);
+    let spellings = super::unwritten_overlap::padded_object_spellings(source, assumptions);
     let mut named = spellings
         .iter()
         .filter(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)));
@@ -317,7 +317,7 @@ fn copied_padding(
         // Written bytes over the destination's padding write it, whichever of
         // its names the clause that opened it used.
         let bytes = bytes.filter(|_| {
-            super::unwritten_overlap::base_spellings(destination, assumptions)
+            super::unwritten_overlap::padded_object_spellings(destination, assumptions)
                 .iter()
                 .any(|name| memory.names_padded_objects(name))
         })?;
@@ -433,7 +433,7 @@ pub(in crate::kernel) fn opened_padding(
     let count = padding.count_in(range);
     let start = range.start_pointer();
     let storage = assumptions.equality_graph.storage_address(&start);
-    let mut names = super::unwritten_overlap::base_spellings(&start, assumptions);
+    let mut names = super::unwritten_overlap::padded_object_spellings(&start, assumptions);
     names.retain(|name| *name != storage);
     std::iter::once(storage)
         .chain(names)
@@ -574,7 +574,7 @@ fn padding_is_initialized(
     if !memory.has_padded_objects() {
         return true;
     }
-    super::unwritten_overlap::base_spellings(&range.start_pointer(), assumptions)
+    super::unwritten_overlap::padded_object_spellings(&range.start_pointer(), assumptions)
         .iter()
         .filter(|start| memory.names_padded_objects(start))
         .all(|start| {

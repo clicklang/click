@@ -1262,7 +1262,7 @@ fn padding_written_on_both_sides(
     /// Longer gaps are taken as unwritten.
     const GAP_LIMIT: u32 = 64;
     if destination.base.is_local_block()
-        || super::unwritten_overlap::base_spellings(destination, assumptions)
+        || super::unwritten_overlap::padded_object_spellings(destination, assumptions)
             .iter()
             .any(|name| name.base.is_local_block())
     {
