@@ -406,7 +406,7 @@ pub(in crate::kernel) use object_padding::{
 };
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
-mod held_since;
+pub(in crate::kernel) mod held_since;
 mod opened_extent;
 pub(in crate::kernel) use held_since::HeldSince;
 pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, StateDescription};

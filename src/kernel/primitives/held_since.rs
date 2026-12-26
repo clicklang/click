@@ -10,8 +10,10 @@
 //! A `with` scope lists the resource it opened beside its exposed body, which
 //! a step can write. Such a resource covers the same bytes only until a step
 //! writes anything but a local whose address is never taken, and starts again
-//! when its scope closes, as after a `fold`. A fold whose body covers what the
-//! opening exposed says so with facts ([`super::opened_extent`]).
+//! when its scope closes, as after a `fold`. A scope that closes over exactly the
+//! pieces it opened keeps the member's first state ([`ExposedBody`]), so arms
+//! that each close one agree where they join. Any other fold whose body covers
+//! what the opening exposed says so with facts ([`super::opened_extent`]).
 //!
 //! The record is extended one step at a time, only by the steps that call
 //! [`ExecutionState::continue_held_since`], enter or leave a loop, or join.
@@ -191,6 +193,16 @@ impl HeldSince {
         }
         self.seen = resources.clone();
     }
+}
+
+/// What opening a member's body exposed, and since when the member covered it.
+#[derive(Clone)]
+pub(in crate::kernel) struct ExposedBody {
+    head: Resource,
+    /// The first state of the stretch the member was held folded for.
+    first: ResourceMoment,
+    /// Each exposed piece, with the first state of its own stretch.
+    pieces: Arc<[(ResourceOccurrenceId, Resource, Option<ResourceMoment>)]>,
 }
 
 /// Whether the step from `before` to `after` changed only locals whose address
@@ -583,6 +595,116 @@ impl ExecutionState {
         record.reach(&after);
         record.see(self.resources(), &after, same_memory);
         record.see_scopes(&self.population_access, &after);
+        self.held_since = Some(Arc::new(record));
+    }
+
+    /// What opening the member `name(arguments)` of `before` exposed here. The
+    /// cost is the pieces of its body.
+    pub(in crate::kernel) fn body_exposed_since(
+        &self,
+        before: &Self,
+        name: &str,
+        arguments: &super::ResourceArguments,
+    ) -> Option<ExposedBody> {
+        if self.has_staged_steps() || before.has_staged_steps() {
+            return None;
+        }
+        let head = Resource::Composite {
+            name: name.to_owned(),
+            arguments: arguments.clone(),
+        };
+        let first = before.held_since_here().first_state(&head)?.clone();
+        let opened = self.held_since_here();
+        let pieces = before
+            .resources()
+            .occurrence_changes(self.resources())
+            .into_iter()
+            .filter(|(_, held)| *held)
+            .map(|(occurrence, _)| {
+                let piece = self.resources().resource_of_occurrence(occurrence)?.clone();
+                let first = opened.first_state(&piece).cloned();
+                Some((occurrence, piece, first))
+            })
+            .collect::<Option<Arc<[_]>>>()?;
+        Some(ExposedBody {
+            head,
+            first,
+            pieces,
+        })
+    }
+
+    /// The body `exposed` describes was closed here, by taking `returned` from
+    /// what `before` holds. A piece is a memory range, which names its bytes,
+    /// or a resource that owns every cell its footprint is read from and was
+    /// held folded throughout. So when exactly the exposed pieces went back,
+    /// the member covers what it did before the opening, whatever was written
+    /// meanwhile, and its stretch goes on. The cost is the pieces.
+    pub(in crate::kernel) fn resume_held_since(
+        &mut self,
+        exposed: &ExposedBody,
+        before: &Self,
+        returned: &[ResourceFact],
+        definitions: &[CompositeResourceDefinition],
+    ) {
+        if self.has_staged_steps()
+            || before.has_staged_steps()
+            || exposed.pieces.is_empty()
+            || returned.len() != exposed.pieces.len()
+            || !returned.iter().all(ResourceFact::is_own)
+        {
+            return;
+        }
+        let changes = before.resources().occurrence_changes(self.resources());
+        if changes.len() != exposed.pieces.len() || changes.iter().any(|(_, held)| *held) {
+            return;
+        }
+        // A memory range is its bytes, whichever occurrence holds it: a call
+        // returns the same range as a new one.
+        let mut ranges = Vec::new();
+        let mut folded = std::collections::BTreeSet::new();
+        for (occurrence, _) in changes {
+            match before.resources().resource_of_occurrence(occurrence) {
+                Some(Resource::Memory(range)) => ranges.push(range),
+                Some(Resource::Composite { .. }) => {
+                    folded.insert(occurrence);
+                }
+                _ => return,
+            }
+        }
+        let mut exposed_ranges = Vec::new();
+        let held = before.held_since_here();
+        let went_back = exposed.pieces.iter().all(|(occurrence, piece, first)| {
+            crate::instrumentation::record_deterministic_work(1);
+            match piece {
+                Resource::Memory(range) => {
+                    exposed_ranges.push(range);
+                    true
+                }
+                Resource::Composite { name, .. } => {
+                    folded.contains(occurrence)
+                        && match CompositeResourceDefinition::footprint_moment(definitions, name) {
+                            None => true,
+                            Some(owns_what_it_reads) => {
+                                owns_what_it_reads
+                                    && first.is_some()
+                                    && held.first_state(piece) == first.as_ref()
+                            }
+                        }
+                }
+                _ => false,
+            }
+        });
+        ranges.sort();
+        exposed_ranges.sort();
+        let went_back = went_back && ranges == exposed_ranges;
+        if !went_back {
+            return;
+        }
+        let mut record = self.held_since_here();
+        let Some(occurrence) = record.seen.holding_occurrence(&exposed.head) else {
+            return;
+        };
+        record.produced.insert(occurrence, exposed.first.clone());
         self.held_since = Some(Arc::new(record));
     }
 

@@ -4429,6 +4429,7 @@ fn fold_composite_resources_on_outcome_with_facts(
         let mut witness_fold = post_state
             .resources()
             .prepare_structural_witness_fold(&witness_fold_children, &assumptions);
+        let pre_fold_state = post_state.clone();
         let pre_fold_resources = post_state.resources().clone();
         // The kernel checks the selected exchange, with its frame intact.
         let resources = match post_state
@@ -4664,7 +4665,16 @@ fn fold_composite_resources_on_outcome_with_facts(
             {
                 post_state = Box::new(
                     post_state
-                        .close_population_body(name.clone(), arguments.clone())
+                        .close_population_body(
+                            name.clone(),
+                            arguments.clone(),
+                            &pre_fold_state,
+                            &lowered_contained,
+                            crate::surface::verification::compiled_composite_resource_definitions(
+                                resource_environment,
+                                spec_definitions,
+                            )?,
+                        )
                         .map_err(ClickError::new)?,
                 );
             }
