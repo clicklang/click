@@ -491,6 +491,14 @@ fn a_join_compares_only_the_clauses_an_arm_changed() {
                 .clone()
                 .with_claims_every_arm_makes(&[&state, &dropped]);
             assert!(!held_range_is_written(&joined, &first, &assumptions));
+            // An interface join keeps the clause and drops the claim alone.
+            for (other, claimed) in [(&kept, true), (&dropped, false)] {
+                let common = state.resources().clone();
+                let common = common.without_claims_only_of(state.resources(), other.resources());
+                let joined = state.clone().with_resource_context(common);
+                assert_eq!(held_range_is_written(&joined, &first, &assumptions), claimed);
+                assert!(held_range_is_written(&joined, &claimed_piece(1), &assumptions));
+            }
         });
         samples.push(work);
     }

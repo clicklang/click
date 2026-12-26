@@ -4464,7 +4464,8 @@ fn interface_join_resources(
         &arm_residuals[1],
         parent.reached_state().resources(),
     )
-    .ok_or("the interface arm resources do not descend from the branch root")?;
+    .ok_or("the interface arm resources do not descend from the branch root")?
+    .without_claims_only_of(&arm_residuals[0], &arm_residuals[1]);
     let arm_dropped_resources = dropped_owned_resources(
         &arm_residuals,
         &common_resources,

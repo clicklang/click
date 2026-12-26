@@ -5533,6 +5533,10 @@ pub(crate) fn restore_loop_exit_state(
     assumptions: &PureFactContext,
 ) -> ExecutionState {
     let mut state = state.clone();
+    // The frame's clauses still claim what the body found written.
+    if loses_written_claim_of(body, &state, assumptions) {
+        state = state.with_same_bytes(SymbolicMemory::distrusting_written_claims);
+    }
     state.leave_loop_held_since();
     if state.resources() == body {
         return state.with_resource_context(frame.clone());
@@ -7371,12 +7375,19 @@ fn loop_body_loses_written_claim(
     end: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> bool {
-    if head.memory().holds_copied_unwritten() {
-        // No clause of the head is evidence.
-        return false;
-    }
-    head.resources()
-        .claims_missing_from(end.resources())
+    // Where the head's clauses are no evidence, nothing can be lost.
+    !head.memory().holds_copied_unwritten()
+        && loses_written_claim_of(head.resources(), end, assumptions)
+}
+
+/// Whether `end` no longer shows some bytes written that a clause of `held`
+/// claims are. Visits the clauses that differ.
+fn loses_written_claim_of(
+    held: &ResourceContext,
+    end: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    held.claims_missing_from(end.resources())
         .filter_map(ResourceFact::memory_own_range)
         .any(|range| {
             let shown = |written: MemoryRange| {

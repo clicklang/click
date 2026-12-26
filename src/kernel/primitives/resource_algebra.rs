@@ -2786,8 +2786,12 @@ impl ResourceContext {
                         .then(|| (occurrence, left_expansion.clone()))
                 })
                 .collect::<Vec<_>>();
+            // The history has the clause as it was first held. What it claims
+            // is written may have changed since, which equality leaves out.
+            let held = left.storage.index.exact.get(fact);
+            let held = held.and_then(|entries| entries.iter().next());
             common_representations.push((
-                fact.clone(),
+                held.map_or(fact, |entry| left.fact(*entry)).clone(),
                 left_explicit.min(right_explicit),
                 supported,
                 shared_owned,
@@ -2927,7 +2931,8 @@ impl ResourceContext {
                 .flat_map(ResourceEntryIds::iter)
             {
                 if !self.storage.supported_by.contains_key(entry) {
-                    additions.push((fact.clone(), self.occurrence(*entry)));
+                    // As held now: equality leaves out what a clause claims.
+                    additions.push((self.fact(*entry).clone(), self.occurrence(*entry)));
                 }
             }
         }
@@ -6121,6 +6126,32 @@ impl ResourceContext {
             storage.facts.insert(*entry, fact);
             // A materialized listing would hold the entry without its claim.
             storage.materialized = std::sync::OnceLock::new();
+        }
+        self
+    }
+
+    /// This context of clauses both `left` and `right` hold, taken from
+    /// `left`, without the written-bytes claims `right` does not make. Visits
+    /// what differs between the two.
+    pub(in crate::kernel) fn without_claims_only_of(mut self, left: &Self, right: &Self) -> Self {
+        for fact in left.claims_missing_from(right) {
+            let Some(entries) = self.storage.index.exact.get(fact).cloned() else {
+                continue;
+            };
+            for entry in entries.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                let mut fact = self.fact(*entry).clone();
+                let (ResourceFact::Own(Resource::Memory(range), _)
+                | ResourceFact::View(Resource::Memory(range))) = &mut fact
+                else {
+                    continue;
+                };
+                range.written = WrittenPart::Unknown;
+                let storage = std::sync::Arc::make_mut(&mut self.storage);
+                storage.facts.insert(*entry, fact);
+                // A materialized listing would hold the entry with its claim.
+                storage.materialized = std::sync::OnceLock::new();
+            }
         }
         self
     }
