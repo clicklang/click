@@ -2969,3 +2969,4 @@ generated in resource bodies. Speed not measured.
 - 01:47 (real, 12-26): 49f392aeb6 lane 20: 367/369 shut, 371 NOT (two blocks taken, one returned in wrapper, with a written proof; master too). Lane 14: small fix or drop 371 from the claim (then #7710).
 - 01:51 (real, 12-26): pair opened DRAFT #8003 at 29cdcb2a55: gate 11,194, Clippy ok. Ready+auto-merge only after raise-lower comparison (lane 4), lane 26's sets, CI.
 - 01:51 (real, 12-26): #7992 165bfab92c cJSON 33/33 +0.14%; ASKED USER.
+- 01:55 (real, 12-26): 374 real and WIDER: byte claims through a type parameter also sidestep struct padding (g<T> consumes *p produces bytes). Lane 23 prototype ~290 lines on lane 13's 57f2680e31, 0 false, no verdict changes in 753+155+660+96; refuses fully-written enum bytes. Own PR after 46/95; user decides.
