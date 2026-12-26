@@ -6430,9 +6430,17 @@ impl SymbolicMemory {
     /// call returned to it, still live or not yet tested for null. No pointer
     /// that existed before it can be to the same object. Three keyed lookups.
     pub(in crate::kernel) fn is_new_heap_object(&self, pointer: &Address) -> bool {
+        self.heap
+            .returned_allocations
+            .contains(&pointer.object_base())
+            || self.is_unfreed_own_allocation(pointer)
+    }
+
+    /// Whether `pointer` is formed from an allocation this function made and
+    /// nothing has freed, or may have. It need not be tested for null yet.
+    pub(in crate::kernel) fn is_unfreed_own_allocation(&self, pointer: &Address) -> bool {
         let start = pointer.object_base();
         self.heap.pending_allocations.contains_key(&start)
-            || self.heap.returned_allocations.contains(&start)
             || matches!(start.base, AddressBase::Heap(_))
                 && self.heap.live_allocations.contains_key(&start)
     }

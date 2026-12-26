@@ -7544,14 +7544,14 @@ fn compares_with_possibly_stale_pointer(
                 .owned_spelling(pointer, assumptions)
                 .is_some_and(|owned| state.memory().is_new_heap_object(&owned))
     };
-    let (unshown, new) = match (is_new(left), is_new(right)) {
-        (true, false) => (right, left),
-        (false, true) => (left, right),
-        // Two new allocations are both known, and two others may be anything.
-        _ => return false,
+    // A new block may itself have been given to a call that freed it, so being
+    // new does not show that a pointer is still good.
+    let is_shown = |pointer: &Address| {
+        state.memory().is_unfreed_own_allocation(pointer)
+            || object_is_live(state, pointer, assumptions)
     };
-    !object_is_live(state, unshown, assumptions)
-        && ![unshown, new]
+    (is_new(left) && !is_shown(right) || is_new(right) && !is_shown(left))
+        && ![left, right]
             .into_iter()
             .any(|pointer| is_known_null(pointer, assumptions))
         && !answer_does_not_use_equality(left, right, assumptions)

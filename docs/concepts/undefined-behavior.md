@@ -202,11 +202,14 @@ Otherwise compare before the free
 (`mdtests/a_pointer_compared_before_the_free_keeps_the_answer.md`).
 
 This also refuses some correct code: a new node compared with a pointer the
-function does not own, although nothing was freed. So is a block an arena hands
-out, compared with a pointer the caller kept, unless a contract says `ensures
-result == p`. A `viewable` pointer, or one only known not to be null, is not
-shown to point to a live object. Knowing that the two addresses are equal does
-not allow the comparison either
+function does not own, although nothing was freed. So is a block a pool hands
+out, compared with a pointer given to it before, unless the contracts say the
+two are one pointer (`mdtests/a_pool_may_return_the_block_it_was_given.md`),
+because the pool may have freed it
+(`mdtests/two_returned_blocks_are_not_compared_after_one_is_given_away.md`). A
+`viewable` pointer, or one only known not to be null, is not shown to point to
+a live object. Knowing that the two addresses are equal does not allow the
+comparison either
 (`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
 
 Known unsound gaps remain, where the verifier does not see that one side is a
