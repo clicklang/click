@@ -3364,3 +3364,4 @@ generated in resource bodies. Speed not measured.
 - 22:28 (real, 12-26): 391 correction: x==c+n takes 2 of 4 slots (3 suffice to refuse); new head coming; x-(n+1), x-2n, x-n%4 now refused; still open: requires x==b+1; owns (x+2)[0..2]. Merges with 8068+8070. Way round loss 1: views x[0..1] or compute before free; loss 2 x-n: none tested.
 - 22:29 (real, 12-26): cJSON 8f22891d (#8070) 33/33, -0.63%; read as sound; Clippy repair read as behaviour-neutral. Lane 1: 970d1c84 then lane 17's six rows (~23:20).
 - 22:35 (real, 12-26): LOST FACT reduced (soundness-repros/lost-fact-8046.md): owned name moved back across call, second equal name not; ProgramPoint::unchanged_since. #8068 in merge queue. Lane 19 shortens the rbtree repair (new hash coming).
+- 22:37 (real, 12-26): rbtree repair new head 330f2fbff9 (+95/-23), fresh capture OK 13/13; nightly example test running. 8068/8069/8070/8066 in queue.
