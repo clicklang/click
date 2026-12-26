@@ -4569,7 +4569,10 @@ Range proposition helpers:
 
 `.all` lowers to a guarded bounded universal proposition. `.any` lowers to a
 bounded existential proposition when its bounds are symbolic; concrete `.any`
-ranges still unroll to a finite disjunction. While lowering the range body, the
+ranges still unroll to a finite disjunction. The endpoints
+are machine integers, and the item has the type C compares the two at:
+`(0..n)` ranges over `int64` where `n` is one
+(`mdtests/a_range_item_has_its_endpoints_type.md`). While lowering the range body, the
 elaborator assumes the item is inside the range, so bodies such as `p[k] == x`
 can use `viewable(p[lo..hi])` for memory safety.
 
@@ -4974,7 +4977,7 @@ comparison or a connective of comparisons: `function positive(x: int32) ->
 bool { x > 0 }`. A call of it written alone is a claim, `ensures
 positive(3);`. See [Booleans](#booleans).
 
-A range's endpoints are both `int32`, both `uint64`, or both `Integer`, and
+A fold's endpoints are both `int32`, both `uint64`, or both `Integer`, and
 its item has that type. A `uint64` range is what a function over a `size_t`
 or `usize` index uses, `(0..end).fold(...)` with `end: uint64`; a nonnegative
 literal at the other end is that number

@@ -5755,8 +5755,8 @@ impl AnnotationLowerer<'_> {
     }
 
     /// A range over `item` between the lowered `start` and `end`: for all
-    /// (`all`) or some item in the range, the body holds. A `wide` range
-    /// ranges over `uint64` values, any other over `int32` ones.
+    /// (`all`) or some item in the range, the body holds. The item has
+    /// `item_type`, the type elaboration gives it from the endpoints.
     #[allow(clippy::too_many_arguments)]
     /// Binder numbering is a de Bruijn level: whatever this lowering binds,
     /// it hands the level back, so one written term lowers to one term
@@ -5765,14 +5765,14 @@ impl AnnotationLowerer<'_> {
         &mut self,
         all: bool,
         item: &SurfaceBinder,
-        wide: bool,
+        item_type: ProgramType,
         start: SpecExpression,
         end: SpecExpression,
         body: &SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         self.binder_scope(|lowerer| {
-            lowerer.lower_range_binder_at_level(all, item, wide, start, end, body, environment)
+            lowerer.lower_range_binder_at_level(all, item, item_type, start, end, body, environment)
         })
     }
 
@@ -5780,7 +5780,7 @@ impl AnnotationLowerer<'_> {
         &mut self,
         all: bool,
         item: &SurfaceBinder,
-        wide: bool,
+        item_type: ProgramType,
         start: SpecExpression,
         end: SpecExpression,
         body: &SurfaceProposition,
@@ -5791,11 +5791,10 @@ impl AnnotationLowerer<'_> {
             &mut self.next_quantifier_variable,
             self.quantifier_producer,
         )?;
-        let item_carrier = if wide {
-            crate::kernel::MachineIntegerType::UInt64.symbolic_value(variable)
-        } else {
-            crate::kernel::MachineIntegerType::Int32.symbolic_value(variable)
-        };
+        let integer_type = crate::kernel::MachineIntegerType::from_program_type(item_type)
+            .ok_or("a range's item is a machine integer")?;
+        let wide = integer_type != crate::kernel::MachineIntegerType::Int32;
+        let item_carrier = integer_type.symbolic_value(variable);
         let item_value = SpecExpression::value(item_carrier.clone());
         let mut body_environment = environment.under_lexical_binding();
         body_environment.shadow(item);
@@ -5820,7 +5819,7 @@ impl AnnotationLowerer<'_> {
                 SpecProposition::ForAllMachineInteger {
                     name: display_item.clone(),
                     variable,
-                    integer_type: crate::kernel::MachineIntegerType::UInt64,
+                    integer_type,
                     written_range: true,
                     body,
                 }
@@ -5838,7 +5837,7 @@ impl AnnotationLowerer<'_> {
                 SpecProposition::ExistsMachineInteger {
                     name: display_item.clone(),
                     variable,
-                    integer_type: crate::kernel::MachineIntegerType::UInt64,
+                    integer_type,
                     body,
                 }
             } else {
