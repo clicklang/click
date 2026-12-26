@@ -770,8 +770,8 @@ fn check_refinement_write_ranges(
             budget,
         );
     }
-    let contract_projection =
-        project_refinement_effects(contract, contract_entry, assumptions, budget)?.map_err(
+    let mut contract_transition =
+        refinement_transition(contract, contract_entry, assumptions, budget)?.map_err(
             |reason| {
                 ContractRefinementPreparationError::evaluation_detail(
                     "the target contract's permitted writes",
@@ -779,8 +779,8 @@ fn check_refinement_write_ranges(
                 )
             },
         )?;
-    let function_projection =
-        project_refinement_effects(function, function_entry, assumptions, budget)?.map_err(
+    let mut function_transition =
+        refinement_transition(function, function_entry, assumptions, budget)?.map_err(
             |reason| {
                 ContractRefinementPreparationError::evaluation_detail(
                     "the source contract's permitted writes",
@@ -788,6 +788,36 @@ fn check_refinement_write_ranges(
                 )
             },
         )?;
+    name_supplied_instances(
+        contract_transition.as_deref_mut().unwrap_or_default(),
+        function_transition.as_deref_mut().unwrap_or_default(),
+    );
+    let contract_projection = project_refinement_effects(
+        contract,
+        contract_entry,
+        contract_transition.as_deref(),
+        assumptions,
+        budget,
+    )?
+    .map_err(|reason| {
+        ContractRefinementPreparationError::evaluation_detail(
+            "the target contract's permitted writes",
+            reason,
+        )
+    })?;
+    let function_projection = project_refinement_effects(
+        function,
+        function_entry,
+        function_transition.as_deref(),
+        assumptions,
+        budget,
+    )?
+    .map_err(|reason| {
+        ContractRefinementPreparationError::evaluation_detail(
+            "the source contract's permitted writes",
+            reason,
+        )
+    })?;
     // Range containment is indexed by memory family and element width before
     // the proof-sensitive endpoint check. This avoids comparing every
     // implementation range with every unrelated target range while retaining
@@ -949,9 +979,49 @@ fn check_guarded_refinement_write_ranges(
     Ok(())
 }
 
+/// The owned and borrowed clauses a resource-derived write footprint is of.
+fn refinement_transition(
+    interface: &FunctionContractInterface,
+    entry: &ExecutionState,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Result<Option<Vec<CheckedResourceFact>>, String>> {
+    if !interface.resource_derived_mutable_frame() {
+        return Ok(Ok(None));
+    }
+    Ok(evaluate_function_resource_context_with_metadata(
+        entry,
+        interface.resource_requires(),
+        interface.composite_resource_definitions(),
+        assumptions,
+        budget,
+    )?
+    .map(|(_, checked)| Some(checked))
+    .map_err(|error| format!("could not evaluate resource transition: {error}")))
+}
+
+/// The resources the source contract takes are those the target contract
+/// supplies, so what equal resources of the two hide is the same memory. All
+/// units of a resource share one name here: the resource comparison, and not
+/// this containment, checks that the source takes no more units than there are.
+fn name_supplied_instances(target: &mut [CheckedResourceFact], source: &mut [CheckedResourceFact]) {
+    let mut names = BTreeMap::<Resource, HeldInstance>::new();
+    for checked in target.iter_mut().chain(source) {
+        crate::instrumentation::record_deterministic_work(1);
+        let resource = checked.fact.resource();
+        if checked.fact.is_own() && matches!(resource, Resource::Composite { .. }) {
+            let name = *names
+                .entry(resource.clone())
+                .or_insert_with(HeldInstance::fresh);
+            checked.fact = checked.fact.clone().with_identity(name);
+        }
+    }
+}
+
 pub(super) fn project_refinement_effects(
     interface: &FunctionContractInterface,
     entry: &ExecutionState,
+    transition: Option<&[CheckedResourceFact]>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<FunctionMemoryEffectProjection, String>> {
@@ -1014,7 +1084,7 @@ pub(super) fn project_refinement_effects(
     project_contract_memory_effects_with_guard_policy(
         entry,
         interface,
-        None,
+        transition,
         &projection_assumptions,
         budget,
         true,

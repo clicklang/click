@@ -3268,8 +3268,9 @@ fn a_read_is_carried_back_over_each_call_that_returns_a_record_in_constant_work(
     assert!(
         added
             .windows(2)
-            .all(|pair| pair[1] <= 2 * pair[0] + band(pair[0])),
-        "each call should add the same work: {work:?}"
+            .zip(work)
+            .all(|(pair, work)| pair[1] <= 2 * pair[0] + band(work)),
+        "each call should add the same work, or none: {work:?}"
     );
 }
 

@@ -4424,8 +4424,8 @@ void inspect(struct node* p) {
     owns chain(p);
 } by {
     step();
-    have exists (tail: struct node*) { contains(chain(p), chain(tail)) } by {
-        let child = obtain(exists (next: struct node*) { contains(chain(p), chain(next)) });
+    have exists (tail: struct node*) { aligned(tail, 8) and p->word == address(tail) + (p->word & 1u64) and ((p->word & ~1u64) as (struct node*)) == tail } by {
+        let child = obtain(exists (next: struct node*) { aligned(next, 8) and p->word == address(next) + (p->word & 1u64) and ((p->word & ~1u64) as (struct node*)) == next });
         witness(child);
         close();
     }
@@ -4440,8 +4440,8 @@ pass
         assert!(
             records.iter().any(|row| {
                 row[4] == "step"
-                    && row[2] == "exists/ResourceContains"
-                    && row[7].contains("contains(chain(p), chain(next))")
+                    && row[2].starts_with("exists/and/")
+                    && row[7].starts_with("exists (next: struct node*) { aligned(next, 8)")
             }),
             "{records:#?}"
         );
@@ -4466,20 +4466,20 @@ void inspect(struct node* p) {
     owns chain(p);
 } by {
     unfold(chain(p));
-    have contains(chain(p), chain(chain(p).next)) by close();
+    have aligned(chain(p).next, 8) by close();
     fold(chain(p));
 }
 "#;
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[("inspect.c", c)]).unwrap();
         });
-        let containment = lines
+        let named = lines
             .iter()
             .map(|line| line.split('\t').collect::<Vec<_>>())
-            .find(|fields| fields[2] == "ResourceContains");
-        let containment = containment.unwrap_or_else(|| panic!("{lines:#?}"));
-        assert_eq!(containment[0], "same", "{containment:#?}");
-        assert_eq!(containment[7], "contains(chain(p), chain(chain(p).next))");
+            .find(|fields| fields[4] == "have" && fields[7].contains("chain(p).next"));
+        let named = named.unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(named[0], "same", "{named:#?}");
+        assert_eq!(named[7], "aligned(chain(p).next, 8)");
     }
 
     #[test]
@@ -4647,7 +4647,7 @@ void advance(struct holder* list) {
     }
 
     #[test]
-    fn observing_a_private_child_publishes_an_existential_containment_fact() {
+    fn observing_a_private_child_publishes_its_existential_body_fact() {
         let c = r#"
 struct node { unsigned long word; };
 void inspect(struct node *p) { }
@@ -4669,9 +4669,9 @@ void inspect(struct node* p) {
     ensures 1 == 1;
 } by {
     observe(chain(p));
-    have exists (child: struct node*) { contains(chain(p), chain(child)) } by close();
-    let child = obtain(exists (link: struct node*) { contains(chain(p), chain(link)) });
-    have contains(chain(p), chain(child)) by close();
+    have exists (child: struct node*) { aligned(child, 8) and p->word == address(child) + (p->word & 1) and ((p->word & ~1) as (struct node *)) == child } by close();
+    let child = obtain(exists (link: struct node*) { aligned(link, 8) and p->word == address(link) + (p->word & 1) and ((p->word & ~1) as (struct node *)) == link });
+    have aligned(child, 8) by close();
 }
 "#;
         let lines = capture(|| {
@@ -4682,9 +4682,9 @@ void inspect(struct node* p) {
                 lines.iter().any(|line| {
                     let fields = line.split('\t').collect::<Vec<_>>();
                     fields[0] == "same"
-                        && fields[2] == "exists/ResourceContains"
+                        && fields[2].starts_with("exists/and/")
                         && fields[4] == tactic
-                        && fields[7].contains("contains(chain(p), chain(")
+                        && fields[7].contains("aligned(")
                 }),
                 "{lines:#?}"
             );

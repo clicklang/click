@@ -56,7 +56,9 @@ impl<'a> ProtocolSite<'a> {
 
     /// Installs `memory`, in which `forgotten` was forgotten, at `state`: a
     /// step of its own, or stages it as a step of the call in progress. A
-    /// call's locals are its caller's, which its return refreshes.
+    /// call's locals are its caller's, which its return refreshes. A protected
+    /// resource may come back with other witnesses; the call in progress
+    /// renews their names itself.
     pub(in crate::kernel) fn install(
         self,
         state: &mut ExecutionState,
@@ -67,6 +69,7 @@ impl<'a> ProtocolSite<'a> {
         match self {
             Self::Own => {
                 state.set_memory_directly(memory);
+                state.renew_witness_names();
                 let kept = state.resources().clone();
                 super::functions::refresh_locals_after_forgetting(
                     state,

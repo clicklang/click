@@ -131,13 +131,17 @@ pub fn admit_declared_entry_resources(
                 RuntimeError::FunctionContract("entry resource has no declared body".into())
             })?;
         let definition = &definitions[index];
+        if !definition.witnesses.is_empty() {
+            // The body names a pointer that only its own opening supplies.
+            continue;
+        }
         let mut evaluation = match fact.resource() {
             Resource::Instance(instance) => instance_body_evaluation(&state, instance, definition)
                 .map_err(|message| RuntimeError::FunctionContract(message.into()))?,
             Resource::Composite { arguments, .. } => {
-                if definition.has_model_fields() || !definition.witnesses.is_empty() {
-                    // A witness or field-bearing body has no native frontier
-                    // until its own opening supplies those values.
+                if definition.has_model_fields() {
+                    // A field-bearing body has no native frontier until its
+                    // own opening supplies those values.
                     continue;
                 }
                 let mut evaluation = ExecutionState::at_point(&state.program_point())

@@ -10289,6 +10289,7 @@ fn spell_instance_at_footprint_entry(
         selector,
         resource: Box::new(ResourceSubject::Instance {
             name,
+            family: instance.name().to_owned(),
             identity,
             at: None,
         }),
@@ -10572,6 +10573,7 @@ pub(super) fn synthesize_surface_resource_subject(
                         selector: selector.clone(),
                         resource: Box::new(ResourceSubject::Instance {
                             name: name.to_owned(),
+                            family: instance.name().to_owned(),
                             identity,
                             at: None,
                         }),
@@ -10620,6 +10622,7 @@ pub(super) fn synthesize_surface_resource_subject(
         };
         let current = ResourceSubject::Instance {
             name,
+            family: instance.name().to_owned(),
             identity,
             at: None,
         };

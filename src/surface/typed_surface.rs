@@ -634,6 +634,8 @@ pub(crate) enum SurfaceResource {
     /// the recorded state `at` names.
     Instance {
         name: String,
+        /// The declared resource it is an instance of.
+        family: String,
         identity: crate::kernel::InstanceId,
         at: Option<super::ProgramPointSelector>,
     },

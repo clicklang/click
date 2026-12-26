@@ -3386,6 +3386,63 @@ symbolic pointer constrained by the `where` fact, and the program's own cast
 binds it to the recorded origin of the word the `where` fact relates it to, so
 after `node->word = (unsigned long)tail;` the witness is `tail`. A word with no
 recorded origin cannot fold, and the diagnostic names the missing body fact.
+The origin is used only when the `where` equation holds of it, tag included:
+knowing `w == address(q)` does not make `q` the witness of
+`w == address(cell) + n[0]` (`mdtests/a_witness_takes_a_recorded_origin_only_with_the_bodys_tag_rejected.md`).
+Unfolding never uses it, since two pointers can have one address
+(`mdtests/a_witness_is_not_the_pointer_its_word_was_made_from_rejected.md`): state
+`cell == p` in the body when the resource's reader needs the pointer itself.
+
+Folding a resource and unfolding it again finds the same witness
+(`mdtests/a_witness_stays_the_same_until_the_resource_is_replaced.md`). The
+witness is a new pointer after anything that could have replaced the resource: a
+call whose contract transfers a resource, a lock, a thread's join, or a
+branch with an arm that folded a resource that binds a witness
+(`mdtests/a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md`).
+It is also new after three constructs that need not have replaced it:
+
+- any loop, even one that does not own the resource;
+- a `branch` whose `ensuring` lists the resource, even when no arm folded it;
+- a `with` block on any resource, even an empty block, for the resources nested in
+  the one it opens and for every other one folded before it.
+
+To keep the witness, unfold the resource before the loop or the branch, own what
+it holds across, and fold it afterwards. Instead of `with(p) { ... }`, unfold `p`
+and fold it again.
+
+Resources that bind a witness are separate instances even when their arguments
+are equal: each `r(0)` has its own pointer, and folding one inside another
+resource keeps it (`mdtests/two_instances_with_equal_arguments_each_keep_their_pointer.md`),
+unless that resource has a `field`: unfolding one with a field gives each
+resource nested in it a new pointer.
+Two of them never have equal witnesses by their arguments alone
+(`mdtests/two_instances_received_with_equal_arguments_hide_different_pointers_rejected.md`).
+`unfold(r(0))` opens the last one folded or received
+(`mdtests/the_last_folded_of_two_equal_instances_opens_first.md`), and a contract
+that names them, `consumes s: r(0); consumes t: r(0);`, lets the proof choose
+(`mdtests/a_name_chooses_which_of_two_equal_instances_opens.md`). A call that
+views one of them can change which is last, so name them where it matters. The same holds
+for a resource whose body owns one that binds a witness, at any depth
+(`mdtests/two_equal_resources_keep_the_pointers_nested_in_them.md`). Units held
+as a count, `3 of r(0)`, have no order: `unfold(r(0))` takes one out, whose
+witness is a new pointer (`mdtests/one_of_several_units_opens_and_closes.md`).
+
+A `separate`, `contains`, or `viewable` proposition cannot name such a resource,
+by its arguments or by an instance name, nor a resource that owns or views one.
+Neither says what the resource covers, and a fact about it would still be there
+after it was folded around another pointer
+(`mdtests/a_separation_fact_does_not_outlive_a_refold_rejected.md`,
+`mdtests/a_named_resource_does_not_keep_a_fact_about_its_nested_pointer.md`).
+This holds in a proof, contract, loop invariant, predicate, theorem, or body
+`fact`, and refuses true facts too
+(`mdtests/one_of_two_equal_resources_contains_what_it_opened_rejected.md`). Open
+the resource and name what it holds:
+
+<!-- verified-example: mdtests/a_cell_taken_out_of_a_resource_that_hides_its_pointer_is_separate.md -->
+```click
+let { q: x } = unfold(holds(0));
+have separate(cell(x), memory(*b)) by close();
+```
 
 A resource parameter serves the same purpose when the packed pointer is already
 named by the caller. `rb_at(p, parent)` in

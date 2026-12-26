@@ -2756,6 +2756,8 @@ fn evaluate_entry_resource_context(
         resource_environment,
         spec_definitions,
     )?;
+    let mut resource_specs = resource_specs;
+    crate::kernel::mark_clauses_hiding_pointers(&mut resource_specs, definitions);
     let mut assumptions = assumptions;
     let mut budget = ExecutionBudget::for_new_execution();
     let resource_error = |error: crate::kernel::RuntimeError| {

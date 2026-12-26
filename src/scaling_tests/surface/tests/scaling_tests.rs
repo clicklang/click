@@ -13810,6 +13810,186 @@ void run(int32* a) {{
     }
 }
 
+/// A resource whose body binds a pointer, and one function that opens it.
+fn witness_resource_program(body: &str, tactics: &str) -> (String, String) {
+    let c = format!(
+        "void other(int *p) {{ *p = 1; }}\n\
+         int g(unsigned long *n, unsigned long w, int *p) {{ unsigned long a; {body} return 0; }}"
+    );
+    let click = format!(
+        "resource h(n: uint64*, w: uint64) {{
+            owns n[0..2];
+            let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell);
+        }}
+        verifying \"probe.c\";
+        void other(int32* p) {{ owns *p; }}
+        int32 g(uint64* n, uint64 w, int32* p) {{ owns h(n, w); owns *p; }} by {{
+            step(); {tactics} step_until(function.exit); close();
+        }}"
+    );
+    (c, click)
+}
+
+/// Witness names travel with the path. Opening and closing a resource around
+/// each of many calls costs the same every time.
+#[test]
+fn reopening_a_witness_resource_across_calls_is_linear_in_the_calls() {
+    let mut samples = Vec::new();
+    for size in [4, 8, 16, 32] {
+        let (c, click) = witness_resource_program(
+            &"a = n[1]; other(p); ".repeat(size),
+            &"unfold(h(n, w)); step(); fold(h(n, w)); step(other); ".repeat(size),
+        );
+        let (verified, sample) =
+            scaling_sample(size, || verify_c_sources(&click, &[("probe.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{size} calls: {}", error.message()));
+        samples.push(sample);
+    }
+    assert_near_linear_scaling("witness resources across calls", &samples);
+}
+
+/// Naming the witnesses of a body reads the current point by index: opening the
+/// resource again does not walk the points or memory steps since it closed.
+#[test]
+fn opening_a_witness_resource_does_not_walk_the_path_since_it_closed() {
+    let mut opened = Vec::new();
+    for size in [4, 16, 64] {
+        let stores = (0..size).map(|i| format!("*p = {i}; ")).collect::<String>();
+        let (c, click) = witness_resource_program(
+            &format!("a = n[1]; {stores} a = n[1];"),
+            &format!(
+                "unfold(h(n, w)); step(); fold(h(n, w)); {} \
+                 unfold(h(n, w)); step(); fold(h(n, w));",
+                "step(); ".repeat(size)
+            ),
+        );
+        let (verified, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&click, &[("probe.c", &c)])
+        });
+        verified.unwrap_or_else(|error| panic!("{size} stores: {}", error.message()));
+        let work = tactics
+            .iter()
+            .filter(|tactic| tactic.tactic.tactic_name == "unfold")
+            .map(|tactic| tactic.work)
+            .collect::<Vec<_>>();
+        assert_eq!(work.len(), 2, "{tactics:?}");
+        opened.push(work[1]);
+    }
+    // The indexed lookups deepen by a step or two as the path grows.
+    assert!(opened[2] - opened[0] < 16, "{opened:?}");
+}
+
+/// Instances with equal arguments are told apart by index. Receiving, opening
+/// and closing each of many costs the same, however many are held beside it.
+#[test]
+fn equal_instances_that_hide_pointers_are_linear_in_the_instances() {
+    let mut samples = Vec::new();
+    for size in [4, 8, 16, 32] {
+        let click = format!(
+            "resource cell(p: int32*) {{ owns *p; }}
+            resource r(k: int32) {{ let q: int32* where 0 == 0; owns cell(q); }}
+            verifying \"probe.c\";
+            int32 f() {{ {} ensures result == 0; }} by {{
+                {} step(); close();
+            }}",
+            "consumes r(0); ".repeat(size),
+            "unfold(r(0)); fold(r(0)); ".repeat(size),
+        );
+        let (verified, sample) = scaling_sample(size, || {
+            verify_c_sources(&click, &[("probe.c", "int f(void) { return 0; }")])
+        });
+        verified.unwrap_or_else(|error| panic!("{size} instances: {}", error.message()));
+        samples.push(sample);
+    }
+    assert_near_linear_scaling("equal instances", &samples);
+}
+
+/// Work to return `units` of a resource that owns an allocation, each opened
+/// and folded again first if `reopen`, beside `unrelated` resources.
+fn returned_units_sample(
+    units: usize,
+    unrelated: usize,
+    returned: &str,
+    reopen: bool,
+) -> ScalingSample {
+    let click = format!(
+        "resource cell(p: int32*) {{ owns allocation(p, 4); owns *p; }}
+        resource r(k: int32) {{ let q: int32* where 0 == 0; owns cell(q); }}
+        resource w(k: int32) {{ {} }}
+        verifying \"probe.c\";
+        int32 f() {{ consumes w(0); {} {returned} ensures result == 0; }} by {{
+            unfold(w(0)); {} step(); close();
+        }}",
+        "owns r(k); ".repeat(units),
+        (1..=unrelated)
+            .map(|key| format!("owns r({key}); "))
+            .collect::<String>(),
+        if reopen {
+            "unfold(r(0)); fold(r(0)); ".repeat(units)
+        } else {
+            String::new()
+        },
+    );
+    let (verified, sample) = scaling_sample(units + unrelated, || {
+        verify_c_sources(&click, &[("probe.c", "int f(void) { return 0; }")])
+    });
+    verified.unwrap_or_else(|error| panic!("{units} units, {returned}: {}", error.message()));
+    sample
+}
+
+/// The allocation check at an exit pairs returned units with held ones. Its
+/// work follows the units, however they are written, and what is held beside.
+#[test]
+fn returned_units_that_own_allocations_are_linear_in_the_units() {
+    let sizes = [4, 8, 16, 32];
+    let grouped = sizes
+        .map(|size| returned_units_sample(size, 0, &format!("produces {size} of r(0);"), false));
+    assert_near_linear_scaling("units returned as one clause", &grouped);
+    let pairs = sizes.map(|size| {
+        returned_units_sample(size, 0, &"produces 2 of r(0); ".repeat(size / 2), false)
+    });
+    assert_near_linear_scaling("units returned two by two", &pairs);
+    let unrelated = sizes.map(|size| returned_units_sample(4, size, "produces 4 of r(0);", false));
+    assert_near_linear_scaling_at_sampled_sizes("resources beside the units", &unrelated);
+}
+
+/// The same for units whose bodies were opened.
+#[test]
+fn returned_units_that_were_opened_are_linear_in_the_units() {
+    let sizes = [4, 8, 16, 32];
+    let grouped = sizes
+        .map(|size| returned_units_sample(size, 0, &format!("produces {size} of r(0);"), true));
+    assert_near_linear_scaling("opened units returned as one clause", &grouped);
+    let single =
+        sizes.map(|size| returned_units_sample(size, 0, &"produces r(0); ".repeat(size), true));
+    assert_near_linear_scaling("opened units returned one by one", &single);
+}
+
+/// Equal clauses of one body that hide a pointer stay as many resources when
+/// it is opened, and telling them apart does not compare them pairwise.
+#[test]
+fn opening_equal_children_that_hide_pointers_is_linear_in_the_children() {
+    let mut samples = Vec::new();
+    for size in [4, 8, 16, 32] {
+        let click = format!(
+            "resource cell(p: int32*) {{ owns *p; }}
+            resource r(k: int32) {{ let q: int32* where 0 == 0; owns cell(q); }}
+            resource w(k: int32) {{ {} }}
+            verifying \"probe.c\";
+            int32 f() {{ owns w(0); ensures result == 0; }} by {{
+                unfold(w(0)); fold(w(0)); step(); close();
+            }}",
+            "owns r(k); ".repeat(size),
+        );
+        let (verified, sample) = scaling_sample(size, || {
+            verify_c_sources(&click, &[("probe.c", "int f(void) { return 0; }")])
+        });
+        verified.unwrap_or_else(|error| panic!("{size} children: {}", error.message()));
+        samples.push(sample);
+    }
+    assert_near_linear_scaling("equal children", &samples);
+}
+
 /// Each produced claim needs every returned clause to have a meaning at the
 /// exit. The claims of one exit share that evaluation, also when the contract's
 /// returned resources are not established together: here the last is not held.
