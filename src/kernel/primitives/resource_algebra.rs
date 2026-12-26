@@ -10862,11 +10862,13 @@ impl ResourceContext {
     /// is needed and is dropped with the unit.
     fn merged_unit_eligible(&self, entry: ResourceEntryId) -> bool {
         let occurrence = self.occurrence(entry);
+        // The views read out of a unit that hides a pointer leave with it.
         !self.storage.supported_by.contains_key(&entry)
-            && !self
-                .storage
-                .projections_by_support_occurrence
-                .contains_key(&occurrence)
+            && (self.fact(entry).instance_mark().hides_pointer
+                || !self
+                    .storage
+                    .projections_by_support_occurrence
+                    .contains_key(&occurrence))
             && self.borrow_dependency(occurrence).is_none()
             && !self
                 .structural_witnesses
