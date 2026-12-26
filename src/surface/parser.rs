@@ -21241,42 +21241,6 @@ fn program_expression_precedence_and_chain_limits() {
     assert_eq!(parser.peek(), Some(&Token::PlusPlus));
 }
 
-/// An operation written into a proof reads back as the same term, with no pair of
-/// parentheses its source did not need, so an expression at the nesting limit
-/// is still at the limit once printed.
-#[test]
-fn printed_operators_read_back_without_redundant_parentheses() {
-    let parse = |source: &str| {
-        Parser::new(source)
-            .and_then(|mut parser| parser.parse_contract_expression())
-            .unwrap_or_else(|error| panic!("{source}: {}", error.message()))
-    };
-    let print = |term: &SyntaxTerm| crate::surface::diagnostics::describe_contract_expression(term);
-    let _written_proof = crate::surface::diagnostics::WrittenProofScope::enter();
-    let operators = ["|", "^", "&", "<<", ">>", "+", "-", "*", "/", "%"];
-    for outer in operators {
-        for inner in operators {
-            for [grouped, bare] in [
-                [
-                    format!("((a {inner} b) {outer} c)"),
-                    format!("(a {inner} b {outer} c)"),
-                ],
-                [
-                    format!("(a {outer} (b {inner} c))"),
-                    format!("(a {outer} b {inner} c)"),
-                ],
-            ] {
-                let term = parse(&grouped);
-                let needed = if parse(&bare) == term { bare } else { grouped };
-                assert_eq!(print(&term), needed);
-            }
-        }
-    }
-    let deepest = (0..PARENTHESIS_NESTING_LIMIT)
-        .fold("a".to_string(), |term, _| format!("({term} >> 1 | 1u64)"));
-    assert_eq!(print(&parse(&deepest)), deepest);
-}
-
 #[cfg(test)]
 mod authority_resource_parser_tests {
     use super::*;

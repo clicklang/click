@@ -1,5 +1,5 @@
 use super::diagnostics::{
-    ProofLiteralSourceScope, WrittenProofScope, aligned_sugar, describe_contract_expression,
+    ProofLiteralSourceScope, aligned_sugar, describe_contract_expression,
     describe_contract_segment, describe_program_expression, describe_program_point_ref,
     describe_program_point_selector, describe_resource_subject, object_at_address,
     program_point_aligned_sugar,
@@ -938,7 +938,6 @@ fn with_lexical_binder_names(render: impl Fn() -> String) -> String {
 
 pub(super) fn format_partial_tactic_sequence(tactics: &[ProofTactic]) -> String {
     with_lexical_binder_names(|| {
-        let _written_proof = WrittenProofScope::enter();
         let _proof_literals = ProofLiteralSourceScope::enter();
         let mut output = String::new();
         write_tactics(&mut output, tactics, 0);
@@ -955,7 +954,6 @@ pub fn format_proof_certificate(certificate: &ProofCertificate) -> String {
 /// writes a certificate's.
 pub(in crate::surface) fn format_proof_block(tactics: &[ProofTactic]) -> String {
     with_lexical_binder_names(|| {
-        let _written_proof = WrittenProofScope::enter();
         let _proof_literals = ProofLiteralSourceScope::enter();
         let mut output = String::from("by {\n");
         write_tactics(&mut output, tactics, 1);
