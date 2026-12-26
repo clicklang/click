@@ -3266,3 +3266,4 @@ generated in resource bodies. Speed not measured.
 - 19:11 (real, 12-26): 372 new head 7ad13cc595 (+167/-31 src, on d5fa3f74fe): 64 rounds 119,788 units (was >2M; 73,218 without); all 20 false refused; gate running; lanes 19, 1 queued -> USER (over 150 lines). pr372.md needs updating.
 - 19:12 (real, 12-26): 392 READY b571b79a2d (claude/soundness-07-owned-view-at-entry, base b0a62dfd03; +126/-22 src; gate 11,259; no losses; 2 expected messages change). Text pr392.md. ASKED USER as item 4. Later: #7710 conflict on bind_composite_witnesses_with_held.
 - 19:13 (real, 12-26): #8053 merged (395). Master eb3275631c, also user's #8052 (iterator loans: loans tracked through borrowed values, generic Vec iter/iter_mut) = new attack surface.
+- 19:13 (real, 12-26): check-in: no open PRs of ours but #7710 draft; all 15 active lanes progressing or waiting on background runs; next 20:09 (trig_017RHZTC6vPTYsCiYs8CtCWU). User has 4 items open: 396, push 326/332, 394, 392.
