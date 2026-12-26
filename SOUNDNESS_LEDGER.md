@@ -3086,3 +3086,4 @@ generated in resource bodies. Speed not measured.
 - 11:14 (real, 12-26): 13: 7dbae327ca REJECTED (9th hole: reads inside open with body), fixed locally, gate running; asked for one written invariant + list of places. Later: master refuses 11/187 correct memmove programs.
 - 11:18 (real, 12-26): 379 cause found (exit used body's start state, not entry state); fix +9/-14, gate running; closes loop form on master alone, rest with series. Standing approval if no true loss; needs 20, 26, 1.
 - 11:18 (real, 12-26): 374: 6ac60d8917 (record commit 6ad366b30e, 138 net; THREE existing-test edits need USER yes); waits for lane 13's repaired head. #8027 enqueued 11:18.
+- 11:22 (real, 12-26): 378 lane 26 PASS exhaustive 0/3,156 false (345 on #8015), 144/636 correct lost -> READY, NEXT LIST (after #8015). 13: 7dbae327ca second hole (loop clause+unwritten cell, break) = 10th. 372 0f782164ac: struct-copy gap closed 0/142 (52), older sets rerunning.
