@@ -744,6 +744,9 @@ impl PureFactContext {
         if let Some(value) = self.decide_uint64_constant_order_bounds(view) {
             return Some(value);
         }
+        if self.decide_summand_at_most_unsigned_sum(view) {
+            return Some(true);
+        }
         if let Some(value) = self.decide_small_uint64_index_order(view) {
             return Some(value);
         }
@@ -1154,6 +1157,10 @@ impl PureFactContext {
                     })
             })
             .or_else(|| self.decide_uint64_constant_order_bounds(view))
+            .or_else(|| {
+                self.decide_summand_at_most_unsigned_sum(view)
+                    .then_some(true)
+            })
             .or_else(|| self.decide_small_uint64_index_order(view))
             .or_else(|| self.decide_wide_order_chain(view))
             .or_else(|| self.decide_unsigned_order_of_nonnegative_signed(view))

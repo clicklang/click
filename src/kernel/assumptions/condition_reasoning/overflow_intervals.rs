@@ -800,6 +800,40 @@ impl PureFactContext {
         }
     }
 
+    /// Whether `x <= x + y` or `y <= x + y` over `uint64`, because the
+    /// recorded constant upper bounds of `x` and `y` keep the sum from
+    /// wrapping. The two lengths of adjacent held ranges carry such bounds,
+    /// so the range the two join into can be split at their meeting point.
+    /// One keyed lookup per summand; no chain and no scan.
+    pub(super) fn decide_summand_at_most_unsigned_sum(
+        &self,
+        condition: crate::kernel::BooleanOperandView<'_>,
+    ) -> bool {
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
+        let Some(query) = comparison_field_view(condition, true) else {
+            return false;
+        };
+        if query.format != MachineIntegerType::UInt64 || query.relation != Relation::LessEqual {
+            return false;
+        }
+        let summand = query.operands[0].operand_view();
+        let Some((MachineIntegerType::UInt64, MachineBinaryOp::Add, [a, b])) =
+            query.operands[1].operand_view().binary()
+        else {
+            return false;
+        };
+        if !summand.same_predicate_operand(a) && !summand.same_predicate_operand(b) {
+            return false;
+        }
+        let upper = |term: MachineOperandView<'_>| {
+            term.uint64_constant()
+                .or_else(|| self.indexed_unsigned_wide_upper_bound_view(term))
+        };
+        upper(a)
+            .zip(upper(b))
+            .is_some_and(|(a, b)| a.checked_add(b).is_some())
+    }
+
     pub(super) fn int64_interval_view(&self, term: MachineOperandView<'_>) -> Option<(i64, i64)> {
         if let Some(bits) = self.wide_constant_from_equalities_view(term) {
             let value = bits as i64;

@@ -27,6 +27,37 @@ use std::borrow::Cow;
 
 const PREFIX: &str = "__rust_q";
 
+/// Private spelling used while substituting a mixed-bound parameter.
+/// Keep it distinct from a concrete Rust path and from an application.
+const COPY_PREFIX: &str = "__rust_copy_";
+
+pub fn scoped_parameter(name: &str, copy: bool) -> String {
+    // Escape a source name that already looks like a private key. Even
+    // that name may occur with both bounds in the same file.
+    let tag = if copy { "" } else { "u" };
+    format!("{COPY_PREFIX}{tag}{}_{name}", name.len())
+}
+
+pub fn scoped_parameter_source(key: &str) -> Option<&str> {
+    let (size, name) = key.strip_prefix(COPY_PREFIX)?.split_once('_')?;
+    let size = size.strip_prefix('u').unwrap_or(size);
+    (size.parse::<usize>().ok()? == name.len()).then_some(name)
+}
+
+/// Restore source binders only at the display boundary. The library
+/// template writer still needs distinct arguments when spelling a type.
+pub fn display_parameter_names(text: &str) -> Cow<'_, str> {
+    if !text.contains(COPY_PREFIX) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(crate::languages::render_importer_names(
+        text,
+        COPY_PREFIX,
+        |name| scoped_parameter_source(name).map(str::to_owned),
+        || {},
+    ))
+}
+
 /// Appends one path segment to an importer name: `_I`, its length, `_`,
 /// and the segment.
 pub fn push_path_segment(encoded: &mut String, segment: &str) {
@@ -675,8 +706,10 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
                             .next()
                             .is_some_and(|first| first.is_ascii_uppercase())
                             && argument.chars().all(|c| c.is_ascii_alphanumeric());
-                        (SCALAR_NAMES.contains(&argument.as_str()) || type_parameter)
-                            .then(|| argument.to_string())
+                        (SCALAR_NAMES.contains(&argument.as_str())
+                            || type_parameter
+                            || scoped_parameter_source(argument).is_some())
+                        .then(|| argument.to_string())
                     })
             })
             .collect::<Option<Vec<_>>>()?;
