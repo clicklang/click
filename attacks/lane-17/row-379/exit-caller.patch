@@ -1,4 +1,4 @@
-From 1ee094f878a9042020ebe7c6e7bd434e9a0bb4e1 Mon Sep 17 00:00:00 2001
+From b4b145182d2a13fa22dbcf37a86d80c22701a23c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 11:18:01 +0000
 Subject: [PATCH] Return resources to the caller as it was at entry
@@ -10,15 +10,96 @@ caller seemed to keep the body beside the resource given back. Two owners of
 the same cells looked separate, and a false `ensures separate(...)` was
 accepted. The exit now uses the state the function was entered in.
 
+A `have` or `close()` inside a scope still open at the exit handed the
+resources back early, and closing the scope then folded that leftover body a
+second time. The exit now waits until the scopes opened before it have closed.
+
+The exit now also walks the cells such an opening recorded. That walk judged
+every cell of a recorded run against each guarded fact it reaches. It stops
+once no fact is left to judge, which drops the same facts.
+
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
 ---
- ...eep_a_body_opened_before_the_first_step.md | 44 +++++++++++++++++++
- .../contract_claims/closing.rs                | 22 ++++------
- src/surface/proof/driver/claims.rs            |  1 -
- 3 files changed, 53 insertions(+), 14 deletions(-)
+ ...t_the_exit_gives_its_resource_back_once.md | 63 ++++++++++++++
+ ...eep_a_body_opened_before_the_first_step.md | 44 ++++++++++
+ .../contract_claims/closing.rs                | 22 ++---
+ src/kernel/primitives/resource_algebra.rs     | 84 ++++++++++---------
+ .../kernel/tests/iterated_ownership_tests.rs  | 30 +++++++
+ src/surface/proof/driver/claims.rs            | 31 +++++--
+ 6 files changed, 215 insertions(+), 59 deletions(-)
+ create mode 100644 mdtests/a_scope_open_at_the_exit_gives_its_resource_back_once.md
  create mode 100644 mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md
 
+diff --git a/mdtests/a_scope_open_at_the_exit_gives_its_resource_back_once.md b/mdtests/a_scope_open_at_the_exit_gives_its_resource_back_once.md
+new file mode 100644
+index 0000000000..f600664d95
+--- /dev/null
++++ b/mdtests/a_scope_open_at_the_exit_gives_its_resource_back_once.md
+@@ -0,0 +1,63 @@
++# A scope open at the exit gives its resource back once
++
++Each scope is still open when the function returns, so the exit hands the
++resources to the caller only after the scopes have folded them. The first
++function opens its scope after a step, the second closes its claims inside
++the scope, and the third has two scopes open.
++
++```c filename=t.c
++void nop(void);
++void late(int *p, int x) { nop(); p[0] = x; }
++void inside(int *p, int x) { p[0] = x; }
++void nested(int *p, int x) { p[0] = x; }
++```
++
++```click
++verifying "t.c";
++
++resource cell(p: int32*) { owns p[0..1]; fact p[0] > 0 or p[0] < -1; }
++resource two(p: int32*) { owns cell(p); owns p[1..2]; }
++
++extern void nop() { ensures 0 == 0; }
++
++void late(int32* p, int32 x) {
++    requires x > 0;
++    owns cell(p);
++} by {
++    step();
++    with (cell(p)) {
++        step_until(function.exit);
++        have p[0] > 0 or p[0] < -1 by { close(); }
++    }
++    close();
++}
++
++void inside(int32* p, int32 x) {
++    requires x > 0;
++    owns cell(p);
++} by {
++    with (cell(p)) {
++        step_until(function.exit);
++        have p[0] > 0 or p[0] < -1 by { close(); }
++        close();
++    }
++}
++
++void nested(int32* p, int32 x) {
++    requires x > 0;
++    owns two(p);
++} by {
++    with (two(p)) {
++        with (cell(p)) {
++            step_until(function.exit);
++            have p[0] > 0 or p[0] < -1 by { close(); }
++        }
++        have x > 0 by { close(); }
++    }
++    close();
++}
++```
++
++```expect
++pass
++```
 diff --git a/mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md b/mdtests/an_exit_does_not_keep_a_body_opened_before_the_first_step.md
 new file mode 100644
 index 0000000000..0b38240944
@@ -150,11 +231,170 @@ index 7d44df8cbc..2cd85f23af 100644
                      &context.function,
                      &context.arguments,
                      outcome,
+diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
+index 585a05555f..421e46e6c1 100644
+--- a/src/kernel/primitives/resource_algebra.rs
++++ b/src/kernel/primitives/resource_algebra.rs
+@@ -5473,51 +5473,55 @@ impl ResourceContext {
+             let Some(derivation) = direct.clone().or_else(|| current.derivation()) else {
+                 break;
+             };
+-            // A seeded run is the stores it stands for, each judged as one.
+-            let seeded = derivation.seeded_stores();
+-            let stores: Vec<(&Address, &ProgramValue)> = match (&*derivation, &seeded) {
+-                (MemoryDerivation::Store { pointer, value, .. }, _) => {
+-                    vec![(pointer, value.native())]
+-                }
+-                (MemoryDerivation::CellsSeeded { .. }, Some(stores)) => stores
+-                    .iter()
+-                    .map(|(pointer, value)| (pointer, value))
+-                    .collect(),
+-                _ => Vec::new(),
++            // Whether a store that did not pass the store rule keeps the fact:
++            // only when it provably misses the guard cells.
++            let keeps = |fact: &ResourceFact, pointer: &Address, width: u32| {
++                let Resource::Iterated(iterated) = fact.resource() else {
++                    return true;
++                };
++                let guard = iterated.guard();
++                pointer.base.proven_distinct(&guard.base.base)
++                    || (pointer.base == guard.base.base
++                        && width == guard.cell_width
++                        && pointer
++                            .shared_element_index_from_base_with_width(
++                                &guard.base,
++                                guard.cell_width,
++                            )
++                            .is_some_and(|index| {
++                                iterated.holes().iter().any(|hole| {
++                                    hole.operand_view().retain(MachineIntegerType::Int32) == index
++                                })
++                            }))
+             };
+             match &*derivation {
+                 MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. }
+                     if stores_checked => {}
+-                MemoryDerivation::Store { .. } | MemoryDerivation::CellsSeeded { .. } => {
+-                    for (pointer, value) in stores {
+-                        if unchanged_cell(pointer) {
+-                            continue;
++                MemoryDerivation::Store { pointer, value, .. } => {
++                    if !unchanged_cell(pointer) {
++                        let width = value.native().byte_width();
++                        dropped.extend(
++                            self.iterated_facts_possibly_in_block(&pointer.base)
++                                .into_iter()
++                                .filter(|fact| !keeps(fact, pointer, width)),
++                        );
++                    }
++                }
++                MemoryDerivation::CellsSeeded { run, .. } => {
++                    // A seeded run is the stores it stands for, each judged as
++                    // one. They lie in one block, and a fact one of them drops
++                    // needs no other, so the run is read only while a fact is
++                    // left to judge.
++                    let mut facts = self.iterated_facts_possibly_in_block(&run.base().base);
++                    for index in run.live_indexes() {
++                        if facts.is_empty() {
++                            break;
+                         }
+-                        for fact in self.iterated_facts_possibly_in_block(&pointer.base) {
+-                            let Resource::Iterated(iterated) = fact.resource() else {
+-                                continue;
+-                            };
+-                            let guard = iterated.guard();
+-                            // A store that did not pass the store rule keeps the
+-                            // fact only when it provably misses the guard cells.
+-                            let keeps = pointer.base.proven_distinct(&guard.base.base)
+-                                || (pointer.base == guard.base.base
+-                                    && value.byte_width() == guard.cell_width
+-                                    && pointer
+-                                        .shared_element_index_from_base_with_width(
+-                                            &guard.base,
+-                                            guard.cell_width,
+-                                        )
+-                                        .is_some_and(|index| {
+-                                            iterated.holes().iter().any(|hole| {
+-                                                hole.operand_view()
+-                                                    .retain(MachineIntegerType::Int32)
+-                                                    == index
+-                                            })
+-                                        }));
+-                            if !keeps {
+-                                dropped.push(fact);
+-                            }
++                        let pointer = run.slot_pointer(index);
++                        if !unchanged_cell(&pointer) {
++                            let width = run.value(index).byte_width();
++                            dropped
++                                .extend(facts.extract_if(.., |fact| !keeps(fact, &pointer, width)));
+                         }
+                     }
+                 }
+diff --git a/src/scaling_tests/kernel/tests/iterated_ownership_tests.rs b/src/scaling_tests/kernel/tests/iterated_ownership_tests.rs
+index e6fc6ea54e..81a3a52779 100644
+--- a/src/scaling_tests/kernel/tests/iterated_ownership_tests.rs
++++ b/src/scaling_tests/kernel/tests/iterated_ownership_tests.rs
+@@ -218,3 +218,33 @@ fn a_guard_store_skips_facts_of_other_declared_objects() {
+     }
+     assert_constant_plus_log("a store beside unrelated facts", &samples, 4.0);
+ }
++
++/// The cells an opened range seeds are one run. A run over the guard cells
++/// drops the fact at its first changed cell, and a run elsewhere has no fact
++/// to judge, so neither reads the rest of the run.
++#[test]
++fn seeded_guard_cells_are_read_only_while_a_fact_is_left_to_judge() {
++    let source = crate::kernel::intern_memory(SymbolicMemory::new());
++    for (written, keeps) in [(OCCUPIED, false), (UNRELATED, true)] {
++        let mut samples = Vec::new();
++        for size in SIZES {
++            let resources = ResourceContext::new()
++                .unchecked_with_fact(ResourceFact::own(Resource::iterated(cells_fact(size))));
++            let before = SymbolicMemory::new();
++            let after = before.clone().with_seeded_cells(
++                heap_base(written),
++                4,
++                ProgramType::Int32,
++                0,
++                size,
++                source.clone(),
++            );
++            let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
++                resources.invalidate_iterated_facts(&before, &after, false, None, None)
++            });
++            assert_eq!(kept.has_iterated_facts(), keeps);
++            samples.push((size, work));
++        }
++        assert_constant_plus_log("a seeded run", &samples, 4.0);
++    }
++}
 diff --git a/src/surface/proof/driver/claims.rs b/src/surface/proof/driver/claims.rs
-index 308fe1a881..7c62e59228 100644
+index 308fe1a881..04a1ad22d9 100644
 --- a/src/surface/proof/driver/claims.rs
 +++ b/src/surface/proof/driver/claims.rs
-@@ -5540,7 +5540,6 @@ fn finish_ordered_proof<'a>(
+@@ -4118,6 +4118,8 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
+     opened_claim: &mut Option<OpenedClaimProof<'a>>,
+     closures: &mut Vec<ClaimClosure<'e>>,
+     resource_transition_applied: &mut bool,
++    // A scope opened before the exit still has to give its resource back.
++    resource_scope_open: bool,
+     pending_resource_transition_error: &mut Option<String>,
+     path_surface_post_tactics: &mut Vec<ProofTactic>,
+     path_grouped_surface_closers: &mut Vec<ProofTactic>,
+@@ -4264,7 +4266,10 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
+     // already; a transition that does not apply yet
+     // (an open composite still to fold) leaves the
+     // body's own context in place.
+-    if !*resource_transition_applied
++    if resource_scope_open {
++        // The exit still holds the scope's body. A closer after the scope
++        // reads the returned resources.
++    } else if !*resource_transition_applied
+         && matches!(
+             outcome,
+             FunctionOutcome::Return { .. } | FunctionOutcome::Throw { .. }
+@@ -5540,7 +5545,6 @@ fn finish_ordered_proof<'a>(
          let closing_context = crate::kernel::ContractClosingContext::for_resource_prefix(
              &completed_execution,
              resource_prefix,
@@ -162,6 +402,67 @@ index 308fe1a881..7c62e59228 100644
          );
          let mut contract_owner = outcome_substrate.open_contract_execution(
              completed_execution.clone(),
+@@ -6018,12 +6022,22 @@ fn finish_ordered_proof<'a>(
+                     // have the same binder as the root. Only the full slot
+                     // path identifies the scope that the fold can restore.
+                     let mut named_open_templates = BTreeMap::new();
++                    // Scopes that execution opened and this sequence closes.
++                    let mut enclosing_open_scopes = 0usize;
+                     for deferred in post_execution_tactics.iter() {
+-                        if let PostExecutionTactic::CloseOpen {
+-                            resource: OpenTarget::Composite(ResourceClause::Named { binding, .. }),
+-                            restoration: Some(OpenResourceRestoration::Named(instance)),
++                        let PostExecutionTactic::CloseOpen {
++                            resource,
++                            restoration: Some(restoration),
+                             ..
+                         } = &deferred.tactic
++                        else {
++                            continue;
++                        };
++                        enclosing_open_scopes += 1;
++                        if let (
++                            OpenTarget::Composite(ResourceClause::Named { binding, .. }),
++                            OpenResourceRestoration::Named(instance),
++                        ) = (resource, restoration)
+                         {
+                             named_open_templates.insert(binding.path_key()?, instance);
+                         }
+@@ -6304,6 +6318,7 @@ fn finish_ordered_proof<'a>(
+                                     &mut opened_claim,
+                                     &mut closures,
+                                     &mut resource_transition_applied,
++                                    enclosing_open_scopes != 0,
+                                     &mut pending_resource_transition_error,
+                                     &mut path_surface_post_tactics,
+                                     &mut path_grouped_surface_closers,
+@@ -6551,6 +6566,8 @@ fn finish_ordered_proof<'a>(
+                                 let outcome_scope;
+                                 let (restoration, scope_choice, checked_tail, completion) =
+                                     if let Some(restoration) = restoration {
++                                        enclosing_open_scopes =
++                                            enclosing_open_scopes.saturating_sub(1);
+                                         if let OpenTarget::Composite(ResourceClause::Named {
+                                             binding,
+                                             ..
+@@ -6755,7 +6772,8 @@ fn finish_ordered_proof<'a>(
+                                 // count arguments read the returned population.
+                                 // Keep the selected resource's open body until
+                                 // the enclosing scope restores it.
+-                                if !return_sequence.has_open_scopes()
++                                if enclosing_open_scopes == 0
++                                    && !return_sequence.has_open_scopes()
+                                     && !opened_claim
+                                         .as_ref()
+                                         .is_some_and(|opened| opened.introduces_scope)
+@@ -6972,6 +6990,7 @@ fn finish_ordered_proof<'a>(
+                                 // it an expanded `close()` cannot reproduce the
+                                 // claim its own certificate reports closed.
+                                 if is_known
++                                    && enclosing_open_scopes == 0
+                                     && !resource_transition_applied
+                                     && !known_transition_attempted
+                                     && matches!(
 -- 
 2.43.0
 
