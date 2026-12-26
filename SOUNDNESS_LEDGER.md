@@ -3216,3 +3216,4 @@ generated in resource bodies. Speed not measured.
 - 17:21 (real, 12-26): check-in: #8041, #8042 MERGED; #8043, #8044 in queue. No silent lanes. Next check-in 18:17 UTC (trig_01Vj237TTvdfWo8QUMyawKPy).
 - 17:25 (real, 12-26): #8043 MERGED. cJSON 33/33 on #8041-#8044 combined on b0a62dfd03 (work count to come).
 - 17:28 (real, 12-26): loop-in-with reviewed by lane 19: 0/634 + 0/220 + ~40 false accepted, only 393's form; HOLD until 393 merged; then USER. Loop with a return: use unfold/loop/fold (works in 8/13).
+- 17:28 (real, 12-26): #8044 MERGED; master 3f49a2dddf. No PR of ours open except draft #7710.
