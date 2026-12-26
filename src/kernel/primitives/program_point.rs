@@ -2825,13 +2825,27 @@ impl ProgramPoint {
     /// precede a store on the way to its read site. Only a node where the
     /// snapshot is known to hold can supply the cell's version.
     pub fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
-        let node = self.memory_node()?;
+        let mut node = self.memory_node()?;
         let stored = Self::stored_cell(pointer);
-        let version = node
-            .touch_index
-            .last_change(stored.as_ref().unwrap_or(pointer), bytes)
-            .node()?;
-        Some(Self::of_node(&version, ReadSelection::CellVersion))
+        loop {
+            let version = node
+                .touch_index
+                .last_change(stored.as_ref().unwrap_or(pointer), bytes)
+                .node()?;
+            let point = Self::of_node(&version, ReadSelection::CellVersion);
+            // A call is a possible write. Only its recorded partition can
+            // show that the caller retained every byte of this selected cell.
+            // Follow that predecessor directly, without creating an equality
+            // between two loads or reading the querying context's premises.
+            let Some(before) =
+                crate::kernel::eval::call_kept_read_source_point(&point, pointer, bytes)
+                    .and_then(|before| before.memory_node())
+            else {
+                return Some(point);
+            };
+            crate::instrumentation::record_deterministic_work(1);
+            node = before;
+        }
     }
 
     /// [`Self::unchanged_since`] for a read of `extent`. A value of an

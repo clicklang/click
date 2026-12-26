@@ -1583,7 +1583,7 @@ fn a_cold_small_memory_index_skips_unrelated_pointer_merge_history() {
         let resources = ResourceContext::new().unchecked_with_fact(view(&kept, 0, 4));
         let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.pair_memory_equalities_in_graph(
-                graph,
+                &graph,
                 false,
                 Some(MemoryQuery::Address(&kept)),
             )

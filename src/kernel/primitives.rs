@@ -18037,7 +18037,7 @@ pub struct PureFactContext {
     /// Trusted persistent equality closure for pointers, offsets, and int32
     /// terms. Appended on insertion; restriction rebuilds from exact equality
     /// indexes.
-    pub(super) equality_graph: super::equality_graph::EqualityGraph,
+    pub(super) equality_graph: super::equality_graph::CallerGraph,
     /// Addresses of the first elements of two separated memory ranges of
     /// one block, keyed by the unordered pair and carrying the separation
     /// facts that state it. Mirrors `memory_separation_facts` under a key a
