@@ -3091,3 +3091,4 @@ generated in resource bodies. Speed not measured.
 - 11:23 (real, 12-26): 372 0f782164ac gate ok; waits lane 26 older sets, lane 1, and 370 merged. 377 5633f9662f gate running, 0 lost.
 - 11:25 (real, 12-26): 372 cJSON 33/33. 322: moves_in promise only on unchecked contracts (listed as assumptions), untraced cell explained; lanes 1,19,20,26 running.
 - 11:27 (real, 12-26): #8027 MERGED (master e3e13af0e9); row 376 fixed. All ready heads merge without conflicts.
+- 11:36 (real, 12-26): 322: lane 20 0/541 false; loss kind 1 (if arms calling w/ different abstract owners, no way round, partly on master) -> lane 16 repairing first.
