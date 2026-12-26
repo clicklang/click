@@ -140,6 +140,27 @@ uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
 
+// The ranges may overlap. The call owns the destination and views only the
+// source bytes outside it: `before` of them from the start of the source and
+// `after` of them from the end of the destination. Ranges that are apart have
+// the whole source `before`.
+uint8* memmove(uint8 destination[], const uint8 source[], uint64 bytes) {
+    let before: uint64;
+    let after: uint64;
+    requires bytes == 0u64 implies destination != 0;
+    requires bytes == 0u64 implies source != 0;
+    requires before <= bytes and after <= bytes;
+    requires (before == bytes and after == 0u64) or
+        (after == 0u64 and destination == source + before) or
+        (before == 0u64 and source == destination + after);
+    views uninitialized(source[0..before]);
+    views uninitialized(destination[bytes..bytes + after]);
+    owns uninitialized(destination[0..bytes]);
+    ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
+    ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
+}
+
 int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
     requires bytes == 0u64 implies left != 0;
     requires bytes == 0u64 implies right != 0;

@@ -1223,6 +1223,9 @@ impl MemoryFactEntries {
             {
                 return Some(entry);
             }
+            if let Some(entry) = self.sole_joined_start_supplier() {
+                return Some(entry);
+            }
         }
         let start_pointer = range.start_pointer();
         let end_pointer = range.end_pointer();
@@ -1260,6 +1263,20 @@ impl MemoryFactEntries {
                 ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
             })
         })
+    }
+
+    /// The one supplier that starts where `(x + i)[s..e]` does, spelled as one
+    /// index, `x[i + s]`: how the rest of `x` after `(x + i)[0..s]` is.
+    fn sole_joined_start_supplier(&self) -> Option<ResourceEntryId> {
+        let start = joined_start(&self.range)?;
+        let class = self.index.graph.address_class(&start)?;
+        let bucket = self.index.points.classes.get(&class)?;
+        let entries = if self.owned {
+            &bucket.owners
+        } else {
+            &bucket.entries
+        };
+        (entries.len() == 1).then(|| *entries.iter().next().expect("one supplier"))
     }
 
     fn sole_ordered_start_supplier(&self) -> Option<ResourceEntryId> {
@@ -1495,14 +1512,7 @@ impl MemoryFactEntries {
                     {
                         // A window at a 64-bit index ends where its wide
                         // neighbour starts, spelled as that neighbour is.
-                        Some(root.with_offset(AddressOffset::add(
-                            root.offset.clone(),
-                            crate::kernel::memory_history::rebuild_scaled_pointer_index(
-                                end,
-                                i64::from(available.element_width()),
-                                Some(true),
-                            ),
-                        )))
+                        Some(address_at_wide_index(&root, end, available.element_width()))
                     } else {
                         memory_candidate_coordinate(available, available.end_operand()).map(
                             |(base, end)| {
@@ -1513,6 +1523,11 @@ impl MemoryFactEntries {
                 }
                 Some(entry)
             })));
+        }
+        if index.points_initialized
+            && let Some(entry) = self.sole_joined_start_supplier()
+        {
+            streams.push(Box::new(std::iter::once(entry)));
         }
         let mut entries = streams.into_iter().flatten().peekable();
         let sole = if entries.peek().is_none() && index.points_initialized {
@@ -3086,6 +3101,28 @@ impl ResourceContext {
             index,
         }
     }
+}
+
+fn address_at_wide_index(root: &Address, index: SharedMachineIntegerTerm, width: u32) -> Address {
+    root.with_offset(AddressOffset::add(
+        root.offset.clone(),
+        crate::kernel::memory_history::rebuild_scaled_pointer_index(
+            index,
+            i64::from(width),
+            Some(true),
+        ),
+    ))
+}
+
+/// Where a wide `(x + i)[s..e]` starts, as `x[i + s]`. `None` where its start
+/// is already spelled with one index. A lookup key: coverage checks the sum.
+fn joined_start(range: &MemoryRange) -> Option<Address> {
+    let (start, _) = range.wide_bound_operands()?;
+    if start.uint64_constant() == Some(0) {
+        return None;
+    }
+    let (root, start, _) = super::resource_algebra::wide_normalization_form(range)?;
+    (root != *range.base()).then(|| address_at_wide_index(&root, start, range.element_width()))
 }
 
 /// The constant interval a signed 32-bit stored bound lies in: its own
