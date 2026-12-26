@@ -2976,3 +2976,4 @@ generated in resource bodies. Speed not measured.
 - 02:15 (real, 12-26): 49f392aeb6 lane 26: 0/1,683 false (master 264), 5/919 lost incl. owns 3 of hid + free;get. 371 fix (+48 lines) coming in same PR. #8003 CI green, awaiting raise-lower.
 - 02:20 (real, 12-26): #8003 all checks done, ready + auto-merge set.
 - 02:21 (real, 12-26): 322 on newer master 3364e2b6ef (not final): FOUR checked-in proofs in two slots.click files need one line; loss is COMMON in generic Rust (read *p after dropping a T). +20 kernel lines, lane 20 to attack.
+- 02:27 (real, 12-26): 313 series lane 20 PASS by hand (0/~165 false, base 28; 1 minor new loss: reusing a bound name); chain patch PASS. 322 speed defect (call cost grows with live locals) being fixed by lane 16.
