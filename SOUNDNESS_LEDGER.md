@@ -3294,3 +3294,4 @@ generated in resource bodies. Speed not measured.
 - 20:09 (real, 12-26): check-in. MASTER 0d0c68bf37 (user's #8054 deferred worker calls) -> lane 20 attacks. #8055 in CI. Next check-in 21:05 (trig_01M1VYkNm16euu5Wth8Fx7En).
 - 20:19 (real, 12-26): 383 full needs one-word fix on new master (owned_storage_access param from aaa175a865); lane 3 gating it on 0d0c68bf37+ae9fefc00f. Asked lane 7 to build 392 on current master.
 - 20:20 (real, 12-26): 391 9d92e0902a cJSON 33/33. Lane 1 pinpoints 397's two places: returned_range_left_uninitialized (checking.rs:93), mark_uninitialized_resource_memory (resource_lowering.rs:900). 322 merged hash = dcbc359e (lane 16).
+- 20:28 (real, 12-26): 46/95 speed (lane 19): c70a1eee00 rbtree 26/26 +0.21%, C++ +1.21, Rust +0.38, examples +0.90; owned-vector +25.6% (longer contract), arena +3.8; nothing near limit; 3 examples + 4 mdtests refused on old sources as expected.
