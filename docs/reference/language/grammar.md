@@ -130,7 +130,7 @@ documentation inventory keep the following accepted words synchronized.
 | `spec`, `enum`, `match` | Specification-only algebraic datatype declarations and exhaustive elimination. |
 | `abstract`, `resource`, `authorized` | Abstract and composite resource declarations. `authorized resource` (or `authorized abstract resource`) marks a family that takes part in population accounting, so `authority(...)` and `count(...)` may name it. In a proof, `authority(R(anchor, _, ...))` is also a resource subject of `contains`, `separate` and `*`. |
 | `type` | The specification type of [type values](index.md#type-values). Write `type(A)` for the value identifying the resolved type `A`. |
-| `type_of` | Quotes the static type of an unevaluated expression. |
+| `type_of` | Quotes the static type of an unevaluated expression. In a named resource clause, `type_of(input)` or `type_of(input.payload)` [projects a resource type](../../concepts/resources.md#projecting-a-resource-type) from an earlier input. |
 | `bound` | Declares a [bound on a logical type](#declared-bounds). |
 | `extends` | Lists the direct [parents of a bound](#declared-bounds). |
 | `law` | States a [proof required by a bound](#bound-laws) or names the theorem that proves it. |
@@ -566,10 +566,18 @@ theorem about the outer tag holds for every element type. The callback
 proof uses a particular instance and needs no program source.
 
 Click checks the generic declaration with abstract parameters and checks
-each instance at its requested types. A generic resource body may pass
-its parameters directly to another resource. Write nested applications
-such as `Option<Integer>` at the use outside the generic body. This keeps
-recursive resource declarations from generating successively larger types.
+each instance at its requested types. A body can pass constructed types to a
+child resource. In the [packet proof](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_composition.md),
+`packet<T>` owns `envelope<Option<T>>` and `envelope<U>` owns
+`ticket<Option<U>>`. Opening both layers at `T = int32` exposes
+`ticket<Option<Option<int32>>>`. Bounds apply to the whole child argument.
+
+A parameter cannot flow back to its own slot inside a larger type, even
+through other resources. For example, `r<T>` owning `r<Option<T>>` would
+generate an infinite sequence of instances. Permutations and fixed
+arguments still allow finite expansion. Ordinary recursive ownership
+checks also apply. A composed argument must fit the type nesting limit
+and its canonical spelling must fit in 64 KiB.
 Use algebraic types in model fields. The ordinary restrictions on resource
 value parameters still apply.
 
@@ -627,6 +635,25 @@ instance. Program calls still need their own contracts. For a method
 that depends on a memory read, the examples apply it to the entry value
 in the postcondition. The usual restrictions on opening a resource
 with opaque calls over current memory still apply.
+
+### Generic callback contracts
+
+In standalone Click and C sidecars, write a named contract such as
+`contract T Swap<T: Copy + Replace>(T* p, T x)`. The return type occupies
+one identifier, for example `void` or `T`. Supply concrete C arithmetic
+types explicitly at each use. `Swap<int>(method)` and
+`Swap<int32>(method)` select the same contract. Each distinct application
+in the file generates one checked signature and contract body. The
+declaration needs at least one concrete application.
+
+The [exchange example](https://github.com/clicklang/click/tree/master/examples/trait-dispatch)
+requires `owns *p;`, returns `old(*p)` and promises
+`*p == Replace::stored<T>(x)`. The logical instance selects the new
+value. The caller separately supplies the callback contract and the
+writable cell. A [missing instance](https://github.com/clicklang/click/blob/master/mdtests/generic_callback_missing_instance.md)
+or an implementation that [returns the right result but omits the write](https://github.com/clicklang/click/blob/master/mdtests/generic_callback_wrong_effect.md)
+fails verification. In a [callback execution theorem](https://github.com/clicklang/click/blob/master/mdtests/generic_callback_effects.md),
+`step(Write<int32>)` selects the transition explicitly.
 
 ## Generic calls
 

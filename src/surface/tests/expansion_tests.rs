@@ -2317,6 +2317,29 @@ fn symbolic_ownership_boundary_refusal_goal_pastes_back_as_a_have() {
 }
 
 #[test]
+fn a_refused_returns_goal_states_the_same_fact_after_the_accepted_call() {
+    let (source, sources) =
+        mdtest_sources("mdtests/a_call_refused_at_its_return_names_the_cell_the_callee_left.md");
+    let sources = crate::source::source_refs(&sources);
+    let error = verify_c_sources(&source, &sources)
+        .map_err(|error| error.report())
+        .expect_err("the callee promises nothing about the length it leaves");
+    let goal = error
+        .split_once("pending goal: ")
+        .and_then(|(_, rest)| rest.lines().next())
+        .unwrap_or_else(|| panic!("the refusal names its pending goal:\n{error}"));
+    let clause = "extern void resize(int32 *n, int32 *d) {\n    owns cells(n, d);\n";
+    let call = "    step();\n";
+    assert!(source.contains(clause) && source.contains(call), "{source}");
+    let accepted = source
+        .replace(clause, &format!("{clause}    ensures *n == 0;\n"))
+        .replacen(call, &format!("{call}    have {goal} by close();\n"), 1);
+    verify_c_sources(&accepted, &sources)
+        .map_err(|error| error.report())
+        .unwrap_or_else(|error| panic!("{error}\n{accepted}"));
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn symbolic_return_boundary_expands_and_replays_its_explicit_frame_proof() {
@@ -32973,6 +32996,92 @@ fn a_variable_equal_to_a_conditional_with_a_converted_arm_expands_to_a_checked_p
     }
 }
 
+/// A premise read through a decided `if` expands to the `have` that states
+/// it with the selected arm, and the expanded proof verifies.
+#[test]
+fn a_premise_through_a_decided_conditional_expands_to_a_checked_proof() {
+    for (parameters, premises, claim) in [
+        (
+            "y: int32, x: int64, c: int32",
+            "requires c == 1; requires to_integer(if c == 1 { y } else { x }) == 5;",
+            "y == 5",
+        ),
+        (
+            "y: uint32, x: uint64",
+            "requires to_integer(if 1 == 1 { y } else { x }) == 5;",
+            "y == 5u32",
+        ),
+    ] {
+        let source = format!(
+            "theorem c({parameters}) {{\n{premises}\nensures {claim} by {{\nclose();\n}}\n}}\n"
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
+/// `deduce` reads a listed premise through a decided `if` the same way, and
+/// expands to a checked proof.
+#[test]
+fn a_listed_premise_through_a_decided_conditional_expands_to_a_checked_proof() {
+    let source = "theorem c(y: int32, x: int64, c: int32) {\nrequires c == 1;\n\
+                  requires to_integer(if c == 1 { y } else { x }) < 5;\n\
+                  ensures to_integer(y) < 5 by {\n\
+                  deduce(to_integer(if c == 1 { y } else { x }) < 5, c == 1);\n}\n}\n";
+    let position =
+        expansion::position_at_offset(source, source.find("deduce(").expect("the tactic"));
+    let expanded = expand_c_tactic_source_at(source, &[], position.line, position.column)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    assert!(!expanded.contains("deduce(to_integer(if"), "{expanded}");
+    verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+}
+
+/// Two conversions of equal values are proved equal at the values' own type,
+/// and the expansion states that equality.
+#[test]
+fn a_decided_conditional_beside_equal_arms_expands_to_a_checked_proof() {
+    for (wide, narrow) in [
+        ("int64", "int32"),
+        ("uint64", "uint32"),
+        ("uint32", "int32"),
+    ] {
+        let source = format!(
+            "theorem c(y: {narrow}, w: {wide}, g: int32) {{\n\
+             ensures (if 1 == 1 {{ y }} else {{ w }}) == (if g == 1 {{ y }} else {{ y }}) by {{\n\
+             close();\n}}\n}}\n"
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
+/// A `uint32` literal rewritten into an arm is the one `9u32` lowers to, so
+/// the expanded `have` and `rewrite` name the arm the goal holds.
+#[test]
+fn a_uint32_literal_rewritten_into_a_conditional_arm_expands_to_a_checked_proof() {
+    for (requirement, other) in [("x == 9u32", "3u32"), ("x == 9u32 and z == 3u32", "z")] {
+        let source = format!(
+            "theorem c(x: uint32, y: uint32, z: uint32, k: int32) {{\nrequires {requirement};\n\
+             ensures to_integer(k) + to_integer(if y == 8u32 {{ x }} else {{ {other} }}) <= \
+             to_integer(k) + 9 by {{\nrewrite(x, 9u32);\nclose();\n}}\n}}\n"
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
 /// `defined` of a fold whose step owes a condition on its accumulator is
 /// refused as the contract's error, in a requirement and in a claim.
 #[test]
@@ -33088,5 +33197,116 @@ fn an_indexed_read_through_a_variables_address_expands_with_its_subscript() {
             );
             verify_c_sources(&expanded, &sources).unwrap();
         }
+    }
+}
+
+/// Expansions around calls to `memcpy`, `memset` and `memmove` parse and
+/// replay: `n - 1` takes the type of the parameter it is passed for, a range
+/// can start at an offset from a call's result, and a struct pointer can be
+/// cast from a displaced byte view.
+#[test]
+fn expansions_around_byte_copies_replay() {
+    for (c, contract, expected) in [
+        (
+            "void f(unsigned char *a, unsigned char *b, unsigned long n) { memcpy(b, a, n - 1); }",
+            "void f(uint8* a, uint8* b, uint64 n) { requires 2u64 < n; requires n < 1000u64; \
+             views a[0..n]; owns b[0..n]; ensures true; } by { step(); }",
+            "requires ((n - 1) as uint64) == 0u64 implies b != 0",
+        ),
+        (
+            "void f(unsigned char *p, unsigned long n) { memset(p, 0, n); }",
+            "void f(uint8* p, uint64 n) { requires 0u64 < n; requires n < 1000u64; \
+             owns p[0u64..n + 1u64]; ensures p[n] == old(p[n]); } by { step(); }",
+            "memory(((region(0).result + n) as (uint8 *))[0])",
+        ),
+        (
+            "struct pair { char tag; int value; }; \
+             int f(void) { struct pair a[2]; a[1].tag = 1; a[1].value = 7; \
+             memmove(a, a + 1, sizeof(struct pair)); return a[0].value; }",
+            "int32 f() { ensures result == 7; } by { step_until(statement(3).entry); \
+             step(memmove, { before: 0u64, after: 8u64 }); }",
+            "as (struct pair *)) as (const uint8 *))",
+        ),
+        (
+            "void f(int *a) { memmove(a, a + 1, sizeof(int)); }",
+            "void f(int32* a) { owns a[0..2]; ensures true; } \
+             by { step(memmove, { before: 4u64, after: 0u64 }); }",
+            "requires defined(((((a + 1) as Pointer) as (const uint8 *)) + 4u64))",
+        ),
+    ] {
+        let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");
+        let c = format!("#include <string.h>\n{c}");
+        let sources = [("copy.c", c.as_str())];
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by");
+        assert!(expanded.contains(expected), "{expanded}");
+        verify_c_sources(&expanded, &sources).unwrap();
+    }
+}
+
+/// A byte argument names a typed pointer at an offset, or a whole array or
+/// struct local, through its byte view, so the facts of a copy lower back.
+#[test]
+fn byte_copies_from_typed_places_round_trip() {
+    for (c, contract) in [
+        (
+            "void f(int *a) { memmove(a, a + 1, sizeof(int)); }",
+            "void f(int32* a) { owns a[0..2]; ensures true; } \
+             by { step(memmove, { before: 0u64, after: 4u64 }); }",
+        ),
+        (
+            "int f(void) { int a[2]; a[0] = 1; a[1] = 2; \
+             memmove(a, a + 1, sizeof(int)); return a[0]; }",
+            "int32 f() { ensures result == 2; } by { step_until(statement(3).entry); \
+             step(memmove, { before: 0u64, after: 4u64 }); }",
+        ),
+        (
+            "struct two { int left; int right; }; int f(void) { struct two x; struct two y; \
+             y.left = 1; y.right = 2; memcpy(&x, &y, sizeof(x)); return x.right; }",
+            "int32 f() { ensures result == 2; }",
+        ),
+    ] {
+        let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");
+        let c = format!("#include <string.h>\n{c}");
+        let records = crate::surface::proof::capture_raise_lower_audit(|| {
+            verify_c_sources(&source, &[("copy.c", &c)]).unwrap();
+        });
+        let copies = records
+            .iter()
+            .filter(|record| record.contains("bytes::equal(") || record.contains("representation("))
+            .collect::<Vec<_>>();
+        assert!(!copies.is_empty(), "{c}: {records:#?}");
+        assert!(
+            copies.iter().all(|record| record.starts_with("same\t")),
+            "{c}: {copies:#?}"
+        );
+    }
+}
+
+#[test]
+fn named_projected_transfers_replay_without_search() {
+    for (fixture, claim, calls) in [
+        (
+            "type_of_lifecycle",
+            "reset",
+            ["state: prior", "state: replacement"],
+        ),
+        (
+            "type_of_abstract_forwarder",
+            "inc",
+            ["data: current", "deposit: next"],
+        ),
+    ] {
+        let (source, files) = mdtest_sources(&format!("mdtests/{fixture}.md"));
+        let files = crate::source::source_refs(&files);
+        let expanded = expand_function_proof_source(&source, &files, claim)
+            .unwrap_or_else(|e| panic!("{fixture}: {}", e.report()));
+        for binding in calls {
+            assert!(
+                expanded.contains(binding),
+                "missing {binding} in {expanded}"
+            );
+        }
+        without_implicit_solve(|| verify_c_sources(&expanded, &files))
+            .unwrap_or_else(|e| panic!("{fixture}: {}\n{expanded}", e.report()));
     }
 }

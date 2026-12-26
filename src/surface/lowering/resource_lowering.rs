@@ -2106,12 +2106,27 @@ impl ClauseLowering<'_> {
             ResourceAccessMode::Own => "write",
             ResourceAccessMode::View => "read",
         };
+        // A projected segment names the address and bounds evaluated at
+        // entry. The obligation still asks for ownership at this exit.
+        let captured;
+        let (state, parameters, result) = match segment.state {
+            ContractSegmentState::Current => (self.state, self.parameters, self.result),
+            ContractSegmentState::Old => {
+                captured = ClauseParameters::new(
+                    self.parameters.parameters,
+                    self.parameters.values,
+                    self.entry_state,
+                )
+                .with_index(self.parameters.index);
+                (self.entry_state, &captured, None)
+            }
+        };
         let range = lower_resource_segment_with_values(
             name,
             segment,
-            ContractEnvironment::new(self.parameters.values, self.parameters.array_refs()),
-            self.state,
-            self.result,
+            ContractEnvironment::new(parameters.values, parameters.array_refs()),
+            state,
+            result,
             segment_cell_width(segment)?,
             self.base_assumptions,
         )?;
@@ -2160,8 +2175,8 @@ impl ClauseLowering<'_> {
                     crate::kernel::ResourceBinder::Instance(identity) => state
                         .owned_resource_instance(identity)
                         .map(|instance| ResourceFact::own(Resource::Instance(instance.clone()))),
-                    crate::kernel::ResourceBinder::MutexAuthority(identity) => {
-                        state.resolve_named_mutex_authority(identity).cloned()
+                    crate::kernel::ResourceBinder::Authority(identity) => {
+                        state.resolve_named_authority(identity).cloned()
                     }
                 };
                 held.ok_or_else(|| {
@@ -2181,7 +2196,10 @@ impl ClauseLowering<'_> {
                 let lowered = self.single(resource)?;
                 if matches!(
                     lowered.resource(),
-                    Resource::MutexGuard(_) | Resource::MutexLive(_) | Resource::MutexUse(_)
+                    Resource::Memory(_)
+                        | Resource::MutexGuard(_)
+                        | Resource::MutexLive(_)
+                        | Resource::MutexUse(_)
                 ) {
                     // This lowering constructs the independent precondition. The
                     // kernel subsequently binds its name to the rooted occurrence.
@@ -2889,11 +2907,6 @@ fn lower_resource_segment_with_values(
     element_width: u32,
     base_assumptions: &PureFactContext,
 ) -> Result<MemoryRange, ClickError> {
-    if segment.state != ContractSegmentState::Current {
-        return Err(ClickError::new(format!(
-            "could not lower `{resource_name}` resource: resource segments cannot use `old(...)`"
-        )));
-    }
     // Resource ranges embed field loads symbolically (the canonical
     // `load(arg-memory@...)` forms), so segment evaluation must not
     // demand concrete loadability.

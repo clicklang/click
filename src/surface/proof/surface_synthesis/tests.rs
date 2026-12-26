@@ -10885,6 +10885,34 @@ impl<'a> ConditionalRoundTrip<'a> {
     }
 }
 
+/// Rewriting by `x == 9` puts a literal in a `uint32` arm. Whatever the other
+/// arm holds, the result must have a spelling that lowers back to it: `9u32`
+/// beside a `uint32` arm, `9` beside a literal of an `int32` conditional.
+#[test]
+fn rewritten_uint32_literal_arms_round_trip_beside_every_arm() {
+    let fixture = ConditionalRoundTrip::new(MachineIntegerType::UInt32, "uint32");
+    let equality = fixture.lower("x == 9");
+    for value in [
+        "if flag { x } else { 3u32 }",
+        "if flag { 3u32 } else { x }",
+        "if flag { x } else { y }",
+        "if flag { x } else { x }",
+        "if flag { x } else { y + 1u32 }",
+        "(if flag { x as int32 } else { 3 }) as uint32",
+        "if flag { x } else { if y == 8u32 { 3u32 } else { y } }",
+        "if flag { 3u32 } else { if y == 8u32 { x } else { y } }",
+        "if flag { 3u32 } else { (if y == 8u32 { x as int32 } else { 5 }) as uint32 }",
+    ] {
+        // The sum is an Integer goal, which another walker rewrites.
+        for goal in [
+            format!("to_integer({value}) <= 100"),
+            format!("to_integer({value}) + to_integer(z) <= 100"),
+        ] {
+            fixture.check(&fixture.lower(&goal), &equality, &goal, false);
+        }
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]

@@ -9666,6 +9666,54 @@ theorem len_has_terminator(bytes: uint8[], len: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
+## Pthread contracts
+
+Selecting [the modeled runtime](../language/c.md#conditional-modeled-pthread-binding)
+loads `library/c/pthread.interface.click` with the built-in header. The contract
+names the resources passed to `step`. The trusted transition checks availability,
+lifetime, synchronization and interference. A project cannot replace that
+transition by declaring a function with the same name.
+
+An optional deposit selects the empty assertion when omitted. A protected
+resource's type comes from the supplied permission or lifetime. A guard
+belongs to one acquisition, even across a release and reacquisition at the
+same address.
+
+```text
+int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr) {
+    requires attr == 0;
+    consumes storage: *mutex;
+    consumes state: optional(Resource);
+    produces lifetime: mutex_live(mutex);
+    ensures result == 0;
+}
+
+int pthread_mutex_lock(pthread_mutex_t *mutex) {
+    owns access: mutex_use(mutex);
+    produces guard: mutex_guard(mutex);
+    produces state: type_of(access.payload);
+    ensures result == 0;
+}
+
+int pthread_mutex_unlock(pthread_mutex_t *mutex) {
+    owns access: mutex_use(mutex);
+    consumes guard: mutex_guard(mutex);
+    consumes state: type_of(access.payload);
+    ensures result == 0;
+}
+
+int pthread_mutex_destroy(pthread_mutex_t *mutex) {
+    consumes lifetime: mutex_live(mutex);
+    produces storage: *mutex;
+    produces state: optional(type_of(lifetime.payload));
+    ensures result == 0;
+}
+```
+
+**Verified use:** [Interface tests](https://github.com/clicklang/click/blob/master/src/surface/parser/transfers.rs),
+[mutex helpers](https://github.com/clicklang/click/blob/master/mdtests/mutex_helper_transfers.md)
+and [fork and join](https://github.com/clicklang/click/blob/master/examples/concurrency-fork-join/fork_join.c).
+
 ## C++ standard library interfaces
 
 The C++ importer selects contracts from `library/cpp/memcpy.interface.click`,
@@ -11632,6 +11680,18 @@ fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
     ensures 0u64 < click::rust::vec::len(old(*v)) implies result == Option<T>::Some(click::rust::vec::get(old(*v), click::rust::vec::len(*v)));
     ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
+fn Vec::remove<T>(v: &mut Vec<T>, index: usize) -> T {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires index < click::rust::vec::len(*v);
+    produces Vec<T>(*v);
+    moves_out T(result);
+    ensures result == click::rust::vec::get(old(*v), index);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures forall (k: usize) { k < index implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+    ensures forall (k: usize) { index <= k and k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k + 1) };
+}
+
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
     views Vec<T>(*v);
@@ -11682,7 +11742,10 @@ initialized elements. The [logical sequence](#rust-vectors) determines
 length and element values. Sequence equality alone gives no ownership.
 A push moves in the new element's resource. A pop moves the last
 element's resource through `Some` and leaves the shorter vector with the
-caller. Popping an empty vector returns `None`. Drop consumes the remaining
+caller. Popping an empty vector returns `None`. Removing an element at
+`index` requires `index < v.len()`. It returns the selected element and
+its resource, leaves the earlier elements in place and shifts every later
+element left by one. Drop consumes the remaining
 vector, including any elements still in it. Shared borrows grant a view.
 Both index operations require an in-bounds index. A shared loan projects
 read access to the element cell and its value's type resource. It also
@@ -11695,7 +11758,7 @@ and its current payload, then restores the buffer owner with exactly
 that element replaced.
 The caller can reuse the vector after the loan.
 The [intact transfers](../language/index.md#read-and-write-resources) on
-push and pop preserve an element's owned cells and their allocations.
+push, pop and remove preserve an element's owned cells and their allocations.
 The vector can reallocate its own storage independently.
 
 **Kind:** Each contract is a trusted Rust core assumption. Capacity and the
@@ -11707,6 +11770,9 @@ check [scalar reads](https://github.com/clicklang/click/blob/master/design/charo
 in `charon_vec_values_read_as_the_library_vec` and
 [generic owners](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.rs)
 in `charon_vectors_transfer_each_element_once`. The
+[removal proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/vector-removal/slots.click)
+check the shifted suffix and recover a removed box after dropping the
+remaining vector. The
 [element loan fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.rs)
 uses both shared and mutable indexing, including reads, writes and moves
 through `Vec<Option<Box<T>>>`. The tests reject an unchecked index, a
@@ -11786,6 +11852,29 @@ same resource.
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
 **Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.rs) in `charon_owned_generics_move_what_a_value_owns`: `discard_nested` frees both boxes of a `Box<Box<u32>>` through `discard_box`'s `mem::drop<T>`, `wrap_nested` frees the box in a `Wrap<Box<u32>>`, and a `discard_box` or `discard_wrap` that also hands back what it dropped is refused.
+
+### `mem::swap<T>`
+
+```click
+fn mem::swap<T>(x: &mut T, y: &mut T) {
+    owns *x;
+    owns *y;
+    ensures *x == old(*y);
+    ensures *y == old(*x);
+}
+```
+
+**Meaning:** `std::mem::swap` resolves to `core::mem::swap`. The caller
+supplies two initialized writable places of the same supported type.
+The call exchanges their values without a copy bound or a destructor call.
+The contract needs only the slots. Resources for the values stay with
+the caller, who can use the equalities to recover them at the new places.
+
+**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+
+**Verified use:** [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs)
+checks the [generic swap callers](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-swap/swap.rs)
+and rejects a read-only slot and a duplicate claim to the transferred option.
 
 ### `slice::swap<T>`
 

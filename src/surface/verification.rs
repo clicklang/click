@@ -2591,10 +2591,8 @@ fn verify_program_in_context(
             .with_thread_runtime(
                 (selected_thread_runtime
                     == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread)
-                    .then(|| {
-                        crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-                            .kernel_binding()
-                    }),
+                    .then(parser::transfers::runtime_binding)
+                    .transpose()?,
             )
             .with_modeled_mutex_definitions(modeled_mutex_definitions)
             .with_byte_order(selected_target.byte_order());
@@ -6303,6 +6301,8 @@ pub(in crate::surface) fn build_function_environment(
                 let mut function = function
                     .to_kernel_function()
                     .with_resource_summary(resource_requires, resource_ensures)
+                    .with_dependent_transfers(&function_block.dependent_transfers)
+                    .map_err(ClickError::new)?
                     .with_fresh_result_allocation(function_block.allocates_result())
                     .with_resource_constructors(resource_constructors)
                     .with_prepared_composite_resource_definitions(
@@ -8100,9 +8100,9 @@ fn resource_clause_to_resource_spec_with_metadata(
                 lower_argument,
             )?;
             let identity = match binding.identity {
-                crate::kernel::ResourceBinder::MutexAuthority(identity) => {
+                crate::kernel::ResourceBinder::Authority(identity) => {
                     return inner
-                        .with_mutex_authority_binding(identity, binding.name.clone())
+                        .with_authority_binding(identity, binding.name.clone())
                         .map_err(|error| ClickError::new(error.to_string()));
                 }
                 crate::kernel::ResourceBinder::Instance(identity) => identity,
@@ -8161,7 +8161,10 @@ fn resource_clause_to_resource_spec_with_metadata(
                     KernelResourceAccessMode::Own
                 },
                 role,
-                retained_state,
+                match segment.state {
+                    ContractSegmentState::Old => ResourceStateSource::Entry,
+                    ContractSegmentState::Current => retained_state,
+                },
             ))
         }
         ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
