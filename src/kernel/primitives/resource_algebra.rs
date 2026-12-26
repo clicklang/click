@@ -16165,12 +16165,26 @@ fn merge_abutting_memory_ranges(
     if left.base() != right.base() {
         // Pieces over two spellings of one block, such as the residue of
         // `owns x[0..4]` and the `owns (x + i)[0..1]` a call returns, meet
-        // over whichever base the other can be restated on exactly.
-        if let Some(right) = memory_range_rebased(right, left.base(), assumptions) {
-            return merge_abutting_memory_ranges(left, &right, assumptions);
+        // over whichever base the other can be restated on exactly. A join that
+        // starts below the left base is made over the right one if it starts at
+        // or above that: no 64-bit range covers a negative index.
+        let over_right = || {
+            let left = memory_range_rebased(left, right.base(), assumptions)?;
+            merge_abutting_memory_ranges(&left, right, assumptions)
+        };
+        let Some(rebased) = memory_range_rebased(right, left.base(), assumptions) else {
+            return over_right();
+        };
+        let over_left = merge_abutting_memory_ranges(left, &rebased, assumptions)?;
+        let starts_below =
+            |range: &MemoryRange| range.signed_constant_start().is_some_and(|s| s < 0);
+        if starts_below(&over_left)
+            && let Some(over_right) = over_right()
+            && !starts_below(&over_right)
+        {
+            return Some(over_right);
         }
-        let left = memory_range_rebased(left, right.base(), assumptions)?;
-        return merge_abutting_memory_ranges(&left, right, assumptions);
+        return Some(over_left);
     }
     let [left_start, left_end] = left.stored_bounds();
     let [right_start, right_end] = right.stored_bounds();
