@@ -1326,14 +1326,67 @@ reassigns its pointer parameter. The guard establishes `held(mu)`; the separate
 must unfold it before passing the direct guard, and may refold it after return.
 Missing guard inputs are reported as `Requires owns mutex_guard(...)`.
 
-Named primitive binders such as `owns g: mutex_guard(mu)`, consuming or producing
-guards, and lock-changing helper contracts remain unsupported. Calls without a
-preserving mutex-authority input remain refused while a mutex protocol is live. An opaque
-entry protocol without exposed guard authority does not establish `not held(mu)`.
-Loop restrictions remain.
+### Projecting a resource type
+
+A helper can name an input permission and project its payload type.
+`type_of(permission.payload)` takes the family and arguments of the protected
+resource. It gives the new instance its own fields and identity. A release can
+consume a refolded replacement with that type. A unary permission alone has
+no visible payload type.
+
+<!-- verified-example: mdtests/type_of_mutex_payload.md -->
+```click
+    owns permission: mutex_use(&p->mu, protected_value(p));
+    produces hold: mutex_guard(&p->mu);
+    produces contents: type_of(permission.payload);
+```
+
+The same notation without a projection names the type of a previous input,
+including in a contract with no mutex (`mdtests/type_of_input_transfer.md`).
+Arguments are captured at entry. In `mdtests/type_of_entry_argument.md`
+the function changes its pointer parameter and returns a replacement for
+the original cell. In `mdtests/type_of_entry_load.md` the selected pointer
+lives in memory. A later store changes the pointer and the output still
+owns its original target. An output cannot supply a projection.
+
+<!-- verified-example: mdtests/type_of_input_transfer.md -->
+```click
+    consumes before: cell(p);
+    produces after: type_of(before);
+```
+
+An acquiring helper can also forward a payload it cannot inspect. Its body
+proves acquisition with an opaque permission. At a call the selected input
+determines which folded state the caller receives with the guard.
+
+<!-- verified-example: mdtests/type_of_abstract_forwarder.md -->
+```click
+    owns u: mutex_use(m);
+    produces held: mutex_guard(m);
+    produces data: type_of(u.payload);
+```
+
+The same call maps can name one owned memory segment. `owns bytes: *p`
+preserves the segment. `consumes` and `produces` can transfer it under a
+fresh name, as in `mdtests/named_memory.md`. In `mdtests/named_memory_entry.md`
+a helper advances a cursor. Its projected output lets the caller write
+through the saved pointer because the segment's address and bounds were
+captured at entry. Its contents can change.
+
+A named storage input to mutex initialization must cover the entire mutex
+representation. The following
+destruction returns that storage for reuse. Automatic local storage uses
+its existing scope authority and takes no storage name.
+
+<!-- verified-example: mdtests/named_storage.md -->
+```click
+    let { lifetime: live } = step(pthread_mutex_init, { storage: bytes });
+    let { storage: released } = step(pthread_mutex_destroy, { lifetime: live });
+```
 
 The separate `mutex_live(mu)` resource owns one initialization. Initialization
-creates it, destruction consumes it, and lock currently requires it. It can be
+creates it, destruction consumes it, and lock needs either that owner or a
+checked `mutex_use` borrow of it. The owner can be
 packaged just like a guard:
 
 <!-- verified-example: mdtests/mutex_live_wrapper.md -->
@@ -1347,10 +1400,9 @@ resource lifetime(holder: struct holder*) {
 Folded lifecycle ownership must be unfolded before lock or destroy. A direct
 `owns mutex_live(mu)` contract preserves the entry initialization. The resource
 implies neither `held(mu)` nor payload access and cannot be viewed or counted.
-Borrowed `mutex_use` permissions, lifecycle-changing contracts, initialization
-storage validity, and protection against ordinary writes are not implemented
-yet. Automatic objects containing initialized mutexes must have them destroyed
-before scope exit, including abrupt exits; folded authority does not bypass
+Initialization requires writable aligned storage. While initialized, the
+mutex reserves those bytes against ordinary writes. Destroy the mutex before
+its storage goes out of scope, including on abrupt exits. Folding cannot bypass
 this check. See the
 [`mutex_live` primitive](../reference/language/index.md#mutex_live) for this boundary.
 

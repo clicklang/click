@@ -10,6 +10,7 @@ pub(in crate::kernel) use memory_loads::{
     shared_condition_mentions_a_memory_load, tested_boolean_byte,
 };
 mod operators;
+pub(in crate::kernel) use operators::points_into_live_object;
 pub(in crate::kernel) mod pointer_tags;
 mod statements;
 pub(in crate::kernel) mod typed_reads;

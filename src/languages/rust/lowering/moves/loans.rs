@@ -64,6 +64,11 @@ impl Loans {
                 .and_then(|loan| loan.origin),
             ..Self::default()
         };
+        let carries = |local: &MirLocalId| match local_types.get(local) {
+            Some(Type::Reference { .. } | Type::Borrowed { .. }) => true,
+            Some(Type::Enum { name }) => cx.loan_carriers.contains(name.as_str()),
+            _ => false,
+        };
         let mut aliases = BTreeMap::new();
         for (order, &block) in flow.order.iter().enumerate() {
             let node = &mir.blocks[block];
@@ -144,7 +149,7 @@ impl Loans {
                     .chain(target.filter(|target| !matches!(target, E::Local { .. })));
                 let sources = Self::record_uses(uses, index + 1, &aliases, last);
                 if let Some(E::Local { name }) = target
-                    && matches!(local_types.get(name), Some(Type::Reference { .. }))
+                    && carries(name)
                 {
                     bind(&mut aliases, name, &sources)?;
                     // In `if let Some(x) = &v[i]` the compiler reborrows
@@ -187,9 +192,20 @@ impl Loans {
                     // A reference passed to the companion must remain live.
                     // A scalar argument, including an index read through a
                     // reference, has already been captured by value.
-                    if saved.is_some() && matches!(param.value_type, Type::Reference { .. }) {
+                    if (saved.is_some()
+                        || crate::languages::rust::standard_library::result_only(callee))
+                        && matches!(
+                            param.value_type,
+                            Type::Reference { .. } | Type::Borrowed { .. }
+                        )
+                    {
                         parents.extend(sources);
                     }
+                }
+                if crate::languages::rust::standard_library::result_only(callee)
+                    && parents.is_empty()
+                {
+                    return Err("unsupported Rust construct: loan without a live backing".into());
                 }
                 if parents
                     .iter()
@@ -214,7 +230,7 @@ impl Loans {
                 destination: Some(local),
                 ..
             } = &node.terminator
-                && matches!(local_types.get(local), Some(Type::Reference { .. }))
+                && carries(local)
             {
                 bind(&mut aliases, local, &sources)?;
             }

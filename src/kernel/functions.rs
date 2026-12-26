@@ -1546,7 +1546,7 @@ pub struct CheckedResourceFact {
     pub(crate) section_index: Option<usize>,
     /// Caller-selected exact named authority for a mutex-use borrow. The
     /// planner must consume this source, never select by address instead.
-    pub(crate) selected_mutex_source: Option<std::sync::Arc<(MutexAuthorityId, ResourceFact)>>,
+    pub(crate) selected_mutex_source: Option<std::sync::Arc<(AuthorityId, ResourceFact)>>,
     /// Byte extent formed from the evaluated mutex pointer at clause entry.
     pub(crate) mutex_storage: Option<Arc<MemoryRange>>,
 }
@@ -2701,10 +2701,21 @@ pub(super) fn execute_external_function_rule(
     // repackage one as `VerifiedFunctionRule`, whose type carries body
     // safety evidence. Applying the shared rule engine does not execute,
     // inspect, or certify the external body's storage.
+    let projected = match instantiate_dependent_transfers(
+        rule.function.contract_interface(),
+        caller_state,
+        environment,
+    ) {
+        Ok(projected) => projected,
+        Err(reason) => return Ok(vec![resource_call_failure(reason)]),
+    };
+    let interface = projected
+        .as_ref()
+        .unwrap_or_else(|| rule.function.contract_interface());
     let binder_application = match selected_call_binder_application(
         rule.function.name(),
         binding,
-        rule.function.contract_interface(),
+        interface,
         caller_state,
         environment,
         Some(&mut *budget),
@@ -2719,7 +2730,7 @@ pub(super) fn execute_external_function_rule(
             pointer_result: None,
             name: rule.function.name(),
             interface_name: rule.function.name(),
-            interface: rule.function.contract_interface(),
+            interface,
             storage: Some(&rule.function),
             evidence: None,
             framed_rule: rule
@@ -2854,6 +2865,105 @@ pub(crate) fn prepare_verified_tactic_rule(
     })
 }
 
+/// Instantiate a checked helper's associated type from exactly the selected
+/// permission. Only the family, schema and entry arguments cross this
+/// boundary. The ordinary call engine checks the input and moves the actual
+/// instance, just as for a concretely typed guard exchange.
+fn instantiate_dependent_transfers(
+    interface: &FunctionContractInterface,
+    state: &ExecutionState,
+    environment: &ExecutionEnvironment,
+) -> Result<Option<FunctionContractInterface>, &'static str> {
+    let transfer = match interface.dependent_transfers() {
+        [] => return Ok(None),
+        [transfer] => transfer,
+        _ => return Err("unsupported dependent transfer combination"),
+    };
+    let super::TransferSource::Payload(input) = transfer.source else {
+        return Err("a deposit requires its declaring runtime");
+    };
+    let bindings = &environment
+        .selected_call_binders
+        .as_ref()
+        .ok_or("a projected transfer requires an explicit permission")?
+        .bindings;
+    let source = bindings
+        .get(input)
+        .and_then(ResourceBinder::authority)
+        .and_then(|name| state.resolve_named_authority(name))
+        .ok_or("a projected transfer requires the selected owned permission")?;
+    let description = match source.resource() {
+        Resource::MutexLive(live) => state
+            .mutex_ledger
+            .as_ref()
+            .and_then(|ledger| ledger.protected_type(&live.mutex)),
+        Resource::MutexUse(usage) => usage.protected.as_ref(),
+        _ => return Err("the selected authority carries no protected type"),
+    };
+    let Some(description) = description else {
+        if bindings.instance(transfer.identity).is_some() {
+            return Err("an opaque or empty permission has no separately named state");
+        }
+        return Ok(None);
+    };
+    if bindings.instance(transfer.identity).is_none() {
+        return Err("the selected permission requires a named state transfer");
+    }
+    if !description.resource_arguments().is_empty() {
+        return Err("an associated payload cannot contain reference parameters");
+    }
+    let mut arguments = Vec::with_capacity(description.arguments().len());
+    let mut types = Vec::with_capacity(description.arguments().len());
+    for value in description.arguments() {
+        let value = value
+            .as_program_value()
+            .ok_or("expected a captured C resource argument")?;
+        types.push(value.program_type());
+        arguments.push(ProgramExpression::value(value.clone()));
+    }
+    let resource = ResourceSpec::composite(
+        ResourceAccessMode::Own,
+        description.family().into(),
+        arguments,
+        types,
+    );
+    let ty = super::ResourceTypeSpec {
+        resource: Box::new(resource.clone()),
+        schema: description.schema().clone(),
+    };
+    let mut projected = interface.clone();
+    projected.dependent_transfers = Default::default();
+    for clause in projected
+        .resource_requires
+        .iter_mut()
+        .chain(projected.resource_ensures.iter_mut())
+    {
+        if clause.binding_identity() == Some(input) {
+            clause.associate_payload(&ty)?;
+        }
+    }
+    let spec = ResourceSpec::instance(
+        transfer.identity,
+        transfer.name.clone(),
+        description.schema().clone(),
+        resource,
+        transfer.role,
+        if transfer.role == ResourceTransferRole::Produce {
+            ResourceStateSource::Post
+        } else {
+            ResourceStateSource::Entry
+        },
+    )
+    .map_err(|_| "invalid associated resource type")?;
+    match transfer.role {
+        ResourceTransferRole::Consume => projected.resource_requires.push(spec),
+        ResourceTransferRole::Produce => projected.resource_ensures.push(spec),
+        _ => return Err("a payload must follow the guard's transfer"),
+    }
+    projected.resource_transfer_rule = Arc::new(SummaryResourceTransferRule::compile(&projected));
+    Ok(Some(projected))
+}
+
 fn execute_verified_function_rule(
     caller_state: &ExecutionState,
     rule: &VerifiedFunctionRule,
@@ -2867,10 +2977,21 @@ fn execute_verified_function_rule(
     // A call step's binder map names exactly this call.
     // Resolve omitted inputs by the same unique-instance rule for C calls
     // and statement-free tactic applications.
+    let projected = match instantiate_dependent_transfers(
+        rule.function.contract_interface(),
+        caller_state,
+        environment,
+    ) {
+        Ok(projected) => projected,
+        Err(reason) => return Ok(vec![resource_call_failure(reason)]),
+    };
+    let interface = projected
+        .as_ref()
+        .unwrap_or_else(|| rule.function.contract_interface());
     let binder_application = match selected_call_binder_application(
         rule.function.name(),
         None,
-        rule.function.contract_interface(),
+        interface,
         caller_state,
         environment,
         Some(&mut *budget),
@@ -2885,7 +3006,7 @@ fn execute_verified_function_rule(
             pointer_result: rule.pointer_result.as_deref(),
             name: rule.function.name(),
             interface_name: rule.function.name(),
-            interface: rule.function.contract_interface(),
+            interface,
             storage: Some(&rule.function),
             evidence: Some(&rule.function),
             framed_rule: Some(FramedCallRule::Verified { _rule: rule }),
@@ -3005,7 +3126,13 @@ fn selected_call_binder_application(
             Some(binding) => matches!(&transport.target, CallBinderTarget::ReferenceBinding(target) if target == binding),
             None => transport.names_call_to(function_name),
         })
-        .map(|transport| transport.bindings.clone());
+        .map(|transport| {
+            if binding.is_none() && interface.proof_parameters().is_empty() {
+                interface.explicit_call_bindings(function_name, transport, true).cloned()
+            } else {
+                Ok(transport.bindings.clone())
+            }
+        }).transpose()?;
     // Only the binders required at entry are checked here; a `produces`
     // binder has no instance to check until the call returns.
     let parameters = interface
@@ -4865,6 +4992,7 @@ fn execute_verified_function_applications_with_suspension(
             "verified call return resource evaluation",
         );
         let ContractReturnResources {
+            produced_authorities,
             output_resources,
             return_resources,
             escrow_boundary,
@@ -5857,42 +5985,39 @@ fn execute_verified_function_applications_with_suspension(
         }
         // A callee's proof names are scoped to that call. Its checked return
         // restores the caller's names against the recovered occurrences below.
-        return_state.named_mutex_authorities = caller_state.named_mutex_authorities.clone();
+        return_state.named_authorities = caller_state.named_authorities.clone();
         if let Some(bindings) = selected_bindings.as_ref() {
             for resource in interface.resource_ensures() {
-                let Some((formal, binder)) = resource.mutex_authority_binding() else {
+                let Some((formal, binder)) = resource.authority_binding() else {
                     continue;
                 };
+                if resource.family() == ResourceFamily::Memory
+                    && bindings.authority(formal).is_none()
+                {
+                    continue;
+                }
                 if resource.role() == ResourceTransferRole::Produce {
-                    let Some(actual) = bindings.mutex_authority(formal) else {
+                    let Some(actual) = bindings.authority(formal) else {
                         paths.push(resource_call_failure(&format!(
                             "call map omits produced mutex authority binder `{binder}`"
                         )));
                         continue 'arguments;
                     };
-                    let required = match evaluate_function_resource_spec_with_entry(
-                        &entry_contract_state,
-                        &post_state,
-                        resource,
-                        &effective_assumptions,
-                        budget,
-                    )? {
-                        Ok(fact) => fact,
-                        Err(error) => {
-                            paths.push(FunctionPath::new(
-                                FunctionOutcome::RuntimeError(error),
-                                facts,
-                                obligations,
-                            ));
-                            continue 'arguments;
-                        }
+                    let Some(required) = produced_authorities.get(&formal) else {
+                        paths.push(resource_call_failure(
+                            "a named output requires an owned result",
+                        ));
+                        continue 'arguments;
                     };
-                    return_state = match return_state.bind_named_mutex_authority(actual, &required)
-                    {
+                    return_state = match return_state.bind_named_authority(actual, required) {
                         Ok(state) => state,
                         Err(_) => {
                             paths.push(resource_call_failure(
-                                "produced mutex guard has no fresh owned acquisition",
+                                if resource.family() == ResourceFamily::Memory {
+                                    "produced memory has no fresh owned occurrence"
+                                } else {
+                                    "produced mutex guard has no fresh owned acquisition"
+                                },
                             ));
                             continue 'arguments;
                         }
@@ -5902,23 +6027,23 @@ fn execute_verified_function_applications_with_suspension(
                 if resource.role() != ResourceTransferRole::Borrow {
                     continue;
                 }
-                let Some(actual) = bindings.mutex_authority(formal) else {
+                let Some(actual) = bindings.authority(formal) else {
                     paths.push(resource_call_failure(&format!(
                         "call map omits returned mutex authority binder `{binder}`"
                     )));
                     continue 'arguments;
                 };
-                let Some(fact) = caller_state.resolve_named_mutex_authority(actual) else {
+                let Some(fact) = caller_state.resolve_named_authority(actual) else {
                     paths.push(resource_call_failure(&format!(
-                        "Requires owns mutex authority `{binder}`"
+                        "Requires owns authority `{binder}`"
                     )));
                     continue 'arguments;
                 };
-                return_state = match return_state.rebind_named_mutex_authority(actual, fact) {
+                return_state = match return_state.rebind_named_authority(actual, fact) {
                     Ok(rebound) => rebound,
                     Err(_) => {
                         paths.push(resource_call_failure(&format!(
-                            "returned mutex authority `{binder}` does not preserve the selected acquisition or initialization"
+                            "returned authority `{binder}` does not preserve the selected resource"
                         )));
                         continue 'arguments;
                     }
@@ -7002,77 +7127,21 @@ fn prepare_verified_function_call<'a>(
         // The bound instances are clauses of one contract, so they are
         // addressed as one section: an instance whose argument loads a cell
         // a sibling's unmatched body owns reads it through that sibling.
-        if let Err(error) = evaluate_resource_clauses_against_whole_section(
-            &entry_state,
-            &entry_state,
-            &application.parameters,
-            contract_interface.composite_resource_definitions(),
-            &path_assumptions,
-            budget,
-        )? {
+        if application.parameters.iter().any(ResourceSpec::is_instance)
+            && let Err(error) = evaluate_resource_clauses_against_whole_section(
+                &entry_state,
+                &entry_state,
+                &application.parameters,
+                contract_interface.composite_resource_definitions(),
+                &path_assumptions,
+                budget,
+            )?
+        {
             return Ok(Err(FunctionPath::new(
                 FunctionOutcome::RuntimeError(error),
                 arguments_path.facts,
                 argument_obligations,
             )));
-        }
-        for parameter in application.parameters.iter() {
-            let Some((formal, _)) = parameter.mutex_authority_binding() else {
-                continue;
-            };
-            let Some(actual) = application.bindings.mutex_authority(formal) else {
-                continue;
-            };
-            let expected = evaluate_function_resource_spec_with_entry(
-                &entry_state,
-                &entry_state,
-                parameter,
-                &path_assumptions,
-                budget,
-            )?;
-            let error = match expected {
-                Ok(expected)
-                    if caller_state.resolve_named_mutex_authority(actual) == Some(&expected)
-                        || (matches!(expected.resource(), Resource::MutexUse(_))
-                            && caller_state
-                                .resolve_named_mutex_authority(actual)
-                                .is_some_and(|source| {
-                                    match (source.resource(), expected.resource()) {
-                                        (Resource::MutexLive(live), Resource::MutexUse(usage)) => {
-                                            live.mutex == usage.mutex
-                                                && live.epoch.is_some()
-                                                && usage.initialization.is_none_or(|generation| {
-                                                    live.epoch == Some(generation)
-                                                })
-                                        }
-                                        (
-                                            Resource::MutexUse(selected),
-                                            Resource::MutexUse(usage),
-                                        ) => {
-                                            selected.mutex == usage.mutex
-                                                && selected.initialization.is_some()
-                                                && usage.initialization.is_none_or(|generation| {
-                                                    selected.initialization == Some(generation)
-                                                })
-                                        }
-                                        _ => false,
-                                    }
-                                })) =>
-                {
-                    None
-                }
-                Ok(expected) => Some(RuntimeError::MissingResource {
-                    resource: Box::new(expected),
-                }),
-                Err(error) => Some(error),
-            };
-            if let Some(error) = error {
-                return Ok(Err(FunctionPath::new(
-                    FunctionOutcome::RuntimeError(error),
-                    arguments_path.facts,
-                    argument_obligations,
-                )));
-            }
         }
     }
     let mut facts = arguments_path.facts;
@@ -7299,24 +7368,27 @@ fn prepare_verified_function_call<'a>(
             if matches!(parameter.term(), ResourceTerm::MutexUse { .. }) {
                 continue;
             }
-            let Some((formal, binder)) = parameter.mutex_authority_binding() else {
+            let Some((formal, binder)) = parameter.authority_binding() else {
                 continue;
             };
-            let Some(actual) = selected.bindings.mutex_authority(formal) else {
+            let Some(actual) = selected.bindings.authority(formal) else {
+                if parameter.family() == ResourceFamily::Memory {
+                    continue;
+                }
                 return Ok(Err(resource_call_failure(&format!(
                     "call map omits mutex authority binder `{binder}`"
                 ))));
             };
-            let Some(fact) = caller_state.resolve_named_mutex_authority(actual) else {
+            let Some(fact) = caller_state.resolve_named_authority(actual) else {
                 return Ok(Err(resource_call_failure(&format!(
-                    "Requires owns mutex authority `{binder}`"
+                    "Requires owns authority `{binder}`"
                 ))));
             };
-            entry_state = match entry_state.rebind_named_mutex_authority(actual, fact) {
+            entry_state = match entry_state.rebind_named_authority(actual, fact) {
                 Ok(rebound) => rebound,
                 Err(_) => {
                     return Ok(Err(resource_call_failure(&format!(
-                        "transferred mutex authority `{binder}` is not the selected owned occurrence"
+                        "transferred authority `{binder}` is not the selected owned occurrence"
                     ))));
                 }
             };
@@ -8627,6 +8699,56 @@ struct ResourceCallApplication {
     bindings: std::sync::Arc<ResourceBindings>,
 }
 
+impl FunctionContractInterface {
+    /// Resolve a written map against the declaration. An ordinary call may
+    /// leave inputs or outputs for inference. A transition with a written map
+    /// must have every non-optional transfer. Consumption followed by
+    /// production may reuse a name, but two inputs or two outputs may not.
+    pub(super) fn explicit_call_bindings<'a>(
+        &self,
+        name: &str,
+        transport: &'a CallBinderTransport,
+        infer: bool,
+    ) -> Result<&'a std::sync::Arc<ResourceBindings>, &'static str> {
+        if !transport.names_call_to(name)
+            || transport.arity != self.parameters().len()
+            || !transport.type_arguments.is_empty()
+        {
+            return Err("resource map does not select this call");
+        }
+        let mut count = 0;
+        let mut targets = BTreeSet::new();
+        let concrete = self.named_transfers().filter_map(|spec| {
+            spec.binding_identity()
+                .map(|id| (id, spec.role(), spec.family() == ResourceFamily::Memory))
+        });
+        let dependent = self.dependent_transfers().iter().map(|t| {
+            (
+                ResourceBinder::Instance(t.identity),
+                t.role,
+                t.optional || matches!(t.source, super::TransferSource::Payload(_)),
+            )
+        });
+        for (binder, role, optional) in concrete.chain(dependent) {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(actual) = transport.bindings.get(binder) else {
+                if optional || infer {
+                    continue;
+                }
+                return Err("missing required resource binder");
+            };
+            if !targets.insert((role == ResourceTransferRole::Produce, actual)) {
+                return Err("duplicate exclusive resource proof argument");
+            }
+            count += 1;
+        }
+        if count != transport.bindings.len() {
+            return Err("resource map contains an undeclared binder");
+        }
+        Ok(&transport.bindings)
+    }
+}
+
 impl ResourceCallApplication {
     /// The one checked binding of a callee's instance binders to the caller's
     /// instances, whether the proof wrote a direct call map
@@ -8653,8 +8775,8 @@ impl ResourceCallApplication {
                 continue;
             };
             let owned = match actual {
-                ResourceBinder::MutexAuthority(actual) => {
-                    caller_state.resolve_named_mutex_authority(actual).is_some()
+                ResourceBinder::Authority(actual) => {
+                    caller_state.resolve_named_authority(actual).is_some()
                 }
                 ResourceBinder::Instance(actual) => {
                     caller_state.owned_resource_instance(actual).is_some()
@@ -14480,35 +14602,49 @@ fn prepare_contract_resource_transfer_unexplained(
             checked.fact = canonical;
         }
     }
-    // Keep a named mutex-use requirement tied to the exact caller occurrence
-    // selected by its call map. The ordinary planner may choose an anonymous
-    // use by address, but a written alias must never be silently redirected.
+    // Match authority names to the facts from the complete entry section.
+    // In particular a named range can depend on an unnamed pointer cell.
+    // A use may also be derived from a selected lifetime or retained share.
     for checked in &mut checked_required_resources {
         let Some(index) = checked.section_index else {
             continue;
         };
-        let Some(spec) = interface.resource_requires().get(index) else {
+        let Some((formal, _)) = interface.resource_requires()[index].authority_binding() else {
             continue;
         };
-        let Some((formal, _)) = spec.mutex_authority_binding() else {
-            continue;
-        };
-        if !matches!(checked.fact.resource(), Resource::MutexUse(_)) {
-            continue;
-        }
         let Some(actual) = callee_state
             .resource_bindings
             .as_ref()
-            .and_then(|bindings| bindings.mutex_authority(formal))
+            .and_then(|bindings| bindings.authority(formal))
         else {
             continue;
         };
-        let Some(source) = caller_state.resolve_named_mutex_authority(actual) else {
-            return Ok(Err(RuntimeError::MissingResource {
-                resource: Box::new(checked.fact.clone()),
-            }));
+        let missing = || RuntimeError::MissingResource {
+            resource: Box::new(checked.fact.clone()),
         };
-        checked.selected_mutex_source = Some(std::sync::Arc::new((actual, source.clone())));
+        let Some(source) = caller_state.resolve_named_authority(actual) else {
+            return Ok(Err(missing()));
+        };
+        if let Resource::MutexUse(usage) = checked.fact.resource() {
+            let initialization = match source.resource() {
+                Resource::MutexLive(live) if live.mutex == usage.mutex => live.epoch,
+                Resource::MutexUse(selected) if selected.mutex == usage.mutex => {
+                    selected.initialization
+                }
+                _ => None,
+            };
+            if source != &checked.fact
+                && (initialization.is_none()
+                    || usage
+                        .initialization
+                        .is_some_and(|generation| initialization != Some(generation)))
+            {
+                return Ok(Err(missing()));
+            }
+            checked.selected_mutex_source = Some(Arc::new((actual, source.clone())));
+        } else if source != &checked.fact {
+            return Ok(Err(missing()));
+        }
     }
     let helper_contract = match super::mutexes::helper_contracts::classify(interface) {
         Ok(contract) => contract,
@@ -16582,7 +16718,17 @@ fn evaluate_contract_return_resources(
     }
     let mut ensured_views = Vec::new();
     let mut output_borrow_sources = BTreeMap::new();
+    let mut produced_authorities = BTreeMap::new();
     for occurrence in &evaluated.occurrences {
+        if let Some(index) = occurrence.clause {
+            let spec = &interface.resource_ensures()[index];
+            if spec.role() == ResourceTransferRole::Produce
+                && let Some((id, _)) = spec.authority_binding()
+                && let Some(fact) = ensured_resources.owned_fact_for_occurrence(occurrence.source)
+            {
+                produced_authorities.insert(id, fact.clone());
+            }
+        }
         let borrow_source = occurrence.clause.and_then(|index| {
             interface.resource_ensures()[index]
                 .view_source
@@ -16778,6 +16924,7 @@ fn evaluate_contract_return_resources(
             );
     }
     Ok(Ok(ContractReturnResources {
+        produced_authorities,
         output_resources: evaluated.resources,
         return_resources,
         escrow_boundary,
@@ -16789,6 +16936,8 @@ fn evaluate_contract_return_resources(
 
 /// The outputs of a contract's return-resource evaluation.
 pub(crate) struct ContractReturnResources {
+    /// A produced name selects the owned occurrence of its checked clause.
+    produced_authorities: BTreeMap<AuthorityId, ResourceFact>,
     /// The explicit output delta, without the caller's unrelated frame.
     returned_entry_partition: Option<mixed_return_resources::ReturnedEntryPartition>,
     pub(crate) output_resources: ResourceContext,
@@ -25266,6 +25415,7 @@ fn function_outcome_from_body_with_resource_transfer(
     }
     let mut transfer = transfer.clone();
     let ContractReturnResources {
+        produced_authorities: _,
         output_resources,
         return_resources,
         escrow_boundary,
@@ -25366,7 +25516,7 @@ fn function_outcome_from_body_with_resource_transfer(
     return_state.mutex_ledger = state.mutex_ledger.clone();
     return_state.mutex_input_reservations = state.mutex_input_reservations.clone();
     return_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
-    return_state.named_mutex_authorities = state.named_mutex_authorities.clone();
+    return_state.named_authorities = state.named_authorities.clone();
     return_state.population_access = state.population_access.clone();
     return_state.observed_population_families = state.observed_population_families;
     return_state.restore_population_creation_after_call(
@@ -26401,7 +26551,7 @@ pub(super) fn function_outcome_from_body(
             caller_state.mutex_ledger = state.mutex_ledger.clone();
             caller_state.mutex_input_reservations = state.mutex_input_reservations.clone();
             caller_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
-            caller_state.named_mutex_authorities = state.named_mutex_authorities.clone();
+            caller_state.named_authorities = state.named_authorities.clone();
         };
         if returned.is_none() {
             restore_ledgers(&mut caller_state);
