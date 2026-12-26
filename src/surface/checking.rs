@@ -100,7 +100,7 @@ fn returned_range_left_uninitialized(
     definitions: &[crate::kernel::CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
-    let segments = match resource {
+    let segments = match resource.without_name() {
         ResourceClause::OwnMemory(segment) => std::slice::from_ref(segment),
         ResourceClause::MemoryAggregate { segments, .. } => segments.as_slice(),
         _ => return None,
@@ -239,8 +239,14 @@ pub(super) fn prove_ensure_resource<'e>(
             ));
         }
         // A borrowed resource is returned as it was lent: its clause is read at
-        // entry, where address expressions still see the caller's values.
-        let clause_state = if borrowed && !matches!(resource, ResourceClause::Named { .. }) {
+        // entry, where address expressions still see the caller's values. A
+        // name does not change that for memory. A named instance is found by
+        // its identity at exit.
+        let reads_places_at_exit = matches!(
+            resource,
+            ResourceClause::Named { resource, .. } if !resource.names_memory()
+        );
+        let clause_state = if borrowed && !reads_places_at_exit {
             pre_state
         } else {
             post_state
@@ -367,12 +373,7 @@ pub(super) fn prove_ensure_resource<'e>(
                     .satisfies_fact(expected, &assumptions)
             })
             .expect("resource ensure has an unsatisfied fact");
-        if matches!(
-            resource,
-            ResourceClause::OwnMemory(_)
-                | ResourceClause::ViewMemory(_)
-                | ResourceClause::MemoryAggregate { .. }
-        ) {
+        if resource.without_name().names_memory() {
             requirement = Some(render_resource_fact_diagnostic(expected, parameter_binding));
         }
         Err(ClickError::new(format!(

@@ -2987,8 +2987,34 @@ and returns the other with its owner.
 `push_into` mutates a by-value vector parameter. The entry value
 remains available as `old(v)` in the proof. `twice<C: Copy>` can push
 the same element twice, including a zero-sized `Marker`. An unconstrained
-`T` requires its owner on each push. Borrowing a backing slice, iteration
-and arbitrary element layouts remain outside this interface.
+`T` requires its owner on each push.
+
+### Iterating over borrowed elements
+
+For a generic element `T` or a nested owner such as `Option<Box<T>>`,
+`v.iter()` lends shared references and `v.iter_mut()` lends exclusive
+references. Each `next()` returns `None` when no elements remain.
+Otherwise it returns `Some` and decreases the remaining count by one.
+The [library contracts](library/index.md#borrowed-vector-iteration)
+describe the cursor and the permissions delivered with each result.
+
+In the [Rust example](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.rs),
+`occupied` reads an option through a shared reference. In `exchange`, two
+mutable references remain usable after `drop(it)`. The
+[proof](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.click)
+opens the two item resources, swaps the slots and closes both resources.
+The vector regains its owner after the last outstanding loan expires.
+The mutable range contract preserves length and leaves the final element
+values unspecified. The verifier can use the remaining count at the
+call's effect. Carrying that count to the next call can fail, even when
+proving that a second call on a one-element vector returns `None`.
+
+Loan tracking also follows local moves, construction and extraction of
+an `Option` containing a reference. In `wrapped`, extracting the reference
+and calling `take` updates the original indexed slot. Returning an iterator
+or a loan packaged inside an enum from a user function is unsupported.
+This interface covers explicit `next()` calls. Integer slice loops use
+the separate slice iterator support.
 
 ### Returning a borrowed element
 

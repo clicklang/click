@@ -453,42 +453,49 @@ pub(super) fn expand_generic_resources(
     });
     let mut fresh = 0;
     let mut free = BTreeSet::new();
-    let mut instances = blocks
-        .iter()
-        .map(|(name, block)| {
-            if !block.traits.is_empty() {
-                requirements
-                    .scopes
-                    .insert(name.clone(), block.traits.clone());
-            }
-            // A C ABI needs concrete types. Check each selected signature
-            // and body as an ordinary named contract, never an abstract ABI.
-            if block.signature_end.is_some() {
-                return (name.clone(), BTreeSet::new());
-            }
-            let mut own = block.names.clone();
-            if let (Some(parser), Some(occupied)) = (&click, &occupied) {
-                for arg in &mut own {
-                    if parser.resource_datatype_arity(arg).is_some() {
-                        loop {
-                            fresh += 1;
-                            let candidate = format!("__click_type_{fresh}");
-                            if parser.resource_datatype_arity(&candidate).is_none()
-                                && !occupied.contains(candidate.as_str())
-                            {
-                                *arg = candidate;
-                                break;
+    let mut instances =
+        blocks
+            .iter()
+            .map(|(name, block)| {
+                if !block.traits.is_empty() {
+                    requirements
+                        .scopes
+                        .insert(name.clone(), block.traits.clone());
+                }
+                // A C ABI needs concrete types. Check each selected signature
+                // and body as an ordinary named contract, never an abstract ABI.
+                // The Rust catalog also depends on compiler-supplied layouts
+                // (e.g. Option<&T>). Only the imported applications have one.
+                let catalog = rust
+                    && source[block.start].1.origin.as_ref().is_some_and(|origin| {
+                        origin.filename.as_ref() == "catalog.interface.click"
+                    });
+                if block.signature_end.is_some() || catalog {
+                    return (name.clone(), BTreeSet::new());
+                }
+                let mut own = block.names.clone();
+                if let (Some(parser), Some(occupied)) = (&click, &occupied) {
+                    for arg in &mut own {
+                        if parser.resource_datatype_arity(arg).is_some() {
+                            loop {
+                                fresh += 1;
+                                let candidate = format!("__click_type_{fresh}");
+                                if parser.resource_datatype_arity(&candidate).is_none()
+                                    && !occupied.contains(candidate.as_str())
+                                {
+                                    *arg = candidate;
+                                    break;
+                                }
                             }
                         }
+                        free.insert(arg.clone());
                     }
-                    free.insert(arg.clone());
                 }
-            }
-            let mut arguments = BTreeSet::from([own]);
-            arguments.extend(object_instances.get(name).into_iter().flatten().cloned());
-            (name.clone(), arguments)
-        })
-        .collect::<BTreeMap<_, _>>();
+                let mut arguments = BTreeSet::from([own]);
+                arguments.extend(object_instances.get(name).into_iter().flatten().cloned());
+                (name.clone(), arguments)
+            })
+            .collect::<BTreeMap<_, _>>();
     let starts = blocks
         .iter()
         .map(|(name, block)| (block.start, (name, block)))

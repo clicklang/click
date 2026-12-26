@@ -497,7 +497,16 @@ fn library_module_path(identity: &str) -> String {
 /// `uint32` is to the kernel: each has no definition, only the library's
 /// bodyless functions over it and the axioms relating them. Only a library
 /// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type", "any", "Representation"];
+pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &[
+    "Vec",
+    "SliceRef",
+    "SliceMut",
+    "Iter",
+    "IterMut",
+    "type",
+    "any",
+    "Representation",
+];
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -2520,6 +2529,25 @@ pub enum ResourceClause {
     /// base[..]; } }` in a resource body: iterated guarded ownership. Only a
     /// resource body may contain one; see `lowering/iterated_lowering.rs`.
     Iterated(Box<IteratedResourceClause>),
+}
+
+impl ResourceClause {
+    /// The clause a proof name is written on, or the clause itself. A name
+    /// changes how proofs refer to a resource, never what the clause promises.
+    pub(in crate::surface) fn without_name(&self) -> &Self {
+        match self {
+            Self::Named { resource, .. } => resource,
+            _ => self,
+        }
+    }
+
+    /// Whether this clause states memory directly.
+    pub(in crate::surface) fn names_memory(&self) -> bool {
+        matches!(
+            self,
+            Self::OwnMemory(_) | Self::ViewMemory(_) | Self::MemoryAggregate { .. }
+        )
+    }
 }
 
 struct AuthorityAnchor<'a> {
