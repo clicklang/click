@@ -3,12 +3,13 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::PureFactContext;
 use crate::kernel::primitives::{
     Address, AlgebraicValue, InstanceId, IntegerTerm, ResourceFieldSchema, ResourceFieldType,
     ResourceInstance, SymbolicMemory, Variable,
 };
+use crate::kernel::proof::PureFactStore;
 use crate::kernel::test_terms as t;
+use crate::kernel::{Proposition, PureFactContext};
 
 const SIZES: [u64; 4] = [16, 64, 256, 1024];
 
@@ -401,4 +402,47 @@ fn closing_a_body_compares_its_own_pieces_only() {
         samples.windows(2).all(|pair| pair[1] <= pair[0] * 5),
         "closing a body must be near linear in its pieces: {samples:?}"
     );
+}
+
+/// A held resource still contains a part of it after a write elsewhere, and
+/// not once its own body was written, even when it got the same pieces back.
+/// Neither answer visits another resource.
+#[test]
+fn a_part_of_a_held_resource_is_followed_until_its_body_is_written() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let part = folded(900_000);
+    let contained = |state: &ExecutionState| {
+        let described = state.description();
+        let named =
+            |resource: &Resource| resource.with_moment(Some(described.moment_of(resource, true)));
+        Proposition::ResourceContains {
+            parent: Box::new(named(&folded(1))),
+            child: Box::new(named(&part)),
+        }
+    };
+    let own = ResourceFact::own_memory(t::int32_literal_range(
+        Address::symbolic(Variable(930_000)),
+        0,
+        1,
+    ));
+    let (mut kept, mut lost) = (Vec::new(), Vec::new());
+    for beside in SIZES {
+        let held = holding(folded, beside);
+        let facts = PureFactStore::default().with_fact(contained(&held));
+        let measure = |state: &ExecutionState, expected: bool| {
+            let goal = contained(state);
+            assert!(!facts.contains(&goal));
+            let (carried, work) = crate::instrumentation::measure_deterministic_work(|| {
+                facts.with_containments_in_held_owners(&goal, state)
+            });
+            assert_eq!(carried.contains(&goal), expected);
+            work
+        };
+        kept.push(measure(&write(&held, 0), true));
+        let pieces = std::slice::from_ref(&own);
+        let (reopened, _) = write_in_open_body(&held, pieces, pieces);
+        lost.push(measure(&reopened, false));
+    }
+    assert_logarithmic("following a part", &kept);
+    assert_logarithmic("refusing a part", &lost);
 }

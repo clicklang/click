@@ -32,13 +32,33 @@ use crate::kernel::population_access::PopulationAccess;
 use crate::persistent::PersistentMap;
 use std::sync::Arc;
 
+/// How long a resource has covered the same bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Stretch {
+    /// The state it has covered them since, which descriptions name.
+    first: ResourceMoment,
+    /// The state its own body has not been written since. Later than `first`
+    /// when a `with` scope wrote the body and gave back the same pieces: a part
+    /// of the resource can have changed there, though the whole did not.
+    unwritten: ResourceMoment,
+}
+
+impl Stretch {
+    fn starting_at(now: &ResourceMoment) -> Self {
+        Self {
+            first: now.clone(),
+            unwritten: now.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(in crate::kernel) struct HeldSince {
     /// The first state of every occurrence in `seen` that `produced` does not
     /// list.
-    base: ResourceMoment,
+    base: Stretch,
     /// The first states of the occurrences folded or produced since.
-    produced: PersistentMap<ResourceOccurrenceId, ResourceMoment>,
+    produced: PersistentMap<ResourceOccurrenceId, Stretch>,
     /// What the state held when the record was last extended.
     seen: ResourceContext,
     /// The memory and point the record was last extended to. A proof-only view
@@ -74,7 +94,7 @@ impl HeldSince {
             open: PersistentMap::default(),
             withheld: None,
             opened: PersistentMap::default(),
-            base: base.clone(),
+            base: Stretch::starting_at(&base),
         };
         started.see_scopes(&state.population_access, &base);
         started
@@ -93,19 +113,19 @@ impl HeldSince {
     /// The first state of the stretch `resource` has been held for. A
     /// constant number of indexed lookups per enclosing loop.
     fn first_state(&self, resource: &Resource) -> Option<&ResourceMoment> {
-        self.first_state_in(resource, &self.written)
+        Some(&self.stretch(resource)?.first)
     }
 
-    /// As `first_state`, where memory is now `written`: a loop's body changes
+    fn stretch(&self, resource: &Resource) -> Option<&Stretch> {
+        self.stretch_in(resource, &self.written)
+    }
+
+    /// As `stretch`, where memory is now `written`: a loop's body changes
     /// it while the enclosing frame's record stays as it was.
-    fn first_state_in(
-        &self,
-        resource: &Resource,
-        written: &SharedMemory,
-    ) -> Option<&ResourceMoment> {
+    fn stretch_in(&self, resource: &Resource, written: &SharedMemory) -> Option<&Stretch> {
         crate::instrumentation::record_deterministic_work(1);
         let Some(occurrence) = self.seen.holding_occurrence(resource) else {
-            return self.withheld.as_ref()?.first_state_in(resource, written);
+            return self.withheld.as_ref()?.stretch_in(resource, written);
         };
         // The body of an open member can have been written. One opened from a
         // view cannot.
@@ -129,7 +149,7 @@ impl HeldSince {
             if self.first_state(&member).is_none()
                 && let Some(occurrence) = self.seen.holding_occurrence(&member)
             {
-                self.produced.insert(occurrence, now.clone());
+                self.produced.insert(occurrence, Stretch::starting_at(now));
             }
             self.open.remove(&member);
         }
@@ -180,16 +200,19 @@ impl HeldSince {
             else {
                 continue;
             };
-            let first = same_memory
-                .then(|| self.first_state(resource).cloned())
+            let stretch = same_memory
+                .then(|| self.stretch(resource).cloned())
                 .flatten();
-            started.push((occurrence, first.unwrap_or_else(|| now.clone())));
+            started.push((
+                occurrence,
+                stretch.unwrap_or_else(|| Stretch::starting_at(now)),
+            ));
         }
         for occurrence in ended {
             self.produced.remove(&occurrence);
         }
-        for (occurrence, first) in started {
-            self.produced.insert(occurrence, first);
+        for (occurrence, stretch) in started {
+            self.produced.insert(occurrence, stretch);
         }
         self.seen = resources.clone();
     }
@@ -199,8 +222,8 @@ impl HeldSince {
 #[derive(Clone)]
 pub(in crate::kernel) struct ExposedBody {
     head: Resource,
-    /// The first state of the stretch the member was held folded for.
-    first: ResourceMoment,
+    /// The stretch the member was held folded for.
+    stretch: Stretch,
     /// Each exposed piece, with the first state of its own stretch.
     pieces: Arc<[(ResourceOccurrenceId, Resource, Option<ResourceMoment>)]>,
 }
@@ -310,6 +333,30 @@ impl StateDescription {
             while_held,
             ..first.unwrap_or(&self.current).clone()
         }
+    }
+
+    /// `part`, described in this state, as the state `holder`'s body has not
+    /// been written since describes it. `None` when `holder` has not been held
+    /// folded since then, or when either reads its extent from a cell it does
+    /// not own.
+    pub(in crate::kernel) fn part_since_unwritten(
+        &self,
+        holder: &Resource,
+        part: &Resource,
+    ) -> Option<Resource> {
+        let described = holder.moment()?;
+        let now = part.moment()?;
+        let stretch = self.held.as_ref()?.stretch(&holder.undescribed())?;
+        (described.while_held
+            && now.while_held
+            && now.memory == self.current.memory
+            && described.memory == stretch.first.memory)
+            .then(|| {
+                part.with_moment(Some(ResourceMoment {
+                    while_held: true,
+                    ..stretch.unwritten.clone()
+                }))
+            })
     }
 
     /// Whether `resource`, described in `moment`, covers what it covers in
@@ -613,7 +660,7 @@ impl ExecutionState {
             name: name.to_owned(),
             arguments: arguments.clone(),
         };
-        let first = before.held_since_here().first_state(&head)?.clone();
+        let stretch = before.held_since_here().stretch(&head)?.clone();
         let opened = self.held_since_here();
         let pieces = before
             .resources()
@@ -628,7 +675,7 @@ impl ExecutionState {
             .collect::<Option<Arc<[_]>>>()?;
         Some(ExposedBody {
             head,
-            first,
+            stretch,
             pieces,
         })
     }
@@ -638,7 +685,8 @@ impl ExecutionState {
     /// or a resource that owns every cell its footprint is read from and was
     /// held folded throughout. So when exactly the exposed pieces went back,
     /// the member covers what it did before the opening, whatever was written
-    /// meanwhile, and its stretch goes on. The cost is the pieces.
+    /// meanwhile, and its stretch goes on. A part named through a cell written
+    /// there may have moved. The cost is the pieces.
     pub(in crate::kernel) fn resume_held_since(
         &mut self,
         exposed: &ExposedBody,
@@ -704,7 +752,12 @@ impl ExecutionState {
         let Some(occurrence) = record.seen.holding_occurrence(&exposed.head) else {
             return;
         };
-        record.produced.insert(occurrence, exposed.first.clone());
+        let mut stretch = exposed.stretch.clone();
+        // An open member has no first state once its body can have been written.
+        if held.first_state(&exposed.head).is_none() {
+            stretch.unwritten = record.here.clone();
+        }
+        record.produced.insert(occurrence, stretch);
         self.held_since = Some(Arc::new(record));
     }
 
@@ -786,9 +839,18 @@ impl ExecutionState {
                 let Some(resource) = first.seen.resource_of_occurrence(occurrence) else {
                     continue;
                 };
-                if first.first_state(resource) != arm.first_state(resource) {
-                    joined.produced.insert(occurrence, now.clone());
+                let held = joined.stretch(resource);
+                let arm = arm.stretch(resource);
+                if held == arm {
+                    continue;
                 }
+                let mut stretch = Stretch::starting_at(&now);
+                if let (Some(held), Some(arm)) = (held, arm)
+                    && held.first == arm.first
+                {
+                    stretch.first = held.first.clone();
+                }
+                joined.produced.insert(occurrence, stretch);
             }
         }
         // An interface join installs what this state holds later, so the next
@@ -858,16 +920,16 @@ impl ExecutionState {
 fn declared_first_states(
     body: &ExecutionState,
     record: &HeldSince,
-) -> PersistentMap<ResourceOccurrenceId, ResourceMoment> {
+) -> PersistentMap<ResourceOccurrenceId, Stretch> {
     let mut first = PersistentMap::default();
     for fact in body.resources().facts() {
         crate::instrumentation::record_deterministic_work(1);
         if let ResourceFact::Own(resource @ (Resource::Composite { .. } | Resource::Instance(_)), _) =
             fact
             && let Some((occurrence, _)) = body.resources().unique_owned_occurrence_for_fact(fact)
-            && let Some(moment) = record.first_state(resource)
+            && let Some(stretch) = record.stretch(resource)
         {
-            first.insert(occurrence, moment.clone());
+            first.insert(occurrence, stretch.clone());
         }
     }
     first
