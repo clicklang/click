@@ -3289,3 +3289,4 @@ generated in resource bodies. Speed not measured.
 - 19:56 (real, 12-26): 394 also passes gate/Clippy on eb3275631c (local 073db07295); open from cac29563f5 on yes. Lane 21 drafts 396 locally to learn what depends on it.
 - 19:57 (real, 12-26): 391 extra form (on master): x tied to two freed blocks by equalities, search stops at the first even if x is outside it; blocks #7710; lane 23 to include if small. 391+#7710 merge otherwise fine in dev build.
 - 20:01 (real, 12-26): 383 if form ae9fefc00f opened as PR #8055 (standing approval).
+- 20:03 (real, 12-26): 392 cJSON 33/33. READY on user's yes.
