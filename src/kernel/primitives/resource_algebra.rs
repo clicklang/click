@@ -2158,6 +2158,37 @@ impl ResourceContext {
             .collect()
     }
 
+    /// Whether a held occurrence of `fact` is a member of the partition in its
+    /// own right, not a projection of another member. Inspects one occurrence.
+    pub(in crate::kernel) fn is_independent_member(&self, fact: &ResourceFact) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.first_exact_entry(fact).is_some_and(|entry| {
+            !self.storage.supported_by.contains_key(&entry)
+                && !self
+                    .storage
+                    .support_occurrence_by_projection
+                    .contains_key(&entry)
+        })
+    }
+
+    /// The held owner whose body a viewed fact was projected from, by the
+    /// recorded support of one occurrence. The body may also view memory the
+    /// owner does not hold, so this names a candidate and proves no containment.
+    pub(in crate::kernel) fn owner_projecting_view(
+        &self,
+        view: &ResourceFact,
+    ) -> Option<&ResourceFact> {
+        crate::instrumentation::record_deterministic_work(1);
+        let entry = self.first_exact_entry(view)?;
+        let occurrence = self.storage.support_occurrence_by_projection.get(&entry)?;
+        let owner = self.fact(*self.storage.entry_by_occurrence.get(occurrence)?);
+        owner.is_own().then_some(owner)
+    }
+
+    fn first_exact_entry(&self, fact: &ResourceFact) -> Option<ResourceEntryId> {
+        self.storage.index.exact.get(fact)?.iter().next().copied()
+    }
+
     /// The owned memory member that is exactly `range`, by its spatial key:
     /// how a range whose bounds are not constants, such as a whole object
     /// of abstract size, is found as a member of the partition.
@@ -5840,19 +5871,34 @@ impl ResourceContext {
                     })
             });
         }
-        let Some(left_positions) = self.direct_match_candidate_positions(&left_view) else {
+        // A side usually names its member exactly. Ask those entries before the
+        // rest of the bucket, which holds every member of the side's shape or
+        // block, them included.
+        fn members<'a>(
+            exact: Option<&'a ResourceEntryIds>,
+            bucket: &'a ResourceEntryIds,
+        ) -> impl Iterator<Item = ResourceEntryId> + 'a {
+            exact
+                .into_iter()
+                .flat_map(ResourceEntryIds::iter)
+                .chain(bucket.iter())
+                .copied()
+        }
+        let by_resource = &self.storage.index.by_resource;
+        let (exact_left, exact_right) = (by_resource.get(left), by_resource.get(right));
+        let Some(left_bucket) = self.direct_match_candidate_positions(&left_view) else {
             return false;
         };
-        let Some(right_positions) = self.direct_match_candidate_positions(&right_view) else {
+        let Some(right_bucket) = self.direct_match_candidate_positions(&right_view) else {
             return false;
         };
-        left_positions.iter().any(|left_entry| {
-            self.fact(*left_entry).is_own()
-                && resource_fact_entails(self.fact(*left_entry), &left_view, assumptions)
-                && right_positions.iter().any(|right_entry| {
+        members(exact_left, left_bucket).any(|left_entry| {
+            self.fact(left_entry).is_own()
+                && resource_fact_entails(self.fact(left_entry), &left_view, assumptions)
+                && members(exact_right, right_bucket).any(|right_entry| {
                     left_entry != right_entry
-                        && self.fact(*right_entry).is_own()
-                        && resource_fact_entails(self.fact(*right_entry), &right_view, assumptions)
+                        && self.fact(right_entry).is_own()
+                        && resource_fact_entails(self.fact(right_entry), &right_view, assumptions)
                 })
         })
     }
