@@ -135,6 +135,8 @@ is refused in the same way.
 
 A known equality ties a pointer to the freed block as well: the result of a
 call whose contract ensures `result == x`, a parameter with `requires r == p`,
+a pointer that the path found `== p` in a condition
+(`mdtests/a_pointer_a_comparison_found_equal_to_a_freed_one_is_not_usable.md`),
 or a pointer equal to a place inside the block. The equality can be learned
 before or after the free
 (`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). The block's end
