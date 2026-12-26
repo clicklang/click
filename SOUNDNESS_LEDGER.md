@@ -3045,3 +3045,4 @@ generated in resource bodies. Speed not measured.
 - 07:28 (real, 12-26): 322 head 26496466a7 on 1682ba26c5: rbtree ok, call cost flat; full run started, not final. For lane 20 then: structural_holder/UnheldIndex, protects_only_views_of.
 - 07:42 (real, 12-26): #8024 merged. #8019 new head f7db449c20 (+493/-154, exit cost fixed), pushed; auto-merge when lane 19 + lane 14 audits clean. #8015 cJSON 33/33. ASKED USER 07:31 four items: 350, 370, #7992 B, 375.
 - 07:43 (real, 12-26): #8015 audits exit 0 (1 + 129 items; lane 7 saw 128 on same master, asked lane 20). 13's 7565cb92fc: 0 false in ~1,000 (lane 20).
+- 07:55 (real, 12-26): #8015 all checks clean (129th item from fa76aa1f31 on master). 372 now c19359d2b5 on 370=33c9f16d86 on 66dee714e9, gate running. #7710 own exit cost being fixed (14).
