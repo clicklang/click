@@ -3025,3 +3025,4 @@ generated in resource bodies. Speed not measured.
 - 05:45 (real, 12-26): leaks READY d08a22de6c (gate ok on master 724b83d924). 370 back to 75d92777fc source; 995a117a36 withdrawn (broke parse_buffer mdtest). #7710 on top is still +1,797/-281; 25 false tests accepted without it, one 'result==7' for return 1.
 - 05:45 (real, 12-26): ASKED USER (05:45): five = leaks d08a22de6c, 7942 repair 3a8c09e635 (if audits+speed pass), memcpy 78de321289, cJSON 693d00ee07, slow tests+clippy. 350 head f459de5085 gate/audits ok; lanes 26,1 next; idiom prototype building. #7992 B = ed6efe520 local.
 - 05:50 (real, 12-26): #8014 (376) merged. 370 head 904f8d1da7 (gate running).
+- 05:55 (real, 12-26): slow tests+clippy READY f7d4d1c5d1. 7942 repair: audits+work clean, new head coming (own borrow fix). Lane 7's 'Clippy clean' had an -A exception; right: cargo clippy --all-targets -- -D warnings.
