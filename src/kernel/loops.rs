@@ -5537,6 +5537,18 @@ pub(crate) fn restore_loop_exit_state(
     if loses_written_claim_of(body, &state, assumptions) {
         state = state.with_same_bytes(SymbolicMemory::distrusting_written_claims);
     }
+    // The body may hold what it was lent under another name, as a call of
+    // `p + 2` returns it.
+    if let Some(exchanged) = state.resources().changed_facts_since(body) {
+        let resources = state.resources().clone();
+        let resources = resources
+            .with_pieces_joined_beside(exchanged.iter(), assumptions)
+            .restated_as(body, exchanged.iter(), assumptions)
+            .claiming_where(exchanged.iter(), |range| {
+                crate::kernel::held_range_is_written(&state, range, assumptions)
+            });
+        state = state.with_resource_context(resources);
+    }
     state.leave_loop_held_since();
     if state.resources() == body {
         return state.with_resource_context(frame.clone());

@@ -496,8 +496,15 @@ fn a_join_compares_only_the_clauses_an_arm_changed() {
                 let common = state.resources().clone();
                 let common = common.without_claims_only_of(state.resources(), other.resources());
                 let joined = state.clone().with_resource_context(common);
-                assert_eq!(held_range_is_written(&joined, &first, &assumptions), claimed);
-                assert!(held_range_is_written(&joined, &claimed_piece(1), &assumptions));
+                assert_eq!(
+                    held_range_is_written(&joined, &first, &assumptions),
+                    claimed
+                );
+                assert!(held_range_is_written(
+                    &joined,
+                    &claimed_piece(1),
+                    &assumptions
+                ));
             }
         });
         samples.push(work);
@@ -506,6 +513,50 @@ fn a_join_compares_only_the_clauses_an_arm_changed() {
         samples.iter().all(|&work| work <= samples[0] * 2 + 64),
         "{samples:?}"
     );
+}
+
+/// Two arms own one range, one of them in three pieces, beside `count` other
+/// ranges, over the same base or over their own.
+#[test]
+fn a_join_names_a_split_range_alike_beside_any_number_of_others() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let range = |base: u64, start: i32, end: i32| {
+        MemoryRange::new(parameter_address(base), &literal(start), &literal(end))
+    };
+    for same_base in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4, 16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let assumptions = PureFactContext::new();
+            let own = |base, start, end| ResourceFact::own_memory(range(base, start, end));
+            let others = (1..=count).map(|index| {
+                let base = if same_base {
+                    980_000
+                } else {
+                    980_000 + index as u64
+                };
+                own(base, 10 * index, 10 * index + 3)
+            });
+            let others = ResourceContext::new().unchecked_with_facts(others);
+            let split = [own(980_000, 0, 1), own(980_000, 1, 2), own(980_000, 2, 3)];
+            let whole = others.clone().unchecked_with_facts([own(980_000, 0, 3)]);
+            let pieces = others.unchecked_with_facts(split.clone());
+            assert_eq!(pieces.exact_count(&own(980_000, 0, 3)), 0);
+            let facts = [own(980_000, 0, 3)].into_iter().chain(split);
+            let facts = facts.collect::<Vec<_>>();
+            let (joined, work) = crate::instrumentation::measure_deterministic_work(|| {
+                pieces
+                    .with_pieces_joined_beside(facts.iter(), &assumptions)
+                    .restated_as(&whole, facts.iter(), &assumptions)
+            });
+            assert_eq!(joined.exact_count(&own(980_000, 0, 3)), 1);
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+            "same base {same_base}: {samples:?}"
+        );
+    }
 }
 
 /// Work of one read of `p[0]` and one call lent `p[0..n]`, beside `objects`

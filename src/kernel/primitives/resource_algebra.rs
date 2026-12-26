@@ -6073,7 +6073,7 @@ impl ResourceContext {
                 };
                 crate::instrumentation::record_deterministic_work(1);
                 let claims_as_much = |held: &MemoryRange| match (&range.written, &held.written) {
-                    (WrittenPart::Unknown, _) | (WrittenPart::All, WrittenPart::All) => true,
+                    (WrittenPart::Unknown, _) | (_, WrittenPart::All) => true,
                     (WrittenPart::Window(start, end), WrittenPart::Window(from, to)) => {
                         from == start && to == end
                     }
@@ -6131,13 +6131,23 @@ impl ResourceContext {
     }
 
     /// This context of clauses both `left` and `right` hold, taken from
-    /// `left`, without the written-bytes claims `right` does not make. Visits
-    /// what differs between the two.
+    /// `left`, with only the written-bytes claims both make. Visits what
+    /// differs between the two.
     pub(in crate::kernel) fn without_claims_only_of(mut self, left: &Self, right: &Self) -> Self {
         for fact in left.claims_missing_from(right) {
             let Some(entries) = self.storage.index.exact.get(fact).cloned() else {
                 continue;
             };
+            // Where one side claims the whole range, both claim the other's
+            // part of it.
+            let shared = right.storage.index.exact.get(fact).and_then(|held| {
+                let mut held = held.iter().map(|entry| right.fact(*entry).memory_range());
+                let (only, None) = (held.next()??, held.next()) else {
+                    return None;
+                };
+                let whole = matches!(fact.memory_range()?.written, WrittenPart::All);
+                whole.then(|| only.written.clone())
+            });
             for entry in entries.iter() {
                 crate::instrumentation::record_deterministic_work(1);
                 let mut fact = self.fact(*entry).clone();
@@ -6146,11 +6156,34 @@ impl ResourceContext {
                 else {
                     continue;
                 };
-                range.written = WrittenPart::Unknown;
+                range.written = shared.clone().unwrap_or(WrittenPart::Unknown);
                 let storage = std::sync::Arc::make_mut(&mut self.storage);
                 storage.facts.insert(*entry, fact);
                 // A materialized listing would hold the entry with its claim.
                 storage.materialized = std::sync::OnceLock::new();
+            }
+        }
+        self
+    }
+
+    /// This context with the claim that every byte is written on the owned
+    /// ranges of `facts`' bases that `is_written` shows so.
+    pub(in crate::kernel) fn claiming_where<'a>(
+        mut self,
+        facts: impl Iterator<Item = &'a ResourceFact>,
+        is_written: impl Fn(&MemoryRange) -> bool,
+    ) -> Self {
+        let mut asked = BTreeSet::new();
+        for range in facts.filter_map(ResourceFact::memory_own_range) {
+            let unclaimed: Vec<_> = self
+                .memory_ranges_beside(range)
+                .filter(|held| !matches!(held.written, WrittenPart::All))
+                .cloned()
+                .collect();
+            for held in unclaimed {
+                if asked.insert(held.clone()) && is_written(&held) {
+                    self = self.with_claimed_written(&held.claimed_written(true));
+                }
             }
         }
         self
@@ -10739,6 +10772,78 @@ impl ResourceContext {
             .collect::<Vec<_>>();
         for occurrence in identity_expansions {
             self = self.without_cached_supported_expansion_for_occurrence(occurrence);
+        }
+        self
+    }
+
+    /// This context with the owned pieces beside each range of `facts` joined
+    /// up, so that states which own the same elements split differently hold
+    /// them alike. A view that repeats such a piece goes: its owner supplies
+    /// it. Visits the entries of those ranges' bases, not the rest.
+    pub(in crate::kernel) fn with_pieces_joined_beside<'a>(
+        mut self,
+        facts: impl Iterator<Item = &'a ResourceFact>,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        for range in facts.filter_map(ResourceFact::memory_own_range) {
+            let Some(entries) = self.memory_entries_beside(range).cloned() else {
+                continue;
+            };
+            let owned = entries.iter().filter(|entry| self.fact(**entry).is_own());
+            let pieces: Vec<_> = owned
+                .map(|entry| (self.fact(*entry).clone(), self.occurrence(*entry)))
+                .collect();
+            for (piece, occurrence) in &pieces {
+                let projections = &self.storage.projections_by_support_occurrence;
+                let repeated: Vec<_> = projections
+                    .get(occurrence)
+                    .into_iter()
+                    .flat_map(ResourceEntryIds::iter)
+                    .filter(|entry| self.is_redundant_owned_memory_view(**entry, piece))
+                    .copied()
+                    .collect();
+                for entry in repeated {
+                    self.remove_entry(entry);
+                }
+                let expansions = &self.storage.expansions_by_support_occurrence;
+                if expansions
+                    .get(occurrence)
+                    .is_some_and(|expansion| Self::identity_memory_expansion(piece, expansion))
+                {
+                    self = self.without_cached_supported_expansion_for_occurrence(*occurrence);
+                }
+            }
+            self = self.normalized_delta(pieces, assumptions);
+        }
+        self
+    }
+
+    /// This context holding, under the same names as `other`, the owned ranges
+    /// of `facts` that `other` holds and this one owns under other names, such
+    /// as `p[2..3]` for `(p + 2)[0..1]`. The names given claim nothing.
+    pub(in crate::kernel) fn restated_as<'a>(
+        mut self,
+        other: &Self,
+        facts: impl Iterator<Item = &'a ResourceFact>,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        for fact in facts {
+            if fact.memory_own_range().is_none()
+                || other.exact_count(fact) <= self.exact_count(fact)
+            {
+                continue;
+            }
+            let named = fact.clone().without_written_claim();
+            let restated = self
+                .clone()
+                .without_fact_incrementally(fact, assumptions)
+                .and_then(|rest| {
+                    rest.install_established_partition([named], assumptions)
+                        .ok()
+                });
+            if let Some((restated, _)) = restated {
+                self = restated;
+            }
         }
         self
     }

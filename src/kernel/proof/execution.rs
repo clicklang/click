@@ -4459,13 +4459,52 @@ fn interface_join_resources(
         }
         arm_residuals.push(remaining);
     }
+    // What both arms own is common however a call in one of them split it.
+    let split = parent.reached_state().resources();
+    let mut changed = std::collections::BTreeSet::new();
+    for residual in &arm_residuals {
+        changed.extend(
+            residual
+                .changed_facts_since(split)
+                .ok_or("the interface arm resources do not descend from the branch root")?,
+        );
+    }
+    changed.retain(ResourceFact::is_own);
+    let differing: Vec<_> = changed
+        .iter()
+        .filter(|fact| arm_residuals[0].exact_count(fact) != arm_residuals[1].exact_count(fact))
+        .collect();
+    for (residual, facts) in arm_residuals.iter_mut().zip(arm_facts) {
+        let pieces = std::mem::take(residual);
+        *residual =
+            pieces.with_pieces_joined_beside(differing.iter().copied(), facts.assumptions());
+    }
+    for (from, to) in [(0, 1), (1, 0)] {
+        let pieces = std::mem::take(&mut arm_residuals[to]);
+        let assumptions = arm_facts[to].assumptions();
+        let named = arm_residuals[from].changed_facts_since(split);
+        let named =
+            named.ok_or("the interface arm resources do not descend from the branch root")?;
+        arm_residuals[to] = pieces.restated_as(
+            &arm_residuals[from],
+            changed.iter().chain(&named),
+            assumptions,
+        );
+    }
     let common_resources = ResourceContext::common_exact_descendant(
         &arm_residuals[0],
         &arm_residuals[1],
         parent.reached_state().resources(),
     )
     .ok_or("the interface arm resources do not descend from the branch root")?
-    .without_claims_only_of(&arm_residuals[0], &arm_residuals[1]);
+    .without_claims_only_of(&arm_residuals[0], &arm_residuals[1])
+    .claiming_where(changed.iter(), |range| {
+        // An arm may have written again what a call in it left unwritten.
+        arms.iter().zip(arm_facts).all(|(arm, facts)| {
+            let state = arm.reached_state();
+            crate::kernel::held_range_is_written(state, range, facts.assumptions())
+        })
+    });
     let arm_dropped_resources = dropped_owned_resources(
         &arm_residuals,
         &common_resources,
