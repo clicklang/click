@@ -3194,3 +3194,4 @@ generated in resource bodies. Speed not measured.
 - 16:32 (real, 12-26): 383 if form now 80063f9aad on 3a29a4940e (c3c5 lost a mdtest); gate running; 372 lookup written, next to build.
 - 16:41 (real, 12-26): 386/389 ec1d: lane 26 SOUND (0/1,372 + 0/103; master 243 + 65); loses 64/746 random, 54 restored by stating separations first; contains lost after unrelated call in block -> lane 17 repairs in combined tree. #8039 CI.
 - 16:41 (real, 12-26): ec1d7abe9b cJSON -19 clean 33/33. Lane 1 building baseline 1c8aa05937.
+- 16:43 (real, 12-26): #8039 rust shard hung before any test started (nextest listing; 15m limit), normally ~1 min; re-run ONCE at 16:44. If it hangs again: investigate, no second re-run.
