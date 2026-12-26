@@ -33283,6 +33283,8 @@ fn byte_copies_from_typed_places_round_trip() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.84s in CI replaying a complete lifecycle and the generic helper without search"]
 fn named_projected_transfers_replay_without_search() {
     for (fixture, claim, calls) in [
         (
@@ -33312,6 +33314,8 @@ fn named_projected_transfers_replay_without_search() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 15s locally expanding both forwarding bodies and replaying both clients"]
 fn named_invocations_replay_with_their_selected_completions() {
     for (fixture, function, bindings) in [
         ("completion_helpers", "launch", &["child: started"][..]),
