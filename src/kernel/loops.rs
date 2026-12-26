@@ -7897,7 +7897,7 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
     // its reads are not C accesses, and facts must not replace pointer metadata.
     // Use the same fact-stable evaluation as written proof propositions so a
     // resource footprint and its explicit memory(...) spelling have one identity.
-    let paths = {
+    let mut paths = {
         let _specification = crate::kernel::eval::SpecificationReadScope::enter();
         crate::kernel::eval::evaluate_expression_value_paths(
             state,
@@ -7906,6 +7906,24 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
             budget,
         )?
     };
+    // The fold of a held body showed its operands' arithmetic defined, as it
+    // showed the cells they read written: the undefined path did not happen.
+    if paths.len() > 1
+        && assumptions.should_assume_held_resource_domains()
+        && !assumptions.owes_clause_places()
+    {
+        paths.retain(|path| {
+            !matches!(
+                path.outcome,
+                ExpressionOutcome::UndefinedBehavior(
+                    UndefinedBehavior::SignedOverflow
+                        | UndefinedBehavior::SignedDivisionOverflow(_)
+                        | UndefinedBehavior::DivisionByZero
+                        | UndefinedBehavior::InvalidShift
+                )
+            )
+        });
+    }
     // An endpoint the facts do not keep defined splits into its defined value
     // and the undefined behavior beside it: name that behavior, which a
     // requirement can rule out, rather than the path count.
