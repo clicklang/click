@@ -2546,42 +2546,44 @@ pub fn connected_premises_with_converted_conditionals(
     context: &PureFactContext,
     goal: &Proposition,
 ) -> Vec<Proposition> {
-    use crate::kernel::KernelTermNode as Node;
     let mut premises = arithmetic_connected_premises(context, goal).unwrap_or_default();
-    let mut visited = BTreeSet::new();
-    premises.retain(|premise| {
-        let Proposition::ConditionIs(condition, _) = premise else {
-            return false;
-        };
-        let mut pending = condition.root().into_iter().collect::<Vec<_>>();
-        visited.clear();
-        while let Some(term) = pending.pop() {
-            // A comparison can hold its operand as an observation of it.
-            let term = term.written_machine_producer();
-            if !visited.insert(term.id()) {
-                continue;
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            let converted = match term.node() {
-                Node::If { arguments } => arguments[1..].iter().any(|arm| {
-                    matches!(
-                        arm.written_machine_producer().node(),
-                        Node::MachineCast { .. }
-                    )
-                }),
-                Node::MachineCast { operand, .. } => {
-                    matches!(operand.written_machine_producer().node(), Node::If { .. })
-                }
-                _ => false,
-            };
-            if converted {
-                return true;
-            }
-            pending.extend(term.children());
-        }
-        false
-    });
+    premises.retain(reads_converted_conditional);
     premises
+}
+
+/// Whether `premise` compares a term that reads an `if` through a conversion.
+pub fn reads_converted_conditional(premise: &Proposition) -> bool {
+    use crate::kernel::KernelTermNode as Node;
+    let Proposition::ConditionIs(condition, _) = premise else {
+        return false;
+    };
+    let mut visited = BTreeSet::new();
+    let mut pending = condition.root().into_iter().collect::<Vec<_>>();
+    while let Some(term) = pending.pop() {
+        // A comparison can hold its operand as an observation of it.
+        let term = term.written_machine_producer();
+        if !visited.insert(term.id()) {
+            continue;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        let converted = match term.node() {
+            Node::If { arguments } => arguments[1..].iter().any(|arm| {
+                matches!(
+                    arm.written_machine_producer().node(),
+                    Node::MachineCast { .. }
+                )
+            }),
+            Node::MachineCast { operand, .. } => {
+                matches!(operand.written_machine_producer().node(), Node::If { .. })
+            }
+            _ => false,
+        };
+        if converted {
+            return true;
+        }
+        pending.extend(term.children());
+    }
+    false
 }
 
 fn connected_atomic_premises(

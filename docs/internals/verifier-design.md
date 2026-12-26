@@ -488,7 +488,8 @@ does not already.
 The last strategy, `try_conditional_premises`, takes at most 16 connected
 facts that read an `if` through a conversion (a converted arm, or a converted
 `if`) and whose guard is decided, states each with the selected
-arm in its place, and closes the goal from those: from
+arm in its place, and closes the goal from those, unless each still reads an
+undecided converted `if`: from
 `(if c == 1 { y as int64 } else { x }) == 5i64` and `c == 1` it states
 `have (y as int64) == 5i64`, whose body proves `if == arm` and rewrites with
 it. `deduce` does the same for its listed premises, with only the listed facts

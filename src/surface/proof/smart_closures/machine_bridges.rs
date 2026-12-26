@@ -1318,9 +1318,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .take(MAX_CONDITIONAL_PREMISES)
             .collect::<Vec<_>>();
         let known = |guard: &Proposition| input.facts().pure_known_available(guard);
-        let Some((proof, _)) = Self::state_selected_arms(input, &premises, &known)? else {
+        let Some((proof, stated)) = Self::state_selected_arms(input, &premises, &known)? else {
             return Ok(None);
         };
+        // A premise that still reads an undecided `if` tells the other
+        // strategies nothing new: searching again would only cost a miss.
+        if stated.iter().all(|stated| {
+            crate::kernel::search::proposition_search::reads_converted_conditional(&stated.kernel)
+        }) {
+            return Ok(None);
+        }
         if proof.focused_discharged() {
             return Ok(Some(proof));
         }
