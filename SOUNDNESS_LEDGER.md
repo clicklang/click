@@ -495,6 +495,7 @@ local libc++ copy, which is not included.
 | 389 | 12 | an old `separate(R, x)` fact outlives a store inside `with(R)` that grows R (vec(n,d) d[0..*n]) | facts naming a resource are kept over a write to memory its footprint reads | accepted (u11) | closed by c96eb184e3 with 386 (lane 12), USER decides |
 | 390 | 14 | `gc(x); ec(x); c = x == 0;`: a call frees a block held under a hidden pointer equal to x (received by a call, or one resource further in); x still usable | the call records the free under the hidden name and ignores the resource's `q == x` | accepted | lane 14 (in #7710's next head; asked for standalone patch) |
 | 391 | 14 | a call consumes `allocation(x - 1, 8)`; `x == 0` accepted afterwards | a pointer into the middle of a freed block is not recognised | accepted | lane 14 (same) |
+| 392 | 7 | a folded resource names its cells through a pointer it only VIEWS (`let q where b->p == q; views b->p; owns q[0..1]`); the caller, owning b->p, changes it; h2 proves result == 1, gcc -O2 gives 0 | not found yet | accepted (also #7710 ac1a453129) | lane 7 on it |
 
 ## Large findings
 
@@ -3174,3 +3175,4 @@ generated in resource bodies. Speed not measured.
 - 15:49 (real, 12-26): 383 if form c3c5b4d65a (29; +64/-14): 8/20 forms on master alone; gate running; lane 26 after 386, then lane 1; standing approval if lossless. Eight PRs in queue, #8036 CI.
 - 15:51 (real, 12-26): lane 27: no-Surface-form fix local ecbcd3dfe2 (+51/-5), finishing tests/gate -> USER next list; then d[0..*n+1] unclassified internal error.
 - 15:51 (real, 12-26): 386+389 -> c96eb184e3 (lane 12, ~128 src): 0/160 false; loses 5 true aimed (o052/54/55 + separation stated inside after a write to a local); gate running; lanes 26, 20 attack; USER.
+- 15:51 (real, 12-26): 379 cJSON -34 clean; left: lane 20 + audits. Lane 1: memmove+debug-cells+loop-in-with in one build (~21 min). Row 392 new.
