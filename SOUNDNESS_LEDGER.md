@@ -3220,3 +3220,4 @@ generated in resource bodies. Speed not measured.
 - 17:35 (real, 12-26): four-PR combination cJSON work -147 units; clean. Lane 1 idle, waits for 393 / 80063f9aad / 322 rebased.
 - 17:35 (real, 12-26): combined 386+389+379 (bfd2970ed4): lane 20 clean, ~1,900 false none accepted; +63 true vs ec1d7abe9b, none lost; one more loss variant vs master (ensures separate needs a have before exit, 7/7 ways round). Left: lane 17 gate/audits, lane 26, lane 1 cJSON -> USER.
 - 17:37 (real, 12-26): lane 17 combined tree rebased to 3b46e803a9 on master 480d04b0b0 (#8039, #8041-#8045), gate running; patch file goes on claude/soundness-17-allocation -> lanes 1, 26.
+- 17:39 (real, 12-26): lane 17 patch at claude/soundness-17-allocation 76eba65bfc (attacks/lane-17/combined-386-389-379/combined.patch, git am on 480d04b0b0). Exit loss traced: ensures separate(R, memory(b[2])) vs owned b[2..3]; master has same gap without with. LATER LIST: accept b[2] form at exit.
