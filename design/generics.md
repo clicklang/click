@@ -138,11 +138,16 @@ different results. Dropping the remaining vector preserves a box already
 popped from it. These operations keep the buffer private and count live
 elements even when their byte ranges are empty.
 
-The current by-value `Vec::index` result cannot convey ownership of a
-non-copyable element. For references into the buffer, expose a folded
-range with split and join at a selected index so a single access needs
-no traversal. Reallocation must then transfer the prefix and retire
-the old storage.
+The [element borrowing fixture](charon-trial/borrowed-vectors/slots.click)
+uses the [index interfaces](../library/rust/index.interface.click).
+A shared loan projects a read-only view of the indexed cell and its
+payload from the vector's opaque owner. An exclusive loan splits off
+one initialized cell and its type resource. A token retains the rest of
+the vector and the original index. Ending the loan joins the slot's
+final contents to that token. Both operations are independent of the
+length of the initialized prefix. A subsequent push can reallocate
+only after the vector owner is available again.
+
 The [owned range tests](abstract-types.md#borrowing-an-owned-range) cover
 borrowing and storage identity independently of element ownership.
 
@@ -177,15 +182,19 @@ Dynamic dispatch and associated types need their own selection rules.
 
 ## Implementation order
 
-1. Scope ownership to binders. The [Rust sidecar pass](../src/surface/parser/rust_type_resources.rs)
-   collects `Copy` by spelling across the file. Put `duplicate<T: Copy>`
-   beside `discard<T>`. Both must work in either order, and renaming either
-   parameter must preserve the result. A second use after moving the
-   unbounded value must still fail. Carry the enclosing impl's parameters
-   into its methods and retain source names for expansion.
-2. Resolve resource applications on typed declarations. Exercise the
-   same option equations in pure proofs and C and C++ sidecars. Preserve
-   explicit C ownership choices and reject mismatched callback contracts.
+1. [Owned generics](charon-trial/owned-generics/owned.click) puts
+   `duplicate<T: Copy>` beside `discard<T>`. The import distinguishes
+   parameters with different ownership before specializing calls. The
+   [Rust sidecar pass](../src/surface/parser/rust_type_resources.rs)
+   scopes the bound to the declaring function or implementation, including
+   method proofs. A second use of a moved unbounded value still fails.
+2. [Standalone Click](../mdtests/generic_option_resource.click) now selects
+   generic resources by explicit Click type arguments. Its option model
+   distinguishes an empty slot from one holding an empty option. The
+   [shared resource expansion](../src/surface/parser/generic_resources.rs)
+   carries the payload permission through the selected instance. Next exercise
+   the same equations in C and C++ sidecars. Preserve explicit C ownership
+   choices and reject mismatched callback contracts.
 3. [Owned options](charon-trial/owned-options/slot.click) now use program
    enums, variant-derived resources and drop, and the ordinary
    [`Option::take<T>` contract](../library/rust/core.interface.click).
@@ -195,8 +204,8 @@ Dynamic dispatch and associated types need their own selection rules.
    The [generic stack](charon-trial/generic-stack/stack.click) stores the
    enum beside a length. Continue the [stored enum case](abstract-types.md#plan)
    for layouts where the compiler's alignment differs from the model width.
-4. Shared and mutable vector slots, push, pop, drop and nested owners
-   now use type resources. Borrowing a backing slice or an individual
-   element remains open. Exercise a bound with a comparator and a clone that
+4. Shared and mutable element loans, push, pop, drop and nested owners
+   now use type resources. Borrowing a backing slice remains open.
+   Exercise a bound with a comparator and a clone that
    allocates. Refuse a stronger precondition and a clone that gives away
    the same allocation twice.

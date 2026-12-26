@@ -1593,6 +1593,133 @@ impl<'a> Lender<'a> {
     }
 }
 
+/// Whether memory a function borrows as `uninitialized(...)` comes back with
+/// what its caller wrote there. The caller goes on reading that, so bytes a
+/// call took away have to be written again. What the function never wrote it
+/// may leave unwritten. Asks only about what was dropped since `entry`.
+pub fn borrowed_range_keeps_initialization(
+    entry: &ExecutionState,
+    state: &ExecutionState,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> bool {
+    let held = [state.resources(), entry.resources()];
+    let holder = Lender::new(state, definitions);
+    let asked = Asked::Returned(held, &holder);
+    let (memory, point) = (state.memory(), state.memory_point());
+    let mut lost = memory
+        .objects_dropped_since(entry.memory())
+        .into_iter()
+        .filter(|(object, dropped)| {
+            !dropped_object_is_written_again(memory, &point, object, dropped.size, assumptions)
+        })
+        // A call that took `p[0..k]` took nothing of `p[k..n]`.
+        .filter(|(_, dropped)| {
+            !dropped.range.as_ref().is_some_and(|dropped| {
+                super::unwritten_overlap::ends_before(dropped, &range.start_pointer(), assumptions)
+            })
+        })
+        .filter(|(object, dropped)| {
+            let dropped = memory.with_only_unwritten_object(object.clone(), dropped.size);
+            super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
+                &dropped,
+                held,
+                range,
+                assumptions,
+            ) || super::unwritten_overlap::range_may_meet_unwritten_object(
+                &dropped,
+                range,
+                Some(held),
+                assumptions,
+            )
+        });
+    // The padding of a struct written field by field is asked of no one.
+    lost.next().is_none() || range_is_written(memory, &point, range, value_runs, assumptions, asked)
+}
+
+/// Whether the bytes a call handed back unwritten were all written since. A
+/// write that covers an object of unknown length takes it off the record.
+fn dropped_object_is_written_again(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    object: &Address,
+    size: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    if written(memory, object, size, assumptions) {
+        return true;
+    }
+    if size > DEFINED_EVIDENCE_BYTE_LIMIT {
+        return false;
+    }
+    // A store is evidence for the whole value it wrote, and the record does
+    // not say how wide the object's values are: step by the widest one found.
+    let mut at = 0;
+    while at < size {
+        crate::instrumentation::record_deterministic_work(1);
+        let start = object.offset_by_bytes(at);
+        let Some(width) = [8, 4, 2, 1].into_iter().find(|width| {
+            at + width <= size
+                && elements_are_initialized(memory, point, &start, *width, *width, assumptions)
+        }) else {
+            return false;
+        };
+        at += width;
+    }
+    true
+}
+
+/// `state` without the drops since `head` that it wrote again. A loop exit that
+/// lost nothing for good adds nothing to what the others lost.
+pub(in crate::kernel) fn without_drops_written_again(
+    head: &ExecutionState,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<ExecutionState> {
+    let point = state.memory_point();
+    let mut memory = None;
+    for (object, dropped) in state.memory().objects_dropped_since(head.memory()) {
+        if dropped_object_is_written_again(
+            state.memory(),
+            &point,
+            &object,
+            dropped.size,
+            assumptions,
+        ) {
+            let kept = memory.take().unwrap_or_else(|| state.memory().clone());
+            memory = Some(kept.without_dropped_object(&object));
+        }
+    }
+    memory.map(|memory| state.clone().with_memory(memory))
+}
+
+/// Whether everything dropped between two states was written again by the
+/// second. A loop head stands for every pass, so it cannot say what one took.
+pub(in crate::kernel) fn dropped_memory_is_written_again(
+    head: &ExecutionState,
+    end: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    let point = end.memory_point();
+    end.memory()
+        .objects_dropped_since(head.memory())
+        .into_iter()
+        .all(|(object, dropped)| {
+            dropped_object_is_written_again(
+                end.memory(),
+                &point,
+                &object,
+                dropped.size,
+                assumptions,
+            )
+        })
+}
+
+/// The same limit for an object whose element width is not known, in bytes.
+const DEFINED_EVIDENCE_BYTE_LIMIT: u32 = 4 * DEFINED_EVIDENCE_ELEMENT_LIMIT;
+
 /// What a range is asked about for.
 #[derive(Clone, Copy)]
 enum Asked<'a> {
@@ -1666,13 +1793,21 @@ fn may_hold_unwritten_storage(
     // A call's input is apart from unwritten bytes as a read of it would be:
     // by the caller's clause that supplies it.
     let meets_unwritten = || {
-        let (Some(bytes @ 1..), Asked::Lent(Some(Lender { resources, .. }))) = (bytes, asked)
-        else {
-            return if bytes.is_none() && start.base == AddressBase::ExternalArgument {
+        let (Some(bytes), Asked::Lent(Some(Lender { resources, .. }))) = (bytes, asked) else {
+            return match asked {
+                Asked::Lent(Some(Lender {
+                    resources: caller, ..
+                })) => super::unwritten_overlap::input_may_meet_unwritten_object(
+                    memory,
+                    range,
+                    caller,
+                    assumptions,
+                ),
                 // The range question below places the objects of this block.
-                memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
-            } else {
-                memory.may_read_uninitialized_object(&start, tracked_width)
+                _ if bytes.is_none() && start.base == AddressBase::ExternalArgument => {
+                    memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
+                }
+                _ => memory.may_read_uninitialized_object(&start, tracked_width),
             };
         };
         let meets = |&(offset, length): &(u32, u32)| {
@@ -1687,7 +1822,8 @@ fn may_hold_unwritten_storage(
             )
         };
         // The fields are asked one by one only when the whole may meet some.
-        memory.has_unwritten_objects()
+        bytes != 0
+            && memory.has_unwritten_objects()
             && meets(&(0, bytes))
             && value_runs.is_none_or(|runs| runs.iter().any(meets))
     };
@@ -1721,7 +1857,7 @@ fn may_hold_unwritten_storage(
             returned_by,
             assumptions,
         )
-        || super::unwritten_overlap::base_spellings(&start, assumptions)
+        || super::unwritten_overlap::spellings_on_its_line(&start, assumptions)
             .iter()
             .skip(1)
             .any(|alias| {
@@ -1741,15 +1877,31 @@ fn check_range_initialization(
     asked: Asked<'_>,
 ) -> bool {
     let start = range.start_pointer();
-    let bytes = range.constant_byte_count();
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
         || may_hold_unwritten_storage(memory, range, value_runs, asked, assumptions);
-    if !tracked {
+    if !tracked
+        || (range.constant_byte_count().is_none()
+            && super::unwritten_overlap::is_empty(range, assumptions))
+    {
         return true;
     }
+    range_is_written(memory, point, range, value_runs, assumptions, asked)
+}
+
+/// Whether every byte of the range that holds a value is known to be written.
+fn range_is_written(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    assumptions: &PureFactContext,
+    asked: Asked<'_>,
+) -> bool {
     if let Some(written) = opaque_object_is_written(memory, point, range, assumptions) {
         return written;
     }
+    let start = range.start_pointer();
+    let bytes = range.constant_byte_count();
     let width = range.element_width();
     match (bytes, value_runs) {
         (Some(0), _) => true,
@@ -1771,19 +1923,56 @@ fn check_range_initialization(
         }
         // A length known only at the call: every byte from the start to the
         // end of a constant-size object covers it.
-        (None, _) => match (
-            start.offset.as_const(),
-            memory.block_allocation_size(&start.base),
-        ) {
-            (Some(offset), Some(size)) => size
-                .constant_bytes()
-                .and_then(|size| u32::try_from(i64::from(size) - offset).ok())
-                .is_some_and(|rest| {
-                    rest == 0 || memory.has_initialized_bytes_under(&start, rest, assumptions)
-                }),
-            _ => false,
-        },
+        (None, _) => {
+            (match (
+                start.offset.as_const(),
+                memory.block_allocation_size(&start.base),
+            ) {
+                (Some(offset), Some(size)) => size
+                    .constant_bytes()
+                    .and_then(|size| u32::try_from(i64::from(size) - offset).ok())
+                    .is_some_and(|rest| {
+                        rest == 0 || memory.has_initialized_bytes_under(&start, rest, assumptions)
+                    }),
+                _ => false,
+            }) || bounded_range_is_initialized(memory, point, range, assumptions, asked)
+        }
     }
+}
+
+/// A length known only at the call, whose ends the facts bound: the longest
+/// range they allow passes, as a call of that constant length would.
+fn bounded_range_is_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+    asked: Asked<'_>,
+) -> bool {
+    let Some((first, end)) = super::unwritten_overlap::byte_bounds(range, assumptions) else {
+        return false;
+    };
+    let length = end.saturating_sub(first);
+    if length <= 0 {
+        return true;
+    }
+    // A range's bounds are signed 32-bit indices.
+    let Some(length) = i32::try_from(length)
+        .ok()
+        .and_then(|length| u32::try_from(length).ok())
+    else {
+        return false;
+    };
+    // Both bounds are whole elements, and evidence is kept per element.
+    let width = range.element_width();
+    let offset = AddressOffset::add(range.base().offset.clone(), AddressOffset::constant(first));
+    let longest = MemoryRange::new_with_element_width(
+        range.base().with_offset(offset),
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(length / width),
+        width,
+    );
+    check_range_initialization(memory, point, &longest, None, assumptions, asked)
 }
 
 /// Whether every value in an object whose size depends on a type parameter was
@@ -1856,10 +2045,12 @@ fn written(
             || memory.is_zeroed_heap_address(start, bytes, assumptions)
     };
     written_at(start)
-        || super::unwritten_overlap::base_spellings(start, assumptions)
+        || super::unwritten_overlap::spellings_on_its_line(start, assumptions)
             .iter()
             .skip(1)
-            .any(written_at)
+            .any(&written_at)
+        // A store through an equal pointer is kept at the storage it reaches.
+        || written_at(&assumptions.equality_graph.storage_address(start))
 }
 
 /// Each element written, or `defined` by a fact such as a callee's
@@ -1880,7 +2071,7 @@ fn elements_are_initialized(
         return false;
     }
     let is_written = |element: &Address, width: u32| {
-        let names = || super::unwritten_overlap::base_spellings(element, assumptions);
+        let names = || super::unwritten_overlap::spellings_on_its_line(element, assumptions);
         written(memory, element, width, assumptions)
             || super::unwritten_overlap::bytes_are_written(memory, &names(), width, assumptions)
             || element_types_of_width(width).iter().any(|value_type| {

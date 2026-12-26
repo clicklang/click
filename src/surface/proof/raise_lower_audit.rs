@@ -608,6 +608,40 @@ theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
     }
 
     #[test]
+    fn a_match_or_fold_keeps_the_enclosing_binder_for_the_next_operand() {
+        let source = r#"spec enum Flag { Off, On, }
+theorem preserve() {
+    requires forall (f: Flag) { match f { Flag::Off => false, Flag::On => true } implies f == Flag::On };
+    ensures true by {
+        have forall (f: Flag) { match f { Flag::Off => false, Flag::On => true } implies f == Flag::On };
+        close();
+    }
+}
+theorem preserve_fold() {
+    requires forall (k: int32) { (1..4).fold(k, |acc: int32, i: int32| -> int32 { acc }) == k };
+    ensures true by {
+        have forall (k: int32) { (1..4).fold(k, |acc: int32, i: int32| -> int32 { acc }) == k };
+        close();
+    }
+}
+"#;
+        let rows = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        for operand in ["match f", ".fold("] {
+            assert!(
+                rows.iter()
+                    .any(|row| row.starts_with("same\t") && row.contains(operand)),
+                "{rows:#?}"
+            );
+        }
+        assert!(
+            rows.iter().all(|row| row.starts_with("same\t")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }
@@ -4604,6 +4638,51 @@ void inspect(struct node* p) {
                 .all(|fields| fields[0] == "same" && fields[7].contains("byte_offset")),
             "{ranges:#?}"
         );
+    }
+
+    #[test]
+    fn viewability_from_unfolds_at_function_entry_quotes_one_entry_memory() {
+        // The first unfold names cells of the entry memory; the second one
+        // must still quote the entry, not the view the first one left.
+        let records = round_trip_records(
+            "entry_unfolds.md",
+            r#"
+```c filename=entry_unfolds.c
+struct table { int32* data; int32* used; int32 size; };
+struct pair { struct table* a; struct table* b; };
+void touch(struct pair* p) { p->a->used[0] = 1; }
+```
+
+```click
+resource table(t: struct table*) {
+    field size: int32;
+    owns t->data;
+    owns t->used;
+    owns t->size;
+    owns t->used[0..t->size];
+    fact t->size == size;
+    fact 0 < size;
+}
+verifying "entry_unfolds.c";
+void touch(struct pair* p) {
+    owns *p;
+    consumes x: table(old(p->a));
+    consumes y: table(old(p->b));
+} by {
+    let { size: m } = unfold(x);
+    let { size: n } = unfold(y);
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let views = records
+            .iter()
+            .filter(|fields| fields[2] == "MemoryLoadable" && fields[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(views.len() >= 2, "{records:#?}");
+        assert!(views.iter().all(|fields| fields[0] == "same"), "{views:#?}");
     }
 
     #[test]

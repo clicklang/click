@@ -28,5 +28,5 @@ int32 f() {
 ```
 
 ```expect
-fail: write to storage outside the owned footprint
+fail: is writable (8 bytes)
 ```

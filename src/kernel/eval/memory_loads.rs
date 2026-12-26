@@ -1265,7 +1265,10 @@ fn holds_its_own_read(stored: &ProgramValue, pointer: &Address) -> bool {
         .is_some_and(|read| read.written_read_parts().1 == pointer)
 }
 
-fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -> bool {
+pub(in crate::kernel) fn retained_cell_holds_its_own_read(
+    value: &ExecutionValue,
+    pointer: &Address,
+) -> bool {
     use crate::kernel::execution_value::storage_keys::AddressKey;
     let own_address = |read: WrittenMachineRead| read.written_read_parts().1 == pointer;
     let Some(root) = value.shared() else {
@@ -5802,26 +5805,50 @@ fn call_kept_read_source_point(
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = point
-        .path_link()
-        .recorded_call_havoc(&point.seen_memory())?;
-    let MemoryDerivation::CallHavoc {
-        base,
-        kept_by_caller: Some(kept),
-        ..
-    } = derivation.as_ref()
-    else {
-        return None;
-    };
-    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
+    let path = point.path_link();
+    let call = path.recorded_call_havoc(&point.seen_memory())?;
+    let mut base = kept_call_edge_base(&call, cell, bytes)?;
     let [before] = &*point.path_link().predecessors() else {
         return None;
     };
     // The call starts from the predecessor's state, or from a view of it
     // that named more of its cells there (observing the call's arguments).
     let before_memory = before.memory()?;
-    (before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base))
-        .then(|| ProgramPoint::of_fact(base.memory(), before))
+    let starts_at = |base: &SharedMemory| {
+        before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base)
+    };
+    // A call that hands back memory forgets it in a second edge, over the one
+    // for its inputs, and the caller kept the range across both. Between them
+    // the call may declare the record it returns and claim the allocation it
+    // returns, one step each, which change no byte.
+    let mut steps = path.recorded_steps_before(&base).take(3);
+    while !starts_at(&base) {
+        base = match &*steps.next()? {
+            MemoryDerivation::BlockDeclared { base, .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { base } => base.clone(),
+            edge => kept_call_edge_base(edge, cell, bytes)?,
+        };
+    }
+    Some(ProgramPoint::of_fact(base.memory(), before))
+}
+
+/// The memory a call's edge starts from, when the edge records a range the
+/// caller kept that holds the `bytes` at `cell`.
+fn kept_call_edge_base(
+    edge: &MemoryDerivation,
+    cell: &Address,
+    bytes: u32,
+) -> Option<SharedMemory> {
+    let MemoryDerivation::CallHavoc {
+        base,
+        kept_by_caller: Some(kept),
+        ..
+    } = edge
+    else {
+        return None;
+    };
+    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
+    Some(base.clone())
 }
 
 /// The same pointer read made just before the call its version names, when
@@ -5845,10 +5872,13 @@ pub(crate) fn call_kept_scalar_read_source(
     kind: LoadKind,
     bytes: u32,
 ) -> Option<WrittenMachineRead> {
-    let before = call_kept_read_source_point(point, cell, bytes)?;
+    // The kept range is asked about counted bytes, which are not a whole
+    // object of unknown size.
+    let extent = kind.access_extent(bytes);
+    let before = call_kept_read_source_point(point, cell, extent.bytes()?)?;
     // Named at its version there, as an ordinary read at that point is.
     let version = before
-        .unchanged_since(cell, bytes)
+        .unchanged_since_extent(cell, extent)
         .unwrap_or_else(|| before.for_exact_read());
     Some(select_exact_scalar_cell(&version, cell, kind, bytes).written_read(kind))
 }
@@ -5911,20 +5941,21 @@ fn holds_pointer_cell(memory: &SymbolicMemory, address: &Address) -> bool {
 pub(in crate::kernel) fn memory_shown_cell_value(
     point: &ProgramPoint,
     address: &Address,
-    bytes: u32,
+    extent: impl Into<crate::kernel::AccessExtent>,
 ) -> Option<ExecutionValue> {
-    with_memory_shown_cell(point, address, bytes, |_| None, |value| value)
+    with_memory_shown_cell(point, address, extent, |_| None, |value| value)
 }
 
 /// Inspect a logged store's exact payload before requesting its output.
 pub(in crate::kernel) fn with_memory_shown_cell<T>(
     point: &ProgramPoint,
     address: &Address,
-    bytes: u32,
+    extent: impl Into<crate::kernel::AccessExtent>,
     inspect_store: impl FnOnce(&StoredMemoryValue) -> Option<T>,
     inspect_value: impl FnOnce(ExecutionValue) -> T,
 ) -> Option<T> {
-    let Some(version) = point.unchanged_since(address, bytes) else {
+    let extent = extent.into();
+    let Some(version) = point.unchanged_since_extent(address, extent) else {
         // A read with no path point, of a memory nothing derived (the
         // program's initial storage), reads that memory's own cell.
         let memory = point.seen_memory();
@@ -5941,7 +5972,11 @@ pub(in crate::kernel) fn with_memory_shown_cell<T>(
     };
     match version.seen_memory().derivation().as_deref() {
         Some(MemoryDerivation::Store { pointer, value, .. })
-            if pointer == address && value.byte_width() >= bytes =>
+            if pointer == address
+                && match extent {
+                    crate::kernel::AccessExtent::Bytes(bytes) => value.byte_width() >= bytes,
+                    object => value.cell_extent() == object,
+                } =>
         {
             inspect_store(value).or_else(|| Some(inspect_value(value.value().clone())))
         }
@@ -6367,6 +6402,17 @@ pub fn load_term_access_width_at(point: &ProgramPoint, pointer: &Address, kind: 
     read_access_width(point, pointer, kind)
         .unwrap_or_else(|| kind.unrecorded_access_byte_width())
         .max(kind.byte_width())
+}
+
+/// The bytes the `kind` read of `pointer` named at `point` accesses:
+/// [`load_term_access_width_at`], or the whole object of a type of unknown
+/// size.
+pub fn load_term_access_extent_at(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> crate::kernel::AccessExtent {
+    kind.access_extent(load_term_access_width_at(point, pointer, kind))
 }
 
 /// How many bytes the access this variable names reads.
@@ -7541,7 +7587,7 @@ pub fn load_variable_for_cell_with_origin(
     // cell then share the variable, so bookkeeping drift and unrelated
     // stores do not mint new identities for one load.
     let point = at
-        .unchanged_since(pointer, bytes)
+        .unchanged_since_extent(pointer, kind.access_extent(bytes))
         .or_else(|| at.point_for_read(pointer, kind))
         .unwrap_or_else(|| at.clone().for_exact_read());
     #[cfg(any(test, feature = "test-support"))]

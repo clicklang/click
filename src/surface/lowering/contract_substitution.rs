@@ -1808,7 +1808,7 @@ pub(in crate::surface) fn resource_ensure(
     proof: SourceProof,
     bindings: &[ContractLetBinding],
     borrowed: bool,
-    view_source: Option<usize>,
+    view_source: Option<crate::kernel::ResourceViewSource>,
 ) -> EnsureClause {
     EnsureClause {
         refinement: None,

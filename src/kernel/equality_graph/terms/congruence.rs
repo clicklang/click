@@ -167,6 +167,9 @@ enum Work<'a> {
     CallArgument(ApplicationArgumentView<'a>),
     Word(&'a WrittenWordSlot),
     RootArgument(&'a crate::kernel::KernelTerm, RootArgumentMode),
+    /// The array of a `representation` call, written or as a root.
+    SnapshotArray(&'a A),
+    SnapshotArrayRoot(&'a crate::kernel::KernelTerm),
     /// An algebraic value read from its root, memoized by storage key.
     AlgebraicRoot(&'a crate::kernel::KernelTerm),
     RememberAlgebraicRoot(crate::kernel::execution_value::storage_keys::AlgebraicStorageKey),
@@ -235,6 +238,14 @@ fn algebraic_argument_work(argument: &crate::kernel::AlgebraicArgument) -> Work<
         None => Work::Algebraic(argument.old_form()),
     }
 }
+
+/// Whether a call is the primitive byte snapshot. Its result type is
+/// opaque, so no other function of this name returns it.
+fn is_snapshot(name: &str, result: &crate::kernel::AlgebraicType) -> bool {
+    name == crate::kernel::REPRESENTATION_FUNCTION_NAME
+        && *result == crate::kernel::AlgebraicType::representation()
+}
+
 impl TermClasses {
     /// Register exactly the two observations of a pack at its own type.
     /// Congruence then exposes them through equal packages. Injectivity of
@@ -717,6 +728,27 @@ impl TermClasses {
         node
     }
 
+    /// The array argument of a `representation` call, without the bounds of
+    /// the pointer it was formed from.
+    fn intern_snapshot_array(
+        &mut self,
+        point: Option<&ProgramPoint>,
+        pointer: &crate::kernel::Pointer,
+        element_type: ProgramType,
+    ) -> u64 {
+        let pointer = pointer.clone().with_root_bounds();
+        let value = self.intern_pointer_argument(&pointer);
+        let tag = self.intern_node(Node::ArgumentTag(ArgumentTag::Value(
+            pointer.program_type(),
+        )));
+        let value = self.apply(tag, value);
+        let tag = self.intern_node(Node::ArgumentTag(ArgumentTag::Array(
+            point.map(ProgramPoint::congruence_read_key),
+            element_type,
+        )));
+        self.apply(tag, value)
+    }
+
     fn algebraic_root_class(
         &self,
         key: &crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
@@ -807,6 +839,8 @@ impl TermClasses {
                     } else {
                         RootArgumentMode::Argument
                     };
+                    let snapshot = matches!(&result, ResultSort::Algebraic(ty)
+                        if is_snapshot(application.name(), ty));
                     let head = self.function_head(result, application.name(), arity);
                     pending.push(Work::Call(head, arity));
                     match application {
@@ -820,7 +854,9 @@ impl TermClasses {
                             pending.extend(call.argument_views().rev().map(Work::CallArgument))
                         }
                         CallInput::Retained(_, roots, carriers) => {
-                            for (argument, carrier) in roots.iter().zip(carriers).rev() {
+                            for (index, (argument, carrier)) in
+                                roots.iter().zip(carriers).enumerate().rev()
+                            {
                                 match carrier {
                                     Some(value) => {
                                         pending.push(Work::Wrap(ArgumentTag::Value(
@@ -830,6 +866,9 @@ impl TermClasses {
                                             value.arithmetic_root(),
                                             W::native(value.ty()),
                                         ));
+                                    }
+                                    None if snapshot && index == 0 => {
+                                        pending.push(Work::SnapshotArrayRoot(argument))
                                     }
                                     None => pending.push(Work::RootArgument(
                                         argument,
@@ -1129,13 +1168,22 @@ impl TermClasses {
                             continue;
                         }
                         N::PureFunctionApplication { name, arguments } => {
+                            let snapshot = is_snapshot(name, &ty);
                             let head = self.function_head(
                                 ResultSort::Algebraic(ty),
                                 name,
                                 arguments.len(),
                             );
                             pending.push(Work::Call(head, arguments.len()));
-                            pending.extend(arguments.iter().rev().map(Work::Argument));
+                            pending.extend(arguments.iter().enumerate().rev().map(
+                                |(index, argument)| {
+                                    if snapshot && index == 0 {
+                                        Work::SnapshotArray(argument)
+                                    } else {
+                                        Work::Argument(argument)
+                                    }
+                                },
+                            ));
                             continue;
                         }
                         N::MemoryLoad {
@@ -1327,6 +1375,49 @@ impl TermClasses {
                             )));
                             pending.push(Work::Value(pointer));
                         }
+                    }
+                    continue;
+                }
+                // A snapshot is the bytes stored at an address of an
+                // allocation. The bounds of the pointer that names them limit
+                // accesses through it, not what is stored, so the call reads
+                // the pointer as a view of its whole allocation. An equality
+                // of two pointers still reaches it through their origins and
+                // addresses.
+                Work::SnapshotArray(argument) => {
+                    if let A::ArrayRef {
+                        point,
+                        pointer: ProgramValue::Pointer(pointer),
+                        element_type,
+                    } = argument
+                        && !pointer.is_wide()
+                    {
+                        values.push(self.intern_snapshot_array(
+                            point.as_ref(),
+                            pointer,
+                            *element_type,
+                        ));
+                    } else {
+                        pending.push(Work::Argument(argument));
+                    }
+                    continue;
+                }
+                Work::SnapshotArrayRoot(root) => {
+                    use crate::kernel::KernelTermNode as K;
+                    if let Some(argument) = root.written_argument() {
+                        pending.push(Work::SnapshotArray(argument));
+                    } else if let K::ArrayReference { point, pointer } = root.node()
+                        && let Some(pointer) = pointer.pointer_payload()
+                        && let Ok(pointer) = pointer.export()
+                        && !pointer.is_wide()
+                    {
+                        values.push(self.intern_snapshot_array(
+                            point.as_ref(),
+                            &pointer,
+                            root.ty().array_reference_element().expect("array element"),
+                        ));
+                    } else {
+                        pending.push(Work::RootArgument(root, RootArgumentMode::Argument));
                     }
                     continue;
                 }
@@ -2701,9 +2792,11 @@ impl TermClasses {
         let kind = Self::machine_comparison_kind(format, relation, operands);
         self.may_know_kind(kind, value)
             || (value && matches!(kind, ConditionKind::MachineEq(_)) && self.has_equivalences())
-            || (!value
-                && matches!(kind, ConditionKind::MachineEq(W::Bits8 | W::Bits16))
-                && !self.narrow_constants.is_empty())
+            // Interning the operands can itself supply both constants. A
+            // match on a known constructor can yield 1 in a query for
+            // `match ... != 0`, even in a graph with no prior byte values.
+            // The answer must not depend on an earlier speculative query.
+            || matches!(kind, ConditionKind::MachineEq(W::Bits8 | W::Bits16))
     }
 
     pub(in crate::kernel::equality_graph) fn admit_machine_comparison(

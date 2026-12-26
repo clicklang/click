@@ -530,11 +530,21 @@ impl Elaborator<'_> {
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => self.enum_program_name_type(name, typing),
+            // A load through a recorded result (including a step binder)
+            // has the same pointee type as a native dereference.
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::Load,
+                operand,
+            } => match self.pointee_element_type(operand, typing)? {
+                ProgramType::Parameter(ty) if crate::surface::holds_spec_value(ty) => Some(ty),
+                _ => None,
+            },
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) => {
                 let value_type = match pointer.as_ref() {
-                    ProgramExpression::Variable(name) => {
-                        self.program_name_type(name, typing)?.pointee_type()?
-                    }
+                    ProgramExpression::Variable(name) => typing
+                        .proof_local_pointee_type(name)
+                        .or_else(|| typing.bound_pointer_pointee_type(name))
+                        .or_else(|| self.program_name_type(name, typing)?.pointee_type())?,
                     _ => self.program_expression_array_element_type(pointer, typing)?,
                 };
                 match value_type {
@@ -560,6 +570,17 @@ impl Elaborator<'_> {
             }
             | SyntaxTerm::Field {
                 field_type: Some(InterfaceType::Parameter(ty)),
+                ..
+            }
+            // A raised field of a local struct records its declared type
+            // only in its load.
+            | SyntaxTerm::Field {
+                field_type: None,
+                lowered:
+                    ProgramExpression::TypedLoad {
+                        value_type: ProgramType::Parameter(ty),
+                        ..
+                    },
                 ..
             } if crate::surface::holds_spec_value(*ty) => Some(*ty),
             SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
@@ -1129,6 +1150,30 @@ impl Elaborator<'_> {
         }
     }
 
+    /// A saved range can name a complete datatype at the stride recorded
+    /// for the result. This does not permit arithmetic on a Rust reference.
+    pub(super) fn saved_memory_element_width(
+        &self,
+        base: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<Option<u32>, String> {
+        if let SyntaxTerm::At {
+            selector,
+            expression,
+        } = base
+        {
+            return self.saved_memory_element_width(expression, &typing.at_call(selector));
+        }
+        if matches!(base, SyntaxTerm::RegionResult(_))
+            && let Some(ProgramType::Parameter(name)) =
+                self.contract_pointer_element_type(base, typing)
+            && !name.has_abstract_size()
+        {
+            return Ok(Some(name.cell_width()));
+        }
+        self.contract_pointer_element_width(base, typing)
+    }
+
     /// Physical element widths take precedence over scalar resource carriers.
     pub(super) fn contract_pointer_element_width(
         &self,
@@ -1267,7 +1312,18 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> bool {
-        let SyntaxTerm::Call { name, arguments } = expression else {
+        // Select the comparison using the instantiated result even under
+        // old/at. Inference needs the scope of the named program point,
+        // but only for a call whose result depends on its arguments.
+        let mut call = expression;
+        while let SyntaxTerm::Old(inner)
+        | SyntaxTerm::At {
+            expression: inner, ..
+        } = call
+        {
+            call = inner;
+        }
+        let SyntaxTerm::Call { name, arguments } = call else {
             return false;
         };
         let Some(definition) = self.definitions.functions.get(name) else {
@@ -1275,6 +1331,12 @@ impl Elaborator<'_> {
         };
         if !matches!(definition.return_type(), ClickType::Parameter(_)) {
             return false;
+        }
+        if !matches!(expression, SyntaxTerm::Call { .. }) {
+            return matches!(
+                self.algebraic_argument_click_type(expression, typing),
+                Ok(Some(ClickType::Algebraic(_)))
+            );
         }
         self.call_result_type(definition, arguments, typing)
             .is_ok_and(|ty| matches!(ty, ClickType::Algebraic(_)))
@@ -1462,9 +1524,17 @@ impl Elaborator<'_> {
         match argument {
             // The operand is typed where it is read: a local named in it is
             // one in scope at that point, as lowering reads it there.
-            SyntaxTerm::Old(inner) => {
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::At {
+                selector:
+                    ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                        region: CodeRegionRef::Function,
+                        kind: ProgramPointKind::Entry,
+                    }),
+                expression: inner,
+            } => {
                 let entry = typing.at_entry(&self.point_inputs())?;
-                self.algebraic_argument_click_type(inner, &TypingEnvironment::in_scope(&*entry))
+                self.algebraic_argument_click_type(inner, &typing.over(&*entry))
             }
             SyntaxTerm::At {
                 selector,
@@ -1475,10 +1545,7 @@ impl Elaborator<'_> {
                         "algebraic values at unresolved program points are not supported in this slice"
                             .to_string()
                     })?;
-                self.algebraic_argument_click_type(
-                    expression,
-                    &TypingEnvironment::in_scope(&*retained_state),
-                )
+                self.algebraic_argument_click_type(expression, &typing.over(&*retained_state))
             }
             // A bare name is an algebraic binding or nothing: an Integer or
             // program binding of that name does not make it algebraic.
@@ -1751,8 +1818,8 @@ impl Elaborator<'_> {
         )
     }
 
-    /// Whether a range's endpoints make its item a `uint64`: one endpoint
-    /// is a `uint64`, as for a range fold.
+    /// Whether a range's endpoints make a fold's item a `uint64`: one
+    /// endpoint is a `uint64`.
     pub(super) fn range_bounds_are_uint64(
         &self,
         start: &SyntaxTerm,
@@ -1760,28 +1827,51 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> bool {
         [start, end].into_iter().any(|bound| {
-            let bound_type = self.contract_expression_click_type(bound, typing);
-            // The lowering context may not type `n + 1u64`, though it falls
-            // back to the C declaration of `n` below.
-            if bound_type.is_none()
-                && let SyntaxTerm::Add(left, right)
-                | SyntaxTerm::Subtract(left, right)
-                | SyntaxTerm::Multiply(left, right) = bound
-            {
-                return self.range_bounds_are_uint64(left, right, typing);
-            }
             matches!(
-                bound_type,
-                Some(ClickType::Program(InterfaceType::UInt64(_)))
-            ) || matches!(bound, SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
-                    if self.declarations.c_variable_type(name) == Some(ProgramType::UInt64))
-                || matches!(bound, SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
-                    if value.program_type() == ProgramType::UInt64)
-                // A written cast, `n as uint64`, has the type it names.
-                || matches!(
-                    generics::explicit_cast_click_type(bound),
-                    Some(ClickType::Program(InterfaceType::UInt64(_)))
-                )
+                self.range_bound_type(bound, typing),
+                Some(InterfaceType::UInt64(_))
+            )
+        })
+    }
+
+    /// The type of a range's endpoint, by C's promotions and conversions.
+    /// `None` where it has no static type here.
+    fn range_bound_type(
+        &self,
+        bound: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<InterfaceType> {
+        if let Ok(Some(ClickType::Program(ty))) = self.infer_value_type(bound, typing) {
+            return Some(ty);
+        }
+        let bound_type = self.contract_expression_click_type(bound, typing);
+        // The lowering context may not type `n + 1u64`, though it falls
+        // back to the C declaration of `n` below.
+        if bound_type.is_none()
+            && let SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right) = bound
+        {
+            let [left, right] = [left, right].map(|side| self.range_bound_type(side, typing));
+            return left
+                .or(right)
+                .map(|_| integer_inference::range_item_type(left, right));
+        }
+        // A written cast, `n as uint64`, has the type it names.
+        if let Some(cast) = generics::explicit_cast_click_type(bound) {
+            return cast.interface_type();
+        }
+        bound_type.and_then(|ty| ty.interface_type()).or_else(|| {
+            match bound {
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
+                    self.declarations.c_variable_type(name)
+                }
+                SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+                    Some(value.program_type())
+                }
+                _ => None,
+            }
+            .map(InterfaceType::from)
         })
     }
 
@@ -1821,11 +1911,21 @@ impl Elaborator<'_> {
             }
         };
         let range = |quantifier, start, end, item: &SurfaceBinder, body| {
-            let item_type = if self.range_bounds_are_uint64(start, end, typing) {
-                ProgramType::UInt64
-            } else {
-                ProgramType::Int32
-            };
+            let bounds = [start, end].map(|bound| self.range_bound_type(bound, typing));
+            // An `int32` item under a wider endpoint would leave items out.
+            for (bound, ty) in [start, end].into_iter().zip(bounds) {
+                if !ty.is_some_and(integer_inference::is_machine_integer) {
+                    return SurfaceProposition::Refused {
+                        message: format!(
+                            "the range bound `{}` has no machine integer type here; convert it to one, such as `({} as int32)`",
+                            crate::surface::diagnostics::describe_contract_expression(bound),
+                            crate::surface::diagnostics::describe_contract_expression(bound),
+                        ),
+                    };
+                }
+            }
+            let item_type =
+                integer_inference::range_item_type(bounds[0], bounds[1]).to_kernel_type();
             SurfaceProposition::Range {
                 quantifier,
                 item: item.clone(),

@@ -559,7 +559,33 @@ struct ProofLocals {
 
 pub(in crate::surface::proof) mod binding_names;
 
+/// The names one written proof scope binds, of every sort. A tactic kept for
+/// later runs in the scope it was written in, whichever proof runs it, so
+/// that scope is kept and restored whole.
+#[derive(Clone, Default)]
+pub(in crate::surface::proof) struct LexicalScope {
+    pub(in crate::surface::proof) values: PersistentBinderMap<SyntaxTerm>,
+    pub(in crate::surface::proof) integers:
+        PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    pub(in crate::surface::proof) algebraics:
+        PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
+}
+
 impl ProofLocals {
+    fn lexical_scope(&self) -> LexicalScope {
+        LexicalScope {
+            values: self.values.clone(),
+            integers: self.integer_values.clone(),
+            algebraics: self.algebraic_values.clone(),
+        }
+    }
+
+    fn set_lexical_scope(&mut self, scope: LexicalScope) {
+        self.set_values(scope.values);
+        self.set_integer_values(scope.integers);
+        self.set_algebraic_values(scope.algebraics);
+    }
+
     fn set_values(&mut self, values: PersistentBinderMap<SyntaxTerm>) {
         self.value_names.update_values(&self.values, &values);
         self.values = values;
@@ -2049,6 +2075,30 @@ fn diagnostic_arithmetic_word(
     })
 }
 
+/// A complete word read through a match binder can outlive the arm
+/// that named its pointer. Its numeric read then has the name `result`.
+/// Keep other complete words on their ordinary address route, so a
+/// field read through a parameter still names the parameter and offset.
+fn synthesis_result_root(
+    value: &crate::kernel::StoredExecutionValue,
+) -> Option<&crate::kernel::KernelTerm> {
+    use crate::kernel::{AddressBase, KernelTermNode};
+
+    if let Some(root) = value.shared() {
+        return Some(root);
+    }
+    let word @ ProgramValue::PointerInteger(_) = value.native_payload()? else {
+        return None;
+    };
+    let (_, root) = word.numeric_value().written_integer_root()?;
+    let KernelTermNode::MemoryLoad { address, .. } = root.node() else {
+        return None;
+    };
+    matches!(address.atom(), AddressBase::Symbolic(variable)
+        if variable.algebraic_binder_index().is_some())
+    .then_some(root)
+}
+
 fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<Variable> {
     if let Some(root) = value.shared() {
         use crate::kernel::{KernelTermNode, KernelType};
@@ -3186,9 +3236,7 @@ type OutcomeMatchArms = PersistentMap<usize, OutcomeMatchSelection>;
 #[derive(Clone)]
 pub(in crate::surface::proof) struct OutcomeMatchSelection {
     pub(in crate::surface::proof) written: usize,
-    pub(in crate::surface::proof) values: PersistentBinderMap<SyntaxTerm>,
-    pub(in crate::surface::proof) integers:
-        PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    pub(in crate::surface::proof) scope: LexicalScope,
 }
 
 pub(in crate::surface::proof) type OutcomeProofData =
@@ -3931,7 +3979,8 @@ impl<'a> Proof<'a> {
                         .result
                         .map(crate::surface::FixedStateResult::to_stored)
                         .as_ref()
-                        .and_then(|value| value.shared().cloned())
+                        .and_then(synthesis_result_root)
+                        .cloned()
                         .map(|term| match term.node() {
                             crate::kernel::KernelTermNode::ProgramParameter { operand } => {
                                 operand.clone()
@@ -5074,7 +5123,7 @@ impl ExecutionProofPresentation {
         tactic_index: usize,
         source_index: usize,
         tactic: PostExecutionTactic,
-        lexical_bindings: Option<PersistentBinderMap<SyntaxTerm>>,
+        lexical_bindings: Option<LexicalScope>,
     ) {
         let reads_deferred_binding = tactic.reads_deferred_binding(&self.deferred_value_bindings);
         if let PostExecutionTactic::Leaf(leaf) = &tactic {

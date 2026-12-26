@@ -1,0 +1,34 @@
+{
+  "units": {
+    "struct_vectors": {
+      "language": "rust",
+      "sources": {
+        "logs.rs": {}
+      },
+      "crate": {
+        "name": "struct_vectors",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "struct_vectors::discard",
+          "struct_vectors::wrapped",
+          "struct_vectors::dropped",
+          "struct_vectors::discarded",
+          "struct_vectors::boxed",
+          "struct_vectors::replaced",
+          "struct_vectors::one_arm",
+          "struct_vectors::left",
+          "struct_vectors::opened",
+          "struct_vectors::both",
+          "struct_vectors::optional",
+          "struct_vectors::count",
+          "struct_vectors::explicit",
+          "struct_vectors::released"
+        ],
+        "files": [
+          "logs.rs"
+        ]
+      }
+    }
+  }
+}
