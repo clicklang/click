@@ -3241,3 +3241,4 @@ generated in resource bodies. Speed not measured.
 - 18:09 (real, 12-26): 393 fix 9febb6bd8e NOT LANDABLE: linux-rbtree rbtree_erase_color.click refused (loop 1416:3 over work limit, join cost). Lane 12 -> cheaper version + nested loop shape. Rest of projects ok.
 - 18:11 (real, 12-26): 326/332 (lane 27) 1b5f8282b local on d33544c84e, +605/-106 src; 74/94 false -> 0; loses 2/104 generated + 4 kinds by hand, all with ways round; gate ok; needs push permission (ASKED USER), attack (lane 20), cJSON, merge with master -> USER.
 - 18:11 (real, 12-26): 326/332 PR text saved (pr326-332.md). User still asked: may 27 push 1b5f8282b to claude/soundness-27-byte-views-m.
+- 18:12 (real, 12-26): 393 9febb6bd8e gate+Clippy exit 0 (but rbtree integration refused, so not landable). Nested-loop loss HAS a way round (have *p == old(*p) by close in inner maintain after the store); lane 12 fixing on separate branch.
