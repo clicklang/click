@@ -20130,25 +20130,10 @@ pub(super) fn function_return_resources_definitionally_established(
             }
         }
     }
-    if !expected.facts().iter().all(|fact| {
-        resource_context_satisfies_definitional_fact(
-            claim_return_state.resources(),
-            fact,
-            definitions,
-            &claim_return_state.program_point(),
-            &assumptions,
-        )
-    }) {
-        return Err(None);
-    }
-    // Definitional validation answers each returned clause from the whole
-    // exit state and so cannot see one exclusive unit counted twice, such as
-    // a folded composite returned beside one of its own body children. The
-    // returned units are one multiset under both resource semantics: consume
-    // them jointly.
-    if jointly_consume_returned_resource_units(
+    if returned_resources_established(
         claim_return_state.resources(),
         &expected,
+        &claim_return_state.program_point(),
         &post_state,
         function.contract_interface(),
         &assumptions,
@@ -20251,6 +20236,32 @@ fn consume_returned_resource_unit(
     result
 }
 
+/// Whether `available` holds everything in `required`. The returned units are
+/// one multiset: each is used up as it is found, so one exclusive unit, or a
+/// folded composite and its own body child, cannot answer for two clauses. That
+/// exchange finds each unit by index and comes first, since it refuses an exit
+/// that still has units to fold before any body is opened. What it accepts is
+/// then checked by definition, which covers views and body facts.
+pub(super) fn returned_resources_established(
+    available: &ResourceContext,
+    required: &ResourceContext,
+    at: &ProgramPoint,
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+) -> bool {
+    jointly_consume_returned_resource_units(available, required, state, interface, assumptions)
+        && required.facts().iter().all(|fact| {
+            resource_context_satisfies_definitional_fact(
+                available,
+                fact,
+                interface.composite_resource_definitions(),
+                at,
+                assumptions,
+            )
+        })
+}
+
 pub(super) fn jointly_consume_returned_resource_units(
     available: &ResourceContext,
     required: &ResourceContext,
@@ -20344,7 +20355,7 @@ fn check_mutex_helper_body_return(
 /// fact published the composite anyway, and every caller then unfolded the
 /// false fact. A composite `available` holds folded was checked when it was
 /// folded, so it needs no second check.
-pub(super) fn resource_context_satisfies_definitional_fact(
+fn resource_context_satisfies_definitional_fact(
     available: &ResourceContext,
     required: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
