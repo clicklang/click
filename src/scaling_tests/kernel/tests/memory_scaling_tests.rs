@@ -2141,6 +2141,61 @@ fn asking_a_cell_against_a_written_range_ignores_separations_within_either_block
     }
 }
 
+/// The same question among a function's pointer parameters, which all share
+/// one block, so selecting separations by block keeps every one of them. The
+/// pair of addresses names the one that answers. The cell is a struct's
+/// second field, where no whole field-sized element of the struct's range
+/// starts, and the written range may be under another name of its object.
+#[test]
+fn asking_a_parameters_field_against_a_written_parameter_reads_one_separation() {
+    let object = |id: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            scale_int32_root(int32_var(Variable(id)), 4),
+        )
+    };
+    let whole = |base: &Address| {
+        crate::kernel::test_terms::int32_width_range(
+            base.clone(),
+            int32_literal(0),
+            int32_literal(1),
+            8,
+        )
+    };
+    let (written, renamed) = (object(97_200), object(97_201));
+    for name in [&written, &renamed] {
+        let mut samples = Vec::new();
+        for size in [8, 32, 128] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut assumptions = PureFactContext::new().assume_condition_field(
+                StoredConditionTerm::address_equal(&renamed, &written),
+                true,
+            );
+            for index in 0..size {
+                assumptions = assumptions.assume_proposition(Proposition::ResourceSeparate {
+                    left: Box::new(Resource::Memory(whole(&written))),
+                    right: Box::new(Resource::Memory(whole(&object(98_000 + index)))),
+                });
+            }
+            let field = object(98_000 + size / 2).offset_by_bytes(4);
+            let (apart, work) = crate::instrumentation::measure_deterministic_work(|| {
+                assumptions.ranges_directly_disjoint_from_access(&[whole(name)], &field, 4)
+            });
+            assert!(apart, "{size} separations");
+            assert!(
+                !assumptions.ranges_directly_disjoint_from_access(
+                    &[whole(name)],
+                    &object(98_000 + size).offset_by_bytes(4),
+                    4,
+                ),
+                "no fact names this object"
+            );
+            samples.push((size as usize, work));
+        }
+        assert_constant_plus_log_growth("a field against a written parameter", &samples, 16.0);
+    }
+}
+
 /// A fact context's stated propositions are a persistent set: a clone shares
 /// it, and extending the clone leaves the original's set untouched.
 #[test]

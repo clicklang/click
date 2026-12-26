@@ -1307,6 +1307,22 @@ impl PathLink {
             .then(|| log.step.clone())
     }
 
+    /// The steps before the last one, newest first, as far as they run
+    /// without a gap back from `after`, the memory the last one starts from.
+    pub(in crate::kernel) fn recorded_steps_before(
+        &self,
+        after: &SharedMemory,
+    ) -> impl Iterator<Item = Arc<MemoryDerivation>> + use<> {
+        let mut log = self.steps().and_then(|last| last.previous.clone());
+        let mut after = after.clone();
+        std::iter::from_fn(move || {
+            let current = log.take().filter(|log| log.produced == after)?;
+            after = current.step.base().clone();
+            log = current.previous.clone();
+            Some(current.step.clone())
+        })
+    }
+
     /// Whether this is a contract call's effect point.
     pub(crate) fn is_call_effect(&self) -> bool {
         self.node().is_some_and(|node| node.call_effect)
@@ -2324,7 +2340,13 @@ impl ProgramPoint {
             return None;
         }
         let last = node.steps.as_deref()?;
-        if !last.contiguous || last.first_base != input.memory || last.produced != node.memory {
+        // The caller can already have named cells of the input, e.g. a
+        // vector header supplied at entry. Require the actual view carried
+        // by this path, including its certification, at the start of the log.
+        if !last.contiguous
+            || !previous.matches_indexed_view(&last.first_base)
+            || last.produced != node.memory
+        {
             return None;
         }
         let misses = |ranges: &[MemoryRange]| {
@@ -2342,6 +2364,16 @@ impl ProgramPoint {
                 // bytes beyond its first element.
                 MemoryDerivation::ContractAllocationClaimsChanged { .. } if !node.call_effect => {
                     true
+                }
+                // A call may initialize a returned cell at exit. The
+                // observed range must miss that entire cell as well.
+                MemoryDerivation::ObjectInitializationRecorded { pointer, bytes, .. }
+                    if !node.call_effect =>
+                {
+                    misses(&[MemoryRange::of_access(
+                        pointer,
+                        crate::kernel::AccessExtent::Bytes(*bytes),
+                    )])
                 }
                 MemoryDerivation::HeapFreed {
                     allocation_base,

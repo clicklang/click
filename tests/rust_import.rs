@@ -4844,6 +4844,19 @@ fn charon_vector_loans_require_authority_and_restore_one_slot() {
             "if result == other",
         ),
         ("update", "=> (*b == x)", "=> (*b != x)", "if *b != x"),
+        (
+            "read_right",
+            "result == old(p.right)",
+            "result == old(p.left)",
+            "old(p.left)",
+        ),
+        ("write_right", "p.right == x", "p.left == x", "p.left"),
+        (
+            "write_right",
+            "p.left == old(p.left)",
+            "p.right == old(p.right)",
+            "old(p.right)",
+        ),
         // The nested box moved to the callee. Preserving the vector
         // header cannot give the caller back a second owner of x.
         (
@@ -4934,6 +4947,9 @@ fn charon_vector_loan_proofs_expand_and_replay() {
             "set_flag",
             "replace_word",
             "replace_copy",
+            "replace_marker",
+            "read_right",
+            "write_right",
         ],
     );
 }
@@ -10535,6 +10551,8 @@ mod refusals;
 mod scalar_slices;
 #[path = "rust_import/signed_arithmetic.rs"]
 mod signed_arithmetic;
+#[path = "rust_import/struct_vectors.rs"]
+mod struct_vectors;
 #[path = "rust_import/trait_methods.rs"]
 mod trait_methods;
 #[path = "rust_import/trait_objects.rs"]
@@ -10546,6 +10564,8 @@ mod user_iterators;
 #[cfg(not(feature = "fast-gate"))]
 #[path = "rust_import/value_sizes.rs"]
 mod value_sizes;
+#[path = "rust_import/vector_fields.rs"]
+mod vector_fields;
 
 #[path = "rust_import/loop_headers.rs"]
 mod loop_headers;

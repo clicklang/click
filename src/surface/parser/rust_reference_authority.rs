@@ -68,11 +68,11 @@ enum Grant {
         resource: &'static TypeResource,
         arguments: Vec<Vec<Token>>,
     },
-    /// A value of a type parameter or of a generic crate struct's instance
-    /// moved in or out, `x: T` or `w: m::Wrap<T>`: what it owns, `T(x)` or
-    /// `m::Wrap<T>(w)`, consumed from the caller or produced for it, with
-    /// the type's tokens. The type resource writer reads it as nothing where
-    /// the value owns nothing, a `Copy` `T` or a struct of scalars.
+    /// A value of a type parameter or of a crate struct moved in or out,
+    /// `x: T` or `w: m::Wrap<T>`: what it owns, `T(x)` or `m::Wrap<T>(w)`,
+    /// consumed from the caller or produced for it, with the type's tokens.
+    /// The type resource writer reads it as nothing where the value owns
+    /// nothing, a `Copy` `T` or a struct of scalars.
     Owned { owner: Vec<Token> },
 }
 
@@ -972,6 +972,18 @@ fn owned_value(
         return Some(Grant::Owned {
             owner: tokens.iter().map(|(token, _)| token.clone()).collect(),
         });
+    }
+    // Any other crate struct, `m::Log`, whose fields may own something.
+    // Its drop glue's contract states what a struct holding a box owns.
+    let words = tokens
+        .iter()
+        .map(|(token, _)| token.clone())
+        .collect::<Vec<_>>();
+    if path_type_name(&words)
+        .and_then(|name| types.structs.get(&name))
+        .is_some_and(|layout| !layout.has_rust_drop_glue())
+    {
+        return Some(Grant::Owned { owner: words });
     }
     let [(Token::Ident(name), _)] = tokens else {
         return None;

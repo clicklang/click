@@ -594,6 +594,125 @@ fn one_abstract_cell_keeps_the_input_value_across_one_separate_call() {
     );
 }
 
+#[test]
+fn a_call_preserves_only_the_same_integer_cell_outside_all_its_writes() {
+    use crate::kernel::test_terms::int32_read;
+
+    fn work(history: u64, writes: u64) -> usize {
+        let _session = crate::kernel::VerificationSession::enter();
+        let field = Address::symbolic(Variable(8_538_000));
+        let other = |i| Address::symbolic(Variable(8_539_000 + i));
+        let range =
+            |address: &Address, bytes| MemoryRange::of_access(address, AccessExtent::Bytes(bytes));
+        let apart = |bytes, i, written| Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(range(&field, bytes))),
+            right: Box::new(Resource::Memory(range(&other(i), written))),
+        };
+        let mut entry = ExecutionState::new().begin_function_entry_memory();
+        let mut facts = PureFactContext::new();
+        // Grow the path and the separation index independently of the
+        // number of live cells the test has to construct.
+        let scratch = other(writes + history);
+        for i in writes..writes + history {
+            let memory = entry
+                .memory()
+                .clone()
+                .store(scratch.clone(), crate::kernel::int32(i as u32));
+            entry = entry.with_memory(memory);
+            facts = facts.assume_proposition(apart(4, i, 8));
+        }
+        let changed: Vec<_> = (0..writes).map(|i| range(&other(i), 8)).collect();
+        let call = |mut state: ExecutionState| {
+            state.stage_memory(state.memory().clone().with_call_memory_havoc(
+                Variable(8_540_000),
+                &changed,
+                &facts,
+                None,
+            ));
+            state.complete_staged_memory_as_call_effect(None, &[]);
+            state
+        };
+        // The call starts with an extra name for an existing input cell.
+        // Replacing that observation with a write cannot frame the field.
+        let named = entry
+            .memory()
+            .clone()
+            .materialize_named_cell(other(0), crate::kernel::test_terms::int32_literal_value(3));
+        let observed = entry
+            .clone()
+            .with_materialized_memory_at_current_point(named);
+        assert_eq!(observed.program_point_id(), entry.program_point_id());
+        assert_ne!(observed.memory(), entry.memory());
+        let effect = call(observed);
+        let store = entry
+            .memory()
+            .clone()
+            .store(field.clone(), crate::kernel::int32(7));
+        let overwritten = call(
+            entry
+                .clone()
+                .with_materialized_memory_at_current_point(store),
+        );
+        let mut exit = effect.clone();
+        exit.stage_memory(
+            effect
+                .memory()
+                .clone()
+                .with_initialized_object(&other(0), 8),
+        );
+        exit.complete_staged_memory_at_new_point();
+        let read = |state: &ExecutionState, address: &Address| {
+            int32_read(state.program_point().for_exact_read(), address.clone())
+        };
+        let equal = |words: [KernelTerm; 2]| {
+            Proposition::condition_is(
+                StoredConditionTerm::written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    words.each_ref().map(MachineOperandView::Shared),
+                ),
+                true,
+            )
+        };
+        let input = read(&entry, &field);
+        let output = read(&effect, &field);
+        let goal = equal([output.clone(), input.clone()]);
+        let unverified = equal([read(&overwritten, &field), input.clone()]);
+        let initialized = equal([read(&exit, &field), output.clone()]);
+        for i in 1..writes {
+            facts = facts.assume_proposition(apart(4, i, 8));
+        }
+        for partial in [apart(1, 0, 8), apart(4, 0, 4)] {
+            let partial = facts.clone().assume_proposition(partial);
+            assert!(!separate_call_read(&goal, &partial));
+            assert!(!separate_call_read(&initialized, &partial));
+        }
+        let facts = facts.assume_proposition(apart(4, 0, 8));
+        let wrong = equal([output.clone(), read(&entry, &other(0))]);
+        let overlap = equal([read(&exit, &other(0)), read(&effect, &other(0))]);
+        let reversed = equal([input, output]);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(separate_call_read(&goal, &facts));
+            assert!(separate_call_read(&reversed, &facts));
+            assert!(separate_call_read(&initialized, &facts));
+            assert!(!separate_call_read(&unverified, &facts));
+            assert!(!separate_call_read(&wrong, &facts));
+            assert!(!separate_call_read(&overlap, &facts));
+        });
+        work
+    }
+    let ambient = [1, 16, 128].map(|history| work(history, 2));
+    assert!(
+        ambient[0] > 0 && ambient.iter().all(|n| *n <= ambient[0] + 8),
+        "{ambient:?}"
+    );
+    let costs = [1, 4, 16].map(|writes| work(4, writes));
+    assert!(
+        costs.windows(2).all(|p| p[1] > p[0] && p[1] <= 4 * p[0]),
+        "{costs:?}"
+    );
+}
+
 // The caller's read after the release must name the very same cell as the
 // returned resource at the effect. Only this call's exit log can justify it.
 #[test]

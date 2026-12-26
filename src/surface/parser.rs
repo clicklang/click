@@ -28,7 +28,7 @@ mod rust_syntax;
 mod rust_trait_objects;
 mod spec_arithmetic;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
-pub(super) use spec_arithmetic::{IntegerParameters, written_integer_parameters};
+pub(super) use spec_arithmetic::{SignaturePositions, written_signature_positions};
 pub(in crate::surface) use spec_arithmetic::{
     has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic, wide_literal_results,
 };
@@ -504,6 +504,100 @@ pub(in crate::surface) type GenericInstance = (
     bool,
 );
 
+/// Gives each generic function's instance the sidecar does not state the
+/// generic function's contract at its types, and each that implements a trait
+/// method, by `implementations`, the interface it must refine. Reads each
+/// block once and looks the rest up by name.
+fn complete_generic_instances(
+    instances: Vec<GenericInstance>,
+    implementations: &BTreeMap<String, String>,
+    imported: &BTreeMap<&str, &FunctionBlock>,
+    function_blocks: &mut Vec<FunctionBlock>,
+    override_contracts: &mut BTreeMap<OverrideImplementation, ContractDefinition>,
+) -> Result<(), ClickError> {
+    let mut stated = BTreeMap::new();
+    let mut defined = BTreeMap::new();
+    for (index, block) in function_blocks.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        let name = block.signature().name().to_string();
+        if !block.is_external() {
+            defined.entry(name.clone()).or_insert(index);
+        }
+        stated.entry(name).or_insert(index);
+    }
+    for (instance, generic, parameter_types, return_type, _, _) in instances {
+        crate::instrumentation::record_deterministic_work(1);
+        let written = stated.get(&instance).copied();
+        let interface = implementations.get(&instance);
+        let index = if let Some(index) = written {
+            index
+        } else if let Some(&generic_index) = defined.get(&generic) {
+            let alias = function_blocks[generic_index]
+                .generic_instance_alias(&instance, &parameter_types, return_type)
+                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
+            function_blocks.push(alias);
+            stated.insert(instance.clone(), function_blocks.len() - 1);
+            function_blocks.len() - 1
+        } else {
+            // An imported module's implementation answers to an instance
+            // block here or in another import, which that module could not
+            // read.
+            if let Some(mut contract) = interface
+                .and_then(|name| match stated.get(name) {
+                    Some(&index) => Some(&function_blocks[index]),
+                    None => imported.get(name.as_str()).copied(),
+                })
+                .zip(imported.get(instance.as_str()))
+                .and_then(|(interface, implementation)| {
+                    interface.on_override_receiver(implementation, "self")
+                })
+            {
+                contract.split_ensured_conjunctions();
+                override_contracts.insert(OverrideImplementation(instance), contract);
+            }
+            continue;
+        };
+        // A generic trait implementation's method at an instance's types
+        // answers to that instance's interface, read on its receiver. One
+        // whose object carries state has it written out already.
+        let Some(interface) = interface else {
+            continue;
+        };
+        let implementation = OverrideImplementation(instance);
+        if let Some(contract) = override_contracts.get_mut(&implementation) {
+            contract.split_ensured_conjunctions();
+            continue;
+        }
+        let interface_block = |name: &str| {
+            stated
+                .get(name)
+                .map(|&index| &function_blocks[index])
+                .or_else(|| imported.get(name).copied())
+        };
+        if let Some(mut contract) = interface_block(interface)
+            .and_then(|interface| interface.on_override_receiver(&function_blocks[index], "self"))
+        {
+            contract.split_ensured_conjunctions();
+            override_contracts.insert(implementation, contract);
+        }
+        // What the generic method inherits, which its proof establishes,
+        // holds at every type; the instance's own clauses are checked.
+        if written.is_some()
+            && let Some(inherited) = implementations
+                .get(&generic)
+                .and_then(|name| interface_block(name))
+        {
+            let inherited = inherited
+                .generic_instance_alias(inherited.signature().name(), &parameter_types, return_type)
+                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
+            function_blocks[index]
+                .inherit_interface(&inherited, "the trait's interface")
+                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
+        }
+    }
+    Ok(())
+}
+
 /// One of the C++ declarations that share a path: its importer name,
 /// whether a method's receiver is `const`, and its parameters' types after
 /// the receiver. A head at the path names the one whose constness and
@@ -813,7 +907,7 @@ pub(super) fn parse_file_items_for_module(
     imported_integer_functions: &BTreeSet<String>,
     imported_proposition_functions: &BTreeSet<String>,
     imported_pointer_functions: &BTreeSet<String>,
-    imported_integer_parameters: &BTreeMap<String, IntegerParameters>,
+    imported_signature_positions: &BTreeMap<String, SignaturePositions>,
     imported_c_library_values: BTreeMap<String, CLibraryValue>,
     layouts: ProgramLayouts,
     catalog: Option<&str>,
@@ -846,8 +940,8 @@ pub(super) fn parse_file_items_for_module(
     parser
         .pointer_result_functions
         .extend(imported_pointer_functions.iter().cloned());
-    parser.integer_parameter_positions.extend(
-        imported_integer_parameters
+    parser.signature_positions.extend(
+        imported_signature_positions
             .iter()
             .map(|(name, positions)| (name.clone(), positions.clone())),
     );
@@ -1475,6 +1569,9 @@ struct Parser {
     /// Each crate trait method implementation read, by name, with the
     /// interface it inherits.
     rust_trait_implementations: Vec<(String, String)>,
+    /// Each crate trait method implementation the import declares, a generic
+    /// one's instances included, with its interface.
+    rust_declared_implementations: BTreeMap<String, String>,
     /// See [`ProgramLayouts::rust_bodies`].
     rust_bodies: BTreeSet<String>,
     cpp_dispatches: BTreeSet<String>,
@@ -1527,6 +1624,12 @@ struct Parser {
         AlgebraicTypeApplication,
         Option<crate::kernel::TypeParameterName>,
     >,
+    /// The imported carrier of T for each unambiguous K<T>. Calls use
+    /// the interned key even when the element is itself deeply nested.
+    rust_element_types: std::collections::HashMap<
+        crate::kernel::TypeParameterName,
+        crate::kernel::TypeParameterName,
+    >,
     union_layouts: BTreeMap<String, syntax::CUnionLayout>,
     object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
     /// See [`ProgramLayouts::boolean_objects`].
@@ -1554,10 +1657,8 @@ struct Parser {
     /// is a pointer operand, so arithmetic on it is pointer arithmetic and
     /// a comparison of it keeps its C meaning.
     pointer_result_functions: BTreeSet<String>,
-    /// The positions of the `Integer` parameters of each pure function and
-    /// theorem this module declares or imports, where an argument's
-    /// arithmetic is exact.
-    integer_parameter_positions: BTreeMap<String, IntegerParameters>,
+    /// Signature positions for arithmetic contexts and generic results.
+    signature_positions: BTreeMap<String, SignaturePositions>,
     /// What each `let` in scope is as an arithmetic operand, so a later
     /// binding's arithmetic on it has a meaning.
     let_operands: spec_arithmetic::LetOperands,
@@ -2145,7 +2246,7 @@ impl Parser {
 
     fn with_program_layouts_and_catalog(
         source: &str,
-        layouts: ProgramLayouts,
+        mut layouts: ProgramLayouts,
         container: Option<&crate::source::SourceContainer>,
         catalog: Option<&str>,
         imported_models: &ObjectModels,
@@ -2194,6 +2295,15 @@ impl Parser {
                     .or_insert(Some(ty));
             }
         }
+        for (application, &carrier) in &parser.rust_load_types {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(carrier) = carrier
+                && let [ClickType::Algebraic(element)] = application.arguments()
+                && let Some(&Some(ty)) = parser.rust_load_types.get(element)
+            {
+                parser.rust_element_types.insert(carrier, ty);
+            }
+        }
         parser.rust_layout_names = layout_names.into();
         parser.rust_copy_parameters = layouts.rust_copy_parameters;
         parser.rust_bodies = layouts.rust_bodies;
@@ -2208,6 +2318,11 @@ impl Parser {
         parser.locals_by_function = layouts.function_locals;
         parser.closure_captures = layouts.closure_captures;
         parser.rust_generic_instances = layouts.rust_generic_instances;
+        if parser.language == SourceLanguage::Rust {
+            parser.rust_declared_implementations = std::mem::take(&mut layouts.virtual_overrides)
+                .into_iter()
+                .collect();
+        }
         parser.cpp_overloads = layouts.cpp_overloads;
         parser.cpp_signatures = layouts.cpp_signatures;
         // A generic function's instances are written out at their types.
@@ -2227,6 +2342,13 @@ impl Parser {
             {
                 impl_instances
                     .entry(ImplKey::Inherent(record))
+                    .or_default()
+                    .insert(arguments);
+            } else if let Some((implementation, arguments)) =
+                parser.rust_trait_instance(instance, generic)
+            {
+                impl_instances
+                    .entry(ImplKey::Trait(implementation))
                     .or_default()
                     .insert(arguments);
             }
@@ -2376,6 +2498,19 @@ impl Parser {
             parser.record_spellings = layouts.record_spellings;
         }
         Ok(parser)
+    }
+
+    /// The generic trait implementation whose method `generic` is, as
+    /// `ImplKey::Trait` names it, and the trait's type arguments at its
+    /// instance `instance`.
+    fn rust_trait_instance(&self, instance: &str, generic: &str) -> Option<(String, Vec<String>)> {
+        use crate::languages::rust::names::{generic_interface_method, interface_instance};
+        let interface = |name: &str| self.rust_declared_implementations.get(name);
+        let ((_, method), _) = generic_interface_method(interface(generic)?)?;
+        let (_, arguments) = interface_instance(interface(instance)?)?;
+        let mut implementation = generic.strip_suffix(method.as_str())?.to_string();
+        crate::languages::rust::names::push_path_segment(&mut implementation, "");
+        Some((implementation, arguments))
     }
 
     fn new_with_layouts_and_aggregate_objects(
@@ -2573,6 +2708,7 @@ impl Parser {
             rust_written_instances: BTreeSet::new(),
             cpp_generic_instances: BTreeMap::new(),
             rust_trait_implementations: Vec::new(),
+            rust_declared_implementations: BTreeMap::new(),
             rust_bodies: BTreeSet::new(),
             cpp_dispatches: BTreeSet::new(),
             cpp_receiver_calls: BTreeMap::new(),
@@ -2594,6 +2730,7 @@ impl Parser {
             rust_enum_types: BTreeMap::new(),
             rust_layout_names: Default::default(),
             rust_load_types: Default::default(),
+            rust_element_types: Default::default(),
             union_layouts,
             loop_name_context: None,
             loop_proof_value_names: Default::default(),
@@ -2629,7 +2766,7 @@ impl Parser {
             integer_function_names: BTreeSet::new(),
             proposition_function_names: BTreeSet::new(),
             pointer_result_functions: BTreeSet::new(),
-            integer_parameter_positions: BTreeMap::new(),
+            signature_positions: BTreeMap::new(),
             let_operands: Default::default(),
             address_casts: std::collections::HashSet::new(),
             address_terms: std::collections::HashSet::new(),
@@ -2760,21 +2897,19 @@ impl Parser {
                     if names::declares_pointer_result(&self.tokens, parameters) {
                         self.pointer_result_functions.insert(name.clone());
                     }
-                    if let Some(positions) = spec_arithmetic::written_integer_parameters(
+                    if let Some(positions) = spec_arithmetic::written_signature_positions(
                         &self.tokens,
                         declaration.at + 1,
                     ) {
-                        self.integer_parameter_positions
-                            .insert(name.clone(), positions);
+                        self.signature_positions.insert(name.clone(), positions);
                     }
                 }
                 names::DeclarationKind::Theorem | names::DeclarationKind::Predicate => {
-                    if let Some(positions) = spec_arithmetic::written_integer_parameters(
+                    if let Some(positions) = spec_arithmetic::written_signature_positions(
                         &self.tokens,
                         declaration.at + 1,
                     ) {
-                        self.integer_parameter_positions
-                            .insert(declaration.name, positions);
+                        self.signature_positions.insert(declaration.name, positions);
                     }
                 }
                 _ => {}
@@ -3203,27 +3338,23 @@ impl Parser {
                     })?;
             }
         }
-        // A generic function's instance the sidecar does not state has the
-        // generic function's contract at its types.
-        for (instance, generic, parameter_types, return_type, _, _) in
-            std::mem::take(&mut self.rust_generic_instances)
-        {
-            if function_blocks
+        let instances = std::mem::take(&mut self.rust_generic_instances);
+        let implementations = std::mem::take(&mut self.rust_declared_implementations);
+        if !instances.is_empty() {
+            let imported = imported_callees
                 .iter()
-                .any(|block| block.signature().name() == instance)
-            {
-                continue;
-            }
-            let Some(block) = function_blocks
-                .iter()
-                .find(|block| !block.is_external() && block.signature().name() == generic)
-            else {
-                continue;
-            };
-            let alias = block
-                .generic_instance_alias(&instance, &parameter_types, return_type)
-                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
-            function_blocks.push(alias);
+                .filter_map(|callee| match callee {
+                    ImportedCallee::Function(block) => Some((block.signature().name(), *block)),
+                    _ => None,
+                })
+                .collect::<BTreeMap<_, _>>();
+            complete_generic_instances(
+                instances,
+                &implementations,
+                &imported,
+                &mut function_blocks,
+                &mut override_contracts,
+            )?;
         }
         // A virtual call without an object interface uses the method's contract.
         if !self.cpp_dispatches.is_empty() {
@@ -5550,14 +5681,7 @@ impl Parser {
             kind,
             generic_pointer_parameters: parameters
                 .iter()
-                .filter(|parameter| {
-                    matches!(
-                        parameter.click_type(),
-                        ClickType::Program(InterfaceType::Pointer(interned!(
-                            InterfaceType::Parameter(_)
-                        )))
-                    )
-                })
+                .filter(|parameter| parameter.type_parameter_pointed_to().is_some())
                 .map(|parameter| parameter.name().to_owned())
                 .collect(),
             body: DeclarationBody {
@@ -7897,13 +8021,13 @@ impl Parser {
             self.position += 1;
             if self.peek() == Some(&Token::Star) {
                 self.position += 1;
-                return Ok((
-                    ClickType::Program(
-                        InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name))
-                            .ptr(),
-                    ),
-                    None,
-                ));
+                let mut ty =
+                    InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name)).ptr();
+                while self.peek() == Some(&Token::Star) {
+                    self.position += 1;
+                    ty = ty.ptr();
+                }
+                return Ok((ClickType::Program(ty), None));
             }
             return Ok((ClickType::Parameter(name), None));
         }
@@ -15949,10 +16073,14 @@ impl Parser {
                     break;
                 }
             }
+            // Expansion spells a fieldless record as `crate_name::Marker {}`.
+            // The layout below still requires every declared field.
             if segments.len() < 2
                 || self.tokens.get(index) != Some(&Token::LBrace)
-                || !matches!(self.tokens.get(index + 1), Some(Token::Ident(_)))
-                || self.tokens.get(index + 2) != Some(&Token::Colon)
+                || !matches!(
+                    self.tokens.get(index + 1..),
+                    Some([Token::RBrace, ..] | [Token::Ident(_), Token::Colon, ..])
+                )
             {
                 return Ok(None);
             }
@@ -16204,6 +16332,9 @@ impl Parser {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => self.contract_place_type(inner),
+            SyntaxTerm::Call { name, arguments } if self.verifies_rust() => {
+                self.rust_call_value_type(name, arguments)
+            }
             // `p + i` and `p - i` point where `p` does, to the same record.
             SyntaxTerm::Add(pointer, index) | SyntaxTerm::Subtract(pointer, index)
                 if self.contract_expression_struct_name(pointer).is_some()
@@ -22214,6 +22345,29 @@ mod exact_syntax_tests {
 mod layout_query_syntax_tests {
     use super::*;
     use crate::languages::interface::RecordLayout;
+
+    #[test]
+    fn a_rust_record_literal_may_be_empty_only_for_a_fieldless_layout() {
+        let name = crate::languages::rust::names::qualified_name(["sample", "Item"]);
+        let parse = |layout| {
+            let mut parser = Parser::new("sample::Item {}").unwrap();
+            parser.language = SourceLanguage::Rust;
+            parser.struct_layouts.insert(name.clone(), layout);
+            let expression = parser.parse_contract_expression()?;
+            assert!(parser.peek().is_none());
+            Ok::<_, ClickError>(expression)
+        };
+        let empty = RecordLayout::from_explicit_fields(vec![], 0, 1).unwrap();
+        assert!(matches!(
+            parse(empty).unwrap(),
+            SyntaxTerm::AlgebraicConstructor { variant, arguments, .. }
+                if variant == name && arguments.is_empty()
+        ));
+        let fields = vec![("id".into(), InterfaceType::UInt32, 0, 4)];
+        let nonempty = RecordLayout::from_explicit_fields(fields, 4, 4).unwrap();
+        let error = parse(nonempty).unwrap_err();
+        assert!(error.message().contains("no field `id`"));
+    }
 
     #[test]
     fn generic_member_offset_round_trips_through_the_selected_layout() {

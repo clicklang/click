@@ -3048,6 +3048,30 @@ id = "library.theorem.bytes::representation_join"
 path = "reference/library/index.md#bytesrepresentation_join"
 
 [[item]]
+id = "library.function.bytes::decode"
+path = "reference/library/index.md#bytesdecode"
+
+[[item]]
+id = "library.theorem.bytes::representation_shift"
+path = "reference/library/index.md#bytesrepresentation_shift"
+
+[[item]]
+id = "library.theorem.bytes::decode_signed"
+path = "reference/library/index.md#bytesdecode_signed"
+
+[[item]]
+id = "library.theorem.bytes::decode_unsigned"
+path = "reference/library/index.md#bytesdecode_unsigned"
+
+[[item]]
+id = "library.theorem.bytes::decode_pointer"
+path = "reference/library/index.md#bytesdecode_pointer"
+
+[[item]]
+id = "library.theorem.bytes::representation_byte"
+path = "reference/library/index.md#bytesrepresentation_byte"
+
+[[item]]
 id = "library.theorem.bytes::same_content_length"
 path = "reference/library/index.md#bytessame_content_length"
 

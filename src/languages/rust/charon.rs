@@ -731,7 +731,7 @@ impl Adapter<'_> {
     /// the import declares it: a trait implementation's method is named for
     /// the instance of its trait, `<Echo as Keep<i32>>::keep`; another
     /// function, by its path then each type argument.
-    fn generic_instance(
+    pub(super) fn generic_instance(
         &self,
         id: a::FunDeclId,
         callee: &a::FunDecl,
@@ -1759,7 +1759,7 @@ impl Adapter<'_> {
     }
     /// Whether a drop of a value of `ty` is the abstract drop: `ty` is a
     /// crate struct with no `Drop` of its own and no glue the import checks,
-    /// one of whose fields is a value of a type parameter.
+    /// one of whose fields is a value of a type parameter or holds a vector.
     fn drops_abstractly(&self, ty: &a::Ty) -> Result<bool, String> {
         let Ok(id) = self.struct_id(ty) else {
             return Ok(false);
@@ -1767,10 +1767,16 @@ impl Adapter<'_> {
         if self.destructors.contains_key(&id) || self.drop_glues.contains_key(&id) {
             return Ok(false);
         }
-        Ok(self
-            .fields(id)?
-            .iter()
-            .any(|field| matches!(field.ty.kind(), a::TyKind::TypeVar(_))))
+        Ok(self.fields(id)?.iter().any(|field| {
+            matches!(field.ty.kind(), a::TyKind::TypeVar(_)) || self.holds_vec(&field.ty)
+        }))
+    }
+    fn holds_vec(&self, ty: &a::Ty) -> bool {
+        self.vec_element(ty).is_some()
+            || self.option_payload(ty).is_some_and(|p| self.holds_vec(p))
+            || self
+                .result_payloads(ty)
+                .is_some_and(|(a, b)| self.holds_vec(a) || self.holds_vec(b))
     }
     /// The drop of the value of type `ty` in a box, before the box is
     /// freed: the drop a local of that type has. A record runs its
@@ -2970,6 +2976,34 @@ impl BodyAdapter<'_, '_> {
             ),
         })
     }
+    /// The drop, at the end of its scope or by `mem::drop`, of a local whose
+    /// type `drops_abstractly`: a call of `mem::drop<X>`, which consumes the
+    /// value's type resource, `X(w)`.
+    fn abstract_drop(&self, ty: &a::Ty, local: a::LocalId, target: usize) -> Result<T, String> {
+        let value_type = self.adapter.ty(ty)?;
+        let Type::Record { name: record } = &value_type else {
+            return Err(unsupported("abstract drop of a non-record"));
+        };
+        let local = self.local(local)?;
+        let function = self
+            .adapter
+            .box_library_function(super::standard_library::MEM_DROP, &value_type);
+        Ok(T::Call {
+            function: function.into(),
+            arguments: vec![E::Local {
+                name: local.clone(),
+            }],
+            owned_arguments: vec![out::OwnedArgument {
+                index: 0,
+                local: Some(local),
+                record: record.clone(),
+                moved: true,
+            }],
+            destination: None,
+            target,
+            result: None,
+        })
+    }
     fn terminator(&self, t: &u::Terminator) -> Result<T, String> {
         if let Some(terminator) = self.iterator_switch(t)? {
             return Ok(terminator);
@@ -3108,41 +3142,17 @@ impl BodyAdapter<'_, '_> {
                 }
             }
             // A struct with no `Drop` of its own and no glue the import
-            // checks, whose field owns what a type parameter's value owns,
-            // `Wrap<T>`: its drop is the abstract drop, `mem::drop<X>`, which
-            // consumes the value's type resource, `X(w)`.
+            // checks, one of whose fields owns something, `Wrap<T>`.
             u::TerminatorKind::Drop {
                 kind: a::DropKind::Precise,
                 place,
                 target,
                 ..
             } if self.adapter.drops_abstractly(&place.ty)? => {
-                let value_type = self.adapter.ty(&place.ty)?;
-                let Type::Record { name: record } = &value_type else {
-                    return Err(unsupported("abstract drop of a non-record"));
-                };
                 let a::PlaceKind::Local(local) = place.kind else {
                     return Err(unsupported("partial drop"));
                 };
-                let local = self.local(local)?;
-                let function = self
-                    .adapter
-                    .box_library_function(super::standard_library::MEM_DROP, &value_type);
-                T::Call {
-                    function: function.into(),
-                    arguments: vec![E::Local {
-                        name: local.clone(),
-                    }],
-                    owned_arguments: vec![out::OwnedArgument {
-                        index: 0,
-                        local: Some(local),
-                        record: record.clone(),
-                        moved: true,
-                    }],
-                    destination: None,
-                    target: target.index(),
-                    result: None,
-                }
+                self.abstract_drop(&place.ty, local, target.index())?
             }
             u::TerminatorKind::Drop {
                 kind: a::DropKind::Precise,
@@ -3442,6 +3452,9 @@ impl BodyAdapter<'_, '_> {
                             action: self.adapter.value_drop(&p.ty)?,
                             target: target.index(),
                         });
+                    }
+                    if self.adapter.drops_abstractly(&p.ty)? {
+                        return self.abstract_drop(&p.ty, local, target.index());
                     }
                     let record = self.adapter.record_id(&p.ty)?;
                     T::Drop {
@@ -4164,6 +4177,15 @@ pub(super) fn decode_with_interfaces(
     {
         return Err(unsupported("destructor of a struct holding a box"));
     }
+    for id in adapter.destructors.keys() {
+        if adapter
+            .fields(*id)?
+            .iter()
+            .any(|field| adapter.holds_vec(&field.ty))
+        {
+            return Err(unsupported("destructor of a struct holding a vector"));
+        }
+    }
     let mut records = Vec::new();
     for (id, name) in &adapter.records {
         let decl = &krate.type_decls[*id];
@@ -4700,6 +4722,10 @@ pub(super) fn decode_with_interfaces(
             .collect();
         temporaries::substitute_literals(&mut locals, &mut blocks, &temporaries, &parameter_types);
         temporaries::bind_component_places(&mut locals, &mut blocks, &temporaries);
+        // Remove an adjacent transfer to a call's final argument before
+        // folding its earlier arguments. Otherwise the copy in f(&*v, x)
+        // separates the reborrow from its sole read.
+        temporaries::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
         temporaries::substitute_pure_values(
             &mut locals,
             &mut blocks,
@@ -4715,7 +4741,6 @@ pub(super) fn decode_with_interfaces(
         temporaries::bind_range_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_slice_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_copied_slice_elements(&mut locals, &mut blocks, &temporaries);
-        temporaries::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
         temporaries::return_values(&mut locals, &mut blocks, &return_place);
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
         temporaries::fold_try_result_aliases(&mut locals, &mut blocks, &temporaries);
@@ -4798,6 +4823,13 @@ pub(super) fn decode_with_interfaces(
             functions.push(function);
         }
     }
+    // A call through `Keep<i32>` may run a generic implementation's method
+    // at `i32`, whether or not one names that instance, so each is declared
+    // and checked against that instance's interface.
+    let mut instance_interfaces = BTreeMap::new();
+    for imp in krate.trait_impls.iter() {
+        adapter.generic_implementation_instances(imp, &mut instance_interfaces)?;
+    }
     // Each instance of a generic function a call names is declared at its
     // types, with the generic function's parameter names; its contract is
     // the generic function's, which is verified once for every type.
@@ -4828,6 +4860,7 @@ pub(super) fn decode_with_interfaces(
             .collect();
         functions.push(out::Function {
             instance_of: Some(generic_name.clone()),
+            implements: instance_interfaces.remove(&name),
             ..external_declaration(name, output, parameters, generic.span.clone())
         });
     }
