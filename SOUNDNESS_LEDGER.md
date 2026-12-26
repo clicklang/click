@@ -3371,3 +3371,4 @@ generated in resource bodies. Speed not measured.
 - 22:44 (real, 12-26): 322 970d1c84 cJSON 33/33; work ~23:06.
 - 22:48 (real, 12-26): 322 970d1c8429 superseded: r[i] after >5 calls gives up (from #8046); lane 16 repairs on top of #8070's record. Gate 11,294/11,295; C 0/642 false, 333 lost; Rust 0/160 lost.
 - 22:48 (real, 12-26): 398 fixed locally (lane 14), +117/-7, all forms refused; loses sw2 with true contract (false twin) -> ASK USER when gate done. Lane 20 to attack.
+- 22:49 (real, 12-26): lend repair READY 8e9cfdd4d6 (gate 11,297), needs lane 12's c4024f7703/six rows first; edits one test (an_ownership_boundary_refusal_spells_a_goal_that_pastes_back.md) -> name to USER. Lane 7 next: store while folded forgets *n (248 lost true programs).
