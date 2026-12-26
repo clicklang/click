@@ -3039,3 +3039,4 @@ generated in resource bodies. Speed not measured.
 - 06:46 (real, 12-26): 377 is separate from 372; design (lane 29): mark loop unknown of an assigned local as possibly freed if freed at iteration end; 100-150 lines, prototype after 372. 80/80 refused with 370+376+372. #7992 B: 12 real losses of 272 (6 of '18' false; #7992 itself 148). #8019 total work clean, only exits. 370 cJSON clean.
 - 06:54 (real, 12-26): #7992 B head ed6efe5203 (+268/-5 search), gate/audits ok, text pr-conditional-premises.md; lanes 1 (cJSON) + 26 -> next USER list.
 - 07:13 (real, 12-26): 313 series on 1682ba26c5, gates in lanes 17 (without) + 12 (with). #8019 exit cost fixed locally (lane 14), gate running. cJSON master 6c3c7c58 healthy.
+- 07:21 (real, 12-26): 375 = #8015 head 4fcf6b0826 (~200 lines): 0/64 false (45 before); 10 of 80 aimed correct lost, all with way round; audits, CI, cJSON pending -> next USER list. #7992 B cJSON 33/33.
