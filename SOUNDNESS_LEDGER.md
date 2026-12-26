@@ -3214,3 +3214,4 @@ generated in resource bodies. Speed not measured.
 - 17:13 (real, 12-26): 394 full: only throw/throwing call out of a while inside try; reaches callers; old, not recent; cause: loop body frontier lacks enclosing try, append_pending_loop_returns (cursor_execution.rs) adds throw to function outcomes. Lane 21: small refusal first, then routing. Defect (list): step() fails when loop is first statement of try.
 - 17:16 (real, 12-26): lane 16: (c) brings back 70/332 C and 0/46 Rust lost by 322's fix (closes 286/642 false) -> 322 to USER first, page being prepared on rebased head; (c) separate: gate ok 11,250, 206/223 true vs 127 master, 0/277 false; scaling test + 9-program gap left. #8041-44 all in queue.
 - 17:21 (real, 12-26): check-in: #8041, #8042 MERGED; #8043, #8044 in queue. No silent lanes. Next check-in 18:17 UTC (trig_01Vj237TTvdfWo8QUMyawKPy).
+- 17:25 (real, 12-26): #8043 MERGED. cJSON 33/33 on #8041-#8044 combined on b0a62dfd03 (work count to come).
