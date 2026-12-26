@@ -32998,3 +32998,95 @@ fn a_fold_whose_definedness_is_not_stated_is_a_contract_error() {
         );
     }
 }
+
+/// A chain of operators of one precedence level expands with one pair of
+/// parentheses, so its length does not count against the parser's nesting
+/// limit, in a contract expression and in one over a C function's parameter.
+#[test]
+fn long_operator_chains_expand_within_the_parser_nesting_limit() {
+    let links = crate::surface::parser::PARENTHESIS_NESTING_LIMIT + 1;
+    for link in [
+        " >> 1u32",
+        " << 1u32",
+        " * 3u32",
+        " / 3u32 % 5u32",
+        " & 7u32",
+        " | 7u32",
+        " ^ 7u32",
+    ] {
+        let chain = format!("x{}", link.repeat(links));
+        let theorem = format!(
+            "theorem chain(x: uint32) {{ requires ({chain}) == 9u32; ensures ({chain}) == 9u32 by {{ have ({chain}) == 9u32 by {{ close(); }} close(); }} }}"
+        );
+        let position =
+            expansion::position_at_offset(&theorem, theorem.find("have").expect("the `have`"));
+        let expanded = expand_c_tactic_source_at(&theorem, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{link}: {}", error.report()));
+        verify_click_theorems(&expanded).unwrap();
+
+        let contract = format!(
+            r#"
+            verifying "id.c";
+            uint32 id(uint32 x) {{
+                requires ({chain}) == 9u32;
+                ensures result == x;
+            }} by {{
+                have ({chain}) == 9u32 by {{ close(); }}
+                step_until(function.exit);
+                close();
+            }}
+        "#
+        );
+        let sources = [("id.c", "unsigned id(unsigned x) { return x; }")];
+        let expanded = crate::surface::claim_labels::expand_claim(&contract, &sources, "} ‸by");
+        let body = expanded.split("} by {").nth(1).expect("the expanded proof");
+        assert!(body.contains(&chain), "{expanded}");
+        verify_c_sources(&expanded, &sources).unwrap();
+    }
+}
+
+/// `(&q)[0]` reads `q`'s storage, which can lower to another address than `q`
+/// does. Its expansion keeps the subscript inside `at(...)`, where the name is
+/// not resolved yet, for a local and for a parameter.
+#[test]
+fn an_indexed_read_through_a_variables_address_expands_with_its_subscript() {
+    let put = "void put(unsigned char **out, int v) { (*out)[0] = (unsigned char)7; }";
+    for (parameter, declaration, steps) in [
+        ("buf", "unsigned char *q = buf;", "step(); step(); step();"),
+        ("q", "", "step();"),
+    ] {
+        let c = format!(
+            "{put} int use(unsigned char *{parameter}, int v) {{ {declaration} put(&q, v); return 0; }}"
+        );
+        for read in ["(&q)[0]", "(&program::q)[0]"] {
+            let source = format!(
+                r#"
+                verifying "k.c";
+                void put(uint8** out, int32 v) {{
+                    owns out[0..1];
+                    consumes uninitialized(out[0][0..4]);
+                    let o: uint8* = old(out[0]);
+                    ensures defined((let w: uint8* = o; w[0]));
+                }}
+                int32 use(uint8* {parameter}, int32 v) {{
+                    consumes uninitialized({parameter}[0..4]);
+                    requires v < 5;
+                    ensures result == 0;
+                }} by {{
+                    {steps}
+                    have defined((let w: uint8* = at(call(put, 0).entry, {read}); w[0])) by {{ close(); }}
+                    step_until(function.exit);
+                    close();
+                }}
+            "#
+            );
+            let sources = [("k.c", c.as_str())];
+            let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by");
+            assert!(
+                expanded.contains("at(call(put, 0).entry, (&q)[0])"),
+                "{expanded}"
+            );
+            verify_c_sources(&expanded, &sources).unwrap();
+        }
+    }
+}
