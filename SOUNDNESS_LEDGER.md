@@ -3201,3 +3201,4 @@ generated in resource bodies. Speed not measured.
 - 16:54 (real, 12-26): 393 lane 12 draft: join writes unknown value to each differing cell (~110 lines loops.rs), refuses all known forms; loses 1 true shape so far.
 - 16:54 (real, 12-26): 392 (lane 7): no passing program lost; 2 expected texts change; gap (two instances of one family) fixed, second gate running; push to follow -> USER. Lend repair next.
 - 16:55 (real, 12-26): lane 27 no-Surface-form fix saved (surface-form.patch, pr-surface-form.md) -> USER item 4. 364/365: 326/332 does NOT close them (UB-only pointer forms remain: 2 of 20 false); rows stay open.
+- 16:56 (real, 12-26): #8039 MERGED (master b0a62dfd03, also #8037/#8038 not ours). #8041 opened = free follow-up 2 (5059b8865f), auto-merge; last of the eleven.
