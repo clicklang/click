@@ -195,3 +195,29 @@ fn loop_entry_and_a_join_visit_only_what_changed() {
         assert_logarithmic(what, &right);
     }
 }
+
+/// A write starts an open member again, since it may have reached the exposed
+/// body, and visits no resource held beside it.
+#[test]
+fn a_write_in_an_open_body_restarts_only_the_open_member() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let samples = SIZES.map(|size| {
+        let closed = holding(size);
+        let Resource::Composite { name, arguments } = folded(1) else {
+            unreachable!()
+        };
+        let open = closed
+            .clone()
+            .open_population_body(name, arguments, &closed, &PureFactContext::new())
+            .unwrap();
+        let since = |state: &ExecutionState, index| {
+            state.description().moment_of(&folded(index), true)
+        };
+        let (after, work) =
+            crate::instrumentation::measure_deterministic_work(|| write(&open, size));
+        assert_ne!(since(&after, 1), since(&open, 1));
+        assert_eq!(since(&after, 2), since(&open, 2));
+        work
+    });
+    assert_logarithmic("a write in an open body", &samples);
+}

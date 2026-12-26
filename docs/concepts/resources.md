@@ -1937,8 +1937,9 @@ Click implements:
   viewed field or two references to the same owned field cannot justify
   that separation. Inside `with(R(p))` the open resource and what its body
   exposes describe the same bytes, so neither is separate from the other;
-  the current partition counts only the exposed pieces. State a separation
-  of `R(p)` from another resource before the block, where both are held whole,
+  `R(p)` stays separate from what was held beside it when the block began,
+  until a step writes memory: the body may then cover more. State a separation
+  from a neighbour that the block folds or unfolds before that change,
 - composite resources project direct `contains(parent, child)` facts for owned
   contained resources and direct `separate(child1, child2)` facts for owned
   sibling resources without exposing the hidden owned resource facts,

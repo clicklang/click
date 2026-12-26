@@ -116,7 +116,7 @@ impl HeldSince {
 }
 
 impl ResourceMoment {
-    fn place(&self) -> (SharedMemory, Option<ProgramPointId>) {
+    pub(in crate::kernel) fn place(&self) -> (SharedMemory, Option<ProgramPointId>) {
         (self.memory.clone(), self.point.id())
     }
 
@@ -342,6 +342,16 @@ impl ExecutionState {
         let after = ResourceMoment::current(self);
         let same_memory = after.memory == record.reached.0;
         record.see(self.resources(), &after, same_memory);
+        if !same_memory {
+            // The step may have written an open member's exposed body, and so
+            // changed what its head covers. The cost is the open scopes.
+            for head in self.open_population_members() {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(occurrence) = record.seen.holding_occurrence(head.resource()) {
+                    record.produced.insert(occurrence, after.clone());
+                }
+            }
+        }
         record.reached = after.place();
         self.held_since = Some(Arc::new(record));
     }

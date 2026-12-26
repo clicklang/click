@@ -2,6 +2,7 @@
 //! resource context, but cannot independently reopen a suspended body.
 use super::{
     ExecutionState, PureFactContext, Resource, ResourceArguments, ResourceContext, ResourceFact,
+    ResourceMoment, SharedMemory, program_point::ProgramPointId,
 };
 use crate::persistent::PersistentSet;
 use std::sync::{
@@ -20,11 +21,17 @@ pub(in crate::kernel) const OPEN_MEMBER_REFUSAL: &str =
 
 #[derive(Clone, Default)]
 pub(super) struct PopulationAccess(Option<Arc<Frame>>);
+type Place = (SharedMemory, Option<ProgramPointId>);
 struct Frame {
     id: u64,
     key: Key,
     active: PersistentSet<Key>,
     parent: PopulationAccess,
+    /// The partition the member stood in when its body was opened, without
+    /// the heads already open then, and the place it was opened at. The
+    /// member's own body is no part of it. A step in the body can change what
+    /// the member covers, so it says nothing at any other place.
+    beside: Option<(ResourceContext, Place)>,
 }
 impl PopulationAccess {
     fn id(&self) -> u64 {
@@ -35,7 +42,11 @@ impl PopulationAccess {
             .as_ref()
             .is_some_and(|frame| frame.active.contains(key))
     }
-    fn open(&self, key: Key) -> Result<Self, &'static str> {
+    fn open(
+        &self,
+        key: Key,
+        beside: Option<(ResourceContext, Place)>,
+    ) -> Result<Self, &'static str> {
         if self.contains(&key) {
             return Err("population body is already open");
         }
@@ -52,6 +63,7 @@ impl PopulationAccess {
             key,
             active,
             parent: self.clone(),
+            beside,
         }))))
     }
     fn close(&self, key: &Key) -> Result<Self, &'static str> {
@@ -160,7 +172,7 @@ impl ExecutionState {
     }
     /// The heads of this state's open members, innermost scope first. An
     /// open instance is not among them: opening it consumed it.
-    fn open_population_members(&self) -> impl Iterator<Item = ResourceFact> + '_ {
+    pub(super) fn open_population_members(&self) -> impl Iterator<Item = ResourceFact> + '_ {
         std::iter::successors(self.population_access.0.as_deref(), |frame| {
             frame.parent.0.as_deref()
         })
@@ -204,25 +216,49 @@ impl ExecutionState {
         kept
     }
 
-    /// What this state owns as a partition: its resources without the heads
-    /// `with` scopes hold open. Each is listed beside its exposed body, whose
-    /// bytes it describes again. Separation of two owners is read from this.
-    ///
-    /// One indexed removal per open scope.
-    pub fn owner_partition(&self, assumptions: &PureFactContext) -> ResourceContext {
+    /// The held resources that are members of one partition: what is held,
+    /// without the open heads, whose bytes their exposed bodies account for.
+    pub(in crate::kernel) fn held_partition(
+        &self,
+        assumptions: &PureFactContext,
+    ) -> ResourceContext {
         if self.population_access.0.is_none() {
             return self.resources.clone();
         }
         self.owners_kept_outside_open_members(&self.resources, assumptions)
     }
 
-    /// The facts this state's partition supports.
+    /// The facts that holding this state's partition supports.
     pub fn observable_facts_assuming_valid(
         &self,
         assumptions: &PureFactContext,
     ) -> Vec<super::Proposition> {
-        self.owner_partition(assumptions)
+        self.held_partition(assumptions)
             .observable_facts_assuming_valid(assumptions)
+    }
+
+    /// Whether two held resources are separate members, by `separates` asked
+    /// of a partition.
+    ///
+    /// An open member's head stays listed beside its exposed body, so the
+    /// held resources are a partition only without the open heads. Until the
+    /// next step, a head is also separate from what stood beside it when its
+    /// body was opened, which holds nothing that came out of that body.
+    pub(in crate::kernel) fn separates_held_members(
+        &self,
+        assumptions: &PureFactContext,
+        separates: impl Fn(&ResourceContext) -> bool,
+    ) -> bool {
+        separates(&self.resources)
+            && (self.population_access.0.is_none()
+                || separates(&self.held_partition(assumptions))
+                || std::iter::successors(self.population_access.0.as_deref(), |frame| {
+                    frame.parent.0.as_deref()
+                })
+                .filter_map(|frame| frame.beside.as_ref())
+                .any(|(beside, opened)| {
+                    *opened == ResourceMoment::current(self).place() && separates(beside)
+                }))
     }
 
     pub fn has_open_resource_bodies(&self) -> bool {
@@ -303,7 +339,8 @@ impl ExecutionState {
     ) -> Result<(), &'static str> {
         let key = Key::Instance(Arc::new(instance.clone()));
         self.population_access = if opening {
-            self.population_access.open(key)?
+            // Opening an instance consumed its head: nothing is asked beside it.
+            self.population_access.open(key, None)?
         } else {
             self.population_access.close(&key)?
         };
@@ -316,12 +353,19 @@ impl ExecutionState {
         let key = Key::Family(name.to_owned(), arguments.clone());
         self.population_access.contains(&key)
     }
+    /// Opens the body of a member that `before` holds folded.
     pub fn open_population_body(
         mut self,
         name: String,
         arguments: ResourceArguments,
+        before: &ExecutionState,
+        assumptions: &PureFactContext,
     ) -> Result<Self, &'static str> {
-        self.population_access = self.population_access.open(Key::Family(name, arguments))?;
+        let beside = before.owners_kept_outside_open_members(&before.resources, assumptions);
+        let opened = ResourceMoment::current(&self).place();
+        self.population_access = self
+            .population_access
+            .open(Key::Family(name, arguments), Some((beside, opened)))?;
         Ok(self)
     }
     pub fn close_population_body(
@@ -348,13 +392,13 @@ mod tests {
     #[test]
     fn scopes_are_exclusive_ordered_and_cannot_reuse_an_old_epoch() {
         let closed = PopulationAccess::default();
-        let outer = closed.open(key(1)).unwrap();
-        assert!(outer.open(key(1)).is_err());
-        let inner = outer.open(key(2)).unwrap();
+        let outer = closed.open(key(1), None).unwrap();
+        assert!(outer.open(key(1), None).is_err());
+        let inner = outer.open(key(2), None).unwrap();
         assert!(inner.close(&key(1)).is_err());
         assert_eq!(inner.close(&key(2)).unwrap(), outer);
         assert_eq!(outer.close(&key(1)).unwrap(), closed);
-        let reopened = closed.open(key(1)).unwrap();
+        let reopened = closed.open(key(1), None).unwrap();
         assert_ne!(outer, reopened);
         assert!(!outer.checks_key(&reopened, &key(1)));
         assert!(!closed.checks_key(&inner, &key(2)));
