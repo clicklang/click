@@ -2986,3 +2986,4 @@ generated in resource bodies. Speed not measured.
 - 02:50 (real, 12-26): rows 308,331,342,345,347,352,353 confirmed refused on a48a601faa (lane 4) -> 322 fixed. Internal error on owns uninitialized(o[k][0..1]): +45/-20 prototype, later list. Lane 1 to run 373.
 - 02:52 (real, 12-26): 328 merged tree f7a168107f testing. NEXT LIST: #7942 repair (lane 7 e6ca59ed84, +52/-8, 0/210), slow tests PR (8bbc6801fb, tests only; text soundness-repro/slow-tests/pr-text.md on soundness-07-repros), #7992 B.
 - 02:56 (real, 12-26): #7994 a640e4199d cJSON 33/33 no cost; waits only for lane 26. #7992 B a8d337b8e1 all checks clean.
+- 03:08 (real, 12-26): #7994 a640e4199d lane 26 PASS -> ASKED USER (with #7992, 373). 360 fix ready (lane 17), 313 series small repair + gate.
