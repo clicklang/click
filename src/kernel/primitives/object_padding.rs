@@ -21,6 +21,11 @@ pub struct ObjectPadding {
     /// Offset and length of each gap: nonempty, ascending, disjoint, and
     /// inside `0..stride`.
     gaps: Arc<[(u32, u32)]>,
+    /// The spans, ordered the same way, that hold a value whose bytes Click
+    /// does not know: a Rust enum, or a value of a type parameter. The value
+    /// is written, yet a variant or a layout may leave some of its bytes
+    /// unwritten, so none of them is written by itself.
+    opaque: Arc<[(u32, u32)]>,
 }
 
 impl ObjectPadding {
@@ -39,10 +44,97 @@ impl ObjectPadding {
             }
             covered = covered.max(start.saturating_add(length));
         }
-        (!gaps.is_empty()).then(|| Self {
+        Self::of_gaps(stride, gaps)
+    }
+
+    /// `padding` with the `opaque` spans of each object of `stride` bytes.
+    pub fn with_opaque(
+        padding: Option<Self>,
+        stride: u32,
+        opaque: Vec<(u32, u32)>,
+    ) -> Option<Self> {
+        if opaque.is_empty() {
+            return padding;
+        }
+        let gaps = padding.map_or_else(|| Arc::from([]), |padding| padding.gaps);
+        Some(Self {
             stride,
-            gaps: gaps.into(),
+            gaps,
+            opaque: opaque.into(),
         })
+    }
+
+    /// A value whose size depends on a type parameter: every byte from its
+    /// start on may be one of its own.
+    pub fn opaque_of_unknown_size() -> Self {
+        Self {
+            stride: 1,
+            gaps: Arc::from([]),
+            opaque: Arc::from([(0, 1)]),
+        }
+    }
+
+    /// The spans of a local struct of this layout.
+    pub(in crate::kernel) fn opaque_values_of(layout: &AggregateLayout) -> Option<Self> {
+        let is_opaque =
+            |field: &&AggregateField| matches!(field.program_type(), ProgramType::Parameter(_));
+        let Some(size) = layout.size().bytes() else {
+            return layout
+                .fields()
+                .iter()
+                .any(|field| is_opaque(&field))
+                .then(Self::opaque_of_unknown_size);
+        };
+        let opaque = layout
+            .fields()
+            .iter()
+            .filter(is_opaque)
+            .map(|field| (field.offset_bytes(), field.program_type().byte_width()))
+            .filter(|&(_, width)| width > 1)
+            .collect();
+        Self::with_opaque(None, size, opaque)
+    }
+
+    /// The parts of `offset..offset + length` that a clause over these
+    /// objects claims as bytes: a value held at its own type claims none.
+    pub(in crate::kernel) fn claimed_bytes(&self, offset: u32, length: u32) -> Vec<(u32, u32)> {
+        let (mut at, end) = (offset, offset.saturating_add(length));
+        let mut claimed = Vec::new();
+        let first = offset / self.stride;
+        let last = end.div_ceil(self.stride);
+        for object in first..last {
+            for &(start, bytes) in self.opaque.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                let start = (object * self.stride).saturating_add(start);
+                let stop = start.saturating_add(bytes);
+                if stop <= at || start >= end {
+                    continue;
+                }
+                if start > at {
+                    claimed.push((at, start - at));
+                }
+                at = stop.min(end);
+            }
+        }
+        if at < end {
+            claimed.push((at, end - at));
+        }
+        claimed
+    }
+
+    /// Whether every byte of each object belongs to a value held at its own
+    /// type.
+    pub(in crate::kernel) fn is_all_opaque(&self) -> bool {
+        *self.opaque == [(0, self.stride)]
+    }
+
+    /// The spans as gaps, for the questions asked of either.
+    fn opaque_as_gaps(&self) -> Self {
+        Self {
+            stride: self.stride,
+            gaps: self.opaque.clone(),
+            opaque: Arc::from([]),
+        }
     }
 
     /// The gaps of one object of `stride` bytes, as [`Self::outside_runs`]
@@ -51,6 +143,7 @@ impl ObjectPadding {
         (!gaps.is_empty()).then(|| Self {
             stride,
             gaps: gaps.into(),
+            opaque: Arc::from([]),
         })
     }
 
@@ -174,6 +267,9 @@ impl PaddedObjects {
         width: u32,
         assumptions: Option<&PureFactContext>,
     ) -> bool {
+        if self.padding.gaps.is_empty() {
+            return false;
+        }
         if let Some(offset) = self.constant_offset(pointer) {
             return !self.misses_the_objects(offset, width)
                 && self.padding.meets(offset, offset, width)
@@ -654,9 +750,21 @@ impl SymbolicMemory {
                 }
             }
         }
-        if start.base.is_local_block() {
-            return changed;
-        }
+        // A local records its own unwritten gaps, and nothing of its values.
+        let objects = if start.base.is_local_block() {
+            if padding.opaque.is_empty() {
+                return changed;
+            }
+            PaddedObjects {
+                padding: ObjectPadding {
+                    gaps: Arc::from([]),
+                    ..padding.clone()
+                },
+                ..objects
+            }
+        } else {
+            objects
+        };
         let key = start.object_base();
         let held = self.heap.padded_objects.get(&key);
         if held.is_some_and(|held| held.contains(&objects)) {
@@ -722,6 +830,69 @@ impl SymbolicMemory {
                         .iter()
                         .any(|objects| objects.may_hold_unwritten(pointer, width, assumptions))
                 })
+    }
+
+    /// The local struct `object` of `layout`, whose fields may hold values
+    /// whose bytes Click does not know.
+    pub(in crate::kernel) fn with_opaque_values_of(
+        self,
+        object: &Address,
+        layout: &AggregateLayout,
+    ) -> Self {
+        match ObjectPadding::opaque_values_of(layout) {
+            Some(values) => {
+                // Of unknown size, the bytes run on from the start.
+                let count = layout.size().bytes().map(|_| 1);
+                self.with_object_padding(object, count, &values)
+            }
+            None => self,
+        }
+    }
+
+    /// Records that `pointer` now holds a value of `ty`, where Click does not
+    /// know the bytes of one.
+    pub(super) fn open_opaque_value(&mut self, pointer: &Address, ty: ProgramType) {
+        let ProgramType::Parameter(parameter) = ty else {
+            return;
+        };
+        let padding = if parameter.has_abstract_size() {
+            Some(ObjectPadding::opaque_of_unknown_size())
+        } else {
+            let width = ty.byte_width();
+            ObjectPadding::with_opaque(
+                None,
+                width,
+                (width > 1).then_some((0, width)).into_iter().collect(),
+            )
+        };
+        if let Some(padding) = padding {
+            let count = (!parameter.has_abstract_size()).then_some(1);
+            self.open_padding(pointer, count, &padding);
+        }
+    }
+
+    /// Whether any of the `width` bytes at `at` may belong to a value whose
+    /// bytes Click does not know.
+    pub(in crate::kernel) fn may_meet_opaque_value(
+        &self,
+        at: &Address,
+        width: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.heap
+            .padded_objects
+            .get(&at.object_base())
+            .is_some_and(|held| {
+                held.iter().any(|objects| {
+                    !objects.padding.opaque.is_empty()
+                        && PaddedObjects {
+                            padding: objects.padding.opaque_as_gaps(),
+                            written: Arc::from([]),
+                            ..objects.clone()
+                        }
+                        .may_hold_unwritten(at, width, Some(assumptions))
+                })
+            })
     }
 
     /// Whether objects laid out as `padding` from `start` on lie on the padded

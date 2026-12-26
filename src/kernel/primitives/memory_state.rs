@@ -5306,6 +5306,8 @@ impl SymbolicMemory {
         declaration.declared_class = declared_class
             .or_else(|| crate::kernel::effective_type::CAccessClass::of_kernel_type(program_type));
         std::sync::Arc::make_mut(&mut self.blocks).insert(block.clone(), declaration);
+        let object = Address::new(block.clone(), AddressOffset::constant(0));
+        self.open_opaque_value(&object, program_type);
         record_memory_derivation(&mut self, MemoryDerivation::BlockDeclared { base, block });
         self
     }
@@ -9165,6 +9167,7 @@ impl SymbolicMemory {
         self.retains_written_cells |= value.keeps_written_machine_producer();
         std::sync::Arc::make_mut(&mut self.cells).insert_retained(pointer.clone(), value.clone());
         self.write_padding_under_every_name(&pointer, value.byte_width(), context);
+        self.open_opaque_value(&pointer, value.program_type());
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized

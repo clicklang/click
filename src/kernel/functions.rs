@@ -26178,8 +26178,8 @@ pub(in crate::kernel) use call_initialization::{
     with_folded_body_initialization, without_given_written_records, without_hidden_written_records,
 };
 pub use call_initialization::{
-    held_range_is_written, memory_range_is_initialized, range_is_stated_defined,
-    returned_range_is_initialized, with_unwritten_range,
+    held_objects_are_written, held_range_is_written, memory_range_is_initialized,
+    range_is_stated_defined, returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,

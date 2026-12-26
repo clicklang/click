@@ -503,7 +503,12 @@ pub(super) fn call_input_initialization<'a>(
         ) {
             continue;
         }
-        if held_range_is_written(holder, range, assumptions) {
+        if held_objects_are_written(
+            holder,
+            range,
+            segment.and_then(MemorySegment::padding),
+            assumptions,
+        ) {
             continue;
         }
         let clause = match input.clause_position {
@@ -1079,6 +1084,16 @@ pub fn held_range_is_written(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
+    held_objects_are_written(state, range, None, assumptions)
+}
+
+/// [`held_range_is_written`] for a clause over objects laid out as `padding`.
+pub fn held_objects_are_written(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    padding: Option<&ObjectPadding>,
+    assumptions: &PureFactContext,
+) -> bool {
     if state.memory().holds_copied_unwritten() {
         return false;
     }
@@ -1092,7 +1107,7 @@ pub fn held_range_is_written(
         &state.memory_point(),
         range,
         None,
-        None,
+        padding,
         assumptions,
     ) {
         return false;
@@ -1349,6 +1364,9 @@ pub fn memory_range_is_initialized(
     ) && padding_is_initialized(memory, point, range, value_runs, padding, assumptions)
 }
 
+/// The longest range whose bytes are asked about one by one.
+const MAX_STATED_BYTES: u32 = 64;
+
 /// Whether the padding this proof's own clauses leave open under `range` was
 /// written, where the range claims it. A range of the same padded objects
 /// claims only their fields.
@@ -1363,7 +1381,41 @@ fn padding_is_initialized(
     if !memory.has_padded_objects() {
         return true;
     }
-    super::unwritten_overlap::base_spellings(&range.start_pointer(), assumptions)
+    let spellings = super::unwritten_overlap::base_spellings(&range.start_pointer(), assumptions);
+    let is_unknown = |start: &Address, bytes: u32| {
+        memory.may_meet_opaque_value(start, bytes, assumptions)
+            && !(0..bytes.min(MAX_STATED_BYTES + 1)).all(|byte| {
+                byte < MAX_STATED_BYTES
+                    && assumptions.has_memory_read_defined_evidence(
+                        memory,
+                        point,
+                        &start.offset_by_bytes(byte),
+                        ProgramType::UInt8,
+                    )
+            })
+    };
+    let holds_unknown_bytes = |start: &Address| {
+        if padding.is_some_and(ObjectPadding::is_all_opaque) {
+            return false;
+        }
+        let Some(bytes) = range.constant_byte_count() else {
+            // A range of padded objects leaves one record like its own.
+            return memory.may_meet_opaque_value(start, u32::MAX, assumptions)
+                && !padding.is_some_and(|padding| memory.padding_lies_in(start, padding));
+        };
+        value_runs
+            .unwrap_or(&[(0, bytes)])
+            .iter()
+            .flat_map(|&(offset, length)| match padding {
+                Some(padding) => padding.claimed_bytes(offset, length),
+                None => vec![(offset, length)],
+            })
+            .any(|(offset, length)| is_unknown(&start.offset_by_bytes(offset), length))
+    };
+    if spellings.iter().any(holds_unknown_bytes) {
+        return false;
+    }
+    spellings
         .iter()
         .filter(|start| memory.names_padded_objects(start))
         .all(|start| {

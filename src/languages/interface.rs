@@ -2099,6 +2099,15 @@ impl RecordLayout {
         })
     }
 
+    /// The offset and kernel type of each scalar leaf.
+    pub fn aggregate_leaf_types(
+        &self,
+    ) -> impl Iterator<Item = (u32, crate::kernel::ProgramType)> + '_ {
+        self.aggregate_fields
+            .iter()
+            .map(|field| (field.offset_bytes(), field.interface_type.to_kernel_type()))
+    }
+
     /// The byte runs that hold values: each scalar leaf at its offset, and
     /// each union's storage whole. The rest of the struct is padding, or the
     /// implicit vtable pointer of a C++ polymorphic class.

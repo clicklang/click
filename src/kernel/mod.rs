@@ -71,8 +71,8 @@ pub use functions::{
     open_instance_body_initialization,
 };
 pub use functions::{
-    held_range_is_written, memory_range_is_initialized, range_is_stated_defined,
-    with_unwritten_range,
+    held_objects_are_written, held_range_is_written, memory_range_is_initialized,
+    range_is_stated_defined, with_unwritten_range,
 };
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;

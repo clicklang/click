@@ -124,8 +124,12 @@ fn produced_range_left_uninitialized(
             padding.as_ref(),
             definitions,
             assumptions,
-        ) && !crate::kernel::held_range_is_written(post_state, range, assumptions)
-            && !crate::kernel::range_is_stated_defined(post_state, range, assumptions))
+        ) && !crate::kernel::held_objects_are_written(
+            post_state,
+            range,
+            padding.as_ref(),
+            assumptions,
+        ) && !crate::kernel::range_is_stated_defined(post_state, range, assumptions))
         .then(|| {
             let rendered = render_resource_fact_diagnostic(fact, parameter_binding);
             rendered

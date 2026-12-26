@@ -3425,20 +3425,54 @@ fn constant_segment_length(segment: &ContractSegment) -> Option<u32> {
 pub(in crate::surface) fn contract_segment_padding(
     segment: &ContractSegment,
 ) -> Option<crate::kernel::ObjectPadding> {
+    let is_opaque = |ty: ProgramType| matches!(ty, ProgramType::Parameter(_));
     if let Some(width) = segment.scalar_field_value_bytes() {
         let slot = constant_segment_length(segment)?.checked_mul(segment.cell_width()?)?;
-        return crate::kernel::ObjectPadding::outside_runs(slot, [(0, width)]);
+        let padding = crate::kernel::ObjectPadding::outside_runs(slot, [(0, width)]);
+        let opaque = (width > 1 && segment.field_element_type().is_some_and(is_opaque))
+            .then_some((0, width));
+        return crate::kernel::ObjectPadding::with_opaque(
+            padding,
+            slot,
+            opaque.into_iter().collect(),
+        );
     }
     let layout = match &segment.surface {
         ContractSegmentSurface::RecordRange { layout, .. } => &layout.layout,
-        _ => object_segment_layout(segment)?,
+        _ => match object_segment_layout(segment) {
+            Some(layout) => layout,
+            None => {
+                let ty = segment
+                    .element_type
+                    .or_else(|| segment.field_element_type())?;
+                return match segment.cell_width() {
+                    _ if !is_opaque(ty) => None,
+                    _ if segment.spans_symbolic_object() => {
+                        Some(crate::kernel::ObjectPadding::opaque_of_unknown_size())
+                    }
+                    // One byte is all tag or all payload.
+                    Some(1) => None,
+                    Some(width) => {
+                        crate::kernel::ObjectPadding::with_opaque(None, width, vec![(0, width)])
+                    }
+                    None => Some(crate::kernel::ObjectPadding::opaque_of_unknown_size()),
+                };
+            }
+        },
     };
+    if layout.symbolic_layout().is_some() {
+        return Some(crate::kernel::ObjectPadding::opaque_of_unknown_size());
+    }
+    let opaque = layout
+        .aggregate_leaf_types()
+        .filter(|(_, ty)| is_opaque(*ty) && ty.byte_width() > 1)
+        .map(|(offset, ty)| (offset, ty.byte_width()))
+        .collect::<Vec<_>>();
     // An object of a symbolic layout has no numbered bytes to call a gap: a
     // byte is known to hold a value only through the field that covers it.
-    if layout.symbolic_layout().is_some() {
-        return None;
-    }
-    crate::kernel::ObjectPadding::outside_runs(layout.size_bytes(), layout.value_byte_runs())
+    let padding =
+        crate::kernel::ObjectPadding::outside_runs(layout.size_bytes(), layout.value_byte_runs());
+    crate::kernel::ObjectPadding::with_opaque(padding, layout.size_bytes(), opaque)
 }
 
 pub(in crate::surface) fn object_segment_layout(

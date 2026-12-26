@@ -7399,7 +7399,7 @@ pub(in crate::kernel) fn declare_aggregate_local(
             layout.size(),
         ),
     };
-    state.stage_memory(memory);
+    state.stage_memory(memory.with_opaque_values_of(&pointer, layout));
     state
         .locals
         .set_aggregate_object_at(name.clone(), layout.clone(), pointer.clone());
