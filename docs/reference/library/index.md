@@ -11779,6 +11779,29 @@ same resource.
 
 **Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.rs) in `charon_owned_generics_move_what_a_value_owns`: `discard_nested` frees both boxes of a `Box<Box<u32>>` through `discard_box`'s `mem::drop<T>`, `wrap_nested` frees the box in a `Wrap<Box<u32>>`, and a `discard_box` or `discard_wrap` that also hands back what it dropped is refused.
 
+### `mem::swap<T>`
+
+```click
+fn mem::swap<T>(x: &mut T, y: &mut T) {
+    owns *x;
+    owns *y;
+    ensures *x == old(*y);
+    ensures *y == old(*x);
+}
+```
+
+**Meaning:** `std::mem::swap` resolves to `core::mem::swap`. The caller
+supplies two initialized writable places of the same supported type.
+The call exchanges their values without a copy bound or a destructor call.
+The contract needs only the slots. Resources for the values stay with
+the caller, who can use the equalities to recover them at the new places.
+
+**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+
+**Verified use:** [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs)
+checks the [generic swap callers](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-swap/swap.rs)
+and rejects a read-only slot and a duplicate claim to the transferred option.
+
 ### `slice::swap<T>`
 
 ```click

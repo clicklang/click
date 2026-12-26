@@ -2362,19 +2362,37 @@ fn abstract_execution_state_for_join_across_with_policy(
                 .iter()
                 .all(|sibling| sibling.locals.get(name) == Some(value)),
         };
+        // What the cell holds where it is not the value itself.
+        let mut raw_byte = None;
         let abstract_value = if stable {
             value.clone()
         } else {
             if *program_type == ProgramType::Void {
                 continue;
             }
-            program_type
-                .symbolic_binding(join_variable(&mut variables, &mut budget)?)
-                .expect("array objects use LocalBinding::ArrayObject")
-                .into()
+            let variable = join_variable(&mut variables, &mut budget)?;
+            if *program_type == ProgramType::Bool
+                && !sibling_states
+                    .iter()
+                    .all(|sibling| holds_boolean_local(sibling, slot))
+            {
+                // An arm wrote the byte raw, so it can be other than 0 or 1.
+                // The cell holds the byte, and the local is its test.
+                let byte = ProgramType::UInt8
+                    .symbolic_binding(variable)
+                    .expect("a byte has a symbolic value");
+                let truth = StoredConditionTerm::nonzero_test(&byte).expect("a byte has a test");
+                raw_byte = Some(ExecutionValue::from(byte));
+                ProgramValue::of_stored_bool(truth).into()
+            } else {
+                program_type
+                    .symbolic_binding(variable)
+                    .expect("array objects use LocalBinding::ArrayObject")
+                    .into()
+            }
         };
         preserved_blocks.insert(slot.base.clone());
-        abstract_objects.push((name.clone(), abstract_value, *program_type));
+        abstract_objects.push((name.clone(), abstract_value, raw_byte, *program_type));
     }
 
     let interface_preserved = InterfacePreservedBlocks {
@@ -2439,8 +2457,9 @@ fn abstract_execution_state_for_join_across_with_policy(
             abstract_state.set_memory(memory);
         }
     }
-    for (name, value, program_type) in abstract_objects {
-        sync_retained_stack_local(&mut abstract_state, &name, &value);
+    for (name, value, raw_byte, program_type) in abstract_objects {
+        let cell = raw_byte.as_ref().unwrap_or(&value);
+        sync_retained_stack_local(&mut abstract_state, &name, cell);
         abstract_state
             .locals
             .set_retained_typed_with_all_qualifiers(
@@ -2495,6 +2514,19 @@ fn abstract_execution_state_for_join_across_with_policy(
         state: abstract_state.with_resource_context(ResourceContext::new()),
         next_kernel_variable: budget.next_kernel_variable(),
     })
+}
+
+/// Whether the byte of the `_Bool` local at `slot` is 0 or 1 in `state` by
+/// how it was written. No fact is consulted, so the joined value is the same
+/// whatever the arms have proved; an interface fact can restate the bound.
+fn holds_boolean_local(state: &ExecutionState, slot: &Address) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    !crate::kernel::primitives::local_byte_can_be_written(slot)
+        || crate::kernel::eval::holds_boolean_byte(
+            &state.program_point(),
+            slot,
+            &PureFactContext::new(),
+        )
 }
 
 /// One identity for a join abstraction, from the execution's single counter.

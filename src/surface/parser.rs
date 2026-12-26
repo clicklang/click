@@ -2872,7 +2872,7 @@ impl Parser {
     /// file carries. A declaration that does not parse is skipped without a
     /// diagnostic of its own: the item loop reaches it and reports the error
     /// in the order the file is written.
-    /// Returns whether any resource declares type parameters.
+    /// Returns whether a resource or callback contract declares type parameters.
     fn index_algebraic_variant_fields(&mut self) -> bool {
         let mut generic_resources = false;
         let resume = self.position;
@@ -2881,13 +2881,16 @@ impl Parser {
         // so the rewrite is not idempotent: a second parse would spend that
         // `>` on the inner list and fail on the outer one. Put every `>>` back
         // before the item loop reads the same tokens.
-        let shift_rights = self
-            .tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, token)| **token == Token::ShiftRight)
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
+        let mut shift_rights = Vec::new();
+        for (index, token) in self.tokens.iter().enumerate() {
+            if *token == Token::ShiftRight {
+                shift_rights.push(index);
+            } else if matches!(token, Token::Ident(k) if k == "contract")
+                && self.tokens.get(index + 3) == Some(&Token::LessThan)
+            {
+                generic_resources = true;
+            }
+        }
         crate::instrumentation::record_deterministic_work(self.tokens.len());
         let declarations = names::top_level_declarations(&self.tokens);
         self.symbols.declare_file(&declarations);
@@ -16823,9 +16826,16 @@ impl Parser {
         }
         // An explicit conversion through void or a character pointer retains
         // its target layout on the expression. It does not assign a layout to
-        // the source parameter.
+        // the source parameter. Neither does a displacement of such a pointer,
+        // as in `((a as (uint8 *)) + 8) as (struct s *)`.
+        let mut converted = operand;
+        while let ProgramExpression::Add(pointer, _) | ProgramExpression::Subtract(pointer, _) =
+            converted
+        {
+            converted = pointer;
+        }
         if matches!(
-            operand,
+            converted,
             ProgramExpression::Cast {
                 target_type: ProgramType::Pointer(interned!(ProgramType::Void))
                     | ProgramType::Pointer(interned!(ProgramType::UInt8))
@@ -17104,6 +17114,12 @@ impl Parser {
                 ..
             } if value_type.is_thin_pointer() => Self::is_recorded_pointer_source(pointer),
             SyntaxTerm::Field { base, .. } => Self::is_recorded_pointer_source(base),
+            // The displacement is read where the whole term is, so one that
+            // names another point is not covered by the pointer's own scope.
+            SyntaxTerm::Add(pointer, offset) | SyntaxTerm::Subtract(pointer, offset) => {
+                Self::is_recorded_pointer_source(pointer)
+                    && !crate::surface::validation::contains_at_expression(offset)
+            }
             SyntaxTerm::CUnary { operand, op }
                 if matches!(op, CUnaryOp::PointerOffsetBytes(_))
                     || op
@@ -21245,6 +21261,42 @@ fn program_expression_precedence_and_chain_limits() {
     let mut parser = Parser::new("1 ++ 2").unwrap();
     parser.parse_ensure_expression().unwrap();
     assert_eq!(parser.peek(), Some(&Token::PlusPlus));
+}
+
+/// An operation written into a proof reads back as the same term, with no pair of
+/// parentheses its source did not need, so an expression at the nesting limit
+/// is still at the limit once printed.
+#[test]
+fn printed_operators_read_back_without_redundant_parentheses() {
+    let parse = |source: &str| {
+        Parser::new(source)
+            .and_then(|mut parser| parser.parse_contract_expression())
+            .unwrap_or_else(|error| panic!("{source}: {}", error.message()))
+    };
+    let print = |term: &SyntaxTerm| crate::surface::diagnostics::describe_contract_expression(term);
+    let _written_proof = crate::surface::diagnostics::WrittenProofScope::enter();
+    let operators = ["|", "^", "&", "<<", ">>", "+", "-", "*", "/", "%"];
+    for outer in operators {
+        for inner in operators {
+            for [grouped, bare] in [
+                [
+                    format!("((a {inner} b) {outer} c)"),
+                    format!("(a {inner} b {outer} c)"),
+                ],
+                [
+                    format!("(a {outer} (b {inner} c))"),
+                    format!("(a {outer} b {inner} c)"),
+                ],
+            ] {
+                let term = parse(&grouped);
+                let needed = if parse(&bare) == term { bare } else { grouped };
+                assert_eq!(print(&term), needed);
+            }
+        }
+    }
+    let deepest = (0..PARENTHESIS_NESTING_LIMIT)
+        .fold("a".to_string(), |term, _| format!("({term} >> 1 | 1u64)"));
+    assert_eq!(print(&parse(&deepest)), deepest);
 }
 
 #[cfg(test)]

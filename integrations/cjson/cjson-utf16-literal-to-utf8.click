@@ -746,6 +746,19 @@ uint8 utf16_literal_to_utf8(const uint8 * const input_pointer, const uint8 * con
                 }
                 have to_integer(at(statement(8).exit, program::first_code)) == escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) by { close(); }
                 have to_integer((let written: uint8* = old(output_pointer[0]); written[0])) == escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) by { close(); }
+                have escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) < 128 by { close(); }
+                have 128 <= escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) and escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) < 2048 implies false by {
+                    intro() {
+                        have 128 <= escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) by { close(); }
+                        deduce(escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) < 128, 128 <= escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])));
+                    }
+                }
+                have 2048 <= escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) and (escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) < 55296 or 57343 < escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5]))) implies false by {
+                    intro() {
+                        have 2048 <= escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) by { close(); }
+                        deduce(escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])) < 128, 2048 <= escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5])));
+                    }
+                }
             } else {
                 if program::first_code < 2048u32 {
                     step_until(function.exit);

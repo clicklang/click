@@ -153,3 +153,37 @@ fn resource_bounds_scale_with_written_edges_including_a_missing_bound() {
         }
     }
 }
+
+#[test]
+fn callback_specializations_follow_distinct_abis() {
+    use std::fmt::Write;
+    for count in [16, 64, 256] {
+        let mut source = String::from("contract T Swap<T: Copy>(T* p, T x) { owns *p; }");
+        for i in 0..count {
+            write!(
+                source,
+                "contract void Other{i}() {{}} requires Swap<int>(f); requires Swap<int32>(g);"
+            )
+            .unwrap();
+        }
+        source.push_str("step(Swap<uint32>);");
+        let mut parser = Parser::new(&source).unwrap();
+        let length = parser.tokens.len();
+        let (result, work) =
+            crate::instrumentation::measure_deterministic_work(|| parser.expand_click_resources());
+        result.unwrap();
+        assert!(
+            (length / 2..=8 * length).contains(&work),
+            "n={count}, work={work}"
+        );
+        let definitions = parser
+            .tokens
+            .windows(3)
+            .filter(|w| {
+                matches!(w, [Token::Ident(k), Token::Ident(_), Token::Ident(name)]
+                if k == "contract" && name.starts_with("Swap<"))
+            })
+            .count();
+        assert_eq!(definitions, 2);
+    }
+}
