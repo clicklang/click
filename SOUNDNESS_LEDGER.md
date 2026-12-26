@@ -3014,3 +3014,4 @@ generated in resource bodies. Speed not measured.
 - 04:46 (real, 12-26): READY FOR USER: slow tests 0f9615933d (claude/soundness-07-two-slow-tests), #7942 repair 3a8c09e635 (claude/soundness-07-whole-store; audits pending), memcpy follow-up (overlap check). 376 narrowed to ~6 lines (folded form open, lane 29 later).
 - 04:52 (real, 12-26): 322 5e576d76e4 BLOCKED: rbtree_erase_color.click:2143 over budget, calls with abstract owner scale 170/560 per unrelated resource/viewed cell; lane 16 fixing. 313: +14 lines growth step, final gate ~2h; cJSON work +685/+1,042.
 - 04:53 (real, 12-26): cJSON expansion: 798+511 = +244 lines OK; utf16 tail can't be expanded: two EXPAND DEFECTS (joining arm 'use finish()'; nesting >16) lane 1 reducing -> user: fix or file.
+- 04:53 (real, 12-26): leaks 367/369/371 head 739b5ff190 (+448/-120), 0 of 3,213 false; lanes 26, 1; merging 724b83d924.
