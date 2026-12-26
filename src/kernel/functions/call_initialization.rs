@@ -291,7 +291,10 @@ pub(super) fn copied_range_written(
             .get(index)
             .filter(|input| input.section_index == Some(index))
     };
-    let source = input(effect.raw_source_input?)?.fact.memory_range()?;
+    let RepresentationCopySource::RawView(source) = effect.source else {
+        return None;
+    };
+    let source = input(source)?.fact.memory_range()?;
     let destination = input(effect.destination_input)?.fact.memory_own_range()?;
     let (memory, point) = (caller.memory(), caller.memory_point());
     let shown = held_range_is_written(caller, source, assumptions)
