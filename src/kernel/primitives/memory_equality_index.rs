@@ -24,7 +24,7 @@ use crate::kernel::{OffsetTree, OffsetView};
 /// this query, so an index with its checked union cannot serve a weakened
 /// context that no longer proves the frame's authority.
 fn graph_for_memory_query(assumptions: &PureFactContext, pointer: &Address) -> EqualityGraph {
-    let graph = assumptions.equality_graph.clone();
+    let graph = EqualityGraph::clone(&assumptions.equality_graph);
     // A loaded pointer names its read in its block, so an interior access
     // displaces that read by a constant. Check the read itself, with the
     // same complete-cell endpoint evidence, into this query-local graph.
@@ -536,11 +536,22 @@ pub(super) struct PairedMemoryIndex {
     points_initialized: bool,
 }
 
-/// One lazy payload checkpoint. The caller owns term registration and
-/// equality closure. Branches that lack a shared prefix reindex live entries.
-#[derive(Clone, Default)]
+/// Only explicit synchronization attaches a producer to a live caller.
+/// The snapshot supplies coordinates, never a graph to register terms in.
+#[derive(Default)]
 pub(super) struct MemoryPairings {
     published: Option<std::sync::Arc<PairedMemoryIndex>>,
+    caller: std::sync::Weak<EqualityGraph>,
+}
+
+impl Clone for MemoryPairings {
+    fn clone(&self) -> Self {
+        // A resource fork has no permission to write into its parent's graph.
+        Self {
+            published: self.published.clone(),
+            caller: Default::default(),
+        }
+    }
 }
 
 /// A payload attached to typed address classes in the trusted graph. It has
@@ -1971,8 +1982,8 @@ impl ResourceContext {
             // class miss is the same negative check a published index makes.
             if matches!(range.base().base, AddressBase::Load(_)) {
                 let mut selected = assumptions.clone();
-                selected.equality_graph = graph_for_memory_query(assumptions, held.base());
-                selected.equality_graph = graph_for_memory_query(&selected, range.base());
+                selected.equality_graph = graph_for_memory_query(assumptions, held.base()).into();
+                selected.equality_graph = graph_for_memory_query(&selected, range.base()).into();
                 let graph = &selected.equality_graph;
                 MemoryQuery::Footprint(held).register(graph);
                 MemoryQuery::Footprint(range).register(graph);
@@ -2292,7 +2303,39 @@ impl ResourceContext {
     /// Forks share the registered input and apply only their admitted delta.
     /// Independent lineages start from raw roots; no sibling premise leaks.
     pub fn synchronize_memory_equalities(&self, assumptions: &PureFactContext) {
-        self.pair_memory_equalities(assumptions, true, None);
+        let index = self.pair_memory_equalities(assumptions, true, None);
+        let mut pairing = self
+            .memory_equalities
+            .lock()
+            .expect("memory equality index");
+        if pairing
+            .published
+            .as_ref()
+            .is_some_and(|current| std::sync::Arc::ptr_eq(current, &index))
+        {
+            pairing.caller = assumptions.equality_graph.registration_target();
+        }
+    }
+
+    /// Apply the just-recorded delta while the producer still has its caller.
+    /// Detached forks retain their journal until explicitly paired again.
+    pub(super) fn advance_memory_after_mutation(&mut self) {
+        let pairing = self
+            .memory_equalities
+            .get_mut()
+            .expect("memory equality index");
+        let Some(graph) = pairing.caller.upgrade() else {
+            return;
+        };
+        let Some(old) = pairing.published.clone() else {
+            return;
+        };
+        if let Some(index) = self.advance_caller_index(&old, &graph) {
+            self.memory_equalities
+                .get_mut()
+                .expect("memory equality index")
+                .published = Some(std::sync::Arc::new(index));
+        }
     }
 
     pub(in crate::kernel) fn capture_empty_memory_input(&self, assumptions: &PureFactContext) {
@@ -2342,9 +2385,8 @@ impl ResourceContext {
         )
     }
 
-    // Mutations are recorded by ResourceContextStorage. At the next use,
-    // register their addresses in the supplied graph, then apply its class
-    // merges. No root graph or input replay is needed.
+    // Attached producers already applied resource changes. A detached
+    // lineage may still have journal entries to register in this caller.
     fn pair_memory_equalities_in_graph(
         &self,
         graph: &EqualityGraph,
@@ -2366,10 +2408,19 @@ impl ResourceContext {
                 .and_then(|old| self.advance_caller_index(old, graph))
                 .unwrap_or_else(|| self.registered_memory_index(graph));
             if register_input || query.is_none() {
-                self.memory_equalities
+                let mut pairing = self
+                    .memory_equalities
                     .lock()
-                    .expect("memory equality index")
-                    .published = Some(std::sync::Arc::new(index.clone()));
+                    .expect("memory equality index");
+                if !std::ptr::eq(pairing.caller.as_ptr(), graph) {
+                    pairing.caller = Default::default();
+                }
+                if query.is_none() {
+                    let index = std::sync::Arc::new(index);
+                    pairing.published = Some(index.clone());
+                    return index;
+                }
+                pairing.published = Some(std::sync::Arc::new(index.clone()));
             }
             index.query = coordinates.resolve(graph);
             return std::sync::Arc::new(index);
@@ -2508,10 +2559,10 @@ impl ResourceContext {
     // A replacement invalidates occurrence IDs. Drop the stale snapshot
     // until the next explicit synchronization.
     pub(super) fn rebuild_paired_memory_entries(&self) {
-        self.memory_equalities
+        *self
+            .memory_equalities
             .lock()
-            .expect("memory equality index")
-            .published = None;
+            .expect("memory equality index") = Default::default();
     }
 
     /// Concrete interval coverage supports decisive hits and misses. Exact
@@ -2904,7 +2955,7 @@ impl ResourceContext {
     ) -> MemoryFactCandidates {
         // The derived numeric union is confined to this selected query.
         // Coverage and ownership still check the live supplier before use.
-        let graph = assumptions.equality_graph.clone();
+        let graph = EqualityGraph::clone(&assumptions.equality_graph);
         if let Some(endpoint) = crate::kernel::memory_history::checked_pointer_read_stored_value(
             range.base(),
             assumptions,

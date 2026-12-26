@@ -1436,3 +1436,32 @@ fn prepared_access_selection_does_not_extend_the_graph() {
     );
     assert!(index.graph.input_key() == before.input_key());
 }
+
+#[test]
+fn attached_resource_updates_advance_only_their_caller() {
+    let facts = PureFactContext::new();
+    let current = |r: &ResourceContext| {
+        let cache = r.memory_equalities.lock().unwrap();
+        std::sync::Arc::ptr_eq(&cache.published.as_ref().unwrap().resources, &r.storage)
+    };
+    let first = view(&Address::symbolic(Variable(896_010)), 0, 4);
+    let before = facts.equality_graph.term_count();
+    let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(first.clone());
+    assert!(current(&resources));
+    assert!(facts.equality_graph.term_count() > before);
+    let count = facts.equality_graph.term_count();
+    let second = view(&Address::symbolic(Variable(896_011)), 0, 4);
+    let fork = resources.clone().unchecked_with_fact(second.clone());
+    assert_eq!(facts.equality_graph.term_count(), count);
+    let branch = facts.clone();
+    fork.synchronize_memory_equalities(&branch);
+    assert!(current(&fork));
+    assert!(branch.equality_graph.term_count() > count);
+    assert_eq!(facts.equality_graph.term_count(), count);
+    let fork = fork.without_exact_representation(&second).unwrap();
+    assert!(current(&fork));
+    assert!(current(&resources));
+    let resources = resources.without_exact_representation(&first).unwrap();
+    assert!(current(&resources));
+    assert!(resources.is_empty());
+}

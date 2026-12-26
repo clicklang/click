@@ -3343,6 +3343,7 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
+        self.advance_memory_after_mutation();
         self.advance_observable_insertion(&previous, entry, prepare_footprint);
     }
 
@@ -3627,6 +3628,7 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
+        self.advance_memory_after_mutation();
         self.advance_observable_removal(&previous, entry, prepare_footprint);
         if let ResourceFact::Own(Resource::Instance(instance), _) = &fact {
             self.record_retired_instance(instance);
@@ -3683,8 +3685,7 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
-        // The next caller will consume the journal delta along with any
-        // intervening changes to the resource entries.
+        self.advance_memory_after_mutation();
     }
 
     /// Rebuild only the canonical cache keys for one support fact. Removing

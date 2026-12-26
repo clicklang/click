@@ -628,6 +628,43 @@ impl EqualityGraph {
     }
 }
 
+/// A resource producer may register terms while this caller is alive.
+/// Forks get separate graph locks. Taking mutable access to admit new
+/// premises also detaches prior registrations through Arc::make_mut.
+#[derive(Default, Debug)]
+pub(in crate::kernel) struct CallerGraph(std::sync::Arc<EqualityGraph>);
+
+impl From<EqualityGraph> for CallerGraph {
+    fn from(graph: EqualityGraph) -> Self {
+        Self(std::sync::Arc::new(graph))
+    }
+}
+
+impl Clone for CallerGraph {
+    fn clone(&self) -> Self {
+        Self::from((**self).clone())
+    }
+}
+
+impl std::ops::Deref for CallerGraph {
+    type Target = EqualityGraph;
+    fn deref(&self) -> &EqualityGraph {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for CallerGraph {
+    fn deref_mut(&mut self) -> &mut EqualityGraph {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl CallerGraph {
+    pub(in crate::kernel) fn registration_target(&self) -> std::sync::Weak<EqualityGraph> {
+        std::sync::Arc::downgrade(&self.0)
+    }
+}
+
 impl Default for EqualityGraph {
     fn default() -> Self {
         Self {
