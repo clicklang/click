@@ -28,6 +28,13 @@ context that asks. The record now keeps it.
 - Forks share the edge, so they share the record and its answers. What a fork learns or does later is
   never part of the question. Another call has its own record, which starts with no answers, even when
   the two compare equal.
+- Only `with_residual` makes the record an edge holds, and it starts one with no answers. The one later
+  setter, `with_caller_before_transfer`, runs on the record it is made from, before that and before
+  any question.
+
+The key doesn't grow with a chain of reads: a loaded value such as `a->n->n` hashes and compares by its
+interned id, and so does an index. Hashing visits only the terms of the last displacement's written
+sum, as in every other map keyed by an address.
 
 ## Relation to #8062
 
