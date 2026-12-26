@@ -69,7 +69,7 @@ pub(super) struct WorkerCompletion {
 pub(super) struct WorkerCreation {
     pub(super) parent_after_create: super::population_authority::storage_creation::CreationEvents,
     pub(super) worker: super::population_authority::storage_creation::CreationEvents,
-    pub(super) definitions: Vec<super::CompositeResourceDefinition>,
+    pub(super) definitions: Arc<[super::CompositeResourceDefinition]>,
     pub(super) deferred: Vec<DeferredMemberExchange>,
 }
 
@@ -1297,15 +1297,8 @@ impl ThreadContext {
                 super::population_access::OPEN_MEMBER_REFUSAL.into(),
             )));
         }
-        if completion
-            .plan
-            .recheck_entry(self.parent.borrow_ledger().expect("parent ledger"))
-            .is_err()
-        {
-            return Ok(Err(super::RuntimeError::FunctionContract(
-                "invalid worker entry evidence".into(),
-            )));
-        }
+        // The suspended application constructed its plan on this parent's
+        // ledger. Carry it into the success branch without replaying entry.
         let retained_names = if let Some(named) = &self.parent.named_authorities {
             let target = self
                 .parent

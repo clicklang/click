@@ -5,10 +5,11 @@ a direct library call and use the same proof steps. The contract determines
 which resources move. The runtime establishes when the transfer is safe.
 
 The [selected interface](../reference/library/index.md#pthread-contracts)
-declares the four mutex operations and both thread operations. The verifier implements named storage,
-protected-state transfer across the full lifetime and synchronous helpers
-that can forward an abstract payload. The [thread interface](#threads-as-deferred-calls)
-uses the same distinction between a contract and a runtime transition.
+declares the four mutex operations and both thread operations. A mutex
+contract can name its storage and transfer protected state across the full
+lifetime. Synchronous helpers can forward an abstract payload. A
+[thread contract](#threads-as-deferred-calls) can name the pending worker
+call and select it again at join.
 See [the implementation boundary](#current-boundary-and-implementation-sequence)
 and [the concurrency model](concurrency-contracts-and-diagnostics.md#remaining-gaps).
 
@@ -74,6 +75,9 @@ indexes its family and argument positions by parent family and slot name.
 `type_of(container.element)` reads only the selected parameters. The type
 is available while the parent is folded. Using the child still requires
 the proof to establish its ownership. See `mdtests/type_of_child.md`.
+Generic resource instantiation resolves the family before projection.
+In `mdtests/type_of_nested_child.md`, projecting `packet<int>`'s inner
+envelope and opening it yields `ticket<Option<Option<int32>>>()`.
 
 Resolve the projection in two steps.
 
@@ -141,7 +145,12 @@ join for the first child. A contract indexed just by worker name, argument
 address or handle slot cannot express this distinction.
 
 In `src/kernel/functions.rs`, `suspend_verified_worker` prepares the worker
-through ordinary verified function application. In `src/kernel/threads.rs`,
+through ordinary verified function application. A deferred application
+keeps its checked resource partition even when the worker takes no inputs.
+Passing a pointer alone then grants no memory access, and the parent can
+update its cell while the worker runs (`mdtests/worker_empty_input.md`).
+The completion shares the interface's definitions for returning outputs.
+In `src/kernel/threads.rs`,
 `PreparedThreadCreate::success_as` installs the right and its optional name.
 The ledger reserves names by authority ID. Both preserving and collecting
 calls use `ThreadLedger::selected_right` to look up the handle and check
@@ -150,9 +159,9 @@ and name together. It composes the result with the current parent.
 
 A completion binds a fresh creation identity to the worker invocation,
 including termination evidence, captured arguments, outstanding loans and
-the deferred result. The handle value identifies the invocation. The right to collect it belongs
-to the resource. Copying the handle preserves the identity and leaves exactly
-one right. Reusing the output slot cannot retarget an earlier right.
+the deferred result. The handle identifies the invocation. The completion
+authorizes collection. Copying the handle preserves the identity and leaves
+exactly one right. Reusing the output slot cannot retarget an earlier right.
 
 | Outcome | Effect on the parent |
 | --- | --- |
@@ -285,6 +294,7 @@ may choose different binder names for the same resource types.
 | `access` | `mutex_use(mu)` | Permission to use that initialization while its lifetime is guaranteed. |
 | `guard` | `mutex_guard(mu)` | Ownership of one particular acquisition. |
 | `state` | The user-defined protected resource | Ownership of the protected data and its currently observed values. |
+| `child` | `completion(h)` | The right to collect one successful invocation and recover its outputs. |
 | `storage` | Existing exclusive memory authority for the mutex representation | Storage consumed by initialization and recovered by destruction. |
 
 The last row uses the ordinary memory clause `storage: *mu`. It requires
@@ -447,12 +457,10 @@ use the same clauses and binding machinery. Trusted code remains responsible
 for the actual mutex transition, fresh identities, interference, and storage
 effects; it must not bypass ordinary resource input/output validation.
 
-The current modeled runtime assumes successful valid operations under its
-checked preconditions. These sketches do not prove the operating system's
-implementation, absence of deadlock, or termination. A runtime profile that
-models failure or a future try-lock operation needs outcome-dependent resource
-contracts: failure cannot produce a successful acquisition's guard or state.
-The status result and resource outputs must describe the same outcome.
+The modeled runtime assumes that valid mutex operations and joins succeed.
+Creation can fail, so its contract guards the completion with the return
+status. A future try-lock operation would need a similar condition on both
+the guard and the state. The model gives no deadlock or scheduling guarantee.
 
 ## Failures should name the missing requirement
 

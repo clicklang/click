@@ -1339,7 +1339,9 @@ The helper still has to unfold the package or otherwise supply the cell.
 Only direct parameters of the parent declaration can supply child arguments.
 The order can change and unused parameters can drop out. Fields, witnesses,
 resource references and children specific to a match arm cannot determine
-the projected type. See `mdtests/type_of_observed_child.md`.
+the projected type. See `mdtests/type_of_observed_child.md`. A fixed child
+of a generic resource keeps its instantiated arguments, including nested
+constructors (`mdtests/type_of_nested_child.md`).
 
 A helper can name an input permission and project its payload type.
 `type_of(permission.payload)` takes the family and arguments of the protected
@@ -1387,8 +1389,8 @@ through the saved pointer because the segment's address and bounds were
 captured at entry. Its contents can change.
 
 A named storage input to mutex initialization must cover the entire mutex
-representation. Destruction returns that storage for reuse. Automatic local storage uses
-its existing scope authority and takes no storage name.
+representation. Destruction returns that storage for reuse. Automatic local
+storage uses its existing scope authority and takes no storage name.
 
 <!-- verified-example: mdtests/named_storage.md -->
 ```click
@@ -1460,6 +1462,13 @@ order. Each step releases only the selected child's loans and postconditions.
     step(pthread_join, { child: two });
     step(pthread_join, { child: one });
 ```
+
+Passing a pointer transfers only the permissions the worker contract
+declares. A worker that merely returns its argument may take no resources.
+The parent keeps the cell and may write it before joining
+(`mdtests/worker_empty_input.md`). Loading or overwriting the cell in the
+worker still requires a view or ownership, respectively
+(`mdtests/worker_empty_input_read.md`, `mdtests/worker_empty_input_write.md`).
 
 A copied handle identifies the same invocation. It grants no additional
 right. A helper can preserve that right with `owns right: completion(h)`.
