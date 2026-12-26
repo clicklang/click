@@ -3258,3 +3258,4 @@ generated in resource bodies. Speed not measured.
 - 18:46 (real, 12-26): combined 386+389+379 gate 11,259/11,261 (2 known-slow 30 s timeouts), mdtests/examples/Clippy ok; timings, sets, audits, page in 1-2 h.
 - 18:53 (real, 12-26): 395+383-if cJSON work +1,747 (+0.001%). Lane 1 now on 394 cac29563f5.
 - 18:53 (real, 12-26): #7710 merged locally with 072c195e39 (f77cc14e08, not pushed), gate+sets running, ~19:30+ UTC. New features (#8049/#8051) reach row 228 too: hidden pointer via nested generic resource (3 forms) and via mutex relock with nested payload accepted on master, refused by the branch; 0 of 4 true lost.
+- 18:59 (real, 12-26): lane 19 on faf30c782a: 0/936 new false + 0/633; erase_color still over limit (expected); only 4 extra true recovered, its 14 lost remain. loop-in-with on 9febb6bd8e: 0/176 more false; 8 of 74 true refused that unfold/fold proves; no soundness reason to hold once 393 in.
