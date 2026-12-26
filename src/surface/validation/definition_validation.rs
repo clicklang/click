@@ -822,11 +822,14 @@ fn refuse_a_place_returned_twice(function: &FunctionBlock) -> Result<(), ClickEr
         .ensures()
         .iter()
         .filter(|clause| clause.condition().is_none())
-        .filter_map(|clause| match clause.ensure() {
-            Ensure::Resource(ResourceClause::OwnMemory(segment)) => {
-                Some((segment, clause.borrowed()))
-            }
-            _ => None,
+        .filter_map(|clause| {
+            let Ensure::Resource(resource) = clause.ensure() else {
+                return None;
+            };
+            let ResourceClause::OwnMemory(segment) = resource.without_name() else {
+                return None;
+            };
+            Some((segment, clause.borrowed()))
         })
         .collect::<Vec<_>>();
     for (index, (left, left_borrowed)) in returned.iter().enumerate() {
@@ -929,7 +932,7 @@ fn refuse_a_borrow_spelled_as_two_transfers(function: &FunctionBlock) -> Result<
 
 /// Whether a resource clause names memory as `uninitialized(...)`.
 fn resource_is_unwritten_memory(resource: &ResourceClause) -> bool {
-    match resource {
+    match resource.without_name() {
         ResourceClause::OwnMemory(segment) => segment.is_uninitialized(),
         ResourceClause::MemoryAggregate { segments, .. } => {
             segments.iter().any(ContractSegment::is_uninitialized)
