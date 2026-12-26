@@ -3329,3 +3329,4 @@ generated in resource bodies. Speed not measured.
 - 21:36 (real, 12-26): 397 = 8d8f36e208 on 31f1eb2458, suite running. Second suspected #8046 loss: have o[j]==0 by close() after extern writes p[j] with separate given -> budget; lane 19 investigates. 46/95: lane 26's lost kind repaired (26/27).
 - 21:36 (real, 12-26): lane 17: series on combined patch on 31f1eb2458 compiling, first numbers ~23:10.
 - 21:38 (real, 12-26): 393 gate+Charon exit 0 on 38480096d4 merge; Clippy, rbtree, false programs running. 386/389 repair idea (lane 12): compare body resources at close; to build on lane 17's combined.patch after 393.
+- 21:38 (real, 12-26): #8046 attack (lane 20): 0 of 1,212 false, 0 of 447 true lost. Lend repair clean (14 gained, 0 lost). Lane 20 -> #8052/#8056/#8058 iterators.
