@@ -1,0 +1,4 @@
+import click::separation;
+verifying "A_inside.c";
+resource R(p: struct vec*) { field cap: int32; owns *p; owns p->data[0..4]; fact p->cap == cap; }
+void f(struct vec* n, struct vec* m, int32* q, int32* d1, int32* d2, int32* w) { owns l1: R(n); owns l2: R(m); owns *q; consumes w[0..4]; requires n->data == d1; requires m->data == d2; } by { with (l2) { have m->data == d2 by { close(); } have separate(l1, memory(d2[0..4])) by { close(); } } have separate(l1, memory(d2[0..4])) by { close(); } step_until(function.exit); close(); }

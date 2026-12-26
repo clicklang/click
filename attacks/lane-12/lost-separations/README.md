@@ -33,3 +33,19 @@ unrelated to separation.
 at once and swap-remove, with the same `__FALSE` and `__ok` twins. The master
 before #7927 (bea389dc71) refuses 23 of its true programs, most of them
 because the proof needs more than this generator writes.
+
+`gen9.py SEED COUNT` writes `g9/`: random programs that open, nest, write
+through and trade the buffers of two resources, with claims about the present
+or an earlier point. The generator tracks which buffer each resource holds, so
+it knows whether each claim is true (`__T…`) or false (`__F…`); `__base` is the
+program without the claim. Seeds measured: `9 450` and `77 600`.
+
+`open-order/` holds the smallest programs for the true claims that the repaired
+row 313 series (tree 96386c8fb9) newly refuses, each with a repair:
+
+- `A_empty`: a resource with fields opened and closed without a write inside,
+  then a claim about its buffer. Repair `A_inside`: claim it inside the opening.
+- `N_orig`: two resources open at once, then a claim naming one of them at an
+  earlier point. Repair `N_np`: claim the present pair first.
+- `later_pl`: a buffer write, the present pair, then an unrelated equality.
+  Repair `later_before_pl`: claim the pair before the write.
