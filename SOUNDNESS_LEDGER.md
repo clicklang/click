@@ -2978,3 +2978,4 @@ generated in resource bodies. Speed not measured.
 - 02:21 (real, 12-26): 322 on newer master 3364e2b6ef (not final): FOUR checked-in proofs in two slots.click files need one line; loss is COMMON in generic Rust (read *p after dropping a T). +20 kernel lines, lane 20 to attack.
 - 02:27 (real, 12-26): 313 series lane 20 PASS by hand (0/~165 false, base 28; 1 minor new loss: reusing a bound name); chain patch PASS. 322 speed defect (call cost grows with live locals) being fixed by lane 16.
 - 02:33 (real, 12-26): #8003 MERGED 02:33:07Z, master a48a601faa. Lane 4 confirms rows 308/331/342/345/347/352/353 before marking. 335 next (lane 3 merges master). #7992 B a8d337b8e1 (18 of 272 lost vs A 154), own item later.
+- 02:36 (real, 12-26): #7994 new head a640e4199d (7e436fe65f + docs sentence) pushed; gate 11,182 ok; lanes 26 and 1 rerun, then ask user.
