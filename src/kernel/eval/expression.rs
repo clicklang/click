@@ -4238,8 +4238,7 @@ fn read_retained_lvalue_paths_without_ranges(
                 if lvalue.value_type == ProgramType::Bool
                     && !SpecificationAccessScope::is_active()
                     && let Some(pointer) = state.locals.slot(name)
-                    && crate::kernel::primitives::can_designate_automatic_storage(pointer)
-                    && !crate::kernel::primitives::block_is_never_address_taken_local(&pointer.base)
+                    && crate::kernel::primitives::local_byte_can_be_written(pointer)
                 {
                     let point = state.program_point();
                     super::memory_loads::owe_local_boolean_byte(

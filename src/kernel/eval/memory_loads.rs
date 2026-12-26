@@ -1878,14 +1878,37 @@ pub(super) fn owe_local_boolean_byte(
     path: &mut ExecutionValuePath,
     assumptions: &PureFactContext,
 ) {
-    if !matches!(path.outcome, ExpressionOutcome::Value(_)) || stores_boolean(point, pointer) {
-        return;
+    if matches!(path.outcome, ExpressionOutcome::Value(_))
+        && !owe_cell_boolean_byte(point, pointer, &mut path.obligations, assumptions)
+    {
+        path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
+    }
+}
+
+/// Whether the byte at `pointer` is known to be 0 or 1 at `point`.
+pub(in crate::kernel) fn holds_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut owed = Vec::new();
+    owe_cell_boolean_byte(point, pointer, &mut owed, assumptions) && owed.is_empty()
+}
+
+/// Owe that the byte at `pointer` is 0 or 1, unless only `_Bool` stores
+/// reach `point`. False when the facts refute it.
+fn owe_cell_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
+    if point.stores_boolean(pointer) {
+        return true;
     }
     let word = ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
     let (_, word) = word.machine().expect("a byte read");
-    if !owe_boolean_word(word.clone(), &mut path.obligations, assumptions) {
-        path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
-    }
+    owe_boolean_word(word.clone(), obligations, assumptions)
 }
 
 /// What a struct copy stores for the `_Bool` member `value` it reads at
@@ -1942,13 +1965,6 @@ fn owe_boolean_word(
     .is_some()
 }
 
-/// Whether a `_Bool` store of this function wrote what `pointer` holds.
-fn stores_boolean(point: &ProgramPoint, pointer: &Address) -> bool {
-    point
-        .indexed_typed_version(pointer, ProgramType::Bool)
-        .is_some_and(|version| version.indexed_stored_value().is_some())
-}
-
 /// The byte behind `value`, a `_Bool` read of `pointer` at `point`, unless a
 /// `_Bool` store of this function wrote it.
 fn unchecked_boolean_byte(
@@ -1956,7 +1972,7 @@ fn unchecked_boolean_byte(
     pointer: &Address,
     value: &ExecutionValue,
 ) -> Option<KernelTerm> {
-    if stores_boolean(point, pointer) {
+    if point.stores_boolean(pointer) {
         return None;
     }
     let read =

@@ -1,7 +1,7 @@
 # A `_Bool` local's read owes a byte only once its address is taken
 
 Nothing but a `_Bool` store writes `seen`, so the loop says nothing about its
-byte. `set` writes `o` through its address, so its loop keeps the byte.
+byte. `set` writes `o` through its address, so its loop states the byte.
 `good` reads after a write whose byte the contract gives, and `again` after a
 `_Bool` store that follows the byte write.
 

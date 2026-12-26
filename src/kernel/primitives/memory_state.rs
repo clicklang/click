@@ -3402,8 +3402,14 @@ fn recorded_operand_holding(operand: MachineOperandView<'_>) -> Option<(u64, Opt
 
 /// Whether `slot` is storage a pointer can reach: a value-only parameter's is
 /// not ([`SymbolicMemory::value_parameter_pointer`]).
-pub(in crate::kernel) fn can_designate_automatic_storage(slot: &Address) -> bool {
+fn can_designate_automatic_storage(slot: &Address) -> bool {
     slot.base.is_local_block() && !slot.base.starts_with("local:value-parameter:")
+}
+
+/// Whether a write through a pointer can reach `slot`, a local's storage. A
+/// local whose address is never taken holds only what assignments store.
+pub(in crate::kernel) fn local_byte_can_be_written(slot: &Address) -> bool {
+    can_designate_automatic_storage(slot) && !block_is_never_address_taken_local(&slot.base)
 }
 
 /// Where an automatic slot is filed in [`LocalEnvironment::automatic_slots`]:
@@ -13851,13 +13857,20 @@ impl ExecutionState {
     /// Install the checked arbitrary-iteration memory as one point. Its
     /// abstract local replacements can discard old versions but are not
     /// execution stores supplying new indexed values.
-    pub(in crate::kernel) fn set_loop_head_memory(&mut self, memory: SymbolicMemory) {
+    /// `booleans` are the replaced cells every pass leaves written by a
+    /// `_Bool` store.
+    pub(in crate::kernel) fn set_loop_head_memory(
+        &mut self,
+        memory: SymbolicMemory,
+        booleans: &BTreeSet<Address>,
+    ) {
         self.replace_memory(memory, false);
         let steps = self.state_at_mut().memory.pending_steps.take();
-        self.state_at_mut().point = self
-            .state_at()
-            .point
-            .after_loop_head(super::intern_memory_ref(&self.state_at().memory), steps);
+        self.state_at_mut().point = self.state_at().point.after_loop_head(
+            super::intern_memory_ref(&self.state_at().memory),
+            steps,
+            booleans,
+        );
     }
 
     /// The loop successor carries only read versions shared by its exits.
