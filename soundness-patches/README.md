@@ -1,5 +1,9 @@
 # Where row 335 stands
 
+Merged as #8007. The follow-up for `memcpy` is the branch
+`claude/soundness-03-copy-refills-lost-bytes`, with its text in
+`copy-refills-pr.md`.
+
 - The change itself is the branch `claude/soundness-03-row-335-on-pair`
   (8dfc3c10f2), on #8003.
 - `row-335-pr.md`: title and text of the pull request.

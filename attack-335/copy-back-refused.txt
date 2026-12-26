@@ -1,0 +1,55 @@
+=== split T
+#include <string.h>
+void take(unsigned char *a);
+void ti(int *a); void tn(unsigned char *a, unsigned long n); void any(unsigned char *a);
+void f(unsigned char *a, const unsigned char *x) { a[0] = 1; a[1] = 1; take(a); memcpy(a, x, 1); memcpy(a + 1, x, 1); }
+---
+extern void take(uint8* a) { consumes a[0..2]; produces uninitialized(a[0..2]); }
+extern void ti(int32* a) { consumes a[0..2]; produces uninitialized(a[0..2]); }
+extern void tn(uint8* a, uint64 n) { requires n <= 4; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void any(uint8* a) { owns uninitialized(a[0..2]); }
+void f(uint8* a, const uint8* x) { owns uninitialized(a[0..4]); views x[0..2]; }
+=== varc T
+#include <string.h>
+void take(unsigned char *a);
+void ti(int *a); void tn(unsigned char *a, unsigned long n); void any(unsigned char *a);
+void f(unsigned char *a, const unsigned char *x, unsigned long n) { a[0] = 1; a[1] = 1; take(a); memcpy(a, x, n); }
+---
+extern void take(uint8* a) { consumes a[0..2]; produces uninitialized(a[0..2]); }
+extern void ti(int32* a) { consumes a[0..2]; produces uninitialized(a[0..2]); }
+extern void tn(uint8* a, uint64 n) { requires n <= 4; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void any(uint8* a) { owns uninitialized(a[0..2]); }
+void f(uint8* a, const uint8* x, uint64 n) { requires n == 2; owns uninitialized(a[0..4]); views x[0..2]; }
+=== varl T
+#include <string.h>
+void take(unsigned char *a);
+void ti(int *a); void tn(unsigned char *a, unsigned long n); void any(unsigned char *a);
+void f(unsigned char *a, const unsigned char *x, unsigned long n) { a[0]=1;a[1]=1;a[2]=1;a[3]=1; tn(a, n); memcpy(a, x, 4); }
+---
+extern void take(uint8* a) { consumes a[0..2]; produces uninitialized(a[0..2]); }
+extern void ti(int32* a) { consumes a[0..2]; produces uninitialized(a[0..2]); }
+extern void tn(uint8* a, uint64 n) { requires n <= 4; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void any(uint8* a) { owns uninitialized(a[0..2]); }
+void f(uint8* a, const uint8* x, uint64 n) { requires n <= 4; owns uninitialized(a[0..4]); views x[0..4]; }
+=== store T
+#include <string.h>
+void take(unsigned char *a);
+void ti(int *a); void tn(unsigned char *a, unsigned long n); void any(unsigned char *a);
+void f(unsigned char *a, const unsigned char *x) { a[0] = 1; a[1] = 1; take(a); memcpy(a, x, 1); a[1] = 3; }
+---
+extern void take(uint8* a) { consumes a[0..2]; produces uninitialized(a[0..2]); }
+extern void ti(int32* a) { consumes a[0..2]; produces uninitialized(a[0..2]); }
+extern void tn(uint8* a, uint64 n) { requires n <= 4; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void any(uint8* a) { owns uninitialized(a[0..2]); }
+void f(uint8* a, const uint8* x) { owns uninitialized(a[0..4]); views x[0..2]; }
+=== store2 T
+#include <string.h>
+void take(unsigned char *a);
+void ti(int *a); void tn(unsigned char *a, unsigned long n); void any(unsigned char *a);
+void f(unsigned char *a, const unsigned char *x) { a[0] = 1; a[1] = 1; take(a); a[0] = 3; memcpy(a + 1, x, 1); }
+---
+extern void take(uint8* a) { consumes a[0..2]; produces uninitialized(a[0..2]); }
+extern void ti(int32* a) { consumes a[0..2]; produces uninitialized(a[0..2]); }
+extern void tn(uint8* a, uint64 n) { requires n <= 4; consumes a[0..n]; produces uninitialized(a[0..n]); }
+extern void any(uint8* a) { owns uninitialized(a[0..2]); }
+void f(uint8* a, const uint8* x) { owns uninitialized(a[0..4]); views x[0..2]; }
