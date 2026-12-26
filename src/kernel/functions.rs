@@ -18939,7 +18939,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         facts.extend(next.observable_facts_assuming_valid(assumptions));
     }
     let mut seen = BTreeSet::new();
-    let semantic_facts = if unfold {
+    let mut semantic_facts: Vec<Proposition> = if unfold {
         // These are consequences of the held instance, already justified by
         // this exchange. Deduplicate only the produced batch; ordinary fact
         // admission handles facts already held by the caller. Asking whether
@@ -19109,6 +19109,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             entry_assumptions,
         );
         next.keep_memory_of(&named);
+    }
+    // A member's rewrite publishes only its own checked facts.
+    if !definition.is_authorized() {
+        let children = introduced_children
+            .into_iter()
+            .map(|child| ResourceFact::own(Resource::Instance(child)))
+            .collect::<Vec<_>>();
+        let extent = evaluated
+            .iter()
+            .map(|checked| &checked.fact)
+            .chain(&children);
+        if unfold {
+            next.remember_opened_extent(state, folded.resource(), extent, definitions);
+        } else {
+            semantic_facts.extend(next.extents_kept_since_opened(
+                state,
+                folded.resource(),
+                extent,
+                definitions,
+                assumptions,
+            ));
+        }
     }
     Ok(ResourceInstanceRewriteResult {
         state: next,

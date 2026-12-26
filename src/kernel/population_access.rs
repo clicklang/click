@@ -15,6 +15,19 @@ enum Key {
     Family(String, ResourceArguments),
     Instance(Arc<super::ResourceInstance>),
 }
+impl Key {
+    /// The member this opening leaves listed beside its exposed body. An open
+    /// instance is not listed: opening it consumed it.
+    fn member(&self) -> Option<Resource> {
+        match self {
+            Self::Family(name, arguments) => Some(Resource::Composite {
+                name: name.clone(),
+                arguments: arguments.clone(),
+            }),
+            Self::Instance(_) => None,
+        }
+    }
+}
 /// Why a transition that would take an open member is refused.
 pub(in crate::kernel) const OPEN_MEMBER_REFUSAL: &str =
     "population body is open; pass explicit body pieces instead of population membership";
@@ -103,6 +116,28 @@ impl std::fmt::Debug for PopulationAccess {
     }
 }
 impl PopulationAccess {
+    /// The heads of the members whose scopes closed and opened between this
+    /// state and `after`. Scopes nest and their identities rise, so only the
+    /// scopes the two do not share are visited.
+    pub(super) fn member_changes(&self, after: &Self) -> (Vec<Resource>, Vec<Resource>) {
+        let (mut old, mut new) = (self, after);
+        let (mut closed, mut opened) = (Vec::new(), Vec::new());
+        while old.id() != new.id() {
+            crate::instrumentation::record_deterministic_work(1);
+            let (from, into) = if old.id() > new.id() {
+                (&mut old, &mut closed)
+            } else {
+                (&mut new, &mut opened)
+            };
+            let Some(frame) = from.0.as_deref() else {
+                break;
+            };
+            into.extend(frame.key.member());
+            *from = &frame.parent;
+        }
+        (closed, opened)
+    }
+
     pub(super) fn checks_rewrite(&self, after: &Self, key: &(String, ResourceArguments)) -> bool {
         self.checks_key(after, &Key::Family(key.0.clone(), key.1.clone()))
     }
@@ -176,13 +211,7 @@ impl ExecutionState {
         std::iter::successors(self.population_access.0.as_deref(), |frame| {
             frame.parent.0.as_deref()
         })
-        .filter_map(|frame| match &frame.key {
-            Key::Family(name, arguments) => Some(ResourceFact::own(Resource::Composite {
-                name: name.clone(),
-                arguments: arguments.clone(),
-            })),
-            Key::Instance(_) => None,
-        })
+        .filter_map(|frame| frame.key.member().map(ResourceFact::own))
     }
 
     /// The owners in `resources` that may keep a cell across another

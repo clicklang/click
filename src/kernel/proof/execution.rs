@@ -2292,7 +2292,7 @@ impl CheckedResourceRewrite {
                         && !resource_composition_is_supported_by(fact, &child_context, assumptions)
                         && !resource_composition_is_supported_by(
                             fact,
-                            after_state.resources(),
+                            &after_state.held_partition(after_facts.assumptions()),
                             after_facts.assumptions(),
                         )
                 }) {
@@ -7370,7 +7370,7 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                         && !executed_under.settles_exactly(fact)
                         && !resource_composition_is_supported_by(
                             fact,
-                            state.resources(),
+                            &state.held_partition(executed_under),
                             executed_under,
                         )
                         && !matches!(fact, Proposition::ResourceComposition(resources)

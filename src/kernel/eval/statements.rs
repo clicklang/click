@@ -4560,9 +4560,11 @@ pub(in crate::kernel) fn end_scope_automatic_lifetimes(
     declared: &[BindingName],
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
-    let mut state = stage_scope_automatic_lifetimes(state, declared, assumptions)?;
-    state.complete_staged_memory();
-    Ok(state)
+    let mut ended = stage_scope_automatic_lifetimes(state, declared, assumptions)?;
+    ended.complete_staged_memory();
+    // Only storage the scope owns raw is given up.
+    ended.continue_held_since(state);
+    Ok(ended)
 }
 
 /// [`end_scope_automatic_lifetimes`] as a step of the atomic region in
@@ -4837,6 +4839,7 @@ fn continue_held_since(
             | ProgramStatement::HeapFree { .. }
             | ProgramStatement::Call { .. }
             | ProgramStatement::CallResult { .. }
+            | ProgramStatement::EndAutomaticLifetimes { .. }
             | ProgramStatement::Return(_)
     );
     let Some(exit) = path.outcome.state_mut() else {

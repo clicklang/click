@@ -787,6 +787,61 @@ impl<'a> Proof<'a> {
         None
     }
 
+    /// Apply the exact partition rule to each written separation of a resource
+    /// described in an earlier state, in the state recorded there. The two
+    /// owners were separate then, and the description covers those bytes
+    /// whatever has happened since. The function's entry is asked first: a
+    /// later point with the same memory can stand after an unfold. At most
+    /// two indexed lookups per operand besides.
+    fn with_separations_of_recorded_owners(
+        &self,
+        mut facts: PureFactStore,
+        goal: &Proposition,
+    ) -> PureFactStore {
+        let (entry, records) = match self.context.as_ref() {
+            ProofContext::Pure(_) => return facts,
+            ProofContext::FixedState(context) => (
+                Some(context.fixed_state.pre_state),
+                context.fixed_state.recorded_states,
+            ),
+            ProofContext::Execution(context) => {
+                let records = match self.focused_outcome_data() {
+                    Some(outcome) => &outcome.presentation.recorded_states,
+                    None => match self.execution() {
+                        Some(execution) => &execution.presentation.recorded_states,
+                        None => return facts,
+                    },
+                };
+                (context.constants.function_entry_state.as_ref(), records)
+            }
+        };
+        let mut pending = vec![goal];
+        while let Some(part) = pending.pop() {
+            match part {
+                Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+                Proposition::ResourceSeparate { left, right } => {
+                    let recorded = [left.moment(), right.moment()]
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|moment| {
+                            let entry = entry.filter(|state| moment.is_of(state));
+                            entry
+                                .into_iter()
+                                .chain(records.point_describing(moment).map(|(_, state)| state))
+                        });
+                    for recorded in recorded {
+                        if facts.contains(part) {
+                            break;
+                        }
+                        facts = facts.with_exact_partition_separation(part, recorded);
+                    }
+                }
+                _ => {}
+            }
+        }
+        facts
+    }
+
     /// Prefer ordinary facts and partition separation before lowering the read again.
     pub(super) fn apply_close_by_fact(&self) -> Result<KernelProofHandle, ClickError> {
         let context = match self.context.as_ref() {
@@ -806,6 +861,7 @@ impl<'a> Proof<'a> {
         };
         let state = if let (Some(goal), Some(held)) = (self.goal(), resources) {
             let facts = self.facts().with_exact_partition_separation(goal, held);
+            let facts = self.with_separations_of_recorded_owners(facts, goal);
             self.state
                 .replace_focused_obligation_and_facts(
                     self.focused_obligation()

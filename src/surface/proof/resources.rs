@@ -2628,8 +2628,9 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
     materialize_memory: bool,
 ) -> Result<CheckedResourceUnfold, ClickError> {
     let before_facts = facts.clone();
+    let before_state = state.clone();
     let mut facts = ProofResourcePureFacts::new(facts);
-    let unfolded = unfold_composite_resource_with_facts(
+    let mut unfolded = unfold_composite_resource_with_facts(
         resource_environment,
         kernel_source.map(|(function, before)| (function, before, &before_facts)),
         resource,
@@ -2646,6 +2647,16 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
         witness_names,
         materialize_memory,
     )?;
+    crate::kernel::remember_opened_composite(
+        &unfolded.selected,
+        crate::surface::verification::compiled_composite_resource_definitions(
+            resource_environment,
+            spec_definitions,
+        )?,
+        &before_state,
+        &mut unfolded.state,
+        facts.assumptions(),
+    );
     Ok(CheckedResourceUnfold {
         witnesses: unfolded.witnesses,
         published_facts: facts.published,
@@ -3530,6 +3541,9 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             )
             .map_err(ClickError::new)?;
     }
+    // An opened member stays listed beside its body, so the partition is
+    // observed once the state says which it is.
+    append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);
 
     // Published once the body counts as open, so that its head is not observed
     // as a member beside it.
@@ -3562,6 +3576,8 @@ fn fold_composite_resources_on_outcome_with_facts(
 ) -> Result<FoldedOutcome, ClickError> {
     let mut selections = Vec::with_capacity(resource_folds.len());
     let mut borrow_holds = Vec::new();
+    // What closed scopes contain, and what folds keep of the bytes their
+    // resources covered when last opened.
     let mut contained = Vec::new();
     for resource in resource_folds {
         let definition = composite_resource_law_definition(
@@ -4668,14 +4684,25 @@ fn fold_composite_resources_on_outcome_with_facts(
         // The checker must name exactly the resource whose captured arguments
         // were used for this exchange, rather than reevaluating the source
         // operand with a different state or normalization context.
-        selections.push(lower_resource_clause_at_state_with_assumptions(
+        let selected = lower_resource_clause_at_state_with_assumptions(
             resource,
             parameter_binding,
             &post_state,
             result,
             pure_facts.assumptions(),
             Some(spec_definitions),
-        )?);
+        )?;
+        contained.extend(crate::kernel::composite_extents_kept_since_opened(
+            &selected,
+            crate::surface::verification::compiled_composite_resource_definitions(
+                resource_environment,
+                spec_definitions,
+            )?,
+            current,
+            &mut post_state,
+            pure_facts.assumptions(),
+        ));
+        selections.push(selected);
         *current = post_state;
     }
 
@@ -4692,7 +4719,9 @@ pub(super) struct CheckedResourceFold {
 }
 
 /// A folded outcome, the resources it selected, the borrow holds its
-/// borrowing folds placed, and what the resources of closed scopes contain.
+/// borrowing folds placed, and the containments its folds publish: what the
+/// resources of closed scopes contain, and what a fold keeps of the bytes its
+/// resource covered when last opened.
 type FoldedOutcome = (
     FunctionOutcome,
     Vec<ResourceFact>,
