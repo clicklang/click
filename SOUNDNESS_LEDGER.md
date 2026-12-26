@@ -3064,3 +3064,4 @@ generated in resource bodies. Speed not measured.
 - 09:11 (real, 12-26): #8019 all clean (audits, 26, 19, 1, CI) -> auto-merge ON.
 - 09:16 (real, 12-26): row 379 new. 378: 27-line join fix, testing. 313 series final lane 20 counts: 3/510 false (all 379), 52/217 correct lost (corrected).
 - 09:25 (real, 12-26): #8019 merged.
+- 09:36 (real, 12-26): 372 PASS lane 26 (0/1,650 lost; 4/1,031 false, struct-copy form open -> lane 29).
