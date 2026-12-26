@@ -33040,6 +33040,25 @@ fn a_decided_conditional_beside_equal_arms_expands_to_a_checked_proof() {
     }
 }
 
+/// A `uint32` literal rewritten into an arm is the one `9u32` lowers to, so
+/// the expanded `have` and `rewrite` name the arm the goal holds.
+#[test]
+fn a_uint32_literal_rewritten_into_a_conditional_arm_expands_to_a_checked_proof() {
+    for (requirement, other) in [("x == 9u32", "3u32"), ("x == 9u32 and z == 3u32", "z")] {
+        let source = format!(
+            "theorem c(x: uint32, y: uint32, z: uint32, k: int32) {{\nrequires {requirement};\n\
+             ensures to_integer(k) + to_integer(if y == 8u32 {{ x }} else {{ {other} }}) <= \
+             to_integer(k) + 9 by {{\nrewrite(x, 9u32);\nclose();\n}}\n}}\n"
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
 /// `defined` of a fold whose step owes a condition on its accumulator is
 /// refused as the contract's error, in a requirement and in a claim.
 #[test]

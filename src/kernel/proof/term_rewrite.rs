@@ -3547,7 +3547,7 @@ impl<'a> TermRewrite<'a> {
                 return KernelTerm::int64_from_uint64_bits(MachineOperandView::Shared(written));
             }
         }
-        operand.with_machine_observation_type(format)
+        crate::kernel::proof::equality_rewrite::replacement_word(operand, format)
     }
 
     /// A rewritten guard spells a newly constant subscript as a byte

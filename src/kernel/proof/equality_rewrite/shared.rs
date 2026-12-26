@@ -161,6 +161,19 @@ fn restyle(format: T, term: KernelTerm) -> KernelTerm {
     term.with_machine_observation_type(format)
 }
 
+/// The replacement side of an equality as a word of `format`. A comparison
+/// files a 32-bit literal as its plain word; inside a term, `9u32` keeps the
+/// type its spelling lowers to.
+pub(in crate::kernel) fn replacement_word(to: &KernelTerm, format: T) -> KernelTerm {
+    if format == T::UInt32
+        && matches!(to.node(), KernelTermNode::MachineLiteral(_))
+        && let Some(bits) = word(to)
+    {
+        return KernelTerm::machine_word(format, bits.into());
+    }
+    to.with_machine_observation_type(format)
+}
+
 fn restyle_binary_right(format: T, op: O, right: KernelTerm) -> KernelTerm {
     if op.is_shift() && word(&right).is_none() {
         return right;
@@ -1118,7 +1131,7 @@ pub(super) fn rewrite_at(
         let cache_key = if canonical_values.is_none() && static_syntax(term)? {
             let to = replacements
                 .entry(ty)
-                .or_insert_with(|| to_root.with_machine_observation_type(ty));
+                .or_insert_with(|| replacement_word(to_root, ty));
             Some((source.clone(), to.clone(), term.id()))
         } else {
             None
@@ -1151,7 +1164,7 @@ pub(super) fn rewrite_at(
         if direct_match || canonical_match {
             let replacement = replacements
                 .entry(ty)
-                .or_insert_with(|| to_root.with_machine_observation_type(ty))
+                .or_insert_with(|| replacement_word(to_root, ty))
                 .clone();
             values.insert(term.id(), replacement);
             return Some(Step::Done(()));
