@@ -6,11 +6,13 @@
 //! keeps a few of those, and says when it was given more.
 use super::*;
 
-/// How many equalities at a distance that is not constant a class keeps.
+/// How many equalities at a distance that is not constant a class keeps, and
+/// how many terms each may add.
 const VARIABLE_DISTANCES: usize = 4;
 
-/// Another pointer, and the distance from it to a pointer of this class.
-type Distance = (AddressOffset, AddressOffset);
+/// A place written from other pointers, and the distance from it to a pointer
+/// of this class.
+type Distance = (AffineOffset, AffineOffset);
 
 #[derive(Clone, Default)]
 pub(super) struct FreedPlaces {
@@ -18,7 +20,8 @@ pub(super) struct FreedPlaces {
     links: PersistentMap<u64, (u64, i128)>,
     members: PersistentMap<u64, PersistentMap<u64, i128>>,
     freed: PersistentMap<u64, imbl::OrdMap<i128, Address>>,
-    /// `None` for a class that was given more than it keeps.
+    /// `None` for a class that was given more than it keeps. An equality is one
+    /// place, whatever order its sum was written in.
     variable: PersistentMap<u64, Option<Vec<Distance>>>,
 }
 
@@ -75,7 +78,9 @@ impl FreedPlaces {
                 if !kept.contains(&distance) {
                     kept.push(distance);
                 }
-                (kept.len() <= VARIABLE_DISTANCES).then_some(kept)
+                let few = |place: &AffineOffset| place.terms.len() <= VARIABLE_DISTANCES;
+                (kept.len() <= VARIABLE_DISTANCES && kept.iter().all(|(place, _)| few(place)))
+                    .then_some(kept)
             });
         self.variable.insert(class, kept);
     }
@@ -150,30 +155,25 @@ impl TermClasses {
             let classes = (self.class_of(&left_part), self.class_of(&right_part));
             self.freed_places.join(classes.0, classes.1, distance);
         }
-        let (Some((left, left_rest)), Some((right, right_rest))) =
-            (split_pointer(left), split_pointer(right))
-        else {
-            return;
-        };
-        for (at, other, distance) in [
-            (&left, &right, right_rest.checked_sub(&left_rest)),
-            (&right, &left, left_rest.checked_sub(&right_rest)),
-        ] {
-            self.keep_variable_distance(at, other, distance);
-        }
-    }
-
-    fn keep_variable_distance(
-        &mut self,
-        at: &AddressOffset,
-        other: &AddressOffset,
-        distance: Option<AffineOffset>,
-    ) {
-        let distance = distance.filter(|distance| !distance.is_constant());
-        if let Some(distance) = distance.and_then(|distance| distance.to_offset_term()) {
-            let class = self.class_of(at);
-            self.freed_places
-                .keep_distance(class, (other.clone(), distance));
+        for (sum, other) in [(left, right), (right, left)] {
+            let Some((pointer, rest)) = split_pointer(sum) else {
+                continue;
+            };
+            let Some(place) = AffineOffset::of(other).and_then(|other| other.checked_sub(&rest))
+            else {
+                continue;
+            };
+            let class = self.class_of(&pointer);
+            if place.terms.len() > 1 {
+                let distance = (place, AffineOffset::default());
+                self.freed_places.keep_distance(class, distance);
+            } else if !rest.is_constant()
+                && let Some((part, distance)) = split_constant(&place)
+            {
+                // The indices of the two sides cancel.
+                let part = self.class_of(&part);
+                self.freed_places.join(class, part, distance);
+            }
         }
     }
 
@@ -193,8 +193,13 @@ impl TermClasses {
             freed.insert(at.saturating_add(constant), base.clone());
             self.freed_places.freed.insert(root, freed);
         }
-        if let Some((pointer, rest)) = split_pointer(&base.offset) {
-            self.keep_variable_distance(&pointer, &base.offset, rest.checked_negate());
+        if let Some((pointer, rest)) = split_pointer(&base.offset)
+            && !rest.is_constant()
+            && let (Some(place), Some(back)) =
+                (AffineOffset::of(&base.offset), rest.checked_negate())
+        {
+            let class = self.class_of(&pointer);
+            self.freed_places.keep_distance(class, (place, back));
         }
     }
 
@@ -252,11 +257,25 @@ impl TermClasses {
             let class = self.class_of(&part);
             match self.freed_places.variable.get(&class).cloned() {
                 Some(Some(distances)) => {
-                    for (other, distance) in distances {
-                        let rest = AffineOffset::of(&distance)
-                            .and_then(|distance| distance.checked_add(&rest));
-                        if let Some(rest) = rest {
-                            push(self.freed_beside(&other), &rest);
+                    for (place, distance) in distances {
+                        let Some(end) = place
+                            .checked_add(&distance)
+                            .and_then(|end| end.checked_add(&rest))
+                        else {
+                            continue;
+                        };
+                        // Any term of the place may be the freed pointer.
+                        let terms = place.terms.iter().map(|(atom, coefficient)| {
+                            let mut term = AffineOffset::default();
+                            term.terms.insert(atom.clone(), *coefficient);
+                            term
+                        });
+                        for part in std::iter::once(place.clone()).chain(terms) {
+                            if let Some(rest) = end.checked_sub(&part)
+                                && let Some(part) = part.to_offset_term()
+                            {
+                                push(self.freed_beside(&part), &rest);
+                            }
                         }
                     }
                 }

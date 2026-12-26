@@ -957,7 +957,7 @@ fn a_freed_block_is_found_beside_any_number_of_displaced_pointers() {
             .free_heap_block(base, facts)
             .expect("a live block")
     };
-    let (mut samples, mut admissions) = (Vec::new(), Vec::new());
+    let (mut samples, mut admissions, mut forks) = (Vec::new(), Vec::new(), Vec::new());
     for count in [16u64, 64, 256] {
         let (freed, used) = (place(0), place(1));
         let (facts, admission) = crate::instrumentation::measure_deterministic_work(|| {
@@ -992,11 +992,24 @@ fn a_freed_block_is_found_beside_any_number_of_displaced_pointers() {
                 .assume_proposition(equal(place(3_000), freed.offset_by_bytes(8)));
         });
         samples.push(work);
+        // A branch copies the graph, then adds an equality and a freed block.
+        let ((), fork) = crate::persistent::measure_persistent_work(|| {
+            let branch = facts
+                .clone()
+                .assume_proposition(equal(place(3_001), freed.offset_by_bytes(12)));
+            release(memory.clone(), &place(3_001), &branch).retain_freed_allocations(&branch);
+        });
+        forks.push(fork);
     }
     assert!(
         samples.windows(2).all(|pair| pair[1] <= pair[0] + 48),
         "{samples:?}"
     );
+    assert!(
+        forks.windows(2).all(|pair| pair[1] <= pair[0] * 2),
+        "{forks:?}"
+    );
+    println!("queries {samples:?}, admission each {admissions:?}, forks {forks:?}");
     assert!(
         admissions.windows(2).all(|pair| pair[1] <= pair[0] * 2),
         "{admissions:?}"

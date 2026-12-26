@@ -183,9 +183,12 @@ equalities to several freed blocks, in any order
 Any chain of equalities at constant distances is followed exactly, however many
 others there are
 (`mdtests/a_freed_block_is_found_past_any_number_of_unrelated_equalities.md`).
-At distances that are not constant, such as `r == p + n`, one step is followed.
-At most four such equalities are kept for a pointer. With more, every use of it
-after a `free` is refused unless it is known to be live.
+At distances that are not constant, such as `r == p + n`, one step is followed,
+from the pointer that is used itself. At most four such equalities are kept for
+a pointer. With more, every use of it after a `free` is refused unless it is
+known to be live. Two such steps, or one after a constant step, are not
+followed. Neither is a comparison in the program that places a pointer inside
+the block, such as `if (r == p + 1)`: only one with the block's start is.
 
 An object is known to be live when a held resource covers its first byte or
 holds its allocation, under any pointer known to be equal
