@@ -2951,3 +2951,4 @@ generated in resource bodies. Speed not measured.
 - 00:50 (real, 12-26): PAIR cf74babc7d gate 11,187 + Clippy ok (code change since 767dd: separation_side_blocks only); 42 correct lost in lane 26 sets, 2 shapes no way round. #7985 repair f328e8afd gate running, lane 1 cJSON. PR texts of #7992/#7994 refreshed. Order: separation-classes, pair, 335, 328.
 - 00:57 (real, 12-26): #7985 repair f328e8afd cJSON 33/33, +95 units. 322 head 74359566f7 (+26/-3 on 48051cca89), gate running, lane 20 replays.
 - 00:58 (real, 12-26): 373 0d4dbd5c3c: third door: allowed 'not separate(lib(c), box(c))' + second unit, and token-carrying other side -> lane 21 refuses every denied separation where one side names no memory.
+- 01:04 (real, 12-26): texts saved (separation-classes-pr, unwritten-bytes-pair-pr). A f328e8afd gate ok 11,180. B +1092/-162, 74 mdtests, known: accepts s1_lp_n2 until 335 lands -> land 335 right after.
