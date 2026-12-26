@@ -2973,3 +2973,4 @@ generated in resource bodies. Speed not measured.
 - 01:55 (real, 12-26): 313/346/348 finished: lane 17 c079ecab5d attacks/lane-17/row-313, +1,238/-155 src, gate 11,191 ok, 0/690 false (master 343), 710 gained, 156 lost; optional commit +150 (search entry) separate yes/no. Lane 20 attacks; then lanes 1, 19; then USER.
 - 02:06 (real, 12-26): 335 on pair 6f960a68 cJSON 33/33 (work pending). NOTE: cjson-parse-string-mixed.click:798 close() is at 1,943,130 of 2,000,000 on master: any +3% there breaks cJSON; tell user, suggest expanding that proof.
 - 02:07 (real, 12-26): #8003 lane 26 PASS (0/1,554, master 5; 810 vs 754 of 1,798, 2 lost). Remaining: raise-lower comparison (lane 4), CI.
+- 02:15 (real, 12-26): 49f392aeb6 lane 26: 0/1,683 false (master 264), 5/919 lost incl. owns 3 of hid + free;get. 371 fix (+48 lines) coming in same PR. #8003 CI green, awaiting raise-lower.
