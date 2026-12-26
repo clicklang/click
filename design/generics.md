@@ -174,6 +174,15 @@ preserves the observed data. Proving that binary search finds every present
 key additionally needs ordering laws and a sorted input. Method names
 alone imply no laws. Only pure operations may appear directly in pure terms.
 
+[Resource bounds](../docs/reference/language/grammar.md#resource-bounds)
+check the type arguments of each use before specialization. A resource
+can require `Copy` or the weaker `TrivialDrop`. The latter requires no
+automatic destruction of the value. Neither requirement changes what
+the resource owns. An unbounded body must still work for an owner that
+requires cleanup. This first check uses source evidence and forwarding
+between resource binders. Method selection and arbitrary user-defined
+trait implementations remain separate work.
+
 Keep Rust's supported `Copy` rule local to its binder. An empty resource
 alone grants no permission to run a source-language copy. A `Clone` bound
 permits a call with its own effects and result resource. It cannot justify

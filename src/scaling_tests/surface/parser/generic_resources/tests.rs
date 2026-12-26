@@ -17,7 +17,7 @@ fn nested_type_uses_select_only_their_resource_block() {
                 tokens,
                 positions,
                 BTreeSet::new(),
-                rust_concrete,
+                Frontend::Rust(&BTreeSet::new()),
                 &BTreeMap::new(),
             )
         });
@@ -91,7 +91,7 @@ fn c_resource_layouts_scale_with_declarations_and_uses() {
     use std::fmt::Write;
     for count in [16, 64, 256] {
         let mut source = String::from(
-            "verifying \"slots.c\"; resource block<T>(p: T*) {
+            "verifying \"slots.c\"; resource block<T: Copy>(p: T*) {
                 owns allocation(p, sizeof(T)); owns *p;
                 fact sizeof(T) >= alignof(T);
             }",
@@ -116,5 +116,40 @@ fn c_resource_layouts_scale_with_declarations_and_uses() {
             (length..=64 * length).contains(&work),
             "n={count}, work={work}"
         );
+    }
+}
+
+#[test]
+fn resource_bounds_scale_with_written_edges_including_a_missing_bound() {
+    use std::fmt::Write;
+    for count in [16, 64, 256] {
+        let mut source = String::from("abstract resource leaf<T: TrivialDrop>();");
+        for i in 0..count {
+            write!(
+                source,
+                "resource holder{i}<T: Copy>() {{ owns leaf<T>(); }}
+                contract void Use{i}() {{ owns holder{i}<uint32>(); }}"
+            )
+            .unwrap();
+        }
+        for missing in [false, true] {
+            if missing {
+                source.push_str("resource bad<T>() { owns leaf<T>(); }");
+            }
+            let mut parser = Parser::new(&source).unwrap();
+            let length = parser.tokens.len();
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                parser.expand_click_resources()
+            });
+            assert!(
+                (length / 2..=8 * length).contains(&work),
+                "n={count}, work={work}"
+            );
+            if missing {
+                assert!(result.unwrap_err().message().contains("T: TrivialDrop"));
+            } else {
+                result.unwrap();
+            }
+        }
     }
 }
