@@ -2982,3 +2982,4 @@ generated in resource bodies. Speed not measured.
 - 02:44 (real, 12-26): 313 series on d2345f4857 gate 11,198 ok (1cc27081c7); lanes 1, 19 started; gate without last commit to come. 322 head 3364e2b6ef lane 20 clean. Lane 20 attacks #8000/#8004/#8005 on master.
 - 02:46 (real, 12-26): 335 = #8007 (8dfc3c10f2), approved, auto-merge set. memcpy cure regains 2, separate. 328 next (lane 7 re-merge).
 - 02:46 (real, 12-26): 322 e86cf139fb: quadratic call cost fixed (now ~2x master per call, +1 unit per local); full run started; then merge master (conflict terms.rs). Total ~+1,530 lines without scaling tests.
+- 02:46 (real, 12-26): 373 404f060dd0 READY (gate, Clippy, audits, lane 20); ASKED USER with #7992.
