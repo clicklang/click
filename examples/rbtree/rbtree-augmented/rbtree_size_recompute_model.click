@@ -5,8 +5,22 @@ verifying "rbtree_size_copy.c";
 import "rbtree_size_model.click";
 import "size_arithmetic.click";
 
-resource saved_child_color(p: struct rb_node*) {
+resource recompute_tag(p: struct rb_node*, up: struct rb_node*) {
     field word: uint64;
+    owns p->__rb_parent_color;
+    fact p->__rb_parent_color == word;
+    fact ((p->__rb_parent_color & ~3) as (struct rb_node*)) == up;
+}
+
+resource saved_child_node(p: struct rb_node*, up: struct rb_node*) {
+    field word: uint64;
+    field left: struct rb_node*;
+    field right: struct rb_node*;
+    owns p->rb_left;
+    owns p->rb_right;
+    fact p->rb_left == left;
+    fact p->rb_right == right;
+    fact ((p->__rb_parent_color & ~3) as (struct rb_node*)) == up;
     owns p->__rb_parent_color;
     fact p->__rb_parent_color == word;
 }
@@ -210,8 +224,10 @@ theorem compute_size_restores_subtree_size()
                                 apply(size_sum_defined(l.value, r.value));
                                 apply(size_sum_as_integer(l.value, r.value));
                                 child_size_separation(node, node->rb.rb_right, { metadata: r });
-                                let saved_right = fold(saved_child_color(node->rb.rb_right), { word: node->rb.rb_right->__rb_parent_color });
+                                let saved_right = fold(saved_child_node(node->rb.rb_right, rp), { word: node->rb.rb_right->__rb_parent_color, left: node->rb.rb_right->rb_left, right: node->rb.rb_right->rb_right });
+                                let root_tag = fold(recompute_tag(node as (uint8 *) as (struct rb_node *), parent), { word: node->rb.__rb_parent_color });
                                 step(compute_size, { parent: metadata, left: l, right: r });
+                                unfold(root_tag);
                                 unfold(saved_right);
 
                                 have l.value == 0 by { close(); }
@@ -333,8 +349,10 @@ theorem compute_size_restores_subtree_size()
                                 apply(size_sum_defined(l.value, r.value));
                                 apply(size_sum_as_integer(l.value, r.value));
                                 child_size_separation(node, node->rb.rb_left, { metadata: l });
-                                let saved_left = fold(saved_child_color(node->rb.rb_left), { word: node->rb.rb_left->__rb_parent_color });
+                                let saved_left = fold(saved_child_node(node->rb.rb_left, lp), { word: node->rb.rb_left->__rb_parent_color, left: node->rb.rb_left->rb_left, right: node->rb.rb_left->rb_right });
+                                let root_tag = fold(recompute_tag(node as (uint8 *) as (struct rb_node *), parent), { word: node->rb.__rb_parent_color });
                                 step(compute_size, { parent: metadata, left: l, right: r });
+                                unfold(root_tag);
                                 unfold(saved_left);
 
                                 have l.value == lv by { close(); }
@@ -436,9 +454,11 @@ theorem compute_size_restores_subtree_size()
                                 apply(size_sum_as_integer(l.value, r.value));
                                 child_size_separation(node, node->rb.rb_left, { metadata: l });
                                 child_size_separation(node, node->rb.rb_right, { metadata: r });
-                                let saved_left = fold(saved_child_color(node->rb.rb_left), { word: node->rb.rb_left->__rb_parent_color });
-                                let saved_right = fold(saved_child_color(node->rb.rb_right), { word: node->rb.rb_right->__rb_parent_color });
+                                let saved_left = fold(saved_child_node(node->rb.rb_left, lp), { word: node->rb.rb_left->__rb_parent_color, left: node->rb.rb_left->rb_left, right: node->rb.rb_left->rb_right });
+                                let saved_right = fold(saved_child_node(node->rb.rb_right, rp), { word: node->rb.rb_right->__rb_parent_color, left: node->rb.rb_right->rb_left, right: node->rb.rb_right->rb_right });
+                                let root_tag = fold(recompute_tag(node as (uint8 *) as (struct rb_node *), parent), { word: node->rb.__rb_parent_color });
                                 step(compute_size, { parent: metadata, left: l, right: r });
+                                unfold(root_tag);
                                 unfold(saved_left);
                                 unfold(saved_right);
 

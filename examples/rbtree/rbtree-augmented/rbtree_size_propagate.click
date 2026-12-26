@@ -36,6 +36,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
     ensures metadata.value == 1;
     ensures links.word == old(links.word);
 } by {
+    apply(compute_size_has_size_contract());
     loop ensuring { fact metadata.value == 1; } {
         decreases propagate_remaining(rb, stop);
         owns metadata: size_metadata(old(rb));
@@ -90,7 +91,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
             }
             let left = fold(optional_size(0), { value: 0 });
             let right = fold(optional_size(0), { value: 0 });
-            let { result: status } = step(compute_size, { parent: metadata, left: left, right: right });
+            let { result: status } = step(ComputeSize, { parent: metadata, left: left, right: right });
             have metadata.value == 1 by {
                 rewrite(metadata.value, 1 + left.value + right.value);
                 rewrite(left.value, 0);

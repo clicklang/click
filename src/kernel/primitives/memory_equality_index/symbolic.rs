@@ -410,7 +410,7 @@ impl ResourceContext {
         owned: bool,
     ) -> Option<bool> {
         let paired = self.pair_memory_equalities_in_graph(
-            assumptions.equality_graph.clone(),
+            &assumptions.equality_graph,
             false,
             Some(MemoryQuery::Footprint(required)),
         );

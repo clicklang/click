@@ -34,6 +34,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
     ensures rb_old->rb_left == old(rb_old->rb_left);
     ensures rb_old->rb_right == old(rb_old->rb_right);
 } by {
+    apply(compute_size_has_size_contract());
     unfold(source);
     unfold(target);
     // Evaluate both container_of conversions before opening the child caches.
@@ -163,7 +164,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(source, memory({old->rb.rb_right, old->rb.rb_left})) by close();
             have separate(left, memory({old->rb.rb_right, old->rb.rb_left})) by close();
             have separate(right, memory({old->rb.rb_right, old->rb.rb_left})) by close();
-            step(compute_size, { parent: source, left: left, right: right });
+            step(ComputeSize, { parent: source, left: left, right: right });
             have contains(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), statement(3).call(compute_size, 0).footprint) by close();
             apply(click::separation::separate_star(at(statement(3).entry, source), at(statement(3).entry, left), memory({old->rb.rb_right, old->rb.rb_left})));
             apply(click::separation::separate_star(at(statement(3).entry, source) * at(statement(3).entry, left), at(statement(3).entry, right), memory({old->rb.rb_right, old->rb.rb_left})));
@@ -279,7 +280,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(source, memory({old->rb.rb_right, old->rb.rb_left})) by close();
             have separate(left, memory({old->rb.rb_right, old->rb.rb_left})) by close();
             have separate(right, memory({old->rb.rb_right, old->rb.rb_left})) by close();
-            step(compute_size, { parent: source, left: left, right: right });
+            step(ComputeSize, { parent: source, left: left, right: right });
             have contains(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), statement(3).call(compute_size, 0).footprint) by close();
             apply(click::separation::separate_star(at(statement(3).entry, source), at(statement(3).entry, left), memory({old->rb.rb_right, old->rb.rb_left})));
             apply(click::separation::separate_star(at(statement(3).entry, source) * at(statement(3).entry, left), at(statement(3).entry, right), memory({old->rb.rb_right, old->rb.rb_left})));
@@ -397,7 +398,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(source, memory({old->rb.rb_right, old->rb.rb_left})) by close();
             have separate(left, memory({old->rb.rb_right, old->rb.rb_left})) by close();
             have separate(right, memory({old->rb.rb_right, old->rb.rb_left})) by close();
-            step(compute_size, { parent: source, left: left, right: right });
+            step(ComputeSize, { parent: source, left: left, right: right });
             have contains(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), statement(3).call(compute_size, 0).footprint) by close();
             apply(click::separation::separate_star(at(statement(3).entry, source), at(statement(3).entry, left), memory({old->rb.rb_right, old->rb.rb_left})));
             apply(click::separation::separate_star(at(statement(3).entry, source) * at(statement(3).entry, left), at(statement(3).entry, right), memory({old->rb.rb_right, old->rb.rb_left})));
@@ -486,7 +487,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(source, memory({old->rb.rb_right, old->rb.rb_left})) by close();
             have separate(left, memory({old->rb.rb_right, old->rb.rb_left})) by close();
             have separate(right, memory({old->rb.rb_right, old->rb.rb_left})) by close();
-            step(compute_size, { parent: source, left: left, right: right });
+            step(ComputeSize, { parent: source, left: left, right: right });
             have contains(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), statement(3).call(compute_size, 0).footprint) by close();
             apply(click::separation::separate_star(at(statement(3).entry, source), at(statement(3).entry, left), memory({old->rb.rb_right, old->rb.rb_left})));
             apply(click::separation::separate_star(at(statement(3).entry, source) * at(statement(3).entry, left), at(statement(3).entry, right), memory({old->rb.rb_right, old->rb.rb_left})));

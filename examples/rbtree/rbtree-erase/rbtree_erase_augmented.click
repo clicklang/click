@@ -872,7 +872,9 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             unfold(live_left_tag);
                                                             have separate(memory(tmp->__rb_parent_color), memory(*augment)) by close();
                                                             let before_left_reparent = statement(4).statement(5).statement(10).entry;
+                                                            let saved_parent_left = fold(erase_saved_left(parent), { child: parent->rb_left });
                                                             step(rb_set_parent);
+                                                            unfold(saved_parent_left);
                                                             let after_left_reparent = statement(4).statement(5).statement(11).entry;
                                                             have separate(at(before_left_reparent, memory(tmp->__rb_parent_color)), memory(node->__rb_parent_color)) by close();
                                                             have separate(region(43).footprint, memory(node->__rb_parent_color)) by {
@@ -1155,7 +1157,9 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 model: incoming.model, sibling_ptr: sibling_ptr,
                                                                 root_count: root_count, parent_count: parent_count, tag: parent_tag, above: above
                                                             });
+                                                            let kept_link = fold(erase_saved_left(parent), { child: parent->rb_left });
                                                             let { updated: linked } = step(__rb_change_child, { links: incoming });
+                                                            unfold(kept_link);
                                                             have linked.model == outer_frame.model;
                                                             have linked.sibling_ptr == outer_frame.sibling_ptr;
                                                             have linked.tag == outer_frame.tag;
@@ -1791,7 +1795,9 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             unfold(live_left_tag);
                                                             have separate(memory(tmp->__rb_parent_color), memory(*augment)) by close();
                                                             let before_left_reparent = statement(4).statement(5).statement(10).entry;
+                                                            let saved_parent_left = fold(erase_saved_left(parent), { child: parent->rb_left });
                                                             step(rb_set_parent);
+                                                            unfold(saved_parent_left);
                                                             let after_left_reparent = statement(4).statement(5).statement(11).entry;
                                                             have separate(at(before_left_reparent, memory(tmp->__rb_parent_color)), memory(node->__rb_parent_color)) by close();
                                                             have separate(region(43).footprint, memory(node->__rb_parent_color)) by {
@@ -2075,7 +2081,9 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 model: incoming.model, sibling_ptr: sibling_ptr,
                                                                 root_count: root_count, parent_count: parent_count, tag: parent_tag, above: above
                                                             });
+                                                            let kept_link = fold(erase_saved_left(parent), { child: parent->rb_left });
                                                             let { updated: linked } = step(__rb_change_child, { links: incoming });
+                                                            unfold(kept_link);
                                                             have linked.model == outer_frame.model;
                                                             have linked.sibling_ptr == outer_frame.sibling_ptr;
                                                             have linked.tag == outer_frame.tag;
@@ -2866,6 +2874,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                 let { updated: remaining } = attach_erase_links(child, parent, root, { links: linked, frame: outer_frame });
                                 let { left: child_left, right: child_right } = unfold(r);
                                 step();
+                                observe(erase_callbacks(augment));
                                 have ErasePropagate(augment->propagate) by close();
                                 step();
                                 have separate(memory(child->__rb_parent_color), memory(*augment)) by close();

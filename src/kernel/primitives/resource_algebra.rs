@@ -3344,7 +3344,6 @@ impl ResourceContext {
             materialized: std::sync::OnceLock::new(),
         });
         self.advance_observable_insertion(&previous, entry, prepare_footprint);
-        self.advance_published_resource_entries();
     }
 
     /// Consume one exact independent unit for each named input range. The
@@ -3629,7 +3628,6 @@ impl ResourceContext {
             materialized: std::sync::OnceLock::new(),
         });
         self.advance_observable_removal(&previous, entry, prepare_footprint);
-        self.advance_published_resource_entries();
         if let ResourceFact::Own(Resource::Instance(instance), _) = &fact {
             self.record_retired_instance(instance);
         }
@@ -3685,10 +3683,8 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
-        // A cached expansion changes this storage's identity and journal
-        // position even when no owner moved. Publish that delta here, so
-        // a later boundary query never has to catch up on old expansions.
-        self.advance_published_resource_entries();
+        // The next caller will consume the journal delta along with any
+        // intervening changes to the resource entries.
     }
 
     /// Rebuild only the canonical cache keys for one support fact. Removing
