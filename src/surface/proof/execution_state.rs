@@ -2411,7 +2411,7 @@ pub(super) struct FinishingLoopOutcome {
 
 #[derive(Clone)]
 pub(super) struct DeferredPostExecutionTactic {
-    pub(super) lexical_bindings: Option<PersistentBinderMap<SyntaxTerm>>,
+    pub(super) lexical_bindings: Option<LexicalScope>,
     /// Whether case preparation must leave this proposition for the ordered
     /// outcome checker, which has the bindings produced by earlier obtains.
     pub(super) reads_deferred_binding: bool,

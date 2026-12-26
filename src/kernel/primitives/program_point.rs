@@ -901,10 +901,12 @@ pub struct PathLink(Option<ProgramPointId>, IndexedView, EntrySetup);
 enum EntrySetup {
     #[default]
     Closed,
-    Open,
-    /// The entry view after setup, indexed in the materialized view's
-    /// arena. Loadability uses this view, including the input objects.
-    /// Reads still resolve at the node, before its own reads were seeded.
+    /// Holds the storage of the latest setup view, once there is one.
+    Open(Option<u32>),
+    /// The storage setup finished with, indexed in the materialized view's
+    /// arena: its blocks and objects, with only the cells the entry point
+    /// recorded. Loadability quotes it, so a fact holds the input objects
+    /// but no cell per owner.
     Seeded(u32),
 }
 
@@ -1104,9 +1106,14 @@ impl PathLink {
                 .is_some_and(|point| { point.predecessors.is_empty() && point.steps.is_none() })
         );
         self.1 = IndexedView::Materialized(view.arena_id());
-        if !self.is_entry_setup() {
-            self.2 = EntrySetup::Seeded(view.arena_id().1);
-        }
+        let recorded = self.node().expect("an entry root has a node");
+        let storage = view.memory().with_cells_of(recorded.memory.memory());
+        let storage = super::intern_memory(storage).arena_id().1;
+        self.2 = if self.is_entry_setup() {
+            EntrySetup::Open(Some(storage))
+        } else {
+            EntrySetup::Seeded(storage)
+        };
         self
     }
 
@@ -1141,7 +1148,7 @@ impl PathLink {
     /// the entry point ([`EntrySetup`]).
     pub(super) fn function_entry_setup(memory: SharedMemory) -> Self {
         let mut link = Self::function_entry(memory);
-        link.2 = EntrySetup::Open;
+        link.2 = EntrySetup::Open(None);
         link
     }
 
@@ -1149,8 +1156,8 @@ impl PathLink {
     /// the completed entry's storage until the first execution step.
     pub(super) fn closing_entry_setup(mut self) -> Self {
         assert!(self.is_entry_setup(), "only an open entry setup closes");
-        self.2 = match self.1 {
-            IndexedView::Materialized((_, id)) => EntrySetup::Seeded(id),
+        self.2 = match self.2 {
+            EntrySetup::Open(Some(storage)) => EntrySetup::Seeded(storage),
             _ => EntrySetup::Closed,
         };
         self
@@ -1177,18 +1184,19 @@ impl PathLink {
             PointTransition::FunctionEntry,
             None,
         );
-        link.2 = EntrySetup::Open;
+        link.2 = EntrySetup::Open(None);
         link
     }
 
     pub(crate) fn is_entry_setup(&self) -> bool {
-        self.2 == EntrySetup::Open
+        matches!(self.2, EntrySetup::Open(_))
     }
 
     /// The entry point viewing `memory`, when this link is at an entry whose
     /// setup is open: setup names the entry's contents and reaches no point.
     fn entry_setup_view(&self, memory: &SharedMemory) -> Option<Self> {
-        (self.2 == EntrySetup::Open).then(|| self.clone().with_entry_view(memory))
+        self.is_entry_setup()
+            .then(|| self.clone().with_entry_view(memory))
     }
 
     pub(super) fn function_entry(memory: SharedMemory) -> Self {
@@ -1297,6 +1305,22 @@ impl PathLink {
         let log = self.steps()?;
         (log.produced == *after && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
             .then(|| log.step.clone())
+    }
+
+    /// The steps before the last one, newest first, as far as they run
+    /// without a gap back from `after`, the memory the last one starts from.
+    pub(in crate::kernel) fn recorded_steps_before(
+        &self,
+        after: &SharedMemory,
+    ) -> impl Iterator<Item = Arc<MemoryDerivation>> + use<> {
+        let mut log = self.steps().and_then(|last| last.previous.clone());
+        let mut after = after.clone();
+        std::iter::from_fn(move || {
+            let current = log.take().filter(|log| log.produced == after)?;
+            after = current.step.base().clone();
+            log = current.previous.clone();
+            Some(current.step.clone())
+        })
     }
 
     /// Whether this is a contract call's effect point.
@@ -1581,19 +1605,16 @@ impl PathLink {
         }
         // Setup can add blocks and loadable cells after the globals were
         // recorded. A verified unfold may name more cells, but cannot
-        // change that storage. Carry the setup view through such unfolds
+        // change that storage. Quote the setup's storage through such unfolds
         // without consulting the chain of earlier materializations.
-        if let EntrySetup::Seeded(entry) = self.2
+        if let EntrySetup::Seeded(storage) | EntrySetup::Open(Some(storage)) = self.2
             && let IndexedView::Materialized((arena, view)) = self.1
             && (arena, view) == shared.arena_id()
         {
-            if view == entry {
-                return memory.clone();
-            }
             return super::C_MEMORY_ARENA.with(|current| {
                 let current = current.borrow();
                 debug_assert_eq!(arena, current.0);
-                current.1.memories[entry as usize].as_ref().clone()
+                current.1.memories[storage as usize].as_ref().clone()
             });
         }
         match shared.occurrence() {
@@ -2298,6 +2319,82 @@ impl Ord for ProgramPoint {
 }
 
 impl ProgramPoint {
+    /// Cross one transition of a call. The effect writes the callee's
+    /// mutable ranges. The exit may then retire allocations whose full
+    /// extents must also miss the observed object. Check only the log
+    /// between the selected point and its immediate predecessor.
+    pub(in crate::kernel) fn before_separate_call_transition(
+        &self,
+        object: &MemoryRange,
+        facts: &crate::kernel::PureFactContext,
+    ) -> Option<Self> {
+        let node = self.path.node()?;
+        if self.seen_memory() != node.memory {
+            return None;
+        }
+        let [previous] = node.predecessors.as_ref() else {
+            return None;
+        };
+        let input = previous.node()?;
+        if !node.call_effect && !input.call_effect {
+            return None;
+        }
+        let last = node.steps.as_deref()?;
+        // The caller can already have named cells of the input, e.g. a
+        // vector header supplied at entry. Require the actual view carried
+        // by this path, including its certification, at the start of the log.
+        if !last.contiguous
+            || !previous.matches_indexed_view(&last.first_base)
+            || last.produced != node.memory
+        {
+            return None;
+        }
+        let misses = |ranges: &[MemoryRange]| {
+            crate::kernel::memory_history::writes_miss_object(ranges, object, facts)
+        };
+        let mut cursor = Some(last);
+        while let Some(change) = cursor {
+            crate::instrumentation::record_deterministic_work(1);
+            let separate = match change.step.as_ref() {
+                MemoryDerivation::CallHavoc { mutable_ranges, .. } if node.call_effect => {
+                    misses(mutable_ranges)
+                }
+                // Claim bookkeeping changes no bytes. The release itself
+                // records the size of the entire allocation, including
+                // bytes beyond its first element.
+                MemoryDerivation::ContractAllocationClaimsChanged { .. } if !node.call_effect => {
+                    true
+                }
+                // A call may initialize a returned cell at exit. The
+                // observed range must miss that entire cell as well.
+                MemoryDerivation::ObjectInitializationRecorded { pointer, bytes, .. }
+                    if !node.call_effect =>
+                {
+                    misses(&[MemoryRange::of_access(
+                        pointer,
+                        crate::kernel::AccessExtent::Bytes(*bytes),
+                    )])
+                }
+                MemoryDerivation::HeapFreed {
+                    allocation_base,
+                    bytes,
+                    ..
+                }
+                | MemoryDerivation::ContractAllocationRetired {
+                    allocation_base,
+                    bytes,
+                    ..
+                } if !node.call_effect => misses(&[bytes.byte_range(allocation_base.clone())]),
+                _ => false,
+            };
+            if !separate {
+                return None;
+            }
+            cursor = change.previous.as_deref();
+        }
+        Some(Self::of_node(&input, ReadSelection::Unselected))
+    }
+
     /// The point `node` recorded, read with `read`.
     fn of_node(node: &PointNode, read: ReadSelection) -> Self {
         Self {
@@ -2584,7 +2681,7 @@ impl ProgramPoint {
         };
         kind.scalar_read_type()
             .and_then(|value_type| at.read_version(pointer, value_type))
-            .or_else(|| self.unchanged_since(pointer, kind.byte_width()))
+            .or_else(|| self.unchanged_since_extent(pointer, kind.access_extent(kind.byte_width())))
     }
 
     /// The version of the complete pointer cell, including its upper bytes.
@@ -2593,11 +2690,15 @@ impl ProgramPoint {
             .unwrap_or_else(|| self.clone().for_exact_read())
     }
 
-    /// A read of `bytes` at `pointer` made at the site this read was made at:
+    /// A read of `extent` at `pointer` made at the site this read was made at:
     /// the version the touch index names there, or this read's own version
     /// when the site or the width is unknown. Rewriting a read's address
     /// moves it this way rather than walking memory.
-    pub(crate) fn reread_at_site(&self, pointer: &Address, bytes: Option<u32>) -> Self {
+    pub(crate) fn reread_at_site(
+        &self,
+        pointer: &Address,
+        extent: Option<crate::kernel::AccessExtent>,
+    ) -> Self {
         let Some((site, node)) = self
             .read_site()
             .and_then(|site| site.node().map(|node| (site, node)))
@@ -2609,8 +2710,8 @@ impl ProgramPoint {
             path: site,
             read: ReadSelection::Unselected,
         };
-        bytes
-            .and_then(|bytes| at.unchanged_since(pointer, bytes))
+        extent
+            .and_then(|extent| at.unchanged_since_extent(pointer, extent))
             .unwrap_or_else(|| self.clone())
     }
 

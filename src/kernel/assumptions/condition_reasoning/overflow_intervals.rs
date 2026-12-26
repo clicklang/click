@@ -65,6 +65,50 @@ impl PureFactContext {
         Some((0, i64::try_from(upper).ok()?))
     }
 
+    /// The range of a byte displacement, from the constant or the recorded
+    /// constant bounds of each index in it. Keyed lookups per index.
+    pub(in crate::kernel) fn indexed_byte_displacement(
+        &self,
+        offset: &crate::kernel::AddressOffset,
+    ) -> Option<(i64, i64)> {
+        use crate::kernel::{OffsetTree, OffsetView};
+        let (byte_width, range) = match offset.view() {
+            OffsetView::Constant(bytes) => return Some((bytes, bytes)),
+            OffsetView::Variable(_) => return None,
+            OffsetView::Add(left, right) => {
+                let left = self.indexed_byte_displacement(left)?;
+                let right = self.indexed_byte_displacement(right)?;
+                return Some((left.0.checked_add(right.0)?, left.1.checked_add(right.1)?));
+            }
+            OffsetView::Int32Scaled { index, byte_width } => {
+                let term = index.operand_view();
+                let range = match self.equality_graph.scalar_normalization_class_view(term) {
+                    Some((_, SignedConstantResolution::Known(value))) => Some((value, value)),
+                    _ => self.indexed_constant_interval_view(term, false),
+                };
+                (byte_width, range)
+            }
+            OffsetView::Int64Scaled {
+                index,
+                byte_width,
+                unsigned,
+            } => {
+                let term = index.operand_view();
+                let constant = self.equality_graph.uint64_constant_view(term);
+                let range = match constant {
+                    Some(value) if unsigned => i64::try_from(value).ok().map(|v| (v, v)),
+                    Some(value) => Some((value as i64, value as i64)),
+                    None if unsigned => self.unsigned_wide_index_interval_view(term),
+                    None => self.indexed_signed_wide_constant_interval_view(term),
+                };
+                (byte_width, range)
+            }
+        };
+        let (low, high) = range?;
+        (byte_width >= 0)
+            .then(|| Some((low.checked_mul(byte_width)?, high.checked_mul(byte_width)?)))?
+    }
+
     pub(in crate::kernel) fn indexed_unsigned_wide_upper_bound_view(
         &self,
         term: MachineOperandView<'_>,
@@ -798,6 +842,40 @@ impl PureFactContext {
         } else {
             None
         }
+    }
+
+    /// Whether `x <= x + y` or `y <= x + y` over `uint64`, because the
+    /// recorded constant upper bounds of `x` and `y` keep the sum from
+    /// wrapping. The two lengths of adjacent held ranges carry such bounds,
+    /// so the range the two join into can be split at their meeting point.
+    /// One keyed lookup per summand; no chain and no scan.
+    pub(super) fn decide_summand_at_most_unsigned_sum(
+        &self,
+        condition: crate::kernel::BooleanOperandView<'_>,
+    ) -> bool {
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
+        let Some(query) = comparison_field_view(condition, true) else {
+            return false;
+        };
+        if query.format != MachineIntegerType::UInt64 || query.relation != Relation::LessEqual {
+            return false;
+        }
+        let summand = query.operands[0].operand_view();
+        let Some((MachineIntegerType::UInt64, MachineBinaryOp::Add, [a, b])) =
+            query.operands[1].operand_view().binary()
+        else {
+            return false;
+        };
+        if !summand.same_predicate_operand(a) && !summand.same_predicate_operand(b) {
+            return false;
+        }
+        let upper = |term: MachineOperandView<'_>| {
+            term.uint64_constant()
+                .or_else(|| self.indexed_unsigned_wide_upper_bound_view(term))
+        };
+        upper(a)
+            .zip(upper(b))
+            .is_some_and(|(a, b)| a.checked_add(b).is_some())
     }
 
     pub(super) fn int64_interval_view(&self, term: MachineOperandView<'_>) -> Option<(i64, i64)> {

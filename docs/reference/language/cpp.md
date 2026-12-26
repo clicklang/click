@@ -1183,7 +1183,10 @@ Node<T>*) { field items: List<T>; ... }`, and each use names its arguments,
 `nodes<T>(this->head)` in a generic method and `nodes<int>(stack.head)` in a
 caller. The sidecar writes the resource out at its own parameters, checked
 once for every `T`, and at each argument list a use names, the written
-instance methods' included, each laid out at its types. A generic spec
+instance methods' included, each laid out at its types. An integer argument may
+be written `int` or `int32`: both name one instance
+([`mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md)).
+A generic spec
 function, `function length<T>(xs: List<T>) -> Integer`, may compute with
 Integer, and a contract or proof unfolds it at a list of abstract values
 ([`mdtests/cpp_generic_resource_checked_once.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_resource_checked_once.md)).

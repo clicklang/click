@@ -180,3 +180,35 @@ fn forgotten_external_initialization_does_not_scan_unrelated_cached_cells() {
         "{samples:?}"
     );
 }
+
+/// Whether a value of unknown size is written, and storing one, read the
+/// unwritten objects of its own block and no others.
+#[test]
+fn a_value_of_unknown_size_reads_only_its_own_unwritten_objects() {
+    let mut samples = Vec::new();
+    for count in [4_u32, 32, 256] {
+        let (start, memory, value) = unknown_size_value("whole");
+        let mut memory = memory.store(start.clone(), value.clone());
+        for index in 0..count {
+            let other = SymbolicMemory::local_pointer(&format!("other{index}"));
+            memory = memory.with_uninitialized_object(other, 8);
+        }
+        let partial = memory
+            .clone()
+            .with_uninitialized_object(start.offset_by_bytes(8), 8);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory.holds_whole_value(&start));
+            assert!(!partial.holds_whole_value(&start));
+            assert!(
+                partial
+                    .store(start.clone(), value)
+                    .holds_whole_value(&start)
+            );
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}

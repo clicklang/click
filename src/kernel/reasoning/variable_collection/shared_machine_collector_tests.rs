@@ -457,6 +457,39 @@ fn cell_variable_counts_and_deltas_traverse_the_retained_value() {
     }
 }
 
+/// The range a call dropped can be all that still names its length, which a
+/// fresh variable must not reuse.
+#[test]
+fn a_dropped_ranges_bounds_are_collected_whole_and_by_difference() {
+    let _session = VerificationSession::enter();
+    let [pointer, length, other] = [989_990, 989_991, 989_992].map(Variable);
+    let start = Address::symbolic(pointer);
+    let dropping = |memory: SymbolicMemory, length: Variable| {
+        let (zero, end) = (terms::uint64_literal(0), terms::uint64_var(length));
+        let range = MemoryRange::new_wide(start.clone(), &zero, &end, 1);
+        let size = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+        let range = Some(range);
+        let dropped = crate::kernel::primitives::DroppedBytes { size, range };
+        memory.with_dropped_object(start.clone(), size, dropped)
+    };
+    let base = SymbolicMemory::new();
+    let memory = dropping(base.clone(), length);
+    let mut whole = BTreeSet::new();
+    collect_memory_bitvector_variables_whole(&memory, &mut whole);
+    assert_eq!(whole, BTreeSet::from([pointer, length]));
+    assert_eq!(variables_entering(&base, &memory), whole);
+    let counts = counts_from_base(counts_whole(&base, WholeCount::Uncharged), &base, &memory);
+    assert_eq!(counts, counts_whole(&memory, WholeCount::Uncharged));
+    let removed = counts_from_base(counts, &memory, &base);
+    assert!(removed.get(&length).is_none());
+
+    // A second, different range at the address leaves neither on record.
+    let both = dropping(memory.clone(), other);
+    let counts = counts_whole(&memory, WholeCount::Uncharged);
+    let counts = counts_from_base(counts, &memory, &both);
+    assert!(counts.get(&length).is_none() && counts.get(&other).is_none());
+}
+
 #[test]
 fn address_conversion_scope_reads_the_retained_address() {
     let _session = VerificationSession::enter();

@@ -131,8 +131,42 @@ return q == p;
 A pointer counts as freed when its own block holds an allocation base the
 path has deallocated by the current point: the exact base, or an offset into it.
 Copies count too, so a pointer restored through a byte-representation copy
-is refused in the same way. A symbolic pointer the verifier cannot tie to a
-freed block keeps its ordinary meaning.
+is refused in the same way.
+
+A known equality ties a pointer to the freed block as well: the result of a
+call whose contract ensures `result == x`, a parameter with `requires r == p`,
+or a pointer equal to a place inside the block. The equality can be learned
+before or after the free
+(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). A pointer whose
+known place is outside the block stays usable, since a live object can start
+where the freed one ended
+(`mdtests/a_live_neighbour_of_a_freed_block_is_compared.md`). When the
+verifier cannot tell whether the place is inside, it refuses the use.
+
+A place at a variable index, `r == p + n`, is outside when a constant or a
+constant bound is known for `n`: `n == 3`, `n >= 3` or `n < 0` for a block of
+three elements
+(`mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md`).
+A lower bound on an unsigned 64-bit `n` is not used yet; state its exact value.
+
+Up to three displacements are followed between a pointer and the block, with any
+equalities between them, such as `u == r` and `r == p + 1`
+(`mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md`).
+Each equality must give the pointer that is used, or the next one on the way to
+the block, alone on one side; which side does not matter
+(`mdtests/a_freed_pointer_is_followed_whichever_way_its_equality_is_written.md`).
+A use of `r` reached only through a longer chain, or through an equality such as
+`r - 1 == p` or `p == r - 1`, is not refused.
+
+A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
+meaning. That includes a pointer returned by a call whose contract does not say
+which block it points into. It also includes a pointer read from memory after
+the free, such as `b->p` under `requires b->p == p`: the read is a new value
+that nothing ties to the value before the free. That is a known unsound gap,
+since a compiler may assume such a pointer differs from a later allocation.
+
+After branches that join under one interface, a block freed in either branch
+counts as freed.
 
 The same operations are refused on a pointer to a local whose lifetime has
 ended, by the end of its block or the return of its function

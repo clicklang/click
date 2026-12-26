@@ -414,6 +414,9 @@ impl MachineIntegerType {
         if value.unsigned_wide_operation(self) {
             return true;
         }
+        if value.wide_conditional(self) {
+            return true;
+        }
         matches!(value.cast(), Some((MachineCastSpelling::Generic, source, destination, operand))
             if destination == self && operand.accepts_cast_operand(source))
     }

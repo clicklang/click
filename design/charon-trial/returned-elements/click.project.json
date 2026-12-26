@@ -1,0 +1,53 @@
+{
+  "units": {
+    "returned_elements": {
+      "language": "rust",
+      "sources": {
+        "slots.rs": {}
+      },
+      "crate": {
+        "name": "returned_elements",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "returned_elements::element",
+          "returned_elements::element_mut",
+          "returned_elements::take",
+          "returned_elements::occupied",
+          "returned_elements::slot",
+          "returned_elements::slot_mut",
+          "returned_elements::forward",
+          "returned_elements::forward_mut",
+          "returned_elements::take_if_full",
+          "returned_elements::read",
+          "returned_elements::update",
+          "returned_elements::snapshot",
+          "returned_elements::dual",
+          "returned_elements::bypass",
+          "returned_elements::edit_cell",
+          "returned_elements::read_cell",
+          "returned_elements::flag",
+          "returned_elements::extract",
+          "returned_elements::touch",
+          "returned_elements::changed",
+          "returned_elements::first",
+          "returned_elements::at_mut",
+          "returned_elements::first_mut",
+          "returned_elements::replace_first",
+          "returned_elements::inspect",
+          "returned_elements::inspect_then_write",
+          "returned_elements::second",
+          "returned_elements::second_read",
+          "returned_elements::choose_mut",
+          "returned_elements::update_right",
+          "returned_elements::set",
+          "returned_elements::set_again",
+          "returned_elements::take_next"
+        ],
+        "files": [
+          "slots.rs"
+        ]
+      }
+    }
+  }
+}

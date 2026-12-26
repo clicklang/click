@@ -8205,9 +8205,11 @@ impl Parser {
                 self.expression_is_constant_lvalue(pointer)
                     || self.expression_pointee_is_constant(pointer)
             }
+            // The aggregate the address points to, not the pointer that
+            // holds the address: `*h->q` is writable in a const `*h`.
             CExpression::AggregateAddress { pointer, .. }
             | CExpression::UnionAddress { pointer, .. } => {
-                self.expression_is_constant_lvalue(pointer)
+                self.expression_pointee_is_constant(pointer)
             }
             CExpression::StatementExpression {
                 aggregate_lvalue: true,
@@ -8220,10 +8222,19 @@ impl Parser {
 
     fn expression_pointee_is_constant(&self, expression: &CExpression) -> bool {
         match expression {
+            // An array member decays to a pointer to its elements, which are
+            // const where the object holding them is.
             CExpression::Field {
-                pointee_constant, ..
+                pointer,
+                field_type,
+                pointee_constant,
+                ..
+            } => {
+                *pointee_constant
+                    || (field_type.array_length().is_some()
+                        && self.expression_pointee_is_constant(pointer))
             }
-            | CExpression::UnionField {
+            CExpression::UnionField {
                 pointee_constant, ..
             } => *pointee_constant,
             CExpression::Assignment {
@@ -16365,7 +16376,7 @@ impl Parser {
                 );
                 let upper = CExpression::LessThan(
                     Box::new(index.clone()),
-                    Box::new(CExpression::Int32Literal(length)),
+                    Box::new(cell_count_literal(length)),
                 );
                 prefix.push(CStatement::Assert {
                     condition: CExpression::And(Box::new(lower), Box::new(upper)),
@@ -19460,6 +19471,16 @@ fn static_integer_value(expression: &CExpression) -> Option<u32> {
     }
 }
 
+/// An array's length or stride, which a signed index is compared with or
+/// multiplies. An `int32` would read 2^31 cells or more as negative.
+fn cell_count_literal(cells: u32) -> CExpression {
+    if i32::try_from(cells).is_ok() {
+        CExpression::Int32Literal(cells)
+    } else {
+        CExpression::Int64Literal(i64::from(cells), LongRank::Long)
+    }
+}
+
 fn flatten_array_indices(
     indexes: Vec<CExpression>,
     mut ty: crate::kernel::ProgramType,
@@ -19485,10 +19506,7 @@ fn flatten_array_indices(
         terms.push(if stride == 1 {
             expression
         } else {
-            CExpression::Multiply(
-                Box::new(expression),
-                Box::new(CExpression::Int32Literal(stride)),
-            )
+            CExpression::Multiply(Box::new(expression), Box::new(cell_count_literal(stride)))
         });
     }
     let mut terms = terms.into_iter();
