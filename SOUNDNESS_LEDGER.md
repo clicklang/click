@@ -2936,3 +2936,4 @@ generated in resource bodies. Speed not measured.
 - 23:58 (real, 12-25): 328 on pair (135f846cf7): 24 false on base, 0 with; 277 sidecars same, no speed cost; loss wider: byte claims about unknown-size local/param with size only from requires (first 8 bytes incl. whole range), way round: lend to a call. Gate+Clippy running.
 - 00:09 (real, 12-26): #7992 2b0d82f8c lane 26: 0 of 1,010 false, +244/-4 correct, readings can't be swapped; one expansion defect (uint64 k, int32 arm) -> lane 27 into head A. Pair random calls: 0 of 1,556, 4 lost (same as before).
 - 00:10 (real, 12-26): 373 READY fa76aa1f31 (claude/soundness-21-abstract-contains; 134 lines front end; gate 11,179 + Clippy ok; audits running); lane 20 attacks; then USER.
+- 00:11 (real, 12-26): USER YES to #7996 (two losses); ready + auto-merge.
