@@ -1,0 +1,61 @@
+diff --git a/mdtests/a_freed_pointer_may_equal_a_new_allocation.md b/mdtests/a_freed_pointer_may_equal_a_new_allocation.md
+--- a/mdtests/a_freed_pointer_may_equal_a_new_allocation.md
++++ b/mdtests/a_freed_pointer_may_equal_a_new_allocation.md
+@@ -37,5 +37,5 @@
+ ```
+ 
+ ```expect
+-fail: result == 0
++fail: comparison of a new allocation with a pointer that is not shown to point to a live object
+ ```
+diff --git a/mdtests/a_parameter_without_ownership_may_equal_a_calls_new_block.md b/mdtests/a_parameter_without_ownership_may_equal_a_calls_new_block.md
+--- a/mdtests/a_parameter_without_ownership_may_equal_a_calls_new_block.md
++++ b/mdtests/a_parameter_without_ownership_may_equal_a_calls_new_block.md
+@@ -39,5 +39,5 @@
+ ```
+ 
+ ```expect
+-fail: ensures result == 0
++fail: comparison of a new allocation with a pointer that is not shown to point to a live object
+ ```
+diff --git a/mdtests/a_reused_blocks_contents_are_read_through_its_own_pointer.md b/mdtests/a_reused_blocks_contents_are_read_through_its_own_pointer.md
+--- a/mdtests/a_reused_blocks_contents_are_read_through_its_own_pointer.md
++++ b/mdtests/a_reused_blocks_contents_are_read_through_its_own_pointer.md
+@@ -34,5 +34,5 @@
+ ```
+ 
+ ```expect
+-pass
++fail: comparison of a new allocation with a pointer that is not shown to point to a live object
+ ```
+diff --git a/mdtests/a_slot_an_allocates_callee_wrote_may_hold_its_result.md b/mdtests/a_slot_an_allocates_callee_wrote_may_hold_its_result.md
+--- a/mdtests/a_slot_an_allocates_callee_wrote_may_hold_its_result.md
++++ b/mdtests/a_slot_an_allocates_callee_wrote_may_hold_its_result.md
+@@ -37,5 +37,5 @@
+ ```
+ 
+ ```expect
+-fail: result == 0
++fail: comparison of a new allocation with a pointer that is not shown to point to a live object
+ ```
+diff --git a/mdtests/a_slot_an_allocates_callee_wrote_is_compared_with_its_result.md b/mdtests/a_slot_an_allocates_callee_wrote_is_compared_with_its_result.md
+--- a/mdtests/a_slot_an_allocates_callee_wrote_is_compared_with_its_result.md
++++ b/mdtests/a_slot_an_allocates_callee_wrote_is_compared_with_its_result.md
+@@ -28,6 +28,7 @@
+     owns *slot;
+     allocates(result, 4);
+     produces *result;
++    ensures *slot == result;
+ }
+ 
+ int32 g(int32** slot) {
+diff --git a/mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md b/mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md
+--- a/mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md
++++ b/mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md
+@@ -35,5 +35,5 @@
+ ```
+ 
+ ```expect
+-fail: `ensures result == 1` failed for `10:5 (in differs)`
++fail: comparison of a new allocation with a pointer that is not shown to point to a live object
+ ```
