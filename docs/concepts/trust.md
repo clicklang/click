@@ -192,8 +192,8 @@ Seven are the laws of the primitive type `Vec<T>` in
 ([Rust vectors](../reference/library/index.md#rust-vectors)). Finite
 sequences of fewer than 2^64 values satisfy them all, so they are consistent.
 The borrowed range and cursor types in the same module add no axioms.
-The contracts of their methods state the effects on the cursor and
-permissions. Verification trusts each reached library contract.
+Their contracts specify cursor movement, the initial value of a
+yielded cell and the single-index update on mutable loan expiry. Verification trusts each reached library contract.
 
 `separation::viewable_offset_nonnull` states C11 6.3.2.3p3 for viewed
 memory: an address from the start of a nonempty viewable range through one

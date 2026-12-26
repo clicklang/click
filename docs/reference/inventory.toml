@@ -3452,6 +3452,14 @@ id = "library.rust.Vec::deref_mut::on_expiry"
 path = "reference/library/index.md#borrowed-vector-iteration"
 
 [[item]]
+id = "library.rust.Iter::into_iter"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.IterMut::into_iter"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
 id = "library.rust.slice::iter"
 path = "reference/library/index.md#borrowed-vector-iteration"
 
@@ -3505,6 +3513,22 @@ path = "reference/library/index.md#borrowed-vector-iteration"
 
 [[item]]
 id = "library.function.vec::remaining_mut"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::source"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::source_mut"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::position"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::position_mut"
 path = "reference/library/index.md#borrowed-vector-iteration"
 
 [[item]]
