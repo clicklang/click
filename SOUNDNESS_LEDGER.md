@@ -488,7 +488,7 @@ local libc++ copy, which is not included.
 | 382 | 16 | Rust accepts a trusted `extern fn` contract for a function whose body is in the crate (C refuses): `one() -> 1` with `ensures result == 2` | no check in the Rust front end; output does list it as an assumption | yes | lane 16 drafting refusal; rule question -> USER |
 | 383 | 26 | SEVERE: after `free(p)` another pointer `q` that may equal p (nothing in the contract says so, or an `if (q != p) return` ties them) stays usable, also `b->p`, `a[i]`, a global; whole program incl. caller proves 7, gcc -O2 returns 1 | partly documented (undefined-behavior.md: untied pointer keeps ordinary meaning) | yes | `if` form: lane 29; general rule: measure options -> USER |
 | 384 | 13 | POSSIBLE: the fast memory comparison at a join misses a changed cell (debug assertion `the runs' differing slots disagree with the logical diff`, differing_cell_pointers); release builds skip the check | unknown | yes | lane 27 investigating whether it proves something false |
-| 385 | 29 | POSSIBLE: every block a resource hides behind `let q` has one name, so a returned resource's block equals the old one (`fact h->d == q`: old and new h->d proved equal); #8027 closed the form with a visible free | shared hidden name | testing | lanes 29, 26; fix idea: fresh name per returned resource |
+| 385 | 20, 29 | every opening of a resource gives its hidden `let q` the same name, so `h->d == q` before and after an exchange proves old h->d == new h->d; complete proof, no extern, run returns 0 | shared hidden name | yes | OPEN: lane 7 designing fresh name per holding |
 
 ## Large findings
 
