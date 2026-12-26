@@ -3319,3 +3319,4 @@ generated in resource bodies. Speed not measured.
 - 21:17 (real, 12-26): 397 on 0d0c68bf37 lane 1: 9/9 false now refused, cJSON 33/33, nothing against. 372 d733b46241 cJSON 33/33. Later list: named clause passed too short range -> internal error message 'named memory input requires its own exclusive entry occurrence'.
 - 21:20 (real, 12-26): range-bound (lane 27, local 5f8dc576f, +94/-34): held body's range arithmetic assumed defined; 52 correct gained, 0 lost, 0 false in 394; not soundness -> USER with next list (recommend yes, after another lane's attack + cJSON). 27's 326/332 push still unanswered.
 - 21:22 (real, 12-26): 392 opened as PR #8060 (b571b79a2d, auto-merge).
+- 21:24 (real, 12-26): #8060 quality failed on rustfmt of a scaling test; pushed 03bb983707.
