@@ -210,9 +210,8 @@ fn a_write_in_an_open_body_restarts_only_the_open_member() {
             .clone()
             .open_population_body(name, arguments, &closed, &PureFactContext::new())
             .unwrap();
-        let since = |state: &ExecutionState, index| {
-            state.description().moment_of(&folded(index), true)
-        };
+        let since =
+            |state: &ExecutionState, index| state.description().moment_of(&folded(index), true);
         let (after, work) =
             crate::instrumentation::measure_deterministic_work(|| write(&open, size));
         assert_ne!(since(&after, 1), since(&open, 1));
