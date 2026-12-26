@@ -11,7 +11,7 @@ The mdtest the first test no longer reads, `a_pointer_field_fact_is_not_carried_
 
 ## Checks
 
-On 8bbc6801fb, on master 885d3badc1: the four tests passed in each of three runs, one test at a time. Clippy and formatting are clean. The rest of the gate was not run.
+On 0f9615933d, on master 26c96f1b80: the four tests pass, run one at a time. Clippy and formatting are clean. The rest of the gate was not run.
 
 No design check: the verifier does not change.
 
