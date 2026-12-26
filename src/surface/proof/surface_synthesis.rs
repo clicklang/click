@@ -9484,6 +9484,14 @@ fn wide_kernel_term_sign(
         Node::MachineBinary {
             format: MachineIntegerType::UInt64,
             ..
+        }
+        | Node::MachineUnary {
+            format: MachineIntegerType::UInt64,
+            ..
+        }
+        | Node::MachineCast {
+            destination: MachineIntegerType::UInt64,
+            ..
         } => WideOperandSign::Unsigned,
         Node::MachineLiteral(literal) => match literal.written_bits().0 {
             MachineIntegerType::UInt64 => WideOperandSign::Unsigned,

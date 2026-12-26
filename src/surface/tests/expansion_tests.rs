@@ -32932,6 +32932,47 @@ fn an_equality_over_a_conditional_with_a_converted_arm_expands_to_a_checked_proo
     }
 }
 
+/// A `uint64` variable equal to an `if` that holds a converted arm is
+/// rewritten as itself. It was once raised as `k as int64`, a different term.
+#[test]
+fn a_variable_equal_to_a_conditional_with_a_converted_arm_expands_to_a_checked_proof() {
+    for (parameters, requirement) in [
+        (
+            "y: int32, k: uint64",
+            "k == (if y == 0 { 1u64 } else { y })",
+        ),
+        (
+            "y: int32, k: uint64",
+            "k == (if y == 0 { 1u64 } else { (y as uint64) })",
+        ),
+        (
+            "y: int32, k: uint64",
+            "(if 1 == 1 { 1u64 } else { y }) == k",
+        ),
+        (
+            "y: uint32, k: uint64",
+            "k == (if y == 0u32 { 1u64 } else { y })",
+        ),
+        ("y: int32, k: int64", "k == (if y == 0 { 1i64 } else { y })"),
+    ] {
+        let source = format!(
+            "theorem c({parameters}) {{\nrequires {requirement};\nrequires to_integer(y) == 0;\n\
+             ensures to_integer(k) == 1 by {{\nhave k == {} by {{\nclose();\n}}\nclose();\n}}\n}}\n",
+            if parameters.ends_with("uint64") {
+                "1u64"
+            } else {
+                "1i64"
+            }
+        );
+        let position =
+            expansion::position_at_offset(&source, source.find("close();").expect("the closer"));
+        let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column)
+            .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_ne!(expanded, source);
+        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| panic!("{expanded}: {error}"));
+    }
+}
+
 /// `defined` of a fold whose step owes a condition on its accumulator is
 /// refused as the contract's error, in a requirement and in a claim.
 #[test]
