@@ -3245,3 +3245,4 @@ generated in resource bodies. Speed not measured.
 - 18:14 (real, 12-26): lane 26: 395 and 383-if heads PASS (395: 42/46 false refused, 0/38 true lost; 383-if: 0 true lost of 1,301, 20 false closed). Remaining 4 = 383's general rule (lane 3): f(p,p) with free(p), q compared with new block proves 7, gcc -O2 gives 1. Need lane 29 gate + cJSON -> standing approval.
 - 18:16 (real, 12-26): 396 page (lane 21): confirmed on plain 2266be200a; option A refuse C++-named (.cpp .cc .cxx .hpp .hh .C .H) unless captured, also in 'language: c' units; .h stays C, documented; ~25 lines; no checked-in proof affected found. ASKED USER.
 - 18:17 (real, 12-26): check-in: no open PRs of ours but #7710 draft; lane 13 c70a1eee00: gate 11,256/11,256, 104 Rust import, Clippy pass, audits+sets running, push ~19:00 UTC; next check-in 19:13 (trig_014cyS6vUhBpcP2Pc9YUKgnq).
+- 18:18 (real, 12-26): 393 9febb6bd8e cJSON work +6,995 (+0.004%); rbtree cost not visible there.
