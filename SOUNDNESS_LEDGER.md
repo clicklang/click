@@ -3360,3 +3360,4 @@ generated in resource bodies. Speed not measured.
 - 22:21 (real, 12-26): USER 'Yes to all' (4 items): opened #8068 (393), #8069 (Clippy), #8070 (speed fix), auto-merge on; read32 waits for lane 21's push.
 - 22:25 (real, 12-26): 398: 7th form via own swap fn with contracts (to lane 14); iterators otherwise 0 of ~45 false. Lane 20 -> lane 17's six-row patch.
 - 22:27 (real, 12-26): 391 new head 78c19a59d0 (claude/soundness-23-freed-distances on 38480096d4), +387/-17 src, exact distance map; 300 random layouts exact, 0/192 lost, 20 gained; gate started; lanes 20, 1 on it -> USER (size). Loses: 5+ variable-distance equalities; pointer exactly at end of freed block.
+- 22:28 (real, 12-26): #8072 read32 opened. #8066 in queue. rbtree proof repair b694ff7da0 (claude/soundness-19-floating-point, +131/-25, 3 proof files) ASKED USER. Charon tests: structs_pass broken by #8005; trait_instances maybe #7948, repairs drafted (lane 21).
