@@ -65,7 +65,7 @@ int use_borrowed(int **s, int *p) {
 import click::separation;
 verifying "slot.c";
 
-resource buffer<T>(p: T*) {
+resource buffer<T: TrivialDrop>(p: T*) {
     if p != 0 {
         owns allocation(p, sizeof(T));
         owns *p;

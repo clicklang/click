@@ -174,6 +174,21 @@ preserves the observed data. Proving that binary search finds every present
 key additionally needs ordering laws and a sorted input. Method names
 alone imply no laws. Only pure operations may appear directly in pure terms.
 
+[Resource bounds](../docs/reference/language/grammar.md#resource-bounds)
+check the type arguments of each use before specialization. A resource
+can require `Copy` or the weaker `TrivialDrop`. The latter requires no
+automatic destruction of the value. Neither requirement changes what
+the resource owns. An unbounded body must still work for an owner that
+requires cleanup.
+
+The [price example](../mdtests/generic_resource_traits.md) uses a
+user-defined bound on a resource. The parser retains the typed application
+and its enclosing resource binder until module linking has supplied the
+visible instances. The ordinary bound checker selects a pure operation by
+logical type or forwards a declared parent. The instance must establish
+the declared laws. An imported source method still needs a program contract
+to relate its behavior and effects to that operation.
+
 Keep Rust's supported `Copy` rule local to its binder. An empty resource
 alone grants no permission to run a source-language copy. A `Clone` bound
 permits a call with its own effects and result resource. It cannot justify
@@ -196,8 +211,11 @@ Dynamic dispatch and associated types need their own selection rules.
    [C sidecar](../mdtests/c_generic_resources_optional_pointer.md) uses one
    `buffer<T>` for borrowed and owned pointers. Null denotes an empty slot,
    so this representation cannot distinguish a stored null from absence.
-   Next exercise the same equations in C++ and reject mismatched callback
-   contracts.
+   The [C++ sidecar](../mdtests/cpp_generic_slot_optional_pointer.md)
+   checks the same policy in two class templates. Moving a cell with
+   `take` and `insert` clears the source before both destructors run.
+   A borrowing slot can go out of scope while the caller still owns the
+   cell. Checking mismatched callback contracts remains separate work.
 3. [Owned options](charon-trial/owned-options/slot.click) now use program
    enums, variant-derived resources and drop, and the ordinary
    [`Option::take<T>` contract](../library/rust/core.interface.click).
