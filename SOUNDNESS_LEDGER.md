@@ -3378,3 +3378,4 @@ generated in resource bodies. Speed not measured.
 - 22:54 (real, 12-26): 360 still open on master (20 false accepted): asked lane 17 to land its 98-line fix alone on current master (standing approval) while lane 12 builds combination. Fallback 6a264a3fc0 leaves 313/346/348/360 open.
 - 22:55 (real, 12-26): rbtree repair 330f2fbff9 all checks DONE; waits only for USER. Six rows patch now e2967ffaa6; 0/510+0/157 false; 61 lost 55 gained; join way round: branch ensuring. Lane 19: new baseline + 372 on current master.
 - 22:57 (real, 12-26): check-in; next 23:53. User opened #8073 (fork memory indexes with caller's graph): may unblock 322's scaling test (lane 16 checks). #8072 in queue behind user's #8071.
+- 22:59 (real, 12-26): 322 local on #8070: r[i] after calls 32 OK / 40 not (master 128), quadratic search; C seed 13 back; gate running. #8073 conflicts with #8069 (told user: take theirs).
