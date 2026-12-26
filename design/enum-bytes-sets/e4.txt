@@ -1,0 +1,27 @@
+@launder
+pub struct P { pub a: u32, pub b: u8 }
+pub fn g<T>(p: &mut T) { }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); h(p); }
+---
+fn m::g<T>(p: &mut T) { consumes *p; produces (p as (uint8 *))[0u64..sizeof(T)]; ensures 0 == 0; }
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[6]); }
+===
+F consumes *p; produces (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[6]);
+@launder0
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[6]); }
+===
+F consumes *p; produces (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[6]);
+@launder1
+pub struct P { pub a: u32, pub b: u8 }
+pub fn g<T>(p: &mut T) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g<T>(p: &mut T) { consumes *p; produces (p as (uint8 *))[0u64..sizeof(T)]; ensures 0 == 0; }
+===
+F consumes *p; produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+F consumes *p; produces (p as (uint8 *))[0u64..sizeof(m::P)]; ensures 0 == 0;

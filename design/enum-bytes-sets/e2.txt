@@ -1,0 +1,44 @@
+@def_none
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { *p = None; h(p); }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[5]); }
+===
+F owns *p; ensures defined((p as (uint8 *))[5]);
+F owns *p; ensures (p as (uint8 *))[5] == (p as (uint8 *))[5];
+@def_some
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { *p = Some(7); h(p); }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[5]); }
+===
+T owns *p; ensures defined((p as (uint8 *))[5]);
+@def_res
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn f(p: &mut Result<u32, u8>) { *p = Err(1); h(p); }
+---
+fn m::h(p: &mut Result<u32, u8>) { views (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[6]); }
+===
+F owns *p; ensures defined((p as (uint8 *))[6]);
+@def_o64
+pub fn h(p: &mut Option<u64>) { }
+pub fn f(p: &mut Option<u64>) { *p = Some(1); h(p); }
+---
+fn m::h(p: &mut Option<u64>) { views (p as (uint8 *))[0..16]; ensures defined((p as (uint8 *))[5]); }
+===
+F owns *p; ensures defined((p as (uint8 *))[5]);
+@def_struct
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { p.a = 1; p.b = 2; h(p); }
+---
+fn m::h(p: &mut m::P) { views (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[6]); }
+===
+F owns *p; ensures defined((p as (uint8 *))[6]);
+@def_box
+pub fn h(p: &mut Option<Box<u32>>) { }
+pub fn f(p: &mut Option<Box<u32>>) { h(p); }
+---
+fn m::h(p: &mut Option<Box<u32>>) { views (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+T owns *p; ensures 0 == 0;

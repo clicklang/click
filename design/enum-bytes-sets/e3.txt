@@ -1,0 +1,67 @@
+@gen_b
+pub fn f<T>(p: &mut T) { }
+---
+===
+F consumes *p; produces (p as (uint8 *))[0..sizeof(T)]; ensures 0 == 0;
+F consumes *p; produces (p as (uint8 *))[0u64..sizeof(T)]; ensures 0 == 0;
+F owns *p; ensures defined((p as (uint8 *))[0]);
+@gen_inst
+pub fn h<T>(p: &mut T) { }
+pub fn f(x: u32) -> u32 { let mut o: Option<u32> = None; h(&mut o); 0 }
+---
+fn m::h<T>(p: &mut T) { owns (p as (uint8 *))[0u64..sizeof(T)]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@gen_inst_p
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h<T>(p: &mut T) { }
+pub fn f(x: u32) -> u32 { let mut o = P { a: 1, b: 2 }; h(&mut o); 0 }
+---
+fn m::h<T>(p: &mut T) { owns (p as (uint8 *))[0u64..sizeof(T)]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@gen_inst_u
+pub fn h<T>(p: &mut T) { }
+pub fn f(x: u32) -> u32 { let mut o = x; h(&mut o); 0 }
+---
+fn m::h<T>(p: &mut T) { owns (p as (uint8 *))[0u64..sizeof(T)]; ensures 0 == 0; }
+===
+T ensures 0 == 0;
+@gen_opt
+pub fn f<T>(p: &mut Option<T>) { }
+---
+===
+F consumes *p; produces (p as (uint8 *))[0u64..sizeof(Option<T>)]; ensures 0 == 0;
+@gen_struct
+pub struct P<T> { pub a: T, pub b: u8 }
+pub fn f<T>(p: &mut P<T>) { }
+---
+===
+F consumes *p; produces (p as (uint8 *))[0u64..sizeof(m::P<T>)]; ensures 0 == 0;
+@vec
+pub fn f(v: &mut Vec<Option<u32>>) { }
+---
+===
+F owns *v; requires v.len() > 0u64; ensures defined((v.as_ptr() as (const uint8 *))[4]);
+@slice
+pub fn f(v: &mut [Option<u32>]) { }
+---
+===
+F consumes v[0..1]; requires v.len() > 0u64; produces (v.as_ptr() as (uint8 *))[0..8]; ensures 0 == 0;
+@payload
+pub fn f(p: &mut Option<u32>) { if let Some(v) = p { *v = 3; } }
+---
+===
+T owns *p; ensures 0 == 0;
+@nest
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn f(p: &mut P) { }
+---
+===
+F consumes *p; produces (p as (uint8 *))[0..12]; ensures 0 == 0;
+F consumes p.o; produces (&p.o as (uint8 *))[0..8]; ensures 0 == 0;
+@box
+pub fn f(p: Box<Option<u32>>) -> Box<Option<u32>> { p }
+---
+===
+F ensures defined((result as (uint8 *))[5]);

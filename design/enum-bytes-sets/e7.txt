@@ -1,0 +1,73 @@
+@param_field
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(s: P) -> u32 { let mut t = s; h(&mut t.o); 0 }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@param_mut
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(mut s: P) -> u32 { h(&mut s.o); 0 }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@param_enum
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(mut s: Option<u32>) -> u32 { h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@param_whole
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn f(mut s: P) -> u32 { h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P) { views (p as (uint8 *))[0..12]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@param_typed
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn g(p: &mut Option<u32>) { *p = None; }
+pub fn f(mut s: P) -> u32 { h(&mut s); g(&mut s.o); h(&mut s); s.b }
+---
+fn m::h(p: &mut m::P) { owns *p; ensures p.b == old(p.b); }
+fn m::g(p: &mut Option<u32>) { owns *p; ensures 0 == 0; }
+===
+T ensures result == s.b;
+@ret_struct
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn mk() -> P { P { o: None, b: 1 } }
+pub fn h(p: &mut P) { }
+pub fn f() -> u32 { let mut s = mk(); h(&mut s); 0 }
+---
+fn m::mk() -> m::P { ensures result.b == 1u32; }
+fn m::h(p: &mut m::P) { views (p as (uint8 *))[0..12]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@loop_typed
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn g(p: &mut Option<u32>) { *p = None; }
+pub fn f(n: u32) -> u32 { let mut s = P { o: None, b: 3 }; let mut i = 0u32; while i < n { g(&mut s.o); i += 1; } s.b }
+---
+fn m::g(p: &mut Option<u32>) { owns *p; ensures 0 == 0; }
+===
+T ensures 0 == 0;
+@swap
+pub struct P { pub o: Option<u32>, pub b: Option<u32> }
+pub fn f(p: &mut P) { let t = p.o; p.o = p.b; p.b = t; }
+---
+===
+T owns *p; ensures p.o == old(p.b); ensures p.b == old(p.o);
+@copy_struct
+#[derive(Clone, Copy)]
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn f(p: &mut P, q: &P) { *p = *q; }
+---
+===
+T owns *p; views *q; ensures p.b == q.b; ensures p.o == q.o;
+F consumes *p; views *q; produces (p as (uint8 *))[0..12]; ensures 0 == 0;

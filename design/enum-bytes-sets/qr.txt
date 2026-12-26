@@ -1,0 +1,373 @@
+@p_u8u32
+pub struct P { pub a: u8, pub b: u32 }
+pub fn g(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..8]; produces by((p as (uint8 *)), 8); requires aligned(p, 4); ensures 0 == 0; by { step_until(function.exit); fold(by((p as (uint8 *)), 8)); close(); }
+F owns by((p as (uint8 *)), 8); requires aligned(p, 4); ensures 0 == 0; by { unfold(by((p as (uint8 *)), 8)); step_until(function.exit); fold(by((p as (uint8 *)), 8)); close(); }
+F consumes *p; produces (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..8]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+T owns *p; requires aligned(p, 4); ensures 0 == 0;
+@h_p_u8u32
+pub struct P { pub a: u8, pub b: u32 }
+pub fn g(p: &mut P) { }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); h(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F owns *p; requires aligned(p, 4); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..8]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+@r_p_u8u32
+pub struct P { pub a: u8, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F owns *p; requires aligned(p, 4); ensures 0 == 0;
+@p_full
+pub struct P { pub a: u32, pub b: u32 }
+pub fn g(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..8]; produces by((p as (uint8 *)), 8); requires aligned(p, 4); ensures 0 == 0; by { step_until(function.exit); fold(by((p as (uint8 *)), 8)); close(); }
+T owns by((p as (uint8 *)), 8); requires aligned(p, 4); ensures 0 == 0; by { unfold(by((p as (uint8 *)), 8)); step_until(function.exit); fold(by((p as (uint8 *)), 8)); close(); }
+T consumes *p; produces (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..8]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+T owns *p; requires aligned(p, 4); ensures 0 == 0;
+@h_p_full
+pub struct P { pub a: u32, pub b: u32 }
+pub fn g(p: &mut P) { }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); h(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+T owns *p; requires aligned(p, 4); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..8]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+@r_p_full
+pub struct P { pub a: u32, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+T owns *p; requires aligned(p, 4); ensures 0 == 0;
+@p_u16u8
+pub struct P { pub a: u16, pub b: u8 }
+pub fn g(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..4]; requires aligned(p, 2); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..4]; produces by((p as (uint8 *)), 4); requires aligned(p, 2); ensures 0 == 0; by { step_until(function.exit); fold(by((p as (uint8 *)), 4)); close(); }
+F owns by((p as (uint8 *)), 4); requires aligned(p, 2); ensures 0 == 0; by { unfold(by((p as (uint8 *)), 4)); step_until(function.exit); fold(by((p as (uint8 *)), 4)); close(); }
+F consumes *p; produces (p as (uint8 *))[0..4]; requires aligned(p, 2); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..4]; produces *p; requires aligned(p, 2); ensures 0 == 0;
+T owns *p; requires aligned(p, 2); ensures 0 == 0;
+@h_p_u16u8
+pub struct P { pub a: u16, pub b: u8 }
+pub fn g(p: &mut P) { }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); h(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..4]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..4]; requires aligned(p, 2); ensures 0 == 0;
+F owns *p; requires aligned(p, 2); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..4]; produces *p; requires aligned(p, 2); ensures 0 == 0;
+@r_p_u16u8
+pub struct P { pub a: u16, pub b: u8 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..4]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..4]; requires aligned(p, 2); ensures 0 == 0;
+F owns *p; requires aligned(p, 2); ensures 0 == 0;
+@p_u64u8
+pub struct P { pub a: u64, pub b: u8 }
+pub fn g(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..16]; requires aligned(p, 8); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..16]; produces by((p as (uint8 *)), 16); requires aligned(p, 8); ensures 0 == 0; by { step_until(function.exit); fold(by((p as (uint8 *)), 16)); close(); }
+F owns by((p as (uint8 *)), 16); requires aligned(p, 8); ensures 0 == 0; by { unfold(by((p as (uint8 *)), 16)); step_until(function.exit); fold(by((p as (uint8 *)), 16)); close(); }
+F consumes *p; produces (p as (uint8 *))[0..16]; requires aligned(p, 8); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..16]; produces *p; requires aligned(p, 8); ensures 0 == 0;
+T owns *p; requires aligned(p, 8); ensures 0 == 0;
+@h_p_u64u8
+pub struct P { pub a: u64, pub b: u8 }
+pub fn g(p: &mut P) { }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); h(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..16]; requires aligned(p, 8); ensures 0 == 0;
+F owns *p; requires aligned(p, 8); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..16]; produces *p; requires aligned(p, 8); ensures 0 == 0;
+@r_p_u64u8
+pub struct P { pub a: u64, pub b: u8 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..16]; requires aligned(p, 8); ensures 0 == 0;
+F owns *p; requires aligned(p, 8); ensures 0 == 0;
+@p_reprc
+#[repr(C)]
+pub struct P { pub a: u8, pub b: u32 }
+pub fn g(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..8]; produces by((p as (uint8 *)), 8); requires aligned(p, 4); ensures 0 == 0; by { step_until(function.exit); fold(by((p as (uint8 *)), 8)); close(); }
+F owns by((p as (uint8 *)), 8); requires aligned(p, 4); ensures 0 == 0; by { unfold(by((p as (uint8 *)), 8)); step_until(function.exit); fold(by((p as (uint8 *)), 8)); close(); }
+F consumes *p; produces (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..8]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+T owns *p; requires aligned(p, 4); ensures 0 == 0;
+@h_p_reprc
+#[repr(C)]
+pub struct P { pub a: u8, pub b: u32 }
+pub fn g(p: &mut P) { }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); h(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F owns *p; requires aligned(p, 4); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..8]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+@r_p_reprc
+#[repr(C)]
+pub struct P { pub a: u8, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F owns *p; requires aligned(p, 4); ensures 0 == 0;
+@p_4u8
+pub struct P { pub a: u8, pub b: u8, pub c: u8, pub d: u8 }
+pub fn g(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..4]; ensures 0 == 0;
+T consumes (p as (uint8 *))[0..4]; produces by((p as (uint8 *)), 4); ensures 0 == 0; by { step_until(function.exit); fold(by((p as (uint8 *)), 4)); close(); }
+T owns by((p as (uint8 *)), 4); ensures 0 == 0; by { unfold(by((p as (uint8 *)), 4)); step_until(function.exit); fold(by((p as (uint8 *)), 4)); close(); }
+T consumes *p; produces (p as (uint8 *))[0..4]; ensures 0 == 0;
+T consumes (p as (uint8 *))[0..4]; produces *p; ensures 0 == 0;
+T owns *p; ensures 0 == 0;
+@h_p_4u8
+pub struct P { pub a: u8, pub b: u8, pub c: u8, pub d: u8 }
+pub fn g(p: &mut P) { }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); h(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..4]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..4]; ensures 0 == 0;
+T owns *p; ensures 0 == 0;
+T consumes (p as (uint8 *))[0..4]; produces *p; ensures 0 == 0;
+@r_p_4u8
+pub struct P { pub a: u8, pub b: u8, pub c: u8, pub d: u8 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..4]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..4]; ensures 0 == 0;
+T owns *p; ensures 0 == 0;
+@p_tuple
+pub struct P(pub u8, pub u32);
+pub fn g(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..8]; produces by((p as (uint8 *)), 8); requires aligned(p, 4); ensures 0 == 0; by { step_until(function.exit); fold(by((p as (uint8 *)), 8)); close(); }
+F owns by((p as (uint8 *)), 8); requires aligned(p, 4); ensures 0 == 0; by { unfold(by((p as (uint8 *)), 8)); step_until(function.exit); fold(by((p as (uint8 *)), 8)); close(); }
+F consumes *p; produces (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..8]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+T owns *p; requires aligned(p, 4); ensures 0 == 0;
+@h_p_tuple
+pub struct P(pub u8, pub u32);
+pub fn g(p: &mut P) { }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); h(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F owns *p; requires aligned(p, 4); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..8]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+@r_p_tuple
+pub struct P(pub u8, pub u32);
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F owns *p; requires aligned(p, 4); ensures 0 == 0;
+@p_arr
+pub struct P { pub a: u8, pub v: [u32; 2] }
+pub fn g(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..12]; requires aligned(p, 4); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..12]; produces by((p as (uint8 *)), 12); requires aligned(p, 4); ensures 0 == 0; by { step_until(function.exit); fold(by((p as (uint8 *)), 12)); close(); }
+F owns by((p as (uint8 *)), 12); requires aligned(p, 4); ensures 0 == 0; by { unfold(by((p as (uint8 *)), 12)); step_until(function.exit); fold(by((p as (uint8 *)), 12)); close(); }
+F consumes *p; produces (p as (uint8 *))[0..12]; requires aligned(p, 4); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..12]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+T owns *p; requires aligned(p, 4); ensures 0 == 0;
+@h_p_arr
+pub struct P { pub a: u8, pub v: [u32; 2] }
+pub fn g(p: &mut P) { }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); h(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..12]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..12]; requires aligned(p, 4); ensures 0 == 0;
+F owns *p; requires aligned(p, 4); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..12]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+@r_p_arr
+pub struct P { pub a: u8, pub v: [u32; 2] }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..12]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..12]; requires aligned(p, 4); ensures 0 == 0;
+F owns *p; requires aligned(p, 4); ensures 0 == 0;
+@opt_u32
+
+pub fn g(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { g(p); }
+---
+fn m::g(p: &mut Option<u32>) { owns *p; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..8]; produces by((p as (uint8 *)), 8); requires aligned(p, 4); ensures 0 == 0; by { step_until(function.exit); fold(by((p as (uint8 *)), 8)); close(); }
+F owns by((p as (uint8 *)), 8); requires aligned(p, 4); ensures 0 == 0; by { unfold(by((p as (uint8 *)), 8)); step_until(function.exit); fold(by((p as (uint8 *)), 8)); close(); }
+F consumes *p; produces (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..8]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+T owns *p; requires aligned(p, 4); ensures 0 == 0;
+@h_opt_u32
+
+pub fn g(p: &mut Option<u32>) { }
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { g(p); h(p); }
+---
+fn m::g(p: &mut Option<u32>) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F owns *p; requires aligned(p, 4); ensures 0 == 0;
+F consumes (p as (uint8 *))[0..8]; produces *p; requires aligned(p, 4); ensures 0 == 0;
+@r_opt_u32
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { h(p); }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F owns *p; requires aligned(p, 4); ensures 0 == 0;
+@opt_u8
+
+pub fn g(p: &mut Option<u8>) { }
+pub fn f(p: &mut Option<u8>) { g(p); }
+---
+fn m::g(p: &mut Option<u8>) { owns *p; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..2]; ensures 0 == 0;
+F consumes (p as (uint8 *))[0..2]; produces by((p as (uint8 *)), 2); ensures 0 == 0; by { step_until(function.exit); fold(by((p as (uint8 *)), 2)); close(); }
+F owns by((p as (uint8 *)), 2); ensures 0 == 0; by { unfold(by((p as (uint8 *)), 2)); step_until(function.exit); fold(by((p as (uint8 *)), 2)); close(); }
+F consumes *p; produces (p as (uint8 *))[0..2]; ensures 0 == 0;
+T consumes (p as (uint8 *))[0..2]; produces *p; ensures 0 == 0;
+T owns *p; ensures 0 == 0;
+@h_opt_u8
+
+pub fn g(p: &mut Option<u8>) { }
+pub fn h(p: &mut Option<u8>) { }
+pub fn f(p: &mut Option<u8>) { g(p); h(p); }
+---
+fn m::g(p: &mut Option<u8>) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut Option<u8>) { owns (p as (uint8 *))[0..2]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+F owns (p as (uint8 *))[0..2]; ensures 0 == 0;
+F owns *p; ensures 0 == 0;
+F consumes (p as (uint8 *))[0..2]; produces *p; ensures 0 == 0;
+@r_opt_u8
+
+pub fn h(p: &mut Option<u8>) { }
+pub fn f(p: &mut Option<u8>) { h(p); }
+---
+fn m::h(p: &mut Option<u8>) { owns (p as (uint8 *))[0..2]; ensures 0 == 0; }
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+===
+T owns (p as (uint8 *))[0..2]; ensures 0 == 0;
+F owns *p; ensures 0 == 0;

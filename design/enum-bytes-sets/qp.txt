@@ -1,0 +1,30 @@
+@res_ue
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn f() -> u32 { let mut o: Result<u32, u8> = Err(1); h(&mut o); 0 }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@opt_field
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn f() -> u32 { let mut s = P { o: None, b: 1 }; h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..12]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@opt_res
+pub fn h(p: &mut Option<u32>) { }
+pub fn f() -> u32 { let mut o: Option<u32> = None; h(&mut o); 0 }
+---
+resource by(p: uint8*, n: int32) { owns p[0..n]; }
+fn m::h(p: &mut Option<u32>) { owns by((p as (uint8 *)), 8); ensures 0 == 0; }
+===
+F ensures 0 == 0; by { step(); fold(by((&o as (uint8 *)), 8)); step(); unfold(by((&o as (uint8 *)), 8)); step_until(function.exit); close(); }
+@opt_two
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(o: &mut Option<u32>) -> u32 { *o = None; h(o); 0 }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F owns *o; ensures 0 == 0;

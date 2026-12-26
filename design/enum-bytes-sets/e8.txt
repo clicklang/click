@@ -1,0 +1,81 @@
+@res_folded
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { h(p); }
+---
+resource r(p: Option<u32>*) { owns *p; }
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F consumes r(p); produces r(p); ensures 0 == 0; } by { unfold(r(p)); step_until(function.exit); fold(r(p)); close();
+@res_folded_local
+pub fn g(p: &mut Option<u32>) { }
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(x: u32) -> u32 { let mut o: Option<u32> = None; g(&mut o); 0 }
+---
+resource b(p: Option<u32>*) { owns (p as (uint8 *))[0..8]; }
+fn m::g(p: &mut Option<u32>) { consumes *p; produces b(p); ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@res_produce
+pub fn f(p: &mut Option<u32>) { }
+---
+resource b(p: Option<u32>*) { owns (p as (uint8 *))[0..8]; }
+===
+F consumes *p; produces b(p); ensures 0 == 0;
+@join
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(c: bool, p: &mut Option<u32>) { if c { *p = None; } else { *p = Some(1); } h(p); }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F owns *p; ensures 0 == 0;
+@loop
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(n: u32) -> u32 { let mut o: Option<u32> = None; let mut i = 0u32; while i < n { o = Some(i); i += 1; } h(&mut o); 0 }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@nest2
+pub struct Q { pub o: Option<u32>, pub z: u32 }
+pub struct P { pub a: u32, pub q: Q }
+pub fn h(p: &mut P) { }
+pub fn f() -> u32 { let mut s = P { a: 1, q: Q { o: None, z: 2 } }; h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P) { views (p as (uint8 *))[0..16]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@inline
+pub fn g(p: &mut Option<u32>) { *p = None; h(p); }
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { g(p); }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F owns *p; ensures 0 == 0;
+@split_bytes
+pub fn a(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { }
+---
+===
+F consumes *p; produces (p as (uint8 *))[0..4]; produces ((p as (uint8 *)) + 4)[0..4]; ensures 0 == 0;
+F consumes *p; produces (p as (uint32 *))[0..1]; produces uninitialized(((p as (uint8 *)) + 4)[0..4]); ensures 0 == 0;
+F requires *p == Option<uint32>::None; consumes *p; produces ((p as (uint32 *)) + 1)[0..1]; ensures 0 == 0;
+@pun
+pub fn f(p: &mut Option<u32>) { }
+---
+===
+F consumes *p; produces *(p as (Result<uint32, uint32> *)); ensures 0 == 0;
+@bytes_to_typed
+pub fn f(p: &mut Option<u32>) { *p = Some(2); }
+---
+===
+T consumes (p as (uint8 *))[0..8]; produces *p; ensures 0 == 0;
+F consumes uninitialized(*p); produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+T consumes uninitialized(*p); produces *p; ensures 0 == 0;
+@bytes_back
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { h(p); }
+---
+===
+T views (p as (uint8 *))[0..8]; ensures 0 == 0;
+T owns (p as (uint8 *))[0..8]; ensures 0 == 0;

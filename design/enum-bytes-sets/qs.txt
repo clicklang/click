@@ -1,0 +1,964 @@
+@s_new
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut P) { }
+pub fn f(x: u32) -> u32 { let mut s: P = P { a: x, b: 1 }; h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@s_ret
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut P) { }
+pub fn mk(x: u32) -> P { P { a: x, b: 1 } }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> m::P { ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@s_mv
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut P) { }
+pub fn f(x: u32) -> u32 { let s: P = P { a: x, b: 1 }; let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@s_g
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut P) { }
+pub fn g(p: &mut P) { }
+pub fn f(x: u32) -> u32 { let mut s: P = P { a: x, b: 1 }; g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@s_asg
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P, x: u32) { *p = P { a: x, b: 1 }; h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F owns *p; ensures 0 == 0;
+@s_byt
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn g(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@sf_new
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn f(x: u32) -> u32 { let mut s: P = P { a: x, b: 1 }; h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@sf_ret
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn mk(x: u32) -> P { P { a: x, b: 1 } }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> m::P { ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@sf_mv
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn f(x: u32) -> u32 { let s: P = P { a: x, b: 1 }; let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@sf_g
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn g(p: &mut P) { }
+pub fn f(x: u32) -> u32 { let mut s: P = P { a: x, b: 1 }; g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@sf_asg
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P, x: u32) { *p = P { a: x, b: 1 }; h(p); }
+---
+fn m::h(p: &mut m::P) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T owns *p; ensures 0 == 0;
+@sf_byt
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u32 }
+pub fn g(p: &mut P) { }
+pub fn f(p: &mut P) { g(p); }
+---
+fn m::g(p: &mut m::P) { owns *p; ensures 0 == 0; }
+
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@gn_new
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u8 }
+pub fn h(p: &mut P<u32>) { }
+pub fn f(x: u32) -> u32 { let mut s: P<u32> = P { a: x, b: 1 }; h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@gn_ret
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u8 }
+pub fn h(p: &mut P<u32>) { }
+pub fn mk(x: u32) -> P<u32> { P { a: x, b: 1 } }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> m::P<u32> { ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@gn_mv
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u8 }
+pub fn h(p: &mut P<u32>) { }
+pub fn f(x: u32) -> u32 { let s: P<u32> = P { a: x, b: 1 }; let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut m::P<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@gn_g
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u8 }
+pub fn h(p: &mut P<u32>) { }
+pub fn g(p: &mut P<u32>) { }
+pub fn f(x: u32) -> u32 { let mut s: P<u32> = P { a: x, b: 1 }; g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut m::P<u32>) { owns *p; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@gn_asg
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u8 }
+pub fn h(p: &mut P<u32>) { }
+pub fn f(p: &mut P<u32>, x: u32) { *p = P { a: x, b: 1 }; h(p); }
+---
+fn m::h(p: &mut m::P<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F owns *p; ensures 0 == 0;
+@gn_byt
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u8 }
+pub fn g(p: &mut P<u32>) { }
+pub fn f(p: &mut P<u32>) { g(p); }
+---
+fn m::g(p: &mut m::P<u32>) { owns *p; ensures 0 == 0; }
+
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@gf_new
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u32 }
+pub fn h(p: &mut P<u32>) { }
+pub fn f(x: u32) -> u32 { let mut s: P<u32> = P { a: x, b: 1 }; h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@gf_ret
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u32 }
+pub fn h(p: &mut P<u32>) { }
+pub fn mk(x: u32) -> P<u32> { P { a: x, b: 1 } }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> m::P<u32> { ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@gf_mv
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u32 }
+pub fn h(p: &mut P<u32>) { }
+pub fn f(x: u32) -> u32 { let s: P<u32> = P { a: x, b: 1 }; let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut m::P<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@gf_g
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u32 }
+pub fn h(p: &mut P<u32>) { }
+pub fn g(p: &mut P<u32>) { }
+pub fn f(x: u32) -> u32 { let mut s: P<u32> = P { a: x, b: 1 }; g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::P<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut m::P<u32>) { owns *p; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@gf_asg
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u32 }
+pub fn h(p: &mut P<u32>) { }
+pub fn f(p: &mut P<u32>, x: u32) { *p = P { a: x, b: 1 }; h(p); }
+---
+fn m::h(p: &mut m::P<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T owns *p; ensures 0 == 0;
+@gf_byt
+#[derive(Clone, Copy)]
+pub struct P<T> { pub a: T, pub b: u32 }
+pub fn g(p: &mut P<u32>) { }
+pub fn f(p: &mut P<u32>) { g(p); }
+---
+fn m::g(p: &mut m::P<u32>) { owns *p; ensures 0 == 0; }
+
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@op_new
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut Option<P>) { }
+pub fn f(x: u32) -> u32 { let mut s: Option<P> = Some(P { a: x, b: 1 }); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<m::P>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@op_ret
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut Option<P>) { }
+pub fn mk(x: u32) -> Option<P> { Some(P { a: x, b: 1 }) }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<m::P>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> Option<m::P> { ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@op_mv
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut Option<P>) { }
+pub fn f(x: u32) -> u32 { let s: Option<P> = Some(P { a: x, b: 1 }); let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut Option<m::P>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@op_g
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut Option<P>) { }
+pub fn g(p: &mut Option<P>) { }
+pub fn f(x: u32) -> u32 { let mut s: Option<P> = Some(P { a: x, b: 1 }); g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<m::P>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut Option<m::P>) { owns *p; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@op_asg
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut Option<P>) { }
+pub fn f(p: &mut Option<P>, x: u32) { *p = Some(P { a: x, b: 1 }); h(p); }
+---
+fn m::h(p: &mut Option<m::P>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F owns *p; ensures 0 == 0;
+@op_byt
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn g(p: &mut Option<P>) { }
+pub fn f(p: &mut Option<P>) { g(p); }
+---
+fn m::g(p: &mut Option<m::P>) { owns *p; ensures 0 == 0; }
+
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@os_new
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(x: u32) -> u32 { let mut s: Option<u32> = Some(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@os_ret
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn mk(x: u32) -> Option<u32> { Some(x) }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> Option<u32> { ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@os_mv
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(x: u32) -> u32 { let s: Option<u32> = Some(x); let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@os_g
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn g(p: &mut Option<u32>) { }
+pub fn f(x: u32) -> u32 { let mut s: Option<u32> = Some(x); g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut Option<u32>) { owns *p; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@os_asg
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>, x: u32) { *p = Some(x); h(p); }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T owns *p; ensures 0 == 0;
+@os_byt
+
+pub fn g(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { g(p); }
+---
+fn m::g(p: &mut Option<u32>) { owns *p; ensures 0 == 0; }
+
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@on_new
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(x: u32) -> u32 { let mut s: Option<u32> = None; h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@on_ret
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn mk(x: u32) -> Option<u32> { None }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> Option<u32> { ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@on_mv
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(x: u32) -> u32 { let s: Option<u32> = None; let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@on_g
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn g(p: &mut Option<u32>) { }
+pub fn f(x: u32) -> u32 { let mut s: Option<u32> = None; g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut Option<u32>) { owns *p; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@on_asg
+
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>, x: u32) { *p = None; h(p); }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F owns *p; ensures 0 == 0;
+@on_byt
+
+pub fn g(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { g(p); }
+---
+fn m::g(p: &mut Option<u32>) { owns *p; ensures 0 == 0; }
+
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@o64_new
+
+pub fn h(p: &mut Option<u64>) { }
+pub fn f(x: u32) -> u32 { let mut s: Option<u64> = Some(5); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u64>) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@o64_ret
+
+pub fn h(p: &mut Option<u64>) { }
+pub fn mk(x: u32) -> Option<u64> { Some(5) }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u64>) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+fn m::mk(x: u32) -> Option<u64> { ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@o64_mv
+
+pub fn h(p: &mut Option<u64>) { }
+pub fn f(x: u32) -> u32 { let s: Option<u64> = Some(5); let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut Option<u64>) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@o64_g
+
+pub fn h(p: &mut Option<u64>) { }
+pub fn g(p: &mut Option<u64>) { }
+pub fn f(x: u32) -> u32 { let mut s: Option<u64> = Some(5); g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u64>) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+fn m::g(p: &mut Option<u64>) { owns *p; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@o64_asg
+
+pub fn h(p: &mut Option<u64>) { }
+pub fn f(p: &mut Option<u64>, x: u32) { *p = Some(5); h(p); }
+---
+fn m::h(p: &mut Option<u64>) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+
+===
+F owns *p; ensures 0 == 0;
+@o64_byt
+
+pub fn g(p: &mut Option<u64>) { }
+pub fn f(p: &mut Option<u64>) { g(p); }
+---
+fn m::g(p: &mut Option<u64>) { owns *p; ensures 0 == 0; }
+
+===
+F owns (p as (uint8 *))[0..16]; requires aligned(p, 8); ensures 0 == 0;
+@ou8_new
+
+pub fn h(p: &mut Option<u8>) { }
+pub fn f(x: u32) -> u32 { let mut s: Option<u8> = Some(1); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u8>) { owns (p as (uint8 *))[0..2]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@ou8_ret
+
+pub fn h(p: &mut Option<u8>) { }
+pub fn mk(x: u32) -> Option<u8> { Some(1) }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u8>) { owns (p as (uint8 *))[0..2]; ensures 0 == 0; }
+fn m::mk(x: u32) -> Option<u8> { ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@ou8_mv
+
+pub fn h(p: &mut Option<u8>) { }
+pub fn f(x: u32) -> u32 { let s: Option<u8> = Some(1); let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut Option<u8>) { owns (p as (uint8 *))[0..2]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@ou8_g
+
+pub fn h(p: &mut Option<u8>) { }
+pub fn g(p: &mut Option<u8>) { }
+pub fn f(x: u32) -> u32 { let mut s: Option<u8> = Some(1); g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut Option<u8>) { owns (p as (uint8 *))[0..2]; ensures 0 == 0; }
+fn m::g(p: &mut Option<u8>) { owns *p; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@ou8_asg
+
+pub fn h(p: &mut Option<u8>) { }
+pub fn f(p: &mut Option<u8>, x: u32) { *p = Some(1); h(p); }
+---
+fn m::h(p: &mut Option<u8>) { owns (p as (uint8 *))[0..2]; ensures 0 == 0; }
+
+===
+T owns *p; ensures 0 == 0;
+@ou8_byt
+
+pub fn g(p: &mut Option<u8>) { }
+pub fn f(p: &mut Option<u8>) { g(p); }
+---
+fn m::g(p: &mut Option<u8>) { owns *p; ensures 0 == 0; }
+
+===
+T owns (p as (uint8 *))[0..2]; requires aligned(p, 1); ensures 0 == 0;
+@rs_new
+
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn f(x: u32) -> u32 { let mut s: Result<u32, u8> = Err(1); h(&mut s); 0 }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@rs_ret
+
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn mk(x: u32) -> Result<u32, u8> { Err(1) }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> Result<u32, u8> { ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@rs_mv
+
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn f(x: u32) -> u32 { let s: Result<u32, u8> = Err(1); let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@rs_g
+
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn g(p: &mut Result<u32, u8>) { }
+pub fn f(x: u32) -> u32 { let mut s: Result<u32, u8> = Err(1); g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut Result<u32, u8>) { owns *p; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@rs_asg
+
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn f(p: &mut Result<u32, u8>, x: u32) { *p = Err(1); h(p); }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F owns *p; ensures 0 == 0;
+@rs_byt
+
+pub fn g(p: &mut Result<u32, u8>) { }
+pub fn f(p: &mut Result<u32, u8>) { g(p); }
+---
+fn m::g(p: &mut Result<u32, u8>) { owns *p; ensures 0 == 0; }
+
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@rsok_new
+
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn f(x: u32) -> u32 { let mut s: Result<u32, u8> = Ok(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@rsok_ret
+
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn mk(x: u32) -> Result<u32, u8> { Ok(x) }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> Result<u32, u8> { ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@rsok_mv
+
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn f(x: u32) -> u32 { let s: Result<u32, u8> = Ok(x); let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@rsok_g
+
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn g(p: &mut Result<u32, u8>) { }
+pub fn f(x: u32) -> u32 { let mut s: Result<u32, u8> = Ok(x); g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut Result<u32, u8>) { owns *p; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@rsok_asg
+
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn f(p: &mut Result<u32, u8>, x: u32) { *p = Ok(x); h(p); }
+---
+fn m::h(p: &mut Result<u32, u8>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T owns *p; ensures 0 == 0;
+@rsok_byt
+
+pub fn g(p: &mut Result<u32, u8>) { }
+pub fn f(p: &mut Result<u32, u8>) { g(p); }
+---
+fn m::g(p: &mut Result<u32, u8>) { owns *p; ensures 0 == 0; }
+
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@ar_new
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut [P; 2]) { }
+pub fn f(x: u32) -> u32 { let mut s: [P; 2] = [P { a: x, b: 1 }, P { a: x, b: 1 }]; h(&mut s); 0 }
+---
+fn m::h(p: &mut [m::P; 2]) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@ar_ret
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut [P; 2]) { }
+pub fn mk(x: u32) -> [P; 2] { [P { a: x, b: 1 }, P { a: x, b: 1 }] }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut [m::P; 2]) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+fn m::mk(x: u32) -> [m::P; 2] { ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@ar_mv
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut [P; 2]) { }
+pub fn f(x: u32) -> u32 { let s: [P; 2] = [P { a: x, b: 1 }, P { a: x, b: 1 }]; let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut [m::P; 2]) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@ar_g
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut [P; 2]) { }
+pub fn g(p: &mut [P; 2]) { }
+pub fn f(x: u32) -> u32 { let mut s: [P; 2] = [P { a: x, b: 1 }, P { a: x, b: 1 }]; g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut [m::P; 2]) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+fn m::g(p: &mut [m::P; 2]) { owns *p; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@ar_asg
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn h(p: &mut [P; 2]) { }
+pub fn f(p: &mut [P; 2], x: u32) { *p = [P { a: x, b: 1 }, P { a: x, b: 1 }]; h(p); }
+---
+fn m::h(p: &mut [m::P; 2]) { owns (p as (uint8 *))[0..16]; ensures 0 == 0; }
+
+===
+F owns *p; ensures 0 == 0;
+@ar_byt
+#[derive(Clone, Copy)]
+pub struct P { pub a: u32, pub b: u8 }
+pub fn g(p: &mut [P; 2]) { }
+pub fn f(p: &mut [P; 2]) { g(p); }
+---
+fn m::g(p: &mut [m::P; 2]) { owns *p; ensures 0 == 0; }
+
+===
+F owns (p as (uint8 *))[0..16]; requires aligned(p, 4); ensures 0 == 0;
+@tu_new
+
+pub fn h(p: &mut (u32, u8)) { }
+pub fn f(x: u32) -> u32 { let mut s: (u32, u8) = (x, 1); h(&mut s); 0 }
+---
+fn m::h(p: &mut (u32, u8)) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@tu_ret
+
+pub fn h(p: &mut (u32, u8)) { }
+pub fn mk(x: u32) -> (u32, u8) { (x, 1) }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut (u32, u8)) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> (u32, u8) { ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@tu_mv
+
+pub fn h(p: &mut (u32, u8)) { }
+pub fn f(x: u32) -> u32 { let s: (u32, u8) = (x, 1); let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut (u32, u8)) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@tu_g
+
+pub fn h(p: &mut (u32, u8)) { }
+pub fn g(p: &mut (u32, u8)) { }
+pub fn f(x: u32) -> u32 { let mut s: (u32, u8) = (x, 1); g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut (u32, u8)) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut (u32, u8)) { owns *p; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@tu_asg
+
+pub fn h(p: &mut (u32, u8)) { }
+pub fn f(p: &mut (u32, u8), x: u32) { *p = (x, 1); h(p); }
+---
+fn m::h(p: &mut (u32, u8)) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F owns *p; ensures 0 == 0;
+@tu_byt
+
+pub fn g(p: &mut (u32, u8)) { }
+pub fn f(p: &mut (u32, u8)) { g(p); }
+---
+fn m::g(p: &mut (u32, u8)) { owns *p; ensures 0 == 0; }
+
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@1en_new
+pub enum E { A(u32), B }
+pub fn h(p: &mut E) { }
+pub fn f(x: u32) -> u32 { let mut s: E = E::B; h(&mut s); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@1en_ret
+pub enum E { A(u32), B }
+pub fn h(p: &mut E) { }
+pub fn mk(x: u32) -> E { E::B }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> m::E { ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@1en_mv
+pub enum E { A(u32), B }
+pub fn h(p: &mut E) { }
+pub fn f(x: u32) -> u32 { let s: E = E::B; let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@1en_g
+pub enum E { A(u32), B }
+pub fn h(p: &mut E) { }
+pub fn g(p: &mut E) { }
+pub fn f(x: u32) -> u32 { let mut s: E = E::B; g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut m::E) { owns *p; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@1en_asg
+pub enum E { A(u32), B }
+pub fn h(p: &mut E) { }
+pub fn f(p: &mut E, x: u32) { *p = E::B; h(p); }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F owns *p; ensures 0 == 0;
+@1en_byt
+pub enum E { A(u32), B }
+pub fn g(p: &mut E) { }
+pub fn f(p: &mut E) { g(p); }
+---
+fn m::g(p: &mut m::E) { owns *p; ensures 0 == 0; }
+
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@1ea_new
+pub enum E { A(u32), B }
+pub fn h(p: &mut E) { }
+pub fn f(x: u32) -> u32 { let mut s: E = E::A(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@1ea_ret
+pub enum E { A(u32), B }
+pub fn h(p: &mut E) { }
+pub fn mk(x: u32) -> E { E::A(x) }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> m::E { ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@1ea_mv
+pub enum E { A(u32), B }
+pub fn h(p: &mut E) { }
+pub fn f(x: u32) -> u32 { let s: E = E::A(x); let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@1ea_g
+pub enum E { A(u32), B }
+pub fn h(p: &mut E) { }
+pub fn g(p: &mut E) { }
+pub fn f(x: u32) -> u32 { let mut s: E = E::A(x); g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut m::E) { owns *p; ensures 0 == 0; }
+
+===
+T ensures 0 == 0;
+@1ea_asg
+pub enum E { A(u32), B }
+pub fn h(p: &mut E) { }
+pub fn f(p: &mut E, x: u32) { *p = E::A(x); h(p); }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+T owns *p; ensures 0 == 0;
+@1ea_byt
+pub enum E { A(u32), B }
+pub fn g(p: &mut E) { }
+pub fn f(p: &mut E) { g(p); }
+---
+fn m::g(p: &mut m::E) { owns *p; ensures 0 == 0; }
+
+===
+T owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+@1ep_new
+pub enum E { A(u32), B(u8) }
+pub fn h(p: &mut E) { }
+pub fn f(x: u32) -> u32 { let mut s: E = E::B(1); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@1ep_ret
+pub enum E { A(u32), B(u8) }
+pub fn h(p: &mut E) { }
+pub fn mk(x: u32) -> E { E::B(1) }
+pub fn f(x: u32) -> u32 { let mut s = mk(x); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::mk(x: u32) -> m::E { ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@1ep_mv
+pub enum E { A(u32), B(u8) }
+pub fn h(p: &mut E) { }
+pub fn f(x: u32) -> u32 { let s: E = E::B(1); let mut t = s; h(&mut t); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@1ep_g
+pub enum E { A(u32), B(u8) }
+pub fn h(p: &mut E) { }
+pub fn g(p: &mut E) { }
+pub fn f(x: u32) -> u32 { let mut s: E = E::B(1); g(&mut s); h(&mut s); 0 }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+fn m::g(p: &mut m::E) { owns *p; ensures 0 == 0; }
+
+===
+F ensures 0 == 0;
+@1ep_asg
+pub enum E { A(u32), B(u8) }
+pub fn h(p: &mut E) { }
+pub fn f(p: &mut E, x: u32) { *p = E::B(1); h(p); }
+---
+fn m::h(p: &mut m::E) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+
+===
+F owns *p; ensures 0 == 0;
+@1ep_byt
+pub enum E { A(u32), B(u8) }
+pub fn g(p: &mut E) { }
+pub fn f(p: &mut E) { g(p); }
+---
+fn m::g(p: &mut m::E) { owns *p; ensures 0 == 0; }
+
+===
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;

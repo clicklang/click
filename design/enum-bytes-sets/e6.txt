@@ -1,0 +1,44 @@
+@res_ok
+pub fn h(p: &mut Result<u32, u8>) { }
+pub fn f(p: &mut Result<u32, u8>) { *p = Ok(7); h(p); }
+---
+fn m::h(p: &mut Result<u32, u8>) { views (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[2]); }
+===
+F owns *p; ensures defined((p as (uint8 *))[2]);
+@none
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { *p = None; h(p); }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[5]); }
+===
+F owns *p; ensures defined((p as (uint8 *))[5]);
+@none_local
+pub fn h(p: &mut Option<u32>) { }
+pub fn f() -> u32 { let mut o: Option<u32> = None; h(&mut o); 0 }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@none_field
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn h(p: &mut Option<u32>) { }
+pub fn f() -> u32 { let mut s = P { o: None, b: 2 }; h(&mut s.o); 0 }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@after_typed_call
+pub fn g(p: &mut Option<u32>) { *p = None; }
+pub fn h(p: &mut Option<u32>) { }
+pub fn f() -> u32 { let mut o: Option<u32> = Some(1); g(&mut o); h(&mut o); 0 }
+---
+fn m::g(p: &mut Option<u32>) { owns *p; ensures 0 == 0; }
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@u32_view
+pub fn f(p: &mut Option<u32>) { *p = None; }
+---
+===
+F consumes *p; produces (p as (uint32 *))[0..2]; ensures 0 == 0;
+F consumes *p; produces (p as (uint32 *))[0..1]; produces ((p as (uint32 *)) + 1)[0..1]; ensures 0 == 0;

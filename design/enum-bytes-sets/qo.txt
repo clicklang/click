@@ -1,0 +1,42 @@
+@o_none
+pub fn f(p: &mut Option<u32>) { *p = None; }
+---
+===
+F consumes *p; produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+F owns (p as (uint8 *))[0..8]; requires aligned(p, 4); ensures 0 == 0;
+F consumes uninitialized((p as (uint8 *))[0..8]); requires aligned(p, 4); produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+F owns *p; ensures defined((p as (uint8 *))[5]);
+T owns *p; ensures 0 == 0;
+@o_some
+pub fn f(p: &mut Option<u32>) { *p = Some(3); }
+---
+===
+T consumes *p; produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+@o_read
+pub fn g(p: &mut Option<u32>) -> u8 { let q = p as *mut Option<u32> as *const u8; unsafe { *q.add(5) } }
+pub fn f(x: u32) -> u8 { let mut o: Option<u32> = Some(x); o = None; g(&mut o) }
+---
+fn m::g(p: &mut Option<u32>) -> uint8 { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@o_local
+pub fn h(p: &mut Option<u32>) { }
+pub fn f() -> u32 { let mut o: Option<u32> = None; h(&mut o); 0 }
+---
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@o_u8
+pub fn h(p: &mut Option<u8>) { }
+pub fn f() -> u32 { let mut o: Option<u8> = None; h(&mut o); 0 }
+---
+fn m::h(p: &mut Option<u8>) { owns (p as (uint8 *))[0..2]; ensures 0 == 0; }
+===
+F ensures 0 == 0;
+@o_ptr
+pub fn g(q: *const u8) -> u8 { unsafe { *q.add(5) } }
+pub fn f() -> u8 { let mut o: Option<u32> = None; g(&mut o as *mut Option<u32> as *const u8) }
+---
+fn m::g(q: *const u8) -> uint8 { views q[0..8]; ensures 0 == 0; }
+===
+F ensures 0 == 0;

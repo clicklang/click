@@ -1,0 +1,59 @@
+@un_none
+pub fn f(p: &mut Option<u32>) { *p = None; }
+---
+===
+F consumes uninitialized(*p); produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+@un_field
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn f(p: &mut P) { p.o = None; p.b = 1; }
+---
+===
+F consumes uninitialized(*p); produces (p as (uint8 *))[0..12]; ensures 0 == 0;
+F consumes uninitialized(p.o); produces (&p.o as (uint8 *))[0..8]; owns p.b; ensures 0 == 0;
+@un_call
+pub fn g(p: &mut Option<u32>) { *p = None; }
+pub fn f(p: &mut Option<u32>) { g(p); }
+---
+fn m::g(p: &mut Option<u32>) { consumes uninitialized(*p); produces *p; ensures 0 == 0; }
+===
+F consumes uninitialized(*p); produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+@un_call2
+pub fn g(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { g(p); *p = None; }
+---
+fn m::g(p: &mut Option<u32>) { consumes *p; produces uninitialized(*p); ensures 0 == 0; }
+===
+F consumes (p as (uint8 *))[0..8]; produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+F consumes *p; produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+@by_none
+pub fn f(p: &mut Option<u32>) { *p = None; }
+---
+===
+F owns (p as (uint8 *))[0..8]; ensures 0 == 0;
+F consumes uninitialized((p as (uint8 *))[0..8]); produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+@res_folded
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { h(p); }
+---
+resource r(p: Pointer) { owns *(p as (Option<u32> *)); }
+fn m::h(p: &mut Option<u32>) { owns (p as (uint8 *))[0..8]; ensures 0 == 0; }
+===
+F consumes r(p); produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+@res_by
+pub fn f(p: &mut Option<u32>) { }
+---
+resource b(p: uint8*) { owns p[0..8]; }
+===
+F consumes *p; produces b(p as (uint8 *)); ensures 0 == 0;
+T consumes (p as (uint8 *))[0..8]; produces b(p as (uint8 *)); ensures 0 == 0;
+@gen_un
+pub fn f<T>(p: &mut T, v: T) { *p = v; }
+---
+===
+F consumes uninitialized(*p); produces (p as (uint8 *))[0u64..sizeof(T)]; ensures 0 == 0;
+@gen_tail
+pub fn f<T>(p: &mut T, v: T) { *p = v; }
+---
+===
+F requires sizeof(T) == 2u64; consumes *p; produces ((p as (uint8 *)) + 1)[0..1]; produces (p as (uint8 *))[0..1]; ensures 0 == 0;
+F requires sizeof(T) >= 2u64; owns *p; ensures defined((p as (uint8 *))[1]);

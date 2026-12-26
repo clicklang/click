@@ -1,0 +1,79 @@
+@some_bytes
+pub fn h(p: &mut Option<u32>) { }
+pub fn f(p: &mut Option<u32>) { *p = Some(7); h(p); }
+---
+fn m::h(p: &mut Option<u32>) { views (p as (uint8 *))[0..8]; ensures defined((p as (uint8 *))[5]); }
+===
+T owns *p; ensures defined((p as (uint8 *))[5]);
+@typed_lend
+pub fn h(p: &mut Option<u32>) { *p = Some(3); }
+pub fn f(p: &mut Option<u32>) { h(p); }
+---
+fn m::h(p: &mut Option<u32>) { owns *p; ensures *p == Option<uint32>::Some(3u32); }
+===
+T owns *p; ensures *p == Option<uint32>::Some(3u32);
+@typed_local
+pub fn h(p: &mut Option<u32>) { *p = Some(3); }
+pub fn f() -> bool { let mut o: Option<u32> = None; h(&mut o); h(&mut o); o.is_some() }
+---
+fn m::h(p: &mut Option<u32>) { owns *p; ensures *p == Option<uint32>::Some(3u32); }
+===
+T ensures result;
+@gen_typed
+pub fn h<T>(p: &mut T) { }
+pub fn f<T>(p: &mut T) { h(p); h(p); }
+---
+fn m::h<T>(p: &mut T) { owns *p; ensures 0 == 0; }
+===
+T owns *p; ensures 0 == 0;
+@gen_typed_inst
+pub fn h<T>(p: &mut T) { }
+pub fn f(x: u32) -> u32 { let mut o: Option<u32> = Some(x); h(&mut o); h(&mut o); 1 }
+---
+fn m::h<T>(p: &mut T) { owns *p; ensures 0 == 0; }
+===
+T ensures result == 1u32;
+@field_typed
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn h(p: &mut Option<u32>) { *p = None; }
+pub fn f(p: &mut P) { h(&mut p.o); p.b = 1; h(&mut p.o); }
+---
+fn m::h(p: &mut Option<u32>) { owns *p; ensures *p == Option<uint32>::None; }
+===
+T owns *p; ensures p.b == 1u32; ensures p.o == Option<uint32>::None;
+@struct_typed
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn h(p: &mut P) { }
+pub fn f(p: &mut P) { h(p); p.b = 1; h(p); }
+---
+fn m::h(p: &mut m::P) { owns *p; ensures 0 == 0; }
+===
+T owns *p; ensures 0 == 0;
+@field_bytes_beside
+pub struct P { pub o: Option<u32>, pub b: u32 }
+pub fn f(p: &mut P) { }
+---
+===
+T consumes *p; produces p.o; produces (&p.b as (uint8 *))[0..4]; ensures 0 == 0;
+F consumes *p; produces p.b; produces (&p.o as (uint8 *))[0..8]; ensures 0 == 0;
+@optbool_bytes
+pub fn f(p: &mut Option<bool>) { }
+---
+===
+T consumes *p; produces (p as (uint8 *))[0..1]; ensures 0 == 0;
+@unit_bytes
+pub enum E { A, B, C }
+pub fn f(p: &mut E) { }
+---
+===
+T consumes *p; produces (p as (uint8 *))[0..1]; ensures 0 == 0;
+@resu32_bytes
+pub fn f(p: &mut Result<u32, u32>) { }
+---
+===
+T consumes *p; produces (p as (uint8 *))[0..8]; ensures 0 == 0;
+@uninit_bytes
+pub fn f(p: &mut Option<u32>) { }
+---
+===
+T consumes *p; produces uninitialized((p as (uint8 *))[0..8]); ensures 0 == 0;
