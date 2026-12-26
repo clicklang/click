@@ -1196,8 +1196,9 @@ pub(super) fn rewrite_at(
                     .and_then(|guard| crate::kernel::spec::logical_machine_if_arm(&guard, ty));
                 match arm {
                     Some(truth) => values[&arguments[if truth { 1 } else { 2 }].id()].clone(),
-                    None => KernelTerm::machine_if_shared(
+                    None => KernelTerm::rewritten_machine_if(
                         ty,
+                        [&arguments[1], &arguments[2]],
                         [
                             guard,
                             values[&arguments[1].id()].clone(),

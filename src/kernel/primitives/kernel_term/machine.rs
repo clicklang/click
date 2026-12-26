@@ -384,6 +384,41 @@ impl KernelTerm {
         assert_eq!(arguments[1].ty().machine_integer_type(), Some(format));
         Self::written_conditional(arguments).expect("machine conditional operands")
     }
+    /// Rebuild a word conditional whose `original` arms a rewrite replaced.
+    /// An equality between `uint32` values can hold its literal as the `int32`
+    /// word `9`. Lowering converts both arms of a written `if` to one type, so
+    /// a replaced `uint32` arm is `9u32`. Only beside an `int32` literal that
+    /// was already there does the word keep its spelling, as an arm of an
+    /// `int32` conditional read at `uint32`.
+    pub(in crate::kernel) fn rewritten_machine_if(
+        format: MachineIntegerType,
+        original: [&Self; 2],
+        [guard, yes, no]: [Self; 3],
+    ) -> Self {
+        let signed_word = |arm: &Self| match arm.node() {
+            KernelTermNode::MachineLiteral(literal) => match literal.written_bits() {
+                (MachineIntegerType::Int32, bits) => Some(bits),
+                _ => None,
+            },
+            _ => None,
+        };
+        let arm = |value: Self, original: &Self, sibling: &Self| match signed_word(&value) {
+            Some(bits)
+                if format == MachineIntegerType::UInt32
+                    && &value != original
+                    && signed_word(sibling).is_none() =>
+            {
+                Self::machine_word(format, bits)
+            }
+            _ => value,
+        };
+        let arguments = [
+            guard,
+            arm(yes, original[0], original[1]),
+            arm(no, original[1], original[0]),
+        ];
+        Self::machine_if_shared(format, arguments)
+    }
     /// Certificate source matching reads typed machine arguments directly.
     /// Other argument domains retain the written compatibility policy.
     pub(in crate::kernel) fn machine_call_identity(
