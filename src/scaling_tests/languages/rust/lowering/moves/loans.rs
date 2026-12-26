@@ -27,6 +27,7 @@ fn nested_loans_mark_only_new_ancestors_and_expire_inside_out() {
                 Loan {
                     order: n - i,
                     parents: parent.into_iter().collect(),
+                    captures: vec![],
                     inputs: vec![],
                     slot: i as u32,
                     before: None,
