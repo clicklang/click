@@ -935,6 +935,66 @@ fn a_freed_block_named_from_an_argument_is_found_beside_any_class_and_frees() {
     );
 }
 
+/// Records one more equality and frees one more block, as the pointers that
+/// equalities put at a distance from the block, and the blocks at a distance
+/// from the pointer that is asked for, grow.
+#[test]
+fn a_displaced_pointer_keeps_a_bounded_number_of_places_beside_freed_blocks() {
+    let place = |id: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::variable(Variable(991_000 + id)),
+        )
+    };
+    let equal = |left: Address, right: Address| {
+        Proposition::condition_is(StoredConditionTerm::address_equal(&left, &right), true)
+    };
+    let mut samples = Vec::new();
+    for count in [16, 64, 256] {
+        let (freed, used) = (place(0), place(1));
+        let mut facts = PureFactContext::new()
+            .assume_proposition(equal(used.clone(), freed.offset_by_bytes(4)));
+        let mut memory = SymbolicMemory::new();
+        for index in 0..count {
+            let far = 100 * (index as u32 + 1);
+            let (near, other) = (place(2 + index), place(1_002 + index));
+            facts = facts
+                .assume_proposition(equal(near, freed.offset_by_bytes(far)))
+                .assume_proposition(equal(used.clone(), other.offset_by_bytes(far)));
+            if index < 2 {
+                memory = memory
+                    .with_heap_allocation_claim(
+                        other.clone(),
+                        AllocationSize::int32(int32_literal(8)),
+                    )
+                    .expect("a fresh claim")
+                    .free_heap_block(&other, &facts)
+                    .expect("a live block");
+            }
+        }
+        memory.retain_freed_allocations(&facts);
+        let memory = memory
+            .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(int32_literal(8)))
+            .expect("a fresh claim")
+            .free_heap_block(&freed, &facts)
+            .expect("a live block");
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert_eq!(
+                memory.deallocated_heap_allocation_equal_to(&used, &facts),
+                Some(freed.clone())
+            );
+            let _ = facts
+                .clone()
+                .assume_proposition(equal(place(3_000), freed.offset_by_bytes(8)));
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 48),
+        "{samples:?}"
+    );
+}
+
 /// Asks whether a pointer displaced from a freed block through equalities is
 /// freed, as the chain of displacements it ends, and its class, grow.
 #[test]

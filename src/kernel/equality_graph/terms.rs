@@ -18,6 +18,27 @@ use std::sync::Arc;
 /// How many places beside freed blocks are kept for one argument.
 const FREED_ARGUMENT_PLACES: usize = 4;
 
+fn keep_few<T: Clone + PartialEq>(
+    map: &mut PersistentMap<u64, Vec<T>>,
+    class: u64,
+    entries: impl IntoIterator<Item = T>,
+) {
+    let mut kept = map.get(&class).cloned().unwrap_or_default();
+    for entry in entries {
+        if kept.len() < FREED_ARGUMENT_PLACES && !kept.contains(&entry) {
+            kept.push(entry);
+        }
+    }
+    map.insert(class, kept);
+}
+
+fn merge_few<T: Clone + PartialEq>(map: &mut PersistentMap<u64, Vec<T>>, moved: u64, kept: u64) {
+    if let Some(entries) = map.get(&moved).cloned() {
+        map.remove(&moved);
+        keep_few(map, kept, entries);
+    }
+}
+
 mod class_links;
 mod congruence;
 use class_links::ClassLinks;
@@ -587,6 +608,10 @@ pub(super) struct TermClasses {
     // At most `FREED_ARGUMENT_PLACES` places per address class of an argument
     // that freed blocks are named from; see `Self::retain_freed_argument`.
     freed_arguments: PersistentMap<u64, Vec<Address>>,
+    // At most `FREED_ARGUMENT_PLACES` pointers per class that an equality puts
+    // at a distance from it, each with that distance. A freed block files its
+    // place under each; see `EqualityGraphState::file_freed_argument`.
+    displaced_offsets: PersistentMap<u64, Vec<(AddressOffset, AddressOffset)>>,
     // One producer-registered additive spelling per index width and address
     // class. A narrow spelling must not discard the wide coordinate whose
     // bounds justify a borrow. Queries never enumerate class members.
@@ -1152,17 +1177,12 @@ impl TermClasses {
     /// that the block is named from. It need not lie in the block.
     pub(super) fn retain_freed_argument(&mut self, id: u64, place: &Address) {
         let root = self.root(id);
-        let mut places = self.freed_arguments.get(&root).cloned().unwrap_or_default();
-        if places.len() < FREED_ARGUMENT_PLACES && !places.contains(place) {
-            places.push(place.clone());
-            self.freed_arguments.insert(root, places);
-        }
+        keep_few(&mut self.freed_arguments, root, [place.clone()]);
     }
 
     pub(super) fn freed_argument(&self, id: u64) -> &[Address] {
-        self.freed_arguments
-            .get(&self.root(id))
-            .map_or(&[], Vec::as_slice)
+        let places = self.freed_arguments.get(&self.root(id));
+        places.map_or(&[], Vec::as_slice)
     }
 
     fn merge_address_offsets(&mut self, moved: u64, kept: u64, pending: &mut PendingUnions) {
@@ -2250,8 +2270,49 @@ impl TermClasses {
         let right_id = self.intern(right);
         self.retain_additive_offset(left_id, left);
         self.retain_additive_offset(right_id, right);
+        self.retain_displacement(left, right);
         self.register_pending_loads();
         self.join(MergeRule::OffsetEquality, (left_id, right_id))
+    }
+
+    /// Of the equal sums `left` and `right`, keep under the pointer each starts
+    /// with the distance to the other's.
+    fn retain_displacement(&mut self, left: &AddressOffset, right: &AddressOffset) {
+        let split = |sum: &AddressOffset| {
+            let first = super::first_summand(sum).clone();
+            let rest = AffineOffset::of(sum)?.checked_sub(&AffineOffset::of(&first)?)?;
+            Some((first, rest))
+        };
+        let (Some((left, from_left)), Some((right, from_right))) = (split(left), split(right))
+        else {
+            return;
+        };
+        for (at, other, distance) in [
+            (&left, &right, from_left.checked_sub(&from_right)),
+            (&right, &left, from_right.checked_sub(&from_left)),
+        ] {
+            let Some(distance) = distance.and_then(|distance| distance.to_offset_term()) else {
+                continue;
+            };
+            if distance.as_const() != Some(0) {
+                let id = self.intern(at);
+                let root = self.root(id);
+                keep_few(
+                    &mut self.displaced_offsets,
+                    root,
+                    [(other.clone(), distance)],
+                );
+            }
+        }
+    }
+
+    pub(super) fn displaced(
+        &mut self,
+        offset: &AddressOffset,
+    ) -> Vec<(AddressOffset, AddressOffset)> {
+        let id = self.intern(offset);
+        let entries = self.displaced_offsets.get(&self.root(id));
+        entries.cloned().unwrap_or_default()
     }
 
     fn weight(&self, id: u64) -> usize {
@@ -2944,12 +3005,8 @@ impl TermClasses {
                 self.freed_addresses.remove(&moved);
                 self.freed_addresses.insert(kept, freed);
             }
-            if let Some(places) = self.freed_arguments.get(&moved).cloned() {
-                self.freed_arguments.remove(&moved);
-                for place in &places {
-                    self.retain_freed_argument(kept, place);
-                }
-            }
+            merge_few(&mut self.displaced_offsets, moved, kept);
+            merge_few(&mut self.freed_arguments, moved, kept);
             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
                 self.numeric_addresses.remove(&moved);
                 self.retain_numeric_address(kept, pointer);

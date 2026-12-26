@@ -122,8 +122,8 @@ impl PureFactContext {
             }
         };
         let (low, high) = range?;
-        (byte_width >= 0)
-            .then(|| Some((low.checked_mul(byte_width)?, high.checked_mul(byte_width)?)))?
+        let (first, second) = (low.checked_mul(byte_width)?, high.checked_mul(byte_width)?);
+        Some((first.min(second), first.max(second)))
     }
 
     pub(in crate::kernel) fn indexed_unsigned_wide_upper_bound_view(

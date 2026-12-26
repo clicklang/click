@@ -617,6 +617,15 @@ pub fn logical_pointer_read_cell(value: &Address) -> Option<crate::kernel::Kerne
 /// that replacing terms by equal sums gives.
 const FREED_PLACES: usize = 4;
 
+/// The pointer a sum adds to: a pointer is written before what is added to it.
+fn first_summand(sum: &AddressOffset) -> &AddressOffset {
+    let mut first = sum;
+    while let OffsetView::Add(left, _) = first.view() {
+        first = left;
+    }
+    first
+}
+
 impl EqualityGraph {
     /// Naming consumes producer definitions, but cannot ask for stored-value
     /// equations: establishing those equations itself calls the naming walk.
@@ -3395,28 +3404,18 @@ impl EqualityGraph {
 
 impl EqualityGraphState {
     /// File a freed `base` under the argument its owner names it from as well,
-    /// with that argument's place: `x` for a block at `x - 1` or `x - n`, and
-    /// `y + 1` for a block at `y` known to be `x - 1`.
+    /// `x` for a block at `x - 1` or `x - n`, and under each pointer that an
+    /// equality puts at a distance from it, with that pointer's place.
     fn file_freed_argument(&mut self, base: &Address) {
-        let known = self.terms.additive_offset(&base.offset, false);
-        for sum in std::iter::once(&base.offset).chain(&known) {
-            // A pointer is written before what is added to it.
-            let mut argument = sum;
-            while let OffsetView::Add(left, _) = argument.view() {
-                argument = left;
-            }
-            let place = if sum == &base.offset {
-                base.with_offset(argument.clone())
-            } else {
-                let distance = AffineOffset::of(argument)
-                    .zip(AffineOffset::of(sum))
-                    .and_then(|(argument, sum)| argument.constant_difference(&sum))
-                    .and_then(|distance| i64::try_from(distance).ok());
-                let Some(distance) = distance else { continue };
-                let distance = AddressOffset::constant(distance);
-                base.with_offset(AddressOffset::raw_add(base.offset.clone(), distance))
-            };
-            let id = self.register_pointer_address(&base.with_offset(argument.clone()));
+        let argument = first_summand(&base.offset);
+        let named = std::iter::once((argument.clone(), base.with_offset(argument.clone())));
+        let displaced = self.terms.displaced(&base.offset);
+        let displaced = displaced.into_iter().map(|(other, distance)| {
+            let place = AddressOffset::raw_add(base.offset.clone(), distance);
+            (other, base.with_offset(place))
+        });
+        for (pointer, place) in named.chain(displaced) {
+            let id = self.register_pointer_address(&base.with_offset(pointer));
             self.terms.retain_freed_argument(id, &place);
         }
     }

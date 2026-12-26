@@ -174,9 +174,12 @@ Each equality must give the pointer that is used, or the next one on the way to
 the block, alone on one side; which side does not matter
 (`mdtests/a_freed_pointer_is_followed_whichever_way_its_equality_is_written.md`).
 An equality that gives the block's own start from the pointer, such as
-`p == r - 1`, is followed too, for a constant distance
-(`mdtests/a_pointer_known_to_lie_in_a_freed_block_is_unusable.md`). A use of `r`
-reached only through a longer chain, or through `p == r - n`, is not refused.
+`p == r - 1`, is followed too
+(`mdtests/a_pointer_known_to_lie_in_a_freed_block_is_unusable.md`), and so are
+equalities to several freed blocks, in any order
+(`mdtests/a_pointer_displaced_from_two_freed_blocks_is_checked_against_both.md`).
+At most four such places are kept for one pointer. A use of `r` reached only
+through a longer chain, or through a fifth place, is not refused.
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning. That includes a pointer returned by a call whose contract does not say
