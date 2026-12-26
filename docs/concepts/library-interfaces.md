@@ -149,11 +149,11 @@ noted, and a new interface must not copy one.
 | Language | Special case | Where | What replaces it |
 | --- | --- | --- | --- |
 | Rust | `?` checks the library's own `Try` and `FromResidual` impls, then rewrites them into the `match` they define | `src/languages/rust/charon/option_try.rs`, `src/languages/rust/charon/result_try.rs` | Contracts of `branch` and `from_residual` |
-| Rust | `Range`, `slice::Iter`, `ChunksExact` and `Enumerate` are importer statements (`RangeNext`, `ChunkNext`, ...) over the iterators' fields | `src/languages/rust/charon/`, `src/languages/rust/lowering/` | Contracts of each iterator's `next` |
+| Rust | `Range`, integer `slice::Iter`, `ChunksExact` and `Enumerate` are importer statements (`RangeNext`, `ChunkNext`, ...) over the iterators' fields | `src/languages/rust/charon/`, `src/languages/rust/lowering/` | Contracts of each iterator's `next` |
 | Rust | With the standard allocator, `Option<Box<T>>` is eight bytes and `Vec<T>` 24 for every `T`, as `core::option` documents for a sized `T` and `alloc::vec` for its pointer, capacity and length; every other library value's size comes from the capture | `src/languages/rust/charon/value_layouts.rs` (`record_value_layout`) | Kernel proofs that keep such a value across a store and cover a field of a struct with an unknown size, or a layout the capture records for the generic type |
 | C++ | `std::span` and `std::array` contracts read their objects' layout | `library/cpp/span.interface.click`, `library/cpp/array.interface.click` | Contracts over each object's logical state ([C++ standard library](../reference/language/cpp.md#c-standard-library)) |
 | C | The allocator family is built into the C front end and the kernel | `src/languages/c/` | Justified: allocation is part of C's memory model, not a library call |
-| C | The selected runtime still implements synchronization, creation, join and publication in Rust. The mutex clauses and binder names are in `library/c/pthread.interface.click`. | `src/kernel/thread_runtime.rs` (trusted transitions), `src/languages/c/thread_runtime.rs` (binding) | General deferred calls. The selected runtime must authenticate acquisitions and apply interference. |
+| C | The selected runtime still implements synchronization, creation, join and publication in Rust. The six pthread contracts are in `library/c/pthread.interface.click`. | `src/kernel/thread_runtime.rs` (trusted transitions), `src/languages/c/thread_runtime.rs` (binding) | More general deferred calls and atomic publication. The selected runtime authenticates acquisitions and applies interference. |
 
 `snprintf` now uses one Click contract over the call's `List<VarArg>`
 ([variadic calls](../reference/language/c.md#variadic-calls)); the caller
@@ -164,6 +164,7 @@ A gap is a missing feature in an interface that follows the principles:
 - The [`Vec<T>` owner](../reference/rust.md#vec-values) covers the buffer
   and initialized elements opaquely. The indexing contracts lend a single
   element through `&v[i]` or `&mut v[i]`. The [borrowed iterator contracts](../reference/library/index.md#borrowed-vector-iteration)
-  track the remaining count and permissions for yielded cells. Relating
-  those cells to sequence indices and specifying the final element
-  values after mutable iteration remain open.
+  track the source sequence, cursor position and remaining count.
+  Each mutable loan writes back one element at its saved index. A user function can
+  [return the cursor](../reference/rust.md#returning-a-borrowed-iterator)
+  when it forwards a single loan. Conditional origins remain unsupported.

@@ -1513,7 +1513,7 @@ fn assumptions_memo_id(assumptions: &PureFactContext) -> u64 {
         // context alive until the next verification boundary. They are
         // excluded from PureFactContext equality and hashing.
         let mut key = assumptions.clone();
-        key.equality_graph = assumptions.equality_graph.identity_only();
+        key.equality_graph = assumptions.equality_graph.identity_only().into();
         key.atomic_connection_facts = crate::persistent::PersistentMap::default();
         key.fact_admission = Default::default();
         key.atomic_ground_facts = crate::kernel::fact_collections::ScanSet::default();
@@ -12024,7 +12024,12 @@ impl SymbolicExecutionPath {
     }
 
     pub fn call_result(&self) -> Option<&StoredExecutionValue> {
-        self.call_result.as_ref()
+        Some(&self.call_result.as_ref()?.value)
+    }
+
+    /// The result of a suspended invocation collected by this step.
+    pub fn completion_result(&self) -> Option<&super::RetainedProgramValue> {
+        self.call_result.as_ref()?.completion.as_ref()
     }
 
     /// The entry premises this path was checked under.

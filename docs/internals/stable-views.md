@@ -220,7 +220,12 @@ plain view of it would be, and the composite needs no owner
 value of that width there. A missing fact is refused by name, as an assembly
 from owned pieces is
 (`mdtests/a_local_char_array_lends_its_c_string_view.md`,
-`mdtests/a_local_char_array_view_names_the_fact_its_bytes_lack.md`). Cross-clause conflicts (an owned clause overlapping a
+`mdtests/a_local_char_array_view_names_the_fact_its_bytes_lack.md`). A
+contract that owns memory which a resource among its inputs views, at any
+depth, is refused at entry, as one that also states the `views` itself is: the
+held resource keeps that memory unchanged, so no caller can supply both
+(`admit_declared_entry_resources`,
+`mdtests/a_contract_may_not_own_a_cell_its_resource_views.md`). Cross-clause conflicts (an owned clause overlapping a
 viewed one, or an owned piece inside a viewed frontier) are refused at
 planning as proven overlaps. A lent composite the caller holds is apart from
 the caller's other owners by the partition, found by one lookup of its

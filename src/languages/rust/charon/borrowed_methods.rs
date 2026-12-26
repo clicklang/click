@@ -12,6 +12,12 @@ impl Adapter<'_> {
     }
 
     pub(super) fn borrowed_type(&self, constructor: &str, element: Type) -> Result<Type, String> {
+        // Supported integer iterators use the dedicated slice protocol.
+        if element.is_integer() {
+            return Err(unsupported(&format!(
+                "type {constructor} over an integer slice"
+            )));
+        }
         if !matches!(
             element,
             Type::Parameter { .. } | Type::Enum { .. } | Type::Box { .. } | Type::Vec { .. }
@@ -42,7 +48,7 @@ impl Adapter<'_> {
             || *d != a::Disambiguator::ZERO
             || !matches!(
                 method.as_str(),
-                "deref" | "deref_mut" | "iter" | "iter_mut" | "next"
+                "deref" | "deref_mut" | "iter" | "iter_mut" | "into_iter" | "next"
             )
         {
             return Ok(None);
@@ -50,8 +56,15 @@ impl Adapter<'_> {
         let Some(element) = pointer.generics.types.iter().next() else {
             return Ok(None);
         };
-        let element = self.type_argument(element)?;
-        if element.is_integer() {
+        let element = if method == "into_iter" {
+            let Some((_, inner)) = self.borrowed_iterator(element) else {
+                return Ok(None);
+            };
+            self.type_argument(inner)?
+        } else {
+            self.type_argument(element)?
+        };
+        if element.is_integer() && !matches!(method.as_str(), "deref" | "deref_mut") {
             return Ok(None);
         }
         let input = self.ty(arg.ty())?;
@@ -96,11 +109,33 @@ impl Adapter<'_> {
                         "deref",
                         if *mutable { "DerefMut" } else { "Deref" },
                     ])
-                    || !handle(&output, if *mutable { "SliceMut" } else { "SliceRef" })
+                    || !(handle(&output, if *mutable { "SliceMut" } else { "SliceRef" })
+                        || output.as_slice_ref() == Some((&element, *mutable)))
                 {
                     return Err(refused());
                 }
                 ("Vec", "v")
+            }
+            ("into_iter", Type::Borrowed { .. }) => {
+                if pointer.generics.types.len() != 1
+                    || !matches!(arg, a::Operand::Move(_))
+                    || !trait_is(&["core", "iter", "traits", "collect", "IntoIterator"])
+                    || !matches!(callee.signature.inputs.as_slice(), [ty] if protocol::variable(ty))
+                    || !protocol::variable(&callee.signature.output)
+                    || self.ty(&pointer.generics.types[0])? != input
+                    || input != output
+                    || !(handle(&input, "Iter") || handle(&input, "IterMut"))
+                {
+                    return Err(refused());
+                }
+                (
+                    if handle(&input, "IterMut") {
+                        "IterMut"
+                    } else {
+                        "Iter"
+                    },
+                    "it",
+                )
             }
             ("iter" | "iter_mut", Type::Borrowed { .. }) => {
                 let mutable = method == "iter_mut";

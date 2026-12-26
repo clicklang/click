@@ -11349,6 +11349,74 @@ fn recorded_pointer_call_results_scale_and_follow_replacement() {
 }
 
 #[test]
+fn recorded_completion_results_survive_replacement_and_branching() {
+    use crate::kernel::{Address, ProgramType, Variable};
+    let pointer = |index: usize| {
+        ProgramValue::typed_pointer(
+            Address::symbolic(Variable(730_000 + index as u64)),
+            ProgramType::Void.ptr(),
+        )
+    };
+    let status = || RetainedProgramValue::from(t::int32_literal_value(0));
+    let address = Address::symbolic(Variable(730_000));
+    for size in [1usize, 16, 256, 1024] {
+        let mut points = RecordedStates::new();
+        for i in 0..size {
+            points.record_call_transition_result(i, status(), Some(pointer(i).into()));
+        }
+        let expected =
+            CodeRegionRef::Path(vec![SourcePathStep::Region(0), SourcePathStep::Completion]);
+        let branch = points.clone();
+        let (((), work), indexed) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                let named = points.call_result_naming_pointer(&address).unwrap();
+                assert_eq!(named, expected);
+                assert_eq!(
+                    points.region_result_value(&named).unwrap(),
+                    pointer(0).into()
+                );
+                assert_eq!(
+                    points
+                        .region_result_value(&CodeRegionRef::Region(0))
+                        .unwrap(),
+                    status()
+                );
+                // A second worker returned the same address. Only this
+                // occurrence still names it after a new pass replaces #0.
+                points.record_call_transition_result(size, status(), Some(pointer(0).into()));
+                points.record_call_result(0, Some(t::int32_literal_value(0)));
+                assert!(points.region_result_value(&named).is_err());
+                assert_eq!(
+                    points.call_result_naming_pointer(&address),
+                    Some(CodeRegionRef::Path(vec![
+                        SourcePathStep::Region(size),
+                        SourcePathStep::Completion
+                    ]))
+                );
+                points.record_call_result(size, None);
+                assert!(points.call_result_naming_pointer(&address).is_none());
+            })
+        });
+        assert_eq!(branch.call_result_naming_pointer(&address), Some(expected));
+        let height = (usize::BITS - size.leading_zeros()) as usize;
+        assert!(work <= 16, "{size}: {work} non-index work");
+        assert!(indexed <= 48 * height + 64, "{size}: {indexed} index work");
+
+        // The two arms share every other recorded call. Intersecting the
+        // snapshots visits the changed paths and retains their common status.
+        let (common, merge) = crate::persistent::measure_persistent_work(|| {
+            branch.call_results.intersection(&points.call_results)
+        });
+        assert_eq!(common.get(&0), Some(&status()));
+        assert!(common.completion(0).is_none());
+        if size > 1 {
+            assert_eq!(common.completion(size - 1), Some(&pointer(size - 1).into()));
+        }
+        assert!(merge <= 24 * height + 32, "{size}: {merge} merge work");
+    }
+}
+
+#[test]
 fn recorded_call_results_scale_and_replace_execution_occurrences() {
     for size in [16usize, 64, 256, 1024] {
         let mut retained_states = RecordedStates::new();

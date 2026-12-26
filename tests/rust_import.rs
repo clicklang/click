@@ -4631,6 +4631,69 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: returned optional element loans and bounds"]
+fn charon_optional_vector_loans_keep_bounds_and_backing() {
+    let source = include_str!("../design/charon-trial/optional-loans/slots.click");
+    let p = Project::from_fixture("design/charon-trial/optional-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after) in [
+        (
+            "occupied",
+            "v.len() <= i implies result == false",
+            "v.len() <= i implies result == true",
+        ),
+        (
+            "take",
+            "old(v.len()) <= i implies *v == old(*v)",
+            "old(v.len()) <= i implies *v != old(*v)",
+        ),
+        ("lookup", "ensures", "views *v; ensures"),
+        ("lookup_mut", "ensures", "owns *v; ensures"),
+    ] {
+        let head = format!("fn slots::{function}<");
+        let start = source.find(&head).unwrap();
+        let mut changed = source.to_string();
+        let at = start + source[start..].find(before).unwrap();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("an incorrect result or missing backing must not verify");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function}: {}",
+            error.report()
+        );
+    }
+
+    // Integer slices use the native wide reference representation.
+    assert_native_boundary_proof(
+        "pub fn lookup(v: &Vec<u32>, i: usize) -> Option<&u32> { v.get(i) }",
+        r#"import click::rust::vec;
+           verifying "borrow.rs";
+           fn lookup(v: &Vec<u32>, i: usize) -> Option<&u32> {
+               ensures (match result { Option::None => true, Option::Some(p) => false })
+                   implies v.len() <= i;
+           } by { step_until(function.exit); }"#,
+    );
+
+    let ambiguous = Project::new(
+        "pub fn bad(v: &Vec<Option<Box<u32>>>, flag: bool) -> Option<&Option<Box<u32>>> {
+            if flag { v.first() } else { v.last() }
+        }",
+    );
+    let error = ambiguous.refresh().unwrap_err();
+    assert!(
+        error.contains("one forwarded optional element loan"),
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: borrowed generic iterator values and their element loans"]
 fn charon_iterator_loans_outlive_the_cursor_and_require_backing() {
     let source = include_str!("../design/charon-trial/iterator-loans/slots.click");
@@ -4640,7 +4703,13 @@ fn charon_iterator_loans_outlive_the_cursor_and_require_backing() {
     ProgramVerificationSession::new_program_prepared(source, &prepared)
         .unwrap_or_else(|error| panic!("{}", error.report()));
 
-    for (name, authority) in [("shared", "views *v;"), ("exclusive", "owns *v;")] {
+    for (name, authority) in [
+        ("shared", "views *v;"),
+        ("exclusive", "owns *v;"),
+        // A verified wrapper forwards these same obligations to its caller.
+        ("occupied", "views *v;"),
+        ("exchange", "owns *v;"),
+    ] {
         let head = format!("fn loans::{name}<");
         let start = source.find(&head).unwrap();
         let at = start + source[start..].find('{').unwrap() + 1;
@@ -4657,6 +4726,28 @@ fn charon_iterator_loans_outlive_the_cursor_and_require_backing() {
         );
         assert!(report.contains("Vec"), "{report}");
     }
+
+    // An exhausted cursor cannot yield a second element. Check a false
+    // claim independently of the positive two-call proof.
+    let wrong = source.replacen("ensures result == true;", "ensures result == false;", 1);
+    let error = verify_rust_proof_after(&wrong, &prepared, "fn loans::shared_one<")
+        .expect_err("a second successful next on a singleton must not verify");
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{}",
+        error.report()
+    );
+
+    // Rust permits the choice, but the caller has no unique backing
+    // receiver to capture for a conditional return.
+    let choice = Project::new(
+        "pub fn choose<'a>(a: &'a Vec<Option<Box<u32>>>, b: &'a Vec<Option<Box<u32>>>, flag: bool) -> std::slice::Iter<'a, Option<Box<u32>>> {
+            if flag { a.iter() } else { b.iter() }
+        }",
+    );
+    let error = choice.refresh().unwrap_err();
+    assert!(error.contains("must forward a single loan"), "{error}");
 
     let escaping = Project::new(
         "pub fn escape(v: &mut Vec<Option<Box<u32>>>) -> Option<&mut Option<Box<u32>>> { v.iter_mut().next() }",

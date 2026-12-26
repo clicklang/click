@@ -227,22 +227,33 @@ pub(super) fn execute_program_call_paths(
         budget.check_path_width(paths.len())?;
         return Ok(paths);
     }
-    if let Some(operation) = execution_context
-        .environment
-        .thread_runtime
-        .as_ref()
-        .and_then(|binding| binding.thread_operation(function_name))
-    {
-        return super::pthread::execute_paths(
-            operation,
-            function_name,
-            state,
-            result_call,
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
+    let environment = execution_context.environment;
+    if let Some(runtime) = environment.thread_runtime.as_ref() {
+        // A checked forwarding body has the same effect as the selected
+        // declaration, with its own public binders and call arguments.
+        let declaration = runtime
+            .thread_operation(function_name)
+            .map(|op| (op, runtime.interface(function_name)))
+            .or_else(|| {
+                let function = &environment
+                    .get_verified_function_rule(function_name)?
+                    .function;
+                let forward = function.forwarded_invocation.as_ref()?;
+                Some((forward.operation, Some(function.contract_interface())))
+            });
+        if let Some((operation, interface)) = declaration {
+            return super::pthread::execute_paths(
+                operation,
+                interface,
+                function_name,
+                state,
+                result_call,
+                arguments,
+                assumptions,
+                environment,
+                budget,
+            );
+        }
     }
     if !matches!(
         state.locals.object_type(function_name),
@@ -409,7 +420,7 @@ fn call_statement_paths(
                 FunctionOutcome::Return { value, .. }
                     if value.program_type() != ProgramType::Void =>
                 {
-                    Some(value.clone())
+                    Some(value.clone().into())
                 }
                 _ => None,
             },
@@ -440,7 +451,7 @@ fn indirect_call_statement_paths(paths: Vec<FunctionPath>) -> Vec<StatementExecu
                 FunctionOutcome::Return { value, .. }
                     if value.program_type() != ProgramType::Void =>
                 {
-                    Some(value.clone())
+                    Some(value.clone().into())
                 }
                 _ => None,
             },
@@ -1137,7 +1148,12 @@ fn loop_state_components_match_at_back_edge_inner(
     {
         changed.push("counted resource populations");
     }
-    if top_state.borrow_ledger != next_state.borrow_ledger {
+    let returns_authority = match (top_state.borrow_ledger(), next_state.borrow_ledger()) {
+        (Some(head), Some(next)) => next.returns_loop_authority(head),
+        (None, None) => true,
+        _ => false,
+    };
+    if !returns_authority {
         changed.push("stable-view borrow authority");
     }
     // The head keeps a pointer local's subobject only if every back edge
@@ -1180,7 +1196,11 @@ fn loop_state_components_match_at_back_edge_inner(
     if top_state.borrow_participant != next_state.borrow_participant {
         changed.push("stable-view borrow participant");
     }
-    if top_state.borrow_bindings() != next_state.borrow_bindings() {
+    if !next_state.borrow_bindings().returns_loop_bindings(
+        &top_state.borrow_bindings(),
+        top_state,
+        next_state,
+    ) {
         changed.push("stable-view occurrence bindings");
     }
     // Joining a thread consumes its completion right, so a pass that joins

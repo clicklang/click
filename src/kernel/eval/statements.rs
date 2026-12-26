@@ -5750,9 +5750,10 @@ fn execute_execution_statement_leaf_paths(
                 )?
             };
             for path in &mut paths {
-                let Some(retained_value) = path.call_result.as_ref() else {
+                let Some(returned) = path.call_result.as_ref() else {
                     continue;
                 };
+                let retained_value = &returned.value;
                 // The result has the callee's declared type, as it would
                 // assigned to a local of that type.
                 let value = match result_type {

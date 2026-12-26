@@ -2328,6 +2328,23 @@ void check(struct link* node, struct sized* other) {
     }
 
     #[test]
+    fn a_collected_worker_pointer_round_trips_through_the_join() {
+        let records = round_trip_records(
+            "worker_empty_input.md",
+            include_str!("../../../mdtests/worker_empty_input.md"),
+        );
+        assert!(
+            records.iter().any(|fields| {
+                fields[0] == "same"
+                    && fields[1] == "fact"
+                    && fields[2] == "condition:PointerEqual"
+                    && fields[7].contains("call(pthread_join, 0).completion.result")
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn displaced_match_payload_and_local_byte_view_round_trip() {
         for (name, text, needle) in [
             (

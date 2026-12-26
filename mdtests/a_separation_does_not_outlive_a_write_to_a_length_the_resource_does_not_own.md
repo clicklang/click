@@ -25,5 +25,5 @@ int32 f(int32* n, int32* d, int32* slot) {
 ```
 
 ```expect
-fail: could not establish `separate(part(n, d), memory(slot[0..1]))`
+fail: the contract's `views` clause overlaps its own `owns` clause
 ```
