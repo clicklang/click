@@ -85,12 +85,15 @@ None.
 
 ## Testing
 
-The full gate has not finished on this version.
+On master `d2345f4857`:
+
+- With the last commit: 11,199 unit tests with the gate feature, with Charon and the C++ exporter present, all mdtests and the example projects pass, and Clippy is clean.
+- Without the last commit: the same checks pass, with 11,196 unit tests.
 
 - Fact-stability audit: no new failures. Raise-lower audit: 7 new `differs` lines, all in four must-fail tests (`a_separation_does_not_hold_in_an_open_resource_a_loop_writes`, `a_separation_does_not_outlive_a_write_in_an_open_resource` and its C++ twin, `a_separation_does_not_outlive_a_write_to_an_open_local`). They are goals these tests expect to be refused.
 - Generated programs, compared with master `758d79d459`: 0 of 690 false ones accepted, where master accepts 343 (24 of the 690 are also refused with the claim left out, so they show nothing). Of 4,077 true ones, 710 that master refuses now verify and 156 that it accepts are now refused: 77 `separate` and 77 `contains` claims about both of two swapped buffers, and 2 of the named-child shape.
 - Repeated openings: 0 of 250 false programs accepted (master accepts all 162 of those compared with it), and all 218 true ones verify.
-- Three independent sets, run on the version before the last fix for repeated openings, accepted no false claim either.
+- Three independent sets, run on an earlier version, before the fix for repeated openings and the fact about a grown resource, accepted no false claim either.
 - Nightly tests were not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
