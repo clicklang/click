@@ -83,3 +83,38 @@ fn click_resource_instances_grow_with_written_uses() {
         }
     }
 }
+
+/// The C sidecar goes through the ordinary item parser, including symbolic
+/// layout operands. A second spelling of int32 must reuse its instance.
+#[test]
+fn c_resource_layouts_scale_with_declarations_and_uses() {
+    use std::fmt::Write;
+    for count in [16, 64, 256] {
+        let mut source = String::from(
+            "verifying \"slots.c\"; resource block<T>(p: T*) {
+                owns allocation(p, sizeof(T)); owns *p;
+                fact sizeof(T) >= alignof(T);
+            }",
+        );
+        for i in 0..count {
+            write!(
+                source,
+                "abstract resource unused{i}<T>(p: T*);
+                 contract void Use{i}(int32* p, int32* q) {{
+                    owns block<int>(p); views block<int32>(q);
+                 }}"
+            )
+            .unwrap();
+        }
+        let mut parser = Parser::new(&source).unwrap();
+        let length = parser.tokens.len();
+        let (file, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.parse_file_items(&[]).unwrap()
+        });
+        assert_eq!(file.resource_definitions().len(), count + 2);
+        assert!(
+            (length..=64 * length).contains(&work),
+            "n={count}, work={work}"
+        );
+    }
+}
