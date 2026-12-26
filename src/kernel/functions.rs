@@ -15528,6 +15528,9 @@ fn initialize_produced_memory(
                     memory = memory.without_uninitialized_object(&object);
                 }
             }
+            if segment.value_runs().is_none() {
+                memory = memory.with_whole_value_written(&start, range);
+            }
             if let Some(padding) = segment.padding() {
                 memory = memory.with_object_padding(&start, None, padding);
             }
