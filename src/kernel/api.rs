@@ -4693,24 +4693,25 @@ pub fn execution_state_with_borrowed_contract_inputs(
         .map_err(|e| e.diagnostic(BorrowRefusalOperation::Entry))?;
     // Bind names only after primitive inputs have generative initialization
     // and acquisition identities. A name cannot manufacture its authority.
-    if function
+    let mut protocols = function
         .resource_requires()
         .iter()
-        .any(|spec| spec.mutex_authority_binding().is_some())
-    {
+        .filter_map(|spec| {
+            let (identity, _) = spec.authority_binding()?;
+            (spec.family() != super::ResourceFamily::Memory).then_some((identity, spec))
+        })
+        .peekable();
+    if protocols.peek().is_some() {
         let entry =
             program_function_entry_state(&rooted, function, arguments).ok_or_else(|| {
                 BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
             })?;
         let mut budget = ExecutionBudget::beside_live_state();
-        for spec in function.resource_requires() {
-            let Some((identity, _)) = spec.mutex_authority_binding() else {
-                continue;
-            };
+        for (identity, spec) in protocols {
             let fact = super::functions::evaluate_function_resource_spec_with_entry(
                 &entry,
                 &entry,
-                &spec.without_mutex_authority_binding(),
+                &spec.without_authority_binding(),
                 assumptions,
                 &mut budget,
             )
@@ -4718,11 +4719,9 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 ContractEntryRefusal::from_limit("could not evaluate a mutex input", limit)
                     .into_runtime_error()
             })??;
-            rooted = rooted
-                .bind_named_mutex_authority(identity, &fact)
-                .map_err(|_| {
-                    BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
-                })?;
+            rooted = rooted.bind_named_authority(identity, &fact).map_err(|_| {
+                BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
+            })?;
         }
     }
     if let Some(contract) =

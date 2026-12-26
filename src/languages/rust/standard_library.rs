@@ -49,6 +49,7 @@ const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["Vec", "with_capacity"], CORE_LIBRARY),
     (&["Vec", "push"], CORE_LIBRARY),
     (&["Vec", "pop"], CORE_LIBRARY),
+    (&["Vec", "remove"], CORE_LIBRARY),
     (&["Vec", "len"], CORE_LIBRARY),
     (&["Vec", "index"], INDEX_LIBRARY),
     (&["Vec", "index", "on_expiry"], INDEX_LIBRARY),

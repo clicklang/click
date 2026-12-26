@@ -2317,6 +2317,29 @@ fn symbolic_ownership_boundary_refusal_goal_pastes_back_as_a_have() {
 }
 
 #[test]
+fn a_refused_returns_goal_states_the_same_fact_after_the_accepted_call() {
+    let (source, sources) =
+        mdtest_sources("mdtests/a_call_refused_at_its_return_names_the_cell_the_callee_left.md");
+    let sources = crate::source::source_refs(&sources);
+    let error = verify_c_sources(&source, &sources)
+        .map_err(|error| error.report())
+        .expect_err("the callee promises nothing about the length it leaves");
+    let goal = error
+        .split_once("pending goal: ")
+        .and_then(|(_, rest)| rest.lines().next())
+        .unwrap_or_else(|| panic!("the refusal names its pending goal:\n{error}"));
+    let clause = "extern void resize(int32 *n, int32 *d) {\n    owns cells(n, d);\n";
+    let call = "    step();\n";
+    assert!(source.contains(clause) && source.contains(call), "{source}");
+    let accepted = source
+        .replace(clause, &format!("{clause}    ensures *n == 0;\n"))
+        .replacen(call, &format!("{call}    have {goal} by close();\n"), 1);
+    verify_c_sources(&accepted, &sources)
+        .map_err(|error| error.report())
+        .unwrap_or_else(|error| panic!("{error}\n{accepted}"));
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn symbolic_return_boundary_expands_and_replays_its_explicit_frame_proof() {
@@ -33204,6 +33227,12 @@ fn expansions_around_byte_copies_replay() {
              step(memmove, { before: 0u64, after: 8u64 }); }",
             "as (struct pair *)) as (const uint8 *))",
         ),
+        (
+            "void f(int *a) { memmove(a, a + 1, sizeof(int)); }",
+            "void f(int32* a) { owns a[0..2]; ensures true; } \
+             by { step(memmove, { before: 4u64, after: 0u64 }); }",
+            "requires defined(((((a + 1) as Pointer) as (const uint8 *)) + 4u64))",
+        ),
     ] {
         let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");
         let c = format!("#include <string.h>\n{c}");
@@ -33250,5 +33279,34 @@ fn byte_copies_from_typed_places_round_trip() {
             copies.iter().all(|record| record.starts_with("same\t")),
             "{c}: {copies:#?}"
         );
+    }
+}
+
+#[test]
+fn named_projected_transfers_replay_without_search() {
+    for (fixture, claim, calls) in [
+        (
+            "type_of_lifecycle",
+            "reset",
+            ["state: prior", "state: replacement"],
+        ),
+        (
+            "type_of_abstract_forwarder",
+            "inc",
+            ["data: current", "deposit: next"],
+        ),
+    ] {
+        let (source, files) = mdtest_sources(&format!("mdtests/{fixture}.md"));
+        let files = crate::source::source_refs(&files);
+        let expanded = expand_function_proof_source(&source, &files, claim)
+            .unwrap_or_else(|e| panic!("{fixture}: {}", e.report()));
+        for binding in calls {
+            assert!(
+                expanded.contains(binding),
+                "missing {binding} in {expanded}"
+            );
+        }
+        without_implicit_solve(|| verify_c_sources(&expanded, &files))
+            .unwrap_or_else(|e| panic!("{fixture}: {}\n{expanded}", e.report()));
     }
 }
