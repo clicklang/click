@@ -38,12 +38,12 @@ the related scaling tests have been run on it, not the full checks.
 
 ## Complete series
 
-For master `1682ba26c5`, replacing every patch above and
+For master `1a66d52592`, replacing every patch above and
 `../shape-a/prototype.patch`:
 
-1. `series-on-master-1682ba26c5.patch`: eight commits; tree
-   `c8b1694b6d`. Closes rows 313, 346 and 348.
-2. `contains-chain-on-top.patch`: one optional commit on top, tree `de1196f347`.
+1. `series-on-master-1a66d52592.patch`: nine commits; tree
+   `7d4a730202`. Closes rows 313, 346 and 348.
+2. `contains-chain-on-top.patch`: one optional commit on top, tree `bba36e7148`.
    It keeps `contains` claims about a resource that is opened and folded again.
 
 The struct fix is not in it: master has it from #7990. `pr-text.md` has the pull
@@ -61,3 +61,6 @@ resource grew: `BAD` ones leave out a part and must be refused. `guard_1_ok` is
 refused, because no fact is given for a body with a `forall` clause.
 
 `branch-arm/gen.py`: lane 20's loss, a resource written in one arm of a `branch`.
+
+`lost-claims/`: the true claims lane 20 found lost on code that swaps and grows
+buffers, sorted by cause, each with a repair that verifies.

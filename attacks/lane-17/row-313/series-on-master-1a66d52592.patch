@@ -1,7 +1,7 @@
-From 3002dea46a237243ea418ef1117ae32b83cdda96 Mon Sep 17 00:00:00 2001
+From a59bc2677e83f315d5886c7b10285f717113b622 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 06:56:58 +0000
-Subject: [PATCH 1/8] Name the state a separation of a resource with fields
+Subject: [PATCH 1/9] Name the state a separation of a resource with fields
  describes it in
 
 A `separate` or `contains` fact about a resource with fields did not say
@@ -278,7 +278,7 @@ index c3abe98b5b..0d1ca5366a 100644
              });
          }
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index c9cadf6266..f48cff6fc0 100644
+index 5f15d9f877..40047be651 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
 @@ -408,7 +408,7 @@ mod memory_blocks;
@@ -427,10 +427,10 @@ index 102811e193..1eb8752663 100644
              && let Some(moment) = record.first_state(resource)
          {
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 77b261ec6e..082785c93a 100644
+index 585a05555f..5a9bda50d5 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
-@@ -11972,6 +11972,7 @@ fn exact_resources_proven_equal(
+@@ -12037,6 +12037,7 @@ fn exact_resources_proven_equal(
                  && left.name == right.name
                  && left.schema == right.schema
                  && left.resource_arguments == right.resource_arguments
@@ -689,10 +689,10 @@ index 85d7c2fd24..5900b3e643 100644
 2.43.0
 
 
-From d4fd95c9239a0c01b2c8e9bd309a2062cda319a7 Mon Sep 17 00:00:00 2001
+From 2fd89d2c8e26c86dd0acdd60634ea15bbec35dd4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 07:38:40 +0000
-Subject: [PATCH 2/8] Restart a resource's stretch when a with scope closes
+Subject: [PATCH 2/9] Restart a resource's stretch when a with scope closes
  over a write
 
 `with` on a resource without fields leaves it listed in the state beside its
@@ -1388,10 +1388,10 @@ index cd89f0d730..fecf56e132 100644
          {
              return false;
 diff --git a/src/kernel/eval/statements.rs b/src/kernel/eval/statements.rs
-index b577f5fd5b..795eb5c26b 100644
+index 9a120cc3cb..82588b479d 100644
 --- a/src/kernel/eval/statements.rs
 +++ b/src/kernel/eval/statements.rs
-@@ -2160,7 +2160,7 @@ fn current_store_owner(
+@@ -2172,7 +2172,7 @@ fn current_store_owner(
      assumptions: &PureFactContext,
  ) -> Option<ResourceContext> {
      state
@@ -1401,10 +1401,10 @@ index b577f5fd5b..795eb5c26b 100644
          .into_iter()
          .find_map(|fact| match fact {
 diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
-index b1ae67dc90..dce8b7e604 100644
+index ce094794ed..0e24d426ca 100644
 --- a/src/kernel/functions.rs
 +++ b/src/kernel/functions.rs
-@@ -7353,7 +7353,7 @@ fn prepare_verified_function_call<'a>(
+@@ -7357,7 +7357,7 @@ fn prepare_verified_function_call<'a>(
              });
          if original_flat_partition {
              facts.push(ExecutionPureFact::new(Proposition::ResourceComposition(
@@ -1413,7 +1413,7 @@ index b1ae67dc90..dce8b7e604 100644
              )));
          }
      }
-@@ -18709,7 +18709,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18741,7 +18741,10 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          // composition alone cannot express separation from the outer frame.
          // Publish only after lowering the body: temporary body assumptions
          // must not prepare indexes over the unrelated caller frame.
@@ -1557,10 +1557,10 @@ index 4dfa852148..6cc50ec336 100644
  
      /// The owners in `resources` that may keep a cell across another
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index f48cff6fc0..d5bee4b56e 100644
+index 40047be651..06c928dad0 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
-@@ -12929,6 +12929,10 @@ struct PastHoldings {
+@@ -12941,6 +12941,10 @@ struct PastHoldings {
      /// What the function held as its body started, where a clause of known
      /// length left memory unwritten. Two entries held then are apart for good.
      held_at_entry: Option<std::sync::Arc<ResourceContext>>,
@@ -1571,7 +1571,7 @@ index f48cff6fc0..d5bee4b56e 100644
  }
  
  type UnwrittenHoldings = PersistentMap<Address, Option<std::sync::Arc<ResourceContext>>>;
-@@ -12947,6 +12951,9 @@ pub struct ResourceContext {
+@@ -12959,6 +12963,9 @@ pub struct ResourceContext {
      /// What this path held before. Like `instance_consumptions`, this is path
      /// metadata omitted from semantic equality, hashing and ordering; it
      /// never grants ownership or supplies a fact.
@@ -1581,7 +1581,7 @@ index f48cff6fc0..d5bee4b56e 100644
      past_holdings: Option<std::sync::Arc<PastHoldings>>,
      /// Derived trusted-kernel index. It never supplies ownership evidence.
      memory_equalities: std::sync::Mutex<memory_equality_index::MemoryPairings>,
-@@ -13039,6 +13046,16 @@ impl ResourceContext {
+@@ -13051,6 +13058,16 @@ impl ResourceContext {
              .insert(instance.identity(), instance.clone());
      }
  
@@ -1598,7 +1598,7 @@ index f48cff6fc0..d5bee4b56e 100644
      pub(super) fn record_instance_consumption(
          &mut self,
          identity: InstanceId,
-@@ -13602,6 +13619,9 @@ impl std::fmt::Debug for ResourceContext {
+@@ -13614,6 +13631,9 @@ impl std::fmt::Debug for ResourceContext {
  
  impl PartialEq for ResourceContext {
      fn eq(&self, other: &Self) -> bool {
@@ -1608,7 +1608,7 @@ index f48cff6fc0..d5bee4b56e 100644
          if std::sync::Arc::ptr_eq(&self.storage, &other.storage)
              && std::sync::Arc::ptr_eq(&self.borrow_dependencies, &other.borrow_dependencies)
          {
-@@ -13664,7 +13684,7 @@ impl Ord for ResourceContext {
+@@ -13676,7 +13696,7 @@ impl Ord for ResourceContext {
          if std::sync::Arc::ptr_eq(&self.storage, &other.storage)
              && std::sync::Arc::ptr_eq(&self.borrow_dependencies, &other.borrow_dependencies)
          {
@@ -1617,7 +1617,7 @@ index f48cff6fc0..d5bee4b56e 100644
          }
          let key = |context: &Self| {
              let index = &context.storage.index;
-@@ -13692,6 +13712,7 @@ impl ResourceContext {
+@@ -13704,6 +13724,7 @@ impl ResourceContext {
              .then_with(|| compare_support_graph(self, other))
              .then_with(|| compare_cached_expansions(self, other))
              .then_with(|| compare_borrow_dependencies(self, other))
@@ -1873,7 +1873,7 @@ index 1eb8752663..bbf587ab38 100644
          body.held_since = Some(Arc::new(inside));
      }
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 082785c93a..42ea62aec2 100644
+index 5a9bda50d5..8f1b5602d5 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
 @@ -2179,6 +2179,49 @@ impl ResourceContext {
@@ -2213,7 +2213,7 @@ index d69a4c9839..a2709c48c0 100644
              );
              self.state
 diff --git a/src/surface/proof/resources.rs b/src/surface/proof/resources.rs
-index 96eadd4049..f219a05f0d 100644
+index c76619b87e..77458c5d38 100644
 --- a/src/surface/proof/resources.rs
 +++ b/src/surface/proof/resources.rs
 @@ -1133,7 +1133,7 @@ fn append_state_resource_context_observable_facts_with_store<F: ResourcePureFact
@@ -2225,7 +2225,7 @@ index 96eadd4049..f219a05f0d 100644
          .observable_facts_assuming_valid(available_pure_facts.assumptions())
      {
          available_pure_facts.insert(fact);
-@@ -3494,8 +3494,6 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
+@@ -3500,8 +3500,6 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
          &state,
      );
  
@@ -2234,7 +2234,7 @@ index 96eadd4049..f219a05f0d 100644
      // `unfold` changes the proof representation of the final visible unit;
      // it does not itself perform the function contract's logical consumption.
      // Keep the population identity/count so execution certification and the
-@@ -3505,6 +3503,9 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
+@@ -3511,6 +3509,9 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
              .open_population_body(population_name, population_arguments)
              .map_err(ClickError::new)?;
      }
@@ -2248,10 +2248,10 @@ index 96eadd4049..f219a05f0d 100644
 2.43.0
 
 
-From 417818acaedb1cf9bf7c340adca54cb68be9ae66 Mon Sep 17 00:00:00 2001
+From 2126e107803e946310c9dcb1685da69059adf5ac Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 08:45:03 +0000
-Subject: [PATCH 3/8] Keep a separation of a held list across writes to other
+Subject: [PATCH 3/9] Keep a separation of a held list across writes to other
  cells
 
 A resource keeps the separations it had while it is held folded only if its
@@ -2739,10 +2739,10 @@ index 0000000000..9af07ff7b1
 2.43.0
 
 
-From d45eec5bbdcd8db6bb8b684db7c089024f4fc5f8 Mon Sep 17 00:00:00 2001
+From 8351d73f0d850f8345a3b22380c51ef07e7adc1e Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 18:38:06 +0000
-Subject: [PATCH 4/8] Read a separation of two owners from the state its claim
+Subject: [PATCH 4/9] Read a separation of two owners from the state its claim
  names
 
 A `separate` claim can describe a resource at an earlier point, such as
@@ -3053,10 +3053,10 @@ index a2709c48c0..cf6e29aede 100644
 2.43.0
 
 
-From 2415a704ccc1028bdd6f001b9fb2f32c2545a574 Mon Sep 17 00:00:00 2001
+From a3b9db52495861b357ecf3a9e6b25d457cbc94ab Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 19:45:12 +0000
-Subject: [PATCH 5/8] Keep a separation when an opened resource gives back the
+Subject: [PATCH 5/9] Keep a separation when an opened resource gives back the
  bytes it exposed
 
 A write made while a resource was open ended its `separate` and `contains`
@@ -3322,10 +3322,10 @@ index 0000000000..e1bec6b3f9
 +pass
 +```
 diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
-index dce8b7e604..e4374ad18a 100644
+index 0e24d426ca..0f3cafbd79 100644
 --- a/src/kernel/functions.rs
 +++ b/src/kernel/functions.rs
-@@ -18715,7 +18715,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18747,7 +18747,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          );
      }
      let mut seen = BTreeSet::new();
@@ -3334,7 +3334,7 @@ index dce8b7e604..e4374ad18a 100644
          // These are consequences of the held instance, already justified by
          // this exchange. Deduplicate only the produced batch; ordinary fact
          // admission handles facts already held by the caller. Asking whether
-@@ -18886,6 +18886,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
+@@ -18918,6 +18918,28 @@ fn rewrite_resource_instance_selecting_children_unspelled(
          );
          next.keep_memory_of(&named);
      }
@@ -3463,7 +3463,7 @@ index 7b6750ccf8..628cb87d3f 100644
  pub use functions::{
      borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index d5bee4b56e..a921aacb60 100644
+index 06c928dad0..108758af0c 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
 @@ -407,6 +407,7 @@ pub(in crate::kernel) use object_padding::{
@@ -3833,7 +3833,7 @@ index 0000000000..eeb8571bd7
 +    }
 +}
 diff --git a/src/surface/proof/resources.rs b/src/surface/proof/resources.rs
-index f219a05f0d..3c19ab837a 100644
+index 77458c5d38..d18be4c54a 100644
 --- a/src/surface/proof/resources.rs
 +++ b/src/surface/proof/resources.rs
 @@ -2613,8 +2613,9 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
@@ -3864,7 +3864,7 @@ index f219a05f0d..3c19ab837a 100644
      Ok(CheckedResourceUnfold {
          witnesses: unfolded.witnesses,
          published_facts: facts.published,
-@@ -3534,6 +3545,7 @@ fn fold_composite_resources_on_outcome_with_facts(
+@@ -3540,6 +3551,7 @@ fn fold_composite_resources_on_outcome_with_facts(
  ) -> Result<FoldedOutcome, ClickError> {
      let mut selections = Vec::with_capacity(resource_folds.len());
      let mut borrow_holds = Vec::new();
@@ -3872,7 +3872,7 @@ index f219a05f0d..3c19ab837a 100644
      for resource in resource_folds {
          let definition = composite_resource_law_definition(
              resource_environment,
-@@ -4580,18 +4592,29 @@ fn fold_composite_resources_on_outcome_with_facts(
+@@ -4633,18 +4645,29 @@ fn fold_composite_resources_on_outcome_with_facts(
          // The checker must name exactly the resource whose captured arguments
          // were used for this exchange, rather than reevaluating the source
          // operand with a different state or normalization context.
@@ -3905,7 +3905,7 @@ index f219a05f0d..3c19ab837a 100644
  }
  
  pub(super) struct CheckedResourceFold {
-@@ -4603,12 +4626,14 @@ pub(super) struct CheckedResourceFold {
+@@ -4656,12 +4679,14 @@ pub(super) struct CheckedResourceFold {
      pub(super) borrow_holds: Vec<crate::kernel::CheckedBorrowTransition>,
  }
  
@@ -3922,7 +3922,7 @@ index f219a05f0d..3c19ab837a 100644
  );
  
  pub(super) struct CheckedOutcomeResourceFold {
-@@ -4672,7 +4697,7 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
+@@ -4725,7 +4750,7 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
      let mut facts = ProofResourcePureFacts::new(facts);
      // A return fold's ledger change, if any, is not presented to the kernel
      // as a hold: the return rewrite check keeps refusing it.
@@ -3931,7 +3931,7 @@ index f219a05f0d..3c19ab837a 100644
          resource_environment,
          std::slice::from_ref(resource),
          None,
-@@ -4690,6 +4715,9 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
+@@ -4743,6 +4768,9 @@ pub(super) fn fold_composite_resource_on_outcome_for_proof(
      let selected = selections
          .pop()
          .expect("one fold has one selected resource");
@@ -3941,7 +3941,7 @@ index f219a05f0d..3c19ab837a 100644
      // A scope close exposes only its restored composite's observations.
      // Unrelated resources and their observation laws are unchanged; do not
      // scan/reproject the whole outcome for each closed scope.
-@@ -4777,29 +4805,33 @@ fn fold_composite_resource_for_proof_with_closure(
+@@ -4830,29 +4858,33 @@ fn fold_composite_resource_for_proof_with_closure(
      closure: ResourceBodyClosure,
      family_reaches_population: bool,
  ) -> Result<CheckedResourceFold, ClickError> {
@@ -3995,10 +3995,10 @@ index f219a05f0d..3c19ab837a 100644
 2.43.0
 
 
-From 7ee16063b782ff12dcfcac0a23e21e25622b51a7 Mon Sep 17 00:00:00 2001
+From fb4b4350d9779ad265b4f35841659344f893af15 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 22:55:02 +0000
-Subject: [PATCH 6/8] Keep what a resource covers through loops, children and
+Subject: [PATCH 6/9] Keep what a resource covers through loops, children and
  block locals
 
 Opening a resource can rewrite memory into a view the proof reads. That
@@ -4560,10 +4560,10 @@ index 0000000000..5a4c2d7bfa
 +pass
 +```
 diff --git a/src/kernel/eval/statements.rs b/src/kernel/eval/statements.rs
-index 795eb5c26b..fb6fbc3ee8 100644
+index 82588b479d..162b942bfc 100644
 --- a/src/kernel/eval/statements.rs
 +++ b/src/kernel/eval/statements.rs
-@@ -4547,9 +4547,11 @@ pub(in crate::kernel) fn end_scope_automatic_lifetimes(
+@@ -4559,9 +4559,11 @@ pub(in crate::kernel) fn end_scope_automatic_lifetimes(
      declared: &[BindingName],
      assumptions: &PureFactContext,
  ) -> Result<ExecutionState, RuntimeError> {
@@ -4578,7 +4578,7 @@ index 795eb5c26b..fb6fbc3ee8 100644
  }
  
  /// [`end_scope_automatic_lifetimes`] as a step of the atomic region in
-@@ -4824,6 +4826,7 @@ fn continue_held_since(
+@@ -4836,6 +4838,7 @@ fn continue_held_since(
              | ProgramStatement::HeapFree { .. }
              | ProgramStatement::Call { .. }
              | ProgramStatement::CallResult { .. }
@@ -4822,10 +4822,10 @@ index 8da56ba62c..b5d69d15f2 100644
 +    }
 +}
 diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
-index fd3cc06c75..21184ac83b 100644
+index faae9bb3f4..38473943be 100644
 --- a/src/kernel/primitives/memory_state.rs
 +++ b/src/kernel/primitives/memory_state.rs
-@@ -13396,9 +13396,9 @@ impl ExecutionState {
+@@ -13425,9 +13425,9 @@ impl ExecutionState {
              self.state_at().memory.pending_steps.is_none(),
              "a proof-only view is installed at a settled point"
          );
@@ -5145,10 +5145,10 @@ index cf6e29aede..c7ef2d64e7 100644
                                  .into_iter()
                                  .chain(records.point_describing(moment).map(|(_, state)| state))
 diff --git a/src/surface/proof/resources.rs b/src/surface/proof/resources.rs
-index 3c19ab837a..c1e57c05d5 100644
+index d18be4c54a..187a0a9601 100644
 --- a/src/surface/proof/resources.rs
 +++ b/src/surface/proof/resources.rs
-@@ -4607,7 +4607,7 @@ fn fold_composite_resources_on_outcome_with_facts(
+@@ -4660,7 +4660,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                  spec_definitions,
              )?,
              current,
@@ -5207,10 +5207,10 @@ index 5900b3e643..e221687e2e 100644
 2.43.0
 
 
-From e7e91d3e9083804bbf905f94c731956fd63dfa30 Mon Sep 17 00:00:00 2001
+From b264aedfb2b896b6baf1f36cab677d6a6c4ec612 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 03:02:05 +0000
-Subject: [PATCH 7/8] Keep what a parent covers when a child is opened again
+Subject: [PATCH 7/9] Keep what a parent covers when a child is opened again
  under one name
 
 Opening a child twice in a row keeps the record of the first opening, but
@@ -5455,10 +5455,10 @@ index 1e26aced04..873f9cdfd2 100644
 2.43.0
 
 
-From 9b997e4b2395c1342be13eb83b0857cca21703fa Mon Sep 17 00:00:00 2001
+From 71d4bd46eafc5451b4919f479174bfa506196180 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 26 Dec 2026 04:47:55 +0000
-Subject: [PATCH 8/8] Say what a resource that grew is covered by
+Subject: [PATCH 8/9] Say what a resource that grew is covered by
 
 A separation proved about a vector before it grew says nothing about it
 afterwards, and nothing tied the grown vector to the parts it was folded
@@ -5666,6 +5666,508 @@ index 873f9cdfd2..bb31253907 100644
      assert_eq!(open_and_fold(4, 4, (5, 4)).2, 1);
  }
  
+-- 
+2.43.0
+
+
+From a8941a71a4b283e46e83c3a8f1b61267da574546 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 09:58:36 +0000
+Subject: [PATCH 9/9] Keep separations beside other resources, and prove each
+ from its own facts
+
+While an entry state was built, a view that listed no resources started the
+record of how long each resource has covered the same bytes. A resource held
+from the start then looked new, so an opening of it published nothing and a
+true separation was lost whenever a plain resource was held beside it. The
+record now starts from the resources the described state holds.
+
+A separation of a resource folded again was proved by collecting every
+separation there is and dropping them one at a time. A loop with 16 such
+invariants ran out of work. It is now looked up: the containment facts that
+lead to an earlier resource, and the one separation stated of that.
+
+Closing an introduction no longer spells a goal that is not universal.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...rvives_a_refold_beside_another_resource.md |  38 ++++++
+ src/kernel/assumptions.rs                     |  65 ++++++++++
+ src/kernel/assumptions/memory_reasoning.rs    |   3 +
+ src/kernel/primitives/held_since.rs           |  41 ++++++-
+ src/kernel/primitives/memory_state.rs         |   3 +-
+ src/kernel/search/proposition_search.rs       |  15 +++
+ .../explicit_separation_lookup_tests.rs       |  58 +++++++++
+ .../surface/tests/scaling_tests.rs            | 111 ++++++++++++++++++
+ src/surface/proof/proof_object/scope.rs       |  30 +++--
+ 9 files changed, 345 insertions(+), 19 deletions(-)
+ create mode 100644 mdtests/a_separation_survives_a_refold_beside_another_resource.md
+
+diff --git a/mdtests/a_separation_survives_a_refold_beside_another_resource.md b/mdtests/a_separation_survives_a_refold_beside_another_resource.md
+new file mode 100644
+index 0000000000..4df8812a95
+--- /dev/null
++++ b/mdtests/a_separation_survives_a_refold_beside_another_resource.md
+@@ -0,0 +1,38 @@
++# A separation survives a refold beside another resource
++
++`cell(u)` has nothing to do with `l`, so holding it changes nothing. What `l`
++covers is read through `n->data`, which the write leaves alone.
++
++```c filename=t.c
++struct vec { int *data; int len; int cap; };
++void f(struct vec *n, int *z, int *u) { n->len = 1; }
++```
++
++```click
++resource vec(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..4];
++    fact p->cap == cap;
++}
++resource cell(p: int32*) { owns *p; }
++
++verifying "t.c";
++
++void f(struct vec* n, int32* z, int32* u) {
++    owns l: vec(n);
++    owns cell(u);
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++} by {
++    unfold(l);
++    step();
++    fold(l);
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/assumptions.rs b/src/kernel/assumptions.rs
+index b3ad4fb6c5..b7995d558c 100644
+--- a/src/kernel/assumptions.rs
++++ b/src/kernel/assumptions.rs
+@@ -6392,6 +6392,71 @@ impl PureFactContext {
+         separations
+     }
+ 
++    /// The stated separation of `left` and `right`, or of `right` and a
++    /// resource stated to contain `left`, or the reverse, with the containment
++    /// facts that lead to it. The nearest container comes first, and each costs
++    /// one lookup of the exact fact: what else it is separate from is not read.
++    pub(in crate::kernel) fn stated_separation_premises(
++        &self,
++        left: &Resource,
++        right: &Resource,
++    ) -> Option<Vec<Proposition>> {
++        self.stated_separation_from(left, right)
++            .or_else(|| self.stated_separation_from(right, left))
++    }
++
++    fn stated_separation_from(
++        &self,
++        resource: &Resource,
++        other: &Resource,
++    ) -> Option<Vec<Proposition>> {
++        if matches!(resource, Resource::Memory(_)) {
++            return None;
++        }
++        // Each container found, with the fact that leads down from it and the
++        // place of the resource it contains.
++        let mut found: Vec<(&Resource, Option<(&Proposition, usize)>)> = vec![(resource, None)];
++        let mut seen = BTreeSet::from([resource]);
++        let mut next = 0;
++        while let Some(&(container, _)) = found.get(next) {
++            crate::instrumentation::record_deterministic_work(1);
++            let separate = |left: &Resource, right: &Resource| {
++                let fact = Proposition::ResourceSeparate {
++                    left: Box::new(left.clone()),
++                    right: Box::new(right.clone()),
++                };
++                self.contains_assumed_exact(&fact).then_some(fact)
++            };
++            if let Some(stated) = separate(container, other).or_else(|| separate(other, container))
++                && !self.resource_separation_conflicts_with_equalities(container, other)
++            {
++                let mut premises = vec![stated];
++                let mut at = next;
++                while let Some((contains, below)) = found[at].1 {
++                    premises.push(contains.clone());
++                    at = below;
++                }
++                return Some(premises);
++            }
++            for fact in self
++                .resource_containers
++                .get(container)
++                .into_iter()
++                .flat_map(crate::persistent::PersistentSet::iter)
++            {
++                crate::instrumentation::record_deterministic_work(1);
++                if let Proposition::ResourceContains { parent, .. } = fact
++                    && !matches!(**parent, Resource::Memory(_))
++                    && seen.insert(parent)
++                {
++                    found.push((parent, Some((fact, next))));
++                }
++            }
++            next += 1;
++        }
++        None
++    }
++
+     /// The `ResourceContains` facts whose parent `current` may contain by
+     /// `resource_contains_builtin`: filed under `current` itself, or for a
+     /// memory range under its base block and the blocks of the base's exact
+diff --git a/src/kernel/assumptions/memory_reasoning.rs b/src/kernel/assumptions/memory_reasoning.rs
+index fecf56e132..fe48211089 100644
+--- a/src/kernel/assumptions/memory_reasoning.rs
++++ b/src/kernel/assumptions/memory_reasoning.rs
+@@ -4186,6 +4186,9 @@ impl PureFactContext {
+             if memory_memory_query {
+                 return self.nonmemory_separation_facts.iter().any(entails);
+             }
++            if self.stated_separation_premises(left, right).is_some() {
++                return true;
++            }
+             let keyed = if matches!(left, Resource::Memory(_)) {
+                 right
+             } else {
+diff --git a/src/kernel/primitives/held_since.rs b/src/kernel/primitives/held_since.rs
+index b5d69d15f2..a2e0a27568 100644
+--- a/src/kernel/primitives/held_since.rs
++++ b/src/kernel/primitives/held_since.rs
+@@ -592,11 +592,8 @@ impl ExecutionState {
+         if source == view {
+             return;
+         }
+-        if self.live_held_since().is_none()
+-            && !self.has_staged_steps()
+-            && self.program_point_id().is_some()
+-        {
+-            self.held_since = Some(Arc::new(HeldSince::starting_at(self)));
++        if self.live_held_since().is_none() {
++            self.held_since = self.held_since_or_started();
+         }
+         if let Some(record) = &mut self.held_since
+             && record.reached.0 == *source
+@@ -605,6 +602,19 @@ impl ExecutionState {
+         }
+     }
+ 
++    /// This state's record, or one that starts here where there is none. What
++    /// it says is of the resources this state holds, so it is started before
++    /// a view of the state without them is made.
++    pub(super) fn held_since_or_started(&self) -> Option<Arc<HeldSince>> {
++        if self.live_held_since().is_some()
++            || self.has_staged_steps()
++            || self.program_point_id().is_none()
++        {
++            return self.held_since.clone();
++        }
++        Some(Arc::new(HeldSince::starting_at(self)))
++    }
++
+     /// Take the record of `other`, which holds the same resources in the same
+     /// memory.
+     pub(in crate::kernel) fn share_held_since_of(&mut self, other: &Self) {
+@@ -770,4 +780,25 @@ mod tests {
+         );
+         assert_eq!(view.description().current, state.description().current);
+     }
++
++    #[test]
++    fn a_view_made_without_the_resources_of_a_state_records_what_it_holds() {
++        let _session = crate::kernel::VerificationSession::enter();
++        let resource = Resource::Composite {
++            name: "held".into(),
++            arguments: Vec::<crate::kernel::AlgebraicValue>::new().into(),
++        };
++        let mut state = ExecutionState::new().with_memory(SymbolicMemory::new());
++        state.resources =
++            ResourceContext::new().unchecked_with_fact(ResourceFact::own(resource.clone()));
++        let named = state.memory().clone().store(
++            Address::symbolic(Variable(910_001)),
++            crate::kernel::test_terms::int32_literal_value(1),
++        );
++        let bare =
++            ExecutionState::at_state(&state).with_materialized_memory_at_current_point(named);
++        state.keep_memory_of(&bare);
++        let record = state.live_held_since().expect("the view has a record");
++        assert!(record.seen.holding_occurrence(&resource).is_some());
++    }
+ }
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 38473943be..c09bde9aec 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -13666,7 +13666,8 @@ impl ExecutionState {
+         fresh.install_memory(state.state_at().memory.clone());
+         fresh.state_at_mut().memory.pending_steps = None;
+         fresh.state_at_mut().point = point.path_link().clone();
+-        fresh.held_since = state.held_since.clone();
++        // It holds nothing itself, so a record is of what `state` holds.
++        fresh.held_since = state.held_since_or_started();
+         fresh
+     }
+ 
+diff --git a/src/kernel/search/proposition_search.rs b/src/kernel/search/proposition_search.rs
+index ce6f19336c..dc64892b64 100644
+--- a/src/kernel/search/proposition_search.rs
++++ b/src/kernel/search/proposition_search.rs
+@@ -686,6 +686,21 @@ impl super::ProofSearch<PureFactContext> {
+                 return Some((candidate, premises_id, evidence));
+             }
+         }
++        // A separation of a resource folded again follows from the one stated
++        // of what it was. Those few facts are keyed, so select them before
++        // trying every separation there is.
++        if let Proposition::ResourceSeparate { left, right } = proposition
++            && let Some(premises) = context.stated_separation_premises(left, right)
++            && (!exclude_exact_goal || !premises.contains(proposition))
++        {
++            let candidate = atomic_context_from_facts(context, &[], &premises);
++            let (evidence, premises_id) =
++                crate::kernel::SelectedFacts::for_search(&candidate, SearchPermission::new())
++                    .proves_atomic_for_derivation_with_id(proposition, extended_rules);
++            if let Some(evidence) = evidence {
++                return Some((candidate, premises_id, evidence));
++            }
++        }
+         if let Proposition::ConditionIs(condition, _) = proposition
+             && let Some(selected) =
+                 context.widened_unsigned_sum_bound_premises(condition.producer_view())
+diff --git a/src/scaling_tests/kernel/assumptions/memory_reasoning/explicit_separation_lookup_tests.rs b/src/scaling_tests/kernel/assumptions/memory_reasoning/explicit_separation_lookup_tests.rs
+index 756b6a8e1b..ba94756434 100644
+--- a/src/scaling_tests/kernel/assumptions/memory_reasoning/explicit_separation_lookup_tests.rs
++++ b/src/scaling_tests/kernel/assumptions/memory_reasoning/explicit_separation_lookup_tests.rs
+@@ -249,3 +249,61 @@ fn repeated_separation_sides_share_a_cyclic_containment_walk() {
+         );
+     }
+ }
++
++/// What a resource folded again is separate from follows from the facts about
++/// what it was. Neither the check nor the choice of premises reads what else
++/// those facts say it is separate from.
++#[test]
++fn a_refolded_resource_reads_only_the_separation_asked_for() {
++    let named = |name: &str| Resource::Composite {
++        name: name.to_string(),
++        arguments: Vec::<crate::kernel::AlgebraicValue>::new().into(),
++    };
++    let cell = |index| {
++        Resource::Memory(crate::kernel::test_terms::int32_width_range(
++            Address::symbolic(Variable(9_889_000 + index)),
++            0,
++            1,
++            4,
++        ))
++    };
++    let separate = |left: &Resource, right: &Resource| Proposition::ResourceSeparate {
++        left: Box::new(left.clone()),
++        right: Box::new(right.clone()),
++    };
++    let contains = |parent: &Resource, child: &Resource| Proposition::ResourceContains {
++        parent: Box::new(parent.clone()),
++        child: Box::new(child.clone()),
++    };
++    let works = [16u64, 64, 256].map(|size| {
++        let _session = crate::kernel::VerificationSession::enter();
++        let (first, second, last) = (named("first"), named("second"), named("last"));
++        let mut context = PureFactContext::new()
++            .assume_proposition(contains(&first, &second))
++            .assume_proposition(contains(&second, &last));
++        for index in 0..size {
++            context = context.assume_proposition(separate(&first, &cell(index)));
++        }
++        let goal = separate(&last, &cell(size / 2));
++        let (proved, checking) = crate::instrumentation::measure_deterministic_work(|| {
++            context.proves_resource_separate(&last, &cell(size / 2))
++        });
++        assert!(proved);
++        let (selected, choosing) = crate::instrumentation::measure_deterministic_work(|| {
++            crate::kernel::search::ProofSearch::atomic_derivation_premises(
++                &context, &goal, true, false,
++            )
++        });
++        let (premises, _, _) = selected.expect("the stated separation proves it");
++        assert!(premises.contains_assumed_exact(&separate(&first, &cell(size / 2))));
++        assert!(!premises.contains_assumed_exact(&separate(&first, &cell(0))));
++        assert!(!context.proves_resource_separate(&last, &cell(size)));
++        (checking, choosing)
++    });
++    assert!(
++        works.iter().all(
++            |(checking, choosing)| *checking <= works[0].0 + 16 && *choosing <= works[0].1 + 64
++        ),
++        "{works:?}"
++    );
++}
+diff --git a/src/scaling_tests/surface/tests/scaling_tests.rs b/src/scaling_tests/surface/tests/scaling_tests.rs
+index 36a49b4d90..cf6ec1a686 100644
+--- a/src/scaling_tests/surface/tests/scaling_tests.rs
++++ b/src/scaling_tests/surface/tests/scaling_tests.rs
+@@ -13920,3 +13920,114 @@ fn a_call_that_takes_a_written_parameter_range_does_not_visit_its_elements() {
+         "{samples:?}"
+     );
+ }
++
++const REFOLDED_VECTOR: &str = r#"
++resource vec(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..4];
++    fact p->cap == cap;
++}
++resource cell(p: int32*) { owns *p; }
++"#;
++
++/// The work of every tactic of a program that verifies.
++fn verified_tactic_work(c: &str, click: &str) -> usize {
++    use crate::instrumentation::{VerificationEvent, collect};
++    let (verified, events) = collect(|| verify_c_sources(click, &[("probe.c", c)]));
++    verified.unwrap_or_else(|error| panic!("{}\n{click}", error.message()));
++    events
++        .iter()
++        .map(|event| match event {
++            VerificationEvent::TacticFinished { work, .. } => *work,
++            _ => 0,
++        })
++        .sum()
++}
++
++fn pointers(count: usize, separator: &str, item: impl Fn(usize) -> String) -> String {
++    (0..count).map(item).collect::<Vec<_>>().join(separator)
++}
++
++/// A separation outlives a refold whatever else is held.
++#[test]
++fn a_refolded_separation_holds_beside_unrelated_resources() {
++    let works = [0, 1, 4, 8].map(|count| {
++        let c = format!(
++            "struct vec {{ int *data; int len; int cap; }};\nvoid probe(struct vec *n, int *z{}) {{ n->len = 1; }}\n",
++            pointers(count, "", |i| format!(", int *u{i}"))
++        );
++        let click = format!(
++            r#"{REFOLDED_VECTOR}
++verifying "probe.c";
++void probe(struct vec* n, int32* z{}) {{
++    owns l: vec(n);
++    {}
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++}} by {{
++    unfold(l);
++    step();
++    fold(l);
++    step_until(function.exit);
++    close();
++}}
++"#,
++            pointers(count, "", |i| format!(", int32* u{i}")),
++            pointers(count, " ", |i| format!("owns cell(u{i});")),
++        );
++        verified_tactic_work(&c, &click)
++    });
++    let per_resource = works[2].saturating_sub(works[1]) / 3;
++    assert!(works[3] <= works[2] + 8 * per_resource + 256, "{works:?}");
++}
++
++/// The work of a loop whose body refolds a resource, keeping `count` stated
++/// separations of it.
++fn refolding_loop_work(count: usize) -> usize {
++    let c = format!(
++        "struct vec {{ int *data; int len; int cap; }};\nvoid probe(struct vec *n, int k{}) {{\n int i = 0;\n while (i < k) {{ n->len = 1; i = i + 1; }}\n}}\n",
++        pointers(count, "", |i| format!(", int *u{i}"))
++    );
++    let each = |kind: &str| {
++        pointers(count, "\n    ", |i| {
++            format!("{kind} separate(l, memory(*u{i}));")
++        })
++    };
++    let click = format!(
++        r#"{REFOLDED_VECTOR}
++verifying "probe.c";
++void probe(struct vec* n, int32 k{}) {{
++    owns l: vec(n);
++    requires 0 <= k;
++    {}
++    ensures 0 == 0;
++}} by {{
++    step_until(loop(0).entry);
++    loop {{
++        owns l;
++        invariant 0 <= i;
++        invariant i <= k;
++        {}
++        decreases k - i;
++        maintain by {{ unfold(l); step(); fold(l); step(); close(); }}
++    }}
++    step_until(function.exit);
++    close();
++}}
++"#,
++        pointers(count, "", |i| format!(", int32* u{i}")),
++        each("requires"),
++        each("invariant"),
++    );
++    verified_tactic_work(&c, &click)
++}
++
++/// Each separation a loop keeps across a refold is proved from the few facts
++/// about its own cells. Eight add half the work of the loop without them;
++/// trying every other separation for each one adds more than three times it.
++#[test]
++fn a_loop_keeps_each_separation_across_a_refold_from_its_own_facts() {
++    let [none, eight] = [0, 8].map(refolding_loop_work);
++    assert!(eight <= 2 * none, "{eight} against {none}");
++}
+diff --git a/src/surface/proof/proof_object/scope.rs b/src/surface/proof/proof_object/scope.rs
+index bc02599cad..c1282d66a7 100644
+--- a/src/surface/proof/proof_object/scope.rs
++++ b/src/surface/proof/proof_object/scope.rs
+@@ -996,19 +996,23 @@ impl<'a> Proof<'a> {
+     /// the next head after the binder; leave any intervening lowering guard
+     /// explicit.
+     pub(in crate::surface::proof) fn opens_scoped_range(&self, introduced: &Self) -> bool {
+-        self.proposition_obligation().is_some_and(|goal| {
+-            match goal.introductions.head() {
+-                Some(crate::kernel::LoweringIntroduction::WrittenUniversal { range, .. }) => *range,
+-                // As in apply_intro, a generated have at the execution
+-                // frontier can carry the range spelling without a lowering
+-                // chain. Its scoped binder opens the guard on replay too.
+-                None => matches!(
+-                    self.goal_spelling(),
+-                    Some(SyntaxProposition::RangeAll { .. })
+-                ),
+-                _ => false,
+-            }
+-        }) && matches!(self.goal(), Some(Proposition::ForAll { .. }))
++        // Asked first: spelling a goal that is not universal is wasted.
++        matches!(self.goal(), Some(Proposition::ForAll { .. }))
++            && self.proposition_obligation().is_some_and(|goal| {
++                match goal.introductions.head() {
++                    Some(crate::kernel::LoweringIntroduction::WrittenUniversal {
++                        range, ..
++                    }) => *range,
++                    // As in apply_intro, a generated have at the execution
++                    // frontier can carry the range spelling without a lowering
++                    // chain. Its scoped binder opens the guard on replay too.
++                    None => matches!(
++                        self.goal_spelling(),
++                        Some(SyntaxProposition::RangeAll { .. })
++                    ),
++                    _ => false,
++                }
++            })
+             && introduced.proposition_obligation().is_some_and(|goal| {
+                 matches!(goal.proposition(), Proposition::Implies(_, _))
+                     && matches!(
 -- 
 2.43.0
 
