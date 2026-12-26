@@ -14352,7 +14352,7 @@ impl ResourceBindings {
         self.body
     }
 
-    /// The caller authority a authority binder names.
+    /// The caller authority that an authority binder names.
     pub fn authority(&self, binder: AuthorityId) -> Option<AuthorityId> {
         self.authorities.get(&binder).copied()
     }
@@ -14380,7 +14380,7 @@ impl ResourceBindings {
         self.instances.insert(binder, actual)
     }
 
-    /// Binds a authority binder; returns the authority it already named.
+    /// Binds an authority binder and returns the authority it already named.
     pub fn insert_authority(
         &mut self,
         binder: AuthorityId,

@@ -2885,7 +2885,11 @@ fn instantiate_dependent_transfers(
         return Ok(None);
     }
     let super::TransferSource::Payload(input) = transfer.source else {
-        return Err("a deposit requires its declaring runtime");
+        return Err(if transfer.source.is_invocation() {
+            "a completion transfer requires a checked invocation"
+        } else {
+            "a deposit requires its declaring runtime"
+        });
     };
     let bindings = &environment
         .selected_call_binders
@@ -3033,8 +3037,8 @@ fn execute_verified_function_rule(
     )
 }
 
-/// Prepare one worker summary with its ownership still withheld. Only the
-/// internal thread transition calls this; pthread declarations are not wired.
+/// Prepare one worker summary for a deferred invocation. The completion
+/// holds its outputs until the caller collects that exact invocation.
 pub(super) fn suspend_verified_worker(
     caller_state: &ExecutionState,
     rule: &VerifiedFunctionRule,
@@ -7101,13 +7105,15 @@ fn prepare_verified_function_call<'a>(
             .values
             .get(handle)
             .and_then(|v| super::threads::ThreadHandle::resolve_value(v, &path_assumptions));
-        if transfer.role != ResourceTransferRole::Borrow
-            || !matches!((selected, invocation, &caller_state.thread_ledger),
-                (Some(name), Some(handle), Some(ledger)) if ledger.names_invocation(name, handle))
-        {
+        let (ResourceTransferRole::Borrow, Some(handle), Some(ledger)) =
+            (transfer.role, invocation, &caller_state.thread_ledger)
+        else {
             return Ok(Err(resource_call_failure(
-                "the selected completion does not belong to this thread handle",
+                "no live completion right for this handle",
             )));
+        };
+        if let Err(reason) = ledger.selected_right(handle, selected) {
+            return Ok(Err(resource_call_failure(reason)));
         }
     }
     if let Some(application) = resource_application {

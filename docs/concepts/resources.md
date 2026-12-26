@@ -1387,8 +1387,7 @@ through the saved pointer because the segment's address and bounds were
 captured at entry. Its contents can change.
 
 A named storage input to mutex initialization must cover the entire mutex
-representation. The following
-destruction returns that storage for reuse. Automatic local storage uses
+representation. Destruction returns that storage for reuse. Automatic local storage uses
 its existing scope authority and takes no storage name.
 
 <!-- verified-example: mdtests/named_storage.md -->
@@ -1464,8 +1463,14 @@ order. Each step releases only the selected child's loans and postconditions.
 
 A copied handle identifies the same invocation. It grants no additional
 right. A helper can preserve that right with `owns right: completion(h)`.
-See `mdtests/completion_preserve.md` for a rejected second join and
-`mdtests/completion_across_loop.md` for a loop that keeps the right live.
+The handle selects the right even if the caller omits the map
+(`mdtests/completion_implicit.md`). If supplied, the name must match
+the handle. A callback contract cannot hide the requirement to hold the
+right (`mdtests/completion_callback.md`, `mdtests/completion_refinement.md`).
+The preserving helper cannot itself collect the worker
+(`mdtests/completion_preserve_cannot_join.md`). See `mdtests/completion_preserve.md`
+for a rejected second join and `mdtests/completion_across_loop.md` for a loop
+that keeps the right live.
 
 A forwarding helper can give its output a different name. The invocation
 in the clause binds the new handle to a direct, verified, terminating worker
@@ -1481,6 +1486,7 @@ worker's actual inputs.
 
 A collecting helper takes `consumes task: completion(h)`. The caller in
 `mdtests/completion_helpers.md` can read the worker's result after that call.
+`mdtests/completion_helper_early_read.md` rejects a read before collection.
 Both helpers must directly return the runtime call's status. They take
 only the parameters shown in that fixture. The runtime still requires
 null options, a unique joining parent and a resolved creation status before

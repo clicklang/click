@@ -1716,8 +1716,10 @@ impl FunctionContractInterface {
                         && left.pointee_constant == right.pointee_constant
                 })
             && self.resource_constructors == other.resource_constructors
+            // Refinement checks ordinary resources and mutable ranges below
+            // this boundary. It cannot erase a completion or a projection.
             && self.dependent_transfers == other.dependent_transfers
-                    && self.composite_resource_definitions == other.composite_resource_definitions
+            && self.composite_resource_definitions == other.composite_resource_definitions
     }
 
     pub(crate) fn has_same_predicate_unfoldings(&self, other: &Self) -> bool {
@@ -2029,10 +2031,10 @@ impl ProgramFunction {
         self
     }
 
-    /// An abstract exchange is proved with the permission and guard alone.
-    /// Its body cannot inspect the assertion. At a call it must forward
-    /// exactly the assertion carried by that same permission, in the same
-    /// direction as the guard.
+    /// Link a dependent clause to the checked operation that justifies it.
+    /// A completion can be kept in the caller's frame or transferred by a
+    /// forwarding body. An abstract payload travels with its guard and is
+    /// instantiated from the selected permission at the call site.
     pub fn with_dependent_transfers(
         mut self,
         transfers: &[DependentTransfer],
@@ -2042,7 +2044,7 @@ impl ProgramFunction {
             return Ok(self);
         }
         let [transfer] = transfers else {
-            return Err("a checked guard transfer has exactly one associated payload");
+            return Err("a function can declare one dependent resource transfer");
         };
         if let TransferSource::Completion { handle } = transfer.source
             && transfer.role == ResourceTransferRole::Borrow

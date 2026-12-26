@@ -238,28 +238,17 @@ fn joining_one_worker_keeps_the_current_frame_as_owners_and_aliases_grow() {
 fn joining_a_named_invocation_ignores_other_calls_of_the_same_worker() {
     // Every invocation has the same worker, argument and footprint. Only
     // the returned handle and the success binder can distinguish them.
-    let (worker, termination) = certify_worker(
-        program_function(
-            ProgramType::Int32,
-            "empty_job",
-            vec![program_parameter("p", ProgramType::Int32.ptr())],
-            program_return(crate::kernel::program_expression::int32_literal(0)),
-        )
-        .with_contract(
-            vec![],
-            vec![],
-            vec![],
-            vec![FunctionContractClaim::body_safety()],
-            true,
-        ),
-    );
+    let (worker, termination) = certify_worker(thread_reader_function());
     let assumptions = PureFactContext::new();
     let environment = ExecutionEnvironment::new();
     let mut ids = crate::kernel::ResourceBinderIds::default();
     let mut samples = Vec::new();
     for size in [1usize, 16, 256] {
         let mut budget = ExecutionBudget::new();
-        let mut context = ThreadContext::new(parent(0)).unwrap();
+        let owned = ResourceFact::own_memory(range(0, 0, 1));
+        let state =
+            parent(1).with_resource_context(ResourceContext::new().unchecked_with_fact(owned));
+        let mut context = ThreadContext::new(state).unwrap();
         let mut children = Vec::new();
         for _ in 0..=size {
             let mut pending = context

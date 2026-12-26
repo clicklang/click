@@ -143,9 +143,10 @@ address or handle slot cannot express this distinction.
 In `src/kernel/functions.rs`, `suspend_verified_worker` prepares the worker
 through ordinary verified function application. In `src/kernel/threads.rs`,
 `PreparedThreadCreate::success_as` installs the right and its optional name.
-The ledger indexes names by authority ID. `ThreadContext::join_selected`
-looks up the handle, checks the selection and removes the right and name
-together. It composes the result with the current parent.
+The ledger reserves names by authority ID. Both preserving and collecting
+calls use `ThreadLedger::selected_right` to look up the handle and check
+any explicit selection. `ThreadContext::join_selected` removes the right
+and name together. It composes the result with the current parent.
 
 A completion binds a fresh creation identity to the worker invocation,
 including termination evidence, captured arguments, outstanding loans and

@@ -57,6 +57,12 @@ impl NamedAuthorities {
         self.logical_bindings_identity == other.logical_bindings_identity
     }
 
+    /// A name stays reserved while its occurrence is lent out, even when
+    /// resolving the name in the current resource context would fail.
+    pub(super) fn contains_binder(&self, binder: AuthorityId) -> bool {
+        self.aliases.contains_key(&binder)
+    }
+
     /// Select the exact owned occurrence now, so consuming and reinserting
     /// an equal fact cannot revive a stale alias.
     pub(in crate::kernel) fn bind(
@@ -81,7 +87,12 @@ impl NamedAuthorities {
         {
             return Err(NamedAuthorityError::NotExclusiveAuthority);
         }
-        if self.aliases.contains_key(&binder) {
+        if self.contains_binder(binder)
+            || state
+                .thread_ledger
+                .as_ref()
+                .is_some_and(|ledger| ledger.has_completion_name(binder))
+        {
             return Err(NamedAuthorityError::AlreadyBound);
         }
         let (occurrence, _) = state
