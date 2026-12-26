@@ -3178,3 +3178,4 @@ generated in resource bodies. Speed not measured.
 - 15:51 (real, 12-26): 379 cJSON -34 clean; left: lane 20 + audits. Lane 1: memmove+debug-cells+loop-in-with in one build (~21 min). Row 392 new.
 - 15:55 (real, 12-26): 13 (46/95): gate 7/11,256 failed, fixed + restarted, push ~19:00 UTC; edits 4 surface tests, 1 mdtest, 1 kernel fixture (create over fresh malloc needs uninitialized body) -> tell USER with decision; also fixes wrapper over uninitialized member never unfolding (master too).
 - 15:56 (real, 12-26): 386+389 FINAL head ec1d7abe9b (167 src): loses 4 aimed; resources with fields still open (17's series, 10 false incl. one in with). Lanes 26, 20 on it.
+- 15:57 (real, 12-26): ec1d7abe9b CONFLICTS with the free commits (eval/statements.rs, heap_retirement_refusal; lane 12 resolves: keep state arg, drop .resources() in Direct projection). free commits merge on d4c5.
