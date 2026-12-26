@@ -489,6 +489,7 @@ local libc++ copy, which is not included.
 | 383 | 26 | SEVERE: after `free(p)` another pointer `q` that may equal p (nothing in the contract says so, or an `if (q != p) return` ties them) stays usable, also `b->p`, `a[i]`, a global; whole program incl. caller proves 7, gcc -O2 returns 1 | partly documented (undefined-behavior.md: untied pointer keeps ordinary meaning) | yes | `if` form: lane 29; general rule: measure options -> USER |
 | 384 | 13 | debug build crashes on a correct program: the debug check counted a cell's written/observed mark as a difference (`the runs' differing slots disagree with the logical diff`) | debug check | debug builds only | NOT A HOLE (lane 27: 0/1,435 false); tooling fix c42c1d682 local, needs user yes |
 | 385 | 20, 29 | every opening of a resource gives its hidden `let q` the same name, so `h->d == q` before and after an exchange proves old h->d == new h->d; complete proof, no extern, run returns 0 | shared hidden name | yes | OPEN: lane 7 designing fresh name per holding |
+| 386 | 12 | inside `with(R)` the open head stays listed beside its exposed body, so `have separate(cell(p), memory(*p))` closes and survives; complete proof, returns 1 where 0 is proved | proves_exact_partition_separation, proves_held_resources_separate | yes | OPEN: lane 12 fixing on plain master |
 
 ## Large findings
 
@@ -3135,3 +3136,4 @@ generated in resource bodies. Speed not measured.
 - 14:20 (real, 12-26): value-class lookup 638581d911 gate ok; lanes 26, 1 check; one existing fixture's message changes -> NEXT LIST (text in notification 91a8a5dc).
 - 14:30 (real, 12-26): memmove.patch v2 saved (keeps master's base unless negative start); 985 false 0; +20/-2 of 1,600 random; gate running; lane 26 rerun 1,265, lane 1. 385 also proves a plain int unchanged.
 - 14:31 (real, 12-26): 385 prototype (lane 7): 33/34 let files unchanged, 1 lost (a_loop_may_lend_one_of_two_hidden_blocks); name lost across calls taking R, loops declaring R or declaring nothing + writing.
+- 14:32 (real, 12-26): viewed-parent child writes: nothing false found (lane 12). Row 386 found.
