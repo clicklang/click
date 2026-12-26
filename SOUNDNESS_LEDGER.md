@@ -3300,3 +3300,4 @@ generated in resource bodies. Speed not measured.
 - 20:31 (real, 12-26): #8055 merged (383 if form; row 383 stays open for the general rule, lane 3). #8057 in CI. 372 head d733b46241 (call shape fixed), lane 19 measuring.
 - 20:32 (real, 12-26): 391 9d92e0902a: lane 20: loses 113/579 true (cell past the block held under another name), 0 new false, 137->27 of 199 false; lane 23 to fix alias + two-block form on master with #8055.
 - 20:33 (real, 12-26): 391 head 9d9bde2ffb (+170/-10, 140 code; includes two-block form; crossed with the alias message) -> likely needs user's yes for size. #8052: nothing false so far, iter_mut writes untested.
+- 20:42 (real, 12-26): 397 patch + PR text at c947af6836 (notes/row-397) on 0d0c68bf37; HOLD until lane 13 confirms rerun. 46/95: memset loss wider, has tested way round; variable-index copy loop still none.
