@@ -1,0 +1,248 @@
+diff --git a/mdtests/a_loop_in_a_with_block_that_breaks_the_resource_rejected.md b/mdtests/a_loop_in_a_with_block_that_breaks_the_resource_rejected.md
+new file mode 100644
+index 000000000..e6f3e94cb
+--- /dev/null
++++ b/mdtests/a_loop_in_a_with_block_that_breaks_the_resource_rejected.md
+@@ -0,0 +1,36 @@
++# A loop in a `with` block that breaks the resource is refused
++
++The loop leaves `p[0]` at 3, so `two(p)` cannot be restored at the end of the
++block.
++
++```c filename=fill.c
++int fill(int *p) {
++    while (1) {
++        p[0] = 3;
++        break;
++    }
++    return 0;
++}
++```
++
++```click
++verifying "fill.c";
++
++resource two(p: int32*) {
++    owns *p;
++    fact *p == 2;
++}
++
++int32 fill(int32* p) {
++    owns two(p);
++    ensures result == 0;
++} by {
++    with(two(p)) { loop { decreases 1; } }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: `fold(two(p))` requires an exact body fact
++```
+diff --git a/mdtests/a_loop_written_directly_in_a_with_block_is_checked.md b/mdtests/a_loop_written_directly_in_a_with_block_is_checked.md
+new file mode 100644
+index 000000000..415187621
+--- /dev/null
++++ b/mdtests/a_loop_written_directly_in_a_with_block_is_checked.md
+@@ -0,0 +1,76 @@
++# A loop written directly in a `with` block is checked
++
++`with(two(p)) { ... }` opens `two(p)` for its body and restores it at the end.
++A `loop` there is checked on the open resource, as it is outside the block, and
++its exit owes the fact `*p == 2` that restoring needs. It was once refused as
++an unsupported proof shape. The second function has the block in one arm of an
++`if`.
++
++```c filename=fill.c
++int fill(int *p) {
++    p[0] = 3;
++    while (1) {
++        p[0] = 2;
++        break;
++    }
++    return 0;
++}
++
++int fill_if(int *p, int n) {
++    if (n) {
++        int i = 0;
++        while (i < 5) {
++            p[0] = 2;
++            i++;
++        }
++    }
++    return 0;
++}
++```
++
++```click
++verifying "fill.c";
++
++resource two(p: int32*) {
++    owns *p;
++    fact *p == 2;
++}
++
++int32 fill(int32* p) {
++    owns two(p);
++    ensures result == 0;
++} by {
++    with(two(p)) {
++        step();
++        loop { decreases 1; }
++    }
++    step_until(function.exit);
++    close();
++}
++
++int32 fill_if(int32* p, int32 n) {
++    owns two(p);
++    ensures result == 0;
++} by {
++    branch {
++        true => {
++            step();
++            step();
++            with(two(p)) {
++                loop {
++                    decreases 5 - i;
++                    invariant 0 <= i and i <= 5;
++                    invariant *p == 2;
++                }
++            }
++        }
++        false => {}
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_return_in_a_loop_in_a_with_block_restores_the_resource_rejected.md b/mdtests/a_return_in_a_loop_in_a_with_block_restores_the_resource_rejected.md
+new file mode 100644
+index 000000000..d010201d8
+--- /dev/null
++++ b/mdtests/a_return_in_a_loop_in_a_with_block_restores_the_resource_rejected.md
+@@ -0,0 +1,39 @@
++# A `return` in a loop in a `with` block must restore the resource
++
++One path returns from the loop with `p[0]` at 3 while `two(p)` is open. The
++end of the block restores the resource only on the path that reaches it, so
++the returning path is refused.
++
++```c filename=fill.c
++int fill(int *p, int n) {
++    while (1) {
++        p[0] = 3;
++        if (n) return 1;
++        p[0] = 2;
++        break;
++    }
++    return 0;
++}
++```
++
++```click
++verifying "fill.c";
++
++resource two(p: int32*) {
++    owns *p;
++    fact *p == 2;
++}
++
++int32 fill(int32* p, int32 n) {
++    owns two(p);
++    ensures result == 0 or result == 1;
++} by {
++    with(two(p)) { loop { decreases 1; } }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: an opened resource body must be restored with fold
++```
+diff --git a/src/surface/proof/driver/execution.rs b/src/surface/proof/driver/execution.rs
+index 130dc2879..14ef32fd0 100644
+--- a/src/surface/proof/driver/execution.rs
++++ b/src/surface/proof/driver/execution.rs
+@@ -2599,6 +2599,7 @@ fn advance_execution_run<'a>(
+             let checked = advance_open_step(
+                 scope,
+                 indexed,
++                owner,
+                 expansion_capture.as_deref_mut(),
+                 proof_site,
+                 owning_source_index,
+@@ -4047,6 +4048,7 @@ fn advance_checked_branch_arms<'a>(
+ fn advance_open_step<'a>(
+     mut scope: ProofScope<'a>,
+     indexed: &IndexedTactic,
++    owner: Option<EnclosingArm<'_, 'a>>,
+     mut expansion_capture: Option<&mut ExpansionCapture>,
+     proof_site: Option<&ProofSite>,
+     owning_source_index: usize,
+@@ -4090,6 +4092,29 @@ fn advance_open_step<'a>(
+         scope = scope.join_nested_result(stepped)?;
+         return Ok(Ok(scope));
+     }
++    // A loop on the body's frontier is one checked operation, as it is
++    // outside the scope.
++    if let ProofTactic::Loop(clause) = &indexed.tactic
++        && !scope.is_at_function_exit()
++    {
++        let body = scope.body();
++        let looped = match owner {
++            Some(owner) => body.apply_frontier_local_loop_in_branch(
++                expansion_capture,
++                clause,
++                indexed.index,
++                indexed.source_index,
++                owner.record,
++            ),
++            None => body.apply_frontier_local_loop(
++                expansion_capture,
++                clause,
++                indexed.index,
++                indexed.source_index,
++            ),
++        }?;
++        return Ok(Ok(scope.join_nested_result(looped)?));
++    }
+     // Deferred tactics and proved steps are timed by their own drivers.
+     // Charge each operation checked here to its written source site,
+     // including the siblings reached after a private departure.
+diff --git a/src/surface/tests/expansion_tests.rs b/src/surface/tests/expansion_tests.rs
+index f872a1df1..f47148a59 100644
+--- a/src/surface/tests/expansion_tests.rs
++++ b/src/surface/tests/expansion_tests.rs
+@@ -679,6 +679,24 @@ fn a_finishing_match_arm_replays_at_the_return_state_join() {
+     }
+ }
+ 
++/// A `loop` written directly in a `with` body expands there, and the expanded
++/// proof still restores the resource at the end of the body.
++#[test]
++fn a_loop_in_a_with_body_expands_in_its_written_scope() {
++    let c = "int f(int *p) { p[0] = 3; while (1) { p[0] = 2; break; } return 0; }";
++    let source = "verifying \"t.c\";\n\
++        resource two(p: int32*) { owns *p; fact *p == 2; }\n\
++        int32 f(int32* p) { owns two(p); ensures result == 0; } by {\n\
++        with(two(p)) {\nstep();\nloop { decreases 1; }\n}\n\
++        step_until(function.exit);\nclose();\n}\n";
++    let sources = [("t.c", c)];
++    let position = expansion::position_at_offset(source, source.find("loop {").expect("the loop"));
++    let expanded = expand_c_tactic_source_at(source, &sources, position.line, position.column)
++        .unwrap_or_else(|error| panic!("{error:?}"));
++    assert_ne!(expanded, source);
++    verify_c_sources(&expanded, &sources).unwrap_or_else(|error| panic!("{expanded}: {error}"));
++}
++
+ #[test]
+ fn with_started_at_return_replays_in_its_written_scope() {
+     let (source, program) = mdtest_sources("mdtests/with_starts_at_return.md");
