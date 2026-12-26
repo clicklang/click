@@ -3176,3 +3176,4 @@ generated in resource bodies. Speed not measured.
 - 15:51 (real, 12-26): lane 27: no-Surface-form fix local ecbcd3dfe2 (+51/-5), finishing tests/gate -> USER next list; then d[0..*n+1] unclassified internal error.
 - 15:51 (real, 12-26): 386+389 -> c96eb184e3 (lane 12, ~128 src): 0/160 false; loses 5 true aimed (o052/54/55 + separation stated inside after a write to a local); gate running; lanes 26, 20 attack; USER.
 - 15:51 (real, 12-26): 379 cJSON -34 clean; left: lane 20 + audits. Lane 1: memmove+debug-cells+loop-in-with in one build (~21 min). Row 392 new.
+- 15:55 (real, 12-26): 13 (46/95): gate 7/11,256 failed, fixed + restarted, push ~19:00 UTC; edits 4 surface tests, 1 mdtest, 1 kernel fixture (create over fresh malloc needs uninitialized body) -> tell USER with decision; also fixes wrapper over uninitialized member never unfolding (master too).
