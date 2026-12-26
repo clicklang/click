@@ -2992,3 +2992,4 @@ generated in resource bodies. Speed not measured.
 - 03:16 (real, 12-26): #8007 merged, master daa0c4393e. 328 next (lane 7 f7a168107f holds the same tree + 328). 354 to be confirmed on master (lane 3).
 - 03:24 (real, 12-26): 328 = PR #8009 (dca9b214e1), auto-merge.
 - 03:32 (real, 12-26): lane 13 head f96efae240 (46/95): +3,216/-233, 37 mdtests edited, memset contract change; merging master, decision text next. Lane 20 attacks its memset/memcpy. 373 cJSON clean.
+- 03:33 (real, 12-26): 370 ready 75d92777fc (+47/-26, no loss) -> lanes 26, 1; lands after #7994 (standing approval if clean). 372 lane 29 next.
