@@ -8,6 +8,7 @@ mod moves;
 mod ranges;
 #[cfg(test)]
 mod return_call_tests;
+mod returned_loans;
 mod shared_arrays;
 mod tuples;
 use crate::kernel::*;
@@ -138,7 +139,7 @@ impl ImportedTypes {
                             .fields
                             .iter()
                             .map(|field| {
-                                // The library's `Option` of a shared slice,
+                                // The library's `Option` of a borrowed slice,
                                 // which a chunk iterator's `next()` returns,
                                 // holds that slice, one wide pointer
                                 // (`design/rust-slice-values.md`).
@@ -148,12 +149,12 @@ impl ImportedTypes {
                                     return Ok(AlgebraicValueType::Program(slice));
                                 }
                                 let interface_type = scalar_type(field)?;
-                                // The library's `Option` of a shared
+                                // The library's `Option` of a borrowed
                                 // reference, which a slice iterator's
                                 // `next()` returns, holds that reference.
                                 let reference_payload = matches!(field, Type::Box { .. })
                                     || (declared.generic.as_deref() == Some("Option")
-                                        && matches!(field, Type::Reference { mutable: false, .. }));
+                                        && matches!(field, Type::Reference { .. }));
                                 if interface_type == InterfaceType::Void
                                     || (interface_type.is_thin_pointer() && !reference_payload)
                                 {
@@ -623,6 +624,14 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
         Type::Parameter { name } => Ok(InterfaceType::Parameter(
             crate::kernel::TypeParameterName::intern(name),
         )),
+        Type::Borrowed {
+            constructor,
+            element,
+        } => Ok(InterfaceType::Parameter(ImportedTypes::primitive(
+            t,
+            constructor,
+            element,
+        )?)),
         Type::Vec { element } => Ok(InterfaceType::Parameter(ImportedTypes::primitive(
             t, "Vec", element,
         )?)),
@@ -843,7 +852,7 @@ pub(super) fn lower_with_types(
         for field in &record.fields {
             if matches!(
                 field.value_type,
-                Type::Enum { .. } | Type::Box { .. } | Type::Parameter { .. }
+                Type::Enum { .. } | Type::Box { .. } | Type::Parameter { .. } | Type::Vec { .. }
             ) && let Some(name) = field.value_type.resource_type_name()
             {
                 layout = layout.with_rust_field_type(&field.name, name);
@@ -883,18 +892,14 @@ pub(super) fn lower_with_types(
             (target.contract_name(), target)
         })
         .collect::<BTreeMap<_, _>>();
-    let function_index = export
-        .functions
-        .iter()
-        .map(|f| (f.name.as_str(), f))
-        .collect::<BTreeMap<_, _>>();
-    let mut names = BTreeSet::new();
+    let function_index = returned_loans::FunctionIndex::new(export)?;
     let layouts = std::sync::Arc::new(layouts);
     let mut functions = Vec::new();
-    for f in &export.functions {
-        if !names.insert(f.name.clone()) {
-            return Err("duplicate Rust function name".into());
-        }
+    for f in export
+        .functions
+        .iter()
+        .chain(function_index.companions.values())
+    {
         let mut function = lower_function(
             export,
             identity,
@@ -910,6 +915,12 @@ pub(super) fn lower_with_types(
         functions.push(function);
     }
     let mut types = super::ValueTypes::default();
+    for (name, loan) in function_index.returns {
+        if loan.origin.is_some() {
+            types.returned_loans.insert(name, loan.interface);
+        }
+    }
+    types.loan_companions = function_index.companions.into_keys().collect();
     for declaration in &export.enums {
         let value_type = ImportedTypes::get(&declaration.name)?;
         types.enums.insert(
@@ -940,10 +951,11 @@ fn lower_function(
     fields: &BTreeMap<(&str, &str), (crate::kernel::LayoutOffset, ProgramType)>,
     layouts: &BTreeMap<String, RecordLayout>,
     records: &BTreeMap<&str, &Record>,
-    functions: &BTreeMap<&str, &Function>,
+    index: &returned_loans::FunctionIndex<'_>,
 ) -> Result<ImportedFunction, String> {
     if !(f.return_type.is_scalar()
         || f.return_type.is_wide_reference()
+        || index.returns.contains_key(&f.name)
         || matches!(
             f.return_type,
             Type::Unit
@@ -951,6 +963,7 @@ fn lower_function(
                 | Type::Enum { .. }
                 | Type::Parameter { .. }
                 | Type::Vec { .. }
+                | Type::Borrowed { .. }
                 | Type::Box { .. }
                 | Type::Tuple { .. }
         ))
@@ -1093,7 +1106,8 @@ fn lower_function(
         }
         let generic = instance_of.is_some();
         let mut declaration = ImportedFunction::external(return_type, f.name.clone(), parameters)
-            .with_generic_instance(instance_of);
+            .with_generic_instance(instance_of)
+            .with_trait_interface(f.implements.clone());
         if let Some((name, layout)) = return_layout {
             declaration = declaration.with_struct_return(name.clone(), layout.clone());
         }
@@ -1150,7 +1164,7 @@ fn lower_function(
             } else if let Some(&ordinal) = mir.borrowed_scalars.get(&local.name) {
                 LocalBindingId::temporary(owner.clone(), ordinal)
             } else if matches!(local.name, MirLocalId::Compiler(_))
-                && (matches!(local.value_type, Type::Tuple { .. })
+                && (matches!(local.value_type, Type::Tuple { .. } | Type::Borrowed { .. })
                     || local.value_type.is_algebraic_value()
                     || local.value_type.is_wide_reference())
                 && !mir.spellings.contains_key(&local.name)
@@ -1218,7 +1232,9 @@ fn lower_function(
         locals,
         layouts,
         records,
-        functions,
+        functions: &index.functions,
+        returned_loans: &index.returns,
+        loan_carriers: &index.carriers,
     };
     let lowered = moves::lower(&mut cx, f, mir, &owner)?;
     let regions = lowered
@@ -1332,6 +1348,8 @@ struct Context<'a> {
     layouts: &'a BTreeMap<String, RecordLayout>,
     records: &'a BTreeMap<&'a str, &'a Record>,
     functions: &'a BTreeMap<&'a str, &'a Function>,
+    loan_carriers: &'a BTreeSet<&'a str>,
+    returned_loans: &'a BTreeMap<String, returned_loans::ReturnedLoan<'a>>,
 }
 impl<'ctx> Context<'ctx> {
     fn slice_reference(&self, name: &MirLocalId) -> Option<(ProgramType, bool)> {
@@ -1381,16 +1399,21 @@ impl<'ctx> Context<'ctx> {
     }
 
     fn call_then_assign(
-        &self,
+        &mut self,
         target: &MirLocalId,
         function: impl Into<String>,
         arguments: Vec<ProgramExpression>,
     ) -> Result<ProgramStatement, String> {
         let (call, value) = self.call_value(function, arguments);
-        Ok(program_seq(
-            call,
-            program_assign(self.binding(target)?, value),
-        ))
+        let store = if let Some(&ty) = self.memory_values.get(target) {
+            let address = self.address(&E::Local {
+                name: target.clone(),
+            })?;
+            program_typed_store(address, value, ty)
+        } else {
+            program_assign(self.binding(target)?, value)
+        };
+        Ok(program_seq(call, store))
     }
 
     fn load_with_source(
@@ -1688,7 +1711,15 @@ impl<'ctx> Context<'ctx> {
         value: ProgramExpression,
         value_type: &Type,
     ) -> Result<(ProgramStatement, ProgramExpression), String> {
-        let step = self.result_step();
+        self.capture_operand_at(self.result_step(), value, value_type)
+    }
+
+    fn capture_operand_at(
+        &self,
+        step: u32,
+        value: ProgramExpression,
+        value_type: &Type,
+    ) -> Result<(ProgramStatement, ProgramExpression), String> {
         let interface_type = scalar_type(value_type)?.to_kernel_type();
         let constant = matches!(value_type, Type::Reference { mutable: false, .. });
         let expression = if matches!(value_type, Type::Reference { .. }) {

@@ -8,6 +8,15 @@ The same is true of C++ and Rust, whose coverage is described in
 [language coverage](../coverage.md) summarizes all three side by side. When C syntax appears inside Surface
 Click, this documentation calls that syntax a **C fragment**.
 
+## Source names
+
+A `verifying` source named `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.C` or `.H`
+is C++, which Click reads only from a [capture](../cli/capture.md). It is
+refused as C, in a unit whose `language` is `c` too
+(`mdtests/a_cpp_source_is_not_read_as_c.md`). A `.h` header can belong to
+either language and is read as C: a claim proved about it holds for the C
+programs that include it, not for C++ ones.
+
 ## C implementation target
 
 A C target is a target triple and a mode. The one supported triple is
@@ -127,8 +136,9 @@ shadowing local, incompatible redeclaration, or kernel target cannot provide
 the binding. The first model accepts only null create attributes, a direct
 worker function, and a null join-result slot.
 The verified artifact and incremental session bind the selected declarations
-and the trusted specification in `src/languages/c/modeled_pthread_spec.md` by
-digest; verification reports it as the `runtime` assumption, and proof
+and the [pthread interface](../library/index.md#pthread-contracts) together
+with the trusted specification in `src/languages/c/modeled_pthread_spec.md` by
+digest. Verification reports the `runtime` assumption, and proof
 profiling reports it too.
 
 The selection states a conditional client assumption about create and join:
@@ -136,8 +146,10 @@ the proof holds for any C library that implements the specification. Click
 does not verify the host's pthread library. The first checked
 create/join transitions support one unresolved create, scalar local work, and
 an owner-authorized store to disjoint external memory before its status branch.
-The selector alone does not prove a concurrent parent; the worker and every
-parent path still need proofs.
+A successful create produces a [completion right](../../concepts/resources.md#thread-completions).
+The parent may name it and select it at join. A call without a map uses the
+right identified by the handle. The worker and every parent path still need
+proofs.
 
 Click does not check for deadlock. Two threads that take the same two mutexes
 in opposite order verify, and each is claimed to return, although the program
@@ -203,7 +215,7 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>` | all | the standard type names mapped to Click's C types, and the limit and boolean macros whose values the target fixes |
 | `<limits.h>` | all | `CHAR_BIT`, the integer limit macros for LP64, and the `_POSIX_` minimums; `CHAR_MIN`/`CHAR_MAX` follow the target's plain `char` |
 | `<stddef.h>` | user space | `NULL` |
-| `<string.h>` | user space | `memcpy`, `memcmp`, `memset`, `strcmp`, `strlen`, and `NULL` |
+| `<string.h>` | user space | `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp`, `strlen`, and `NULL` |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
 | `<assert.h>` | user space | statement-form `assert(condition)`, disabled when `NDEBUG` is defined at the include |
 | `<errno.h>` | user space | the address of the hosted `errno` cell and selected Linux error numbers, including `EDOM`, `EILSEQ`, `ERANGE`, `EINVAL`, and `ENOMEM` |
@@ -289,8 +301,8 @@ Clang call these for ordinary object copies, clears and comparisons, even with
 `static` body (`mdtests/a_static_memcpy_is_refused.md`,
 `mdtests/a_static_memset_is_refused.md`).
 
-The modeled `memcpy`, `memcmp` and `memset` take native object pointers through
-their `void *` parameters without source-level byte casts. Lowering supplies
+The modeled `memcpy`, `memmove`, `memcmp` and `memset` take native object
+pointers through their `void *` parameters without source-level byte casts. Lowering supplies
 the byte view their contracts use, retaining pointer provenance, subobject
 bounds and qualifiers. For example, `memcpy(&out, &value, sizeof(out))` copies
 a scalar's representation directly (`mdtests/memcpy_typed_scalar_arguments.md`).
@@ -313,6 +325,30 @@ compiler-imported sources, and names any other standard C or POSIX header it
 refuses. The headers carry no contracts: a call is checked against Click's
 contract for the function's name, whichever declaration the compiler selected,
 and that declaration must be compatible with the library's, as above.
+
+## Generic resources
+
+A Click sidecar can declare `resource buffer<T>(p: T*)` and use it with
+several C pointer types. Write the type argument explicitly at each use.
+For example, `buffer<int32>(p)` expects an `int32*`. In the resource body,
+`sizeof(T)` and `alignof(T)` use the layout of the selected type.
+A body can also pass `Option<T>` to a child resource. The
+[nested ticket example](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_composition_c.md)
+opens a cell at `int` and returns the memory permission and the
+`ticket<Option<int32>>` separately.
+
+The [optional pointer example](https://github.com/clicklang/click/blob/master/mdtests/c_generic_resources_optional_pointer.md)
+uses null for an empty slot. For a non-null pointer, the resource owns the
+allocation and the value it points to. The slot and the pointee have
+separate permissions. Both versions of insert own the slot through
+`owns *s`.
+
+- An owning insert consumes `buffer<int32>(p)` and produces
+  `buffer<int32>(*s)`. Taking the pointer transfers the resource to the
+  result. Destroying a populated slot frees the allocation.
+- A borrowing insert uses `views buffer<int32>(p)`. The caller retains
+  ownership. Clearing the slot leaves the caller responsible for freeing
+  the allocation. Click rejects [freeing through a view](https://github.com/clicklang/click/blob/master/mdtests/c_generic_resources_borrow_free.md).
 
 ## Program-entry static ownership
 
@@ -436,6 +472,10 @@ through two calls to a pointer-taking helper without resetting the state.
   including pointers produced by casts that drop `const`.
 <!-- verified-example: mdtests/c_const_automatic_array.md -->
 <!-- verified-example: mdtests/c_const_automatic_array_cast_write.md -->
+- `const` on a pointed-to struct: `const struct h *h` makes every member of
+  `*h` read-only, including struct members and the elements of array members,
+  but not what a pointer member points to, so `*(h->q) = r` is accepted.
+<!-- verified-example: mdtests/a_struct_is_assigned_through_a_pointer_in_a_const_struct.md -->
 - Fixed-dimensional local arrays of copyable structs with nested positional
   element initializers and integer array-element designators at each dimension;
   omitted fields and elements are zero-filled.
@@ -1403,7 +1443,7 @@ Supported C surface includes:
   the header
 - for the user-space target, the declaration-only `#include <string.h>` and
   `#include <stdlib.h>`. Each declares exactly the functions Click specifies,
-  `memcpy`, `memcmp`, `memset`, `strcmp`, and `strlen`, and `malloc`, `calloc`,
+  `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp`, and `strlen`, and `malloc`, `calloc`,
   `realloc`, and `free`, and defines `NULL`; calls are checked against the
   standard-library contracts and the allocation model
   (`mdtests/c_builtin_string_and_stdlib_headers.md`,
@@ -1858,6 +1898,8 @@ that gives the global back is enough
 (`mdtests/a_global_given_back_by_a_call_is_read.md`), and so is one that gives it
 back in the only arm that took it
 (`mdtests/a_global_taken_and_returned_in_one_arm_is_read_after_the_branch.md`).
+A global handed back in a named resource on a pointer inside a returned struct
+needs that resource unfolded before the read.
 The caller is not asked for
 an owner when the read is in a function it calls, or when the call took the
 global inside a list or through a pointer not known, at that call, to be its

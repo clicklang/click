@@ -718,6 +718,9 @@ impl<'a> Proof<'a> {
         if !observation {
             return None;
         }
+        if let Some(closed) = self.state.apply_preserve_call_read() {
+            return Some(closed);
+        }
         let facts = self.facts().implicit_transport_assumptions();
         if !facts.has_nonmemory_separations() {
             return None;
@@ -804,7 +807,7 @@ impl<'a> Proof<'a> {
         let state = if let (Some(goal), Some(held)) = (self.goal(), resources) {
             let facts = self.facts().with_exact_partition_separation(
                 goal,
-                &held.owner_partition(),
+                held.resources(),
                 &held.description(),
             );
             self.state

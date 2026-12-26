@@ -100,40 +100,40 @@ function token_ok(text: List<uint8>, p: Integer, stop: Integer) -> Bool {
     } else { true }
 }
 
-// The input position after the first t tokens of a string opened at offset 0.
-function token_start(text: List<uint8>, t: Nat) -> Integer
+// The input position after the first t tokens of a string opened at offset start.
+function token_start(text: List<uint8>, start: uint64, t: Nat) -> Integer
     decreases t
 {
     match t {
-        Nat::Zero => 1,
-        Nat::Succ(s) => token_start(text, s) + token_length(text, token_start(text, s)),
+        Nat::Zero => to_integer(start) + 1,
+        Nat::Succ(s) => token_start(text, start, s) + token_length(text, token_start(text, start, s)),
     }
 }
 
-function steps_before(text: List<uint8>, t: Nat) -> Integer
+function steps_before(text: List<uint8>, start: uint64, t: Nat) -> Integer
     decreases t
 {
     match t {
         Nat::Zero => 0,
-        Nat::Succ(s) => steps_before(text, s) + token_steps(text, token_start(text, s)),
+        Nat::Succ(s) => steps_before(text, start, s) + token_steps(text, token_start(text, start, s)),
     }
 }
 
-function decoded(text: List<uint8>, t: Nat) -> List<Integer>
+function decoded(text: List<uint8>, start: uint64, t: Nat) -> List<Integer>
     decreases t
 {
     match t {
         Nat::Zero => List<Integer>::Nil,
-        Nat::Succ(s) => list::append(decoded(text, s), token_bytes(text, token_start(text, s))),
+        Nat::Succ(s) => list::append(decoded(text, start, s), token_bytes(text, token_start(text, start, s))),
     }
 }
 
-function tokens_ok(text: List<uint8>, t: Nat, stop: Integer) -> Bool
+function tokens_ok(text: List<uint8>, start: uint64, t: Nat, stop: Integer) -> Bool
     decreases t
 {
     match t {
         Nat::Zero => true,
-        Nat::Succ(s) => if tokens_ok(text, s, stop) { token_ok(text, token_start(text, s), stop) } else { false },
+        Nat::Succ(s) => if tokens_ok(text, start, s, stop) { token_ok(text, token_start(text, start, s), stop) } else { false },
     }
 }
 
@@ -183,12 +183,12 @@ function token_advance(text: List<uint8>, p: Integer) -> uint64 {
     } else { 1u64 }
 }
 
-function token_offset(text: List<uint8>, t: Nat) -> uint64
+function token_offset(text: List<uint8>, start: uint64, t: Nat) -> uint64
     decreases t
 {
     match t {
-        Nat::Zero => 1u64,
-        Nat::Succ(s) => token_offset(text, s) + token_advance(text, token_start(text, s)),
+        Nat::Zero => start + 1u64,
+        Nat::Succ(s) => token_offset(text, start, s) + token_advance(text, token_start(text, start, s)),
     }
 }
 
@@ -320,32 +320,32 @@ theorem next_nat(n: Integer) {
     }
 }
 
-theorem no_tokens(text: List<uint8>, stop: Integer) {
-    ensures token_start(text, Nat::Zero) == 1 and steps_before(text, Nat::Zero) == 0 and decoded(text, Nat::Zero) == List<Integer>::Nil and tokens_ok(text, Nat::Zero, stop) by {
-        reveal(token_start(text, Nat::Zero));
-        reveal(steps_before(text, Nat::Zero));
-        reveal(decoded(text, Nat::Zero));
-        reveal(tokens_ok(text, Nat::Zero, stop));
+theorem no_tokens(text: List<uint8>, start: uint64, stop: Integer) {
+    ensures token_start(text, start, Nat::Zero) == to_integer(start) + 1 and steps_before(text, start, Nat::Zero) == 0 and decoded(text, start, Nat::Zero) == List<Integer>::Nil and tokens_ok(text, start, Nat::Zero, stop) by {
+        reveal(token_start(text, start, Nat::Zero));
+        reveal(steps_before(text, start, Nat::Zero));
+        reveal(decoded(text, start, Nat::Zero));
+        reveal(tokens_ok(text, start, Nat::Zero, stop));
         close();
     }
 }
 
-theorem next_token(text: List<uint8>, s: Nat, stop: Integer) {
-    ensures token_start(text, Nat::Succ(s)) == token_start(text, s) + token_length(text, token_start(text, s)) by {
-        reveal(token_start(text, Nat::Succ(s)));
+theorem next_token(text: List<uint8>, start: uint64, s: Nat, stop: Integer) {
+    ensures token_start(text, start, Nat::Succ(s)) == token_start(text, start, s) + token_length(text, token_start(text, start, s)) by {
+        reveal(token_start(text, start, Nat::Succ(s)));
         close();
     }
-    ensures steps_before(text, Nat::Succ(s)) == steps_before(text, s) + token_steps(text, token_start(text, s)) by {
-        reveal(steps_before(text, Nat::Succ(s)));
+    ensures steps_before(text, start, Nat::Succ(s)) == steps_before(text, start, s) + token_steps(text, token_start(text, start, s)) by {
+        reveal(steps_before(text, start, Nat::Succ(s)));
         close();
     }
-    ensures decoded(text, Nat::Succ(s)) == list::append(decoded(text, s), token_bytes(text, token_start(text, s))) by {
-        reveal(decoded(text, Nat::Succ(s)));
+    ensures decoded(text, start, Nat::Succ(s)) == list::append(decoded(text, start, s), token_bytes(text, token_start(text, start, s))) by {
+        reveal(decoded(text, start, Nat::Succ(s)));
         close();
     }
-    ensures tokens_ok(text, s, stop) and token_ok(text, token_start(text, s), stop) implies tokens_ok(text, Nat::Succ(s), stop) by {
+    ensures tokens_ok(text, start, s, stop) and token_ok(text, token_start(text, start, s), stop) implies tokens_ok(text, start, Nat::Succ(s), stop) by {
         intro() {
-            reveal(tokens_ok(text, Nat::Succ(s), stop));
+            reveal(tokens_ok(text, start, Nat::Succ(s), stop));
             close();
         }
     }
@@ -1224,30 +1224,30 @@ theorem token_size(text: List<uint8>, p: Integer, stop: Integer) {
     }
 }
 
-theorem after_token(text: List<uint8>, t: Integer, stop: Integer) {
+theorem after_token(text: List<uint8>, start: uint64, t: Integer, stop: Integer) {
     requires 0 <= t;
-    ensures token_start(text, to_nat(t + 1)) == token_start(text, to_nat(t)) + token_length(text, token_start(text, to_nat(t))) by {
+    ensures token_start(text, start, to_nat(t + 1)) == token_start(text, start, to_nat(t)) + token_length(text, token_start(text, start, to_nat(t))) by {
         apply(next_nat(t));
-        apply(next_token(text, to_nat(t), stop));
+        apply(next_token(text, start, to_nat(t), stop));
         rewrite(to_nat(t + 1), Nat::Succ(to_nat(t)));
         close();
     }
-    ensures steps_before(text, to_nat(t + 1)) == steps_before(text, to_nat(t)) + token_steps(text, token_start(text, to_nat(t))) by {
+    ensures steps_before(text, start, to_nat(t + 1)) == steps_before(text, start, to_nat(t)) + token_steps(text, token_start(text, start, to_nat(t))) by {
         apply(next_nat(t));
-        apply(next_token(text, to_nat(t), stop));
+        apply(next_token(text, start, to_nat(t), stop));
         rewrite(to_nat(t + 1), Nat::Succ(to_nat(t)));
         close();
     }
-    ensures decoded(text, to_nat(t + 1)) == list::append(decoded(text, to_nat(t)), token_bytes(text, token_start(text, to_nat(t)))) by {
+    ensures decoded(text, start, to_nat(t + 1)) == list::append(decoded(text, start, to_nat(t)), token_bytes(text, token_start(text, start, to_nat(t)))) by {
         apply(next_nat(t));
-        apply(next_token(text, to_nat(t), stop));
+        apply(next_token(text, start, to_nat(t), stop));
         rewrite(to_nat(t + 1), Nat::Succ(to_nat(t)));
         close();
     }
-    ensures tokens_ok(text, to_nat(t), stop) and token_ok(text, token_start(text, to_nat(t)), stop) implies tokens_ok(text, to_nat(t + 1), stop) by {
+    ensures tokens_ok(text, start, to_nat(t), stop) and token_ok(text, token_start(text, start, to_nat(t)), stop) implies tokens_ok(text, start, to_nat(t + 1), stop) by {
         intro() {
         apply(next_nat(t));
-        apply(next_token(text, to_nat(t), stop));
+        apply(next_token(text, start, to_nat(t), stop));
         rewrite(to_nat(t + 1), Nat::Succ(to_nat(t)));
         close();
         }
@@ -1313,37 +1313,39 @@ theorem advance_length(text: List<uint8>, p: Integer) {
     }
 }
 
-theorem token_offset_value(text: List<uint8>, t: Nat) {
-    requires token_start(text, t) <= 18446744073709551615;
-    ensures to_integer(token_offset(text, t)) == token_start(text, t) by {
+theorem token_offset_value(text: List<uint8>, start: uint64, t: Nat) {
+    requires token_start(text, start, t) <= 18446744073709551615;
+    ensures to_integer(token_offset(text, start, t)) == token_start(text, start, t) by {
         let ih = induct(t);
         match t {
             Nat::Zero => {
-                reveal(token_offset(text, Nat::Zero));
-                reveal(token_start(text, Nat::Zero));
+                reveal(token_offset(text, start, Nat::Zero));
+                have token_start(text, start, Nat::Zero) == to_integer(start) + 1 by { reveal(token_start(text, start, Nat::Zero)); close(); }
+                have to_integer(start) + to_integer(1u64) <= 18446744073709551615 by { close(); }
+                apply(integer::uint64_add_to_integer(start, 1u64));
                 close();
             }
             Nat::Succ(s) => {
-                apply(next_token(text, s, 0));
-                apply(advance_length(text, token_start(text, s)));
-                have token_start(text, s) <= 18446744073709551615 by { close(); }
+                apply(next_token(text, start, s, 0));
+                apply(advance_length(text, token_start(text, start, s)));
+                have token_start(text, start, s) <= 18446744073709551615 by { close(); }
                 apply(ih(s));
-                have token_offset(text, Nat::Succ(s)) == token_offset(text, s) + token_advance(text, token_start(text, s)) by { reveal(token_offset(text, Nat::Succ(s))); close(); }
-                have to_integer(token_offset(text, s)) + to_integer(token_advance(text, token_start(text, s))) == token_start(text, Nat::Succ(s)) by { close(); }
-                apply(integer::uint64_add_to_integer(token_offset(text, s), token_advance(text, token_start(text, s))));
-                rewrite(token_offset(text, Nat::Succ(s)), token_offset(text, s) + token_advance(text, token_start(text, s)));
+                have token_offset(text, start, Nat::Succ(s)) == token_offset(text, start, s) + token_advance(text, token_start(text, start, s)) by { reveal(token_offset(text, start, Nat::Succ(s))); close(); }
+                have to_integer(token_offset(text, start, s)) + to_integer(token_advance(text, token_start(text, start, s))) == token_start(text, start, Nat::Succ(s)) by { close(); }
+                apply(integer::uint64_add_to_integer(token_offset(text, start, s), token_advance(text, token_start(text, start, s))));
+                rewrite(token_offset(text, start, Nat::Succ(s)), token_offset(text, start, s) + token_advance(text, token_start(text, start, s)));
                 close();
             }
         }
     }
 }
 
-theorem token_offset_before(text: List<uint8>, t: Nat, stop: uint64) {
-    requires token_start(text, t) <= to_integer(stop);
-    ensures to_integer(token_offset(text, t)) == token_start(text, t) by {
+theorem token_offset_before(text: List<uint8>, start: uint64, t: Nat, stop: uint64) {
+    requires token_start(text, start, t) <= to_integer(stop);
+    ensures to_integer(token_offset(text, start, t)) == token_start(text, start, t) by {
         have to_integer(stop) <= 18446744073709551615 by { close(); }
-        have token_start(text, t) <= 18446744073709551615 by { close(); }
-        apply(token_offset_value(text, t));
+        have token_start(text, start, t) <= 18446744073709551615 by { close(); }
+        apply(token_offset_value(text, start, t));
         close();
     }
 }

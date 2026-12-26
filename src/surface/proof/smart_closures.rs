@@ -3601,8 +3601,8 @@ impl<'a> Proof<'a> {
         }))
     }
 
-    /// Keep an incoming slice descriptor at function entry when a local
-    /// shadows its name. Both the base and bounds belong to that scope.
+    /// Keep an entry clause's range at function entry when its spelling may
+    /// read something else here. Both the base and bounds belong to that scope.
     fn anchor_entry_separation_ranges(
         &self,
         mut surface: SyntaxProposition,
@@ -3653,24 +3653,27 @@ impl<'a> Proof<'a> {
                 }
                 Resource::Memory(range) => {
                     if let Some(segment) = entry.ranges.get(range) {
-                        let ContractSegmentSurface::Range { base, end, .. } = &segment.surface
-                        else {
-                            return;
-                        };
-                        let changed = match base {
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
-                                matches!(
-                                    (initial_state.scalar_local_value(name.clone()),
-                                     current_state.scalar_local_value(name.clone())),
-                                    (Some(before), Some(after)) if before != after
+                        let differs = match &segment.surface {
+                            ContractSegmentSurface::Range { base, start, end }
+                            | ContractSegmentSurface::RecordRange {
+                                base, start, end, ..
+                            } => [base, start, end].into_iter().any(|part| {
+                                may_read_differently_since_entry(part, initial_state, current_state)
+                            }),
+                            // A field or a whole object is one place, which
+                            // the segment's own base reaches.
+                            ContractSegmentSurface::Field { .. }
+                            | ContractSegmentSurface::FieldSpan { .. }
+                            | ContractSegmentSurface::Object(_)
+                            | ContractSegmentSurface::ObjectPlace { .. } => {
+                                may_read_differently_since_entry(
+                                    &SyntaxTerm::ProgramExpression(segment.base.clone()),
+                                    initial_state,
+                                    current_state,
                                 )
                             }
-                            _ => false,
                         };
-                        let shadowed = matches!(end, SyntaxTerm::ProgramExpression(ProgramExpression::SliceLength(slice))
-                            if matches!(slice.as_ref(), ProgramExpression::Variable(name)
-                                if current_state.locals().visible_local_declaration(name.source_name()).is_some()));
-                        if !changed && !shadowed {
+                        if !differs {
                             return;
                         }
                         *subject = ResourceSubject::At {
@@ -3689,6 +3692,45 @@ impl<'a> Proof<'a> {
         anchor(right, required_right, entry, initial_state, current_state);
         surface
     }
+}
+
+/// Whether an entry clause's written base or bound may denote another value
+/// now than it did at function entry: a parameter it names was written or is
+/// hidden by a local, or it loads from memory, which a store or a call may
+/// have changed. This reads the spelling and the names it mentions, not the
+/// two memories, so a load counts even when nothing wrote its cell.
+fn may_read_differently_since_entry(
+    term: &SyntaxTerm,
+    initial_state: &ExecutionState,
+    current_state: &ExecutionState,
+) -> bool {
+    let expression = match term {
+        SyntaxTerm::IntegerLiteral(_) => return false,
+        SyntaxTerm::ProgramExpression(expression) => expression,
+        _ => return true,
+    };
+    if let ProgramExpression::SliceLength(slice) = expression
+        && let ProgramExpression::Variable(name) = slice.as_ref()
+    {
+        return current_state
+            .locals()
+            .visible_local_declaration(name.source_name())
+            .is_some();
+    }
+    if crate::surface::lowering::expression_reads(expression) {
+        return true;
+    }
+    crate::surface::lowering::contract_expression_referenced_names(term)
+        .into_iter()
+        .any(|name| {
+            matches!(
+                (
+                    initial_state.scalar_local_value(name.as_str()),
+                    current_state.scalar_local_value(name.as_str()),
+                ),
+                (Some(before), Some(after)) if before != after
+            )
+        })
 }
 
 /// How many resources `close()` opens for one C statement before it reports
@@ -3730,6 +3772,7 @@ enum SolveFallback {
     RefutedEquality = 64,
     ElementAddress = 128,
     GroundRecursion = 256,
+    ConditionalPremise = 512,
 }
 
 /// A candidate can try the other fallback and descend through logical
@@ -4317,9 +4360,7 @@ fn source_call_argument_surface(argument: &ProgramExpression) -> SyntaxTerm {
             arguments: fields.iter().map(source_call_argument_surface).collect(),
         };
     }
-    super::surface_synthesis::source_member_address(argument).unwrap_or_else(|| {
-        SyntaxTerm::ProgramExpression(super::surface_synthesis::source_c_argument(argument))
-    })
+    SyntaxTerm::ProgramExpression(super::surface_synthesis::source_c_argument(argument))
 }
 
 /// `argument` with a `uint8 *` view written as a proof can write it. The C
@@ -4361,6 +4402,124 @@ fn with_written_byte_view(argument: &ProgramExpression) -> ProgramExpression {
             crate::kernel::program_expression::cast((**viewed).clone(), ProgramType::Void.ptr());
     }
     written
+}
+
+/// `argument` for a clause that reads the argument's own bounds. C's implicit
+/// conversion of an object pointer to a byte parameter keeps those bounds,
+/// but written out, `a as (uint8 *)` forms the byte view of the whole
+/// allocation. The conversion goes through Click's untyped pointer, which
+/// keeps the value: `(a as Pointer) as (uint8 *)`. An explicit C cast, and a
+/// `void *` or byte operand, already mean what they say.
+fn with_kept_bounds(argument: &ProgramExpression) -> ProgramExpression {
+    // An element of a struct array is itself a byte sum over such a
+    // conversion, so every conversion the pointer passes through is written.
+    let mut kept = argument.clone();
+    let mut place = &mut kept;
+    let mut changed = false;
+    loop {
+        place = match place {
+            ProgramExpression::Cast {
+                expression,
+                target_type,
+                integer_mode,
+                explicit_qualification,
+                ..
+            } => {
+                if target_type.is_character_pointer()
+                    && !*explicit_qualification
+                    && matches!(
+                        integer_mode,
+                        crate::kernel::IntegerCastMode::CConversion
+                            | crate::kernel::IntegerCastMode::ResultConversion
+                    )
+                    && points_to_a_typed_object(expression)
+                {
+                    **expression = crate::kernel::program_expression::cast(
+                        expression.as_ref().clone(),
+                        ProgramType::Opaque.ptr(),
+                    );
+                    changed = true;
+                }
+                expression
+            }
+            ProgramExpression::Add(pointer, _)
+            | ProgramExpression::Subtract(pointer, _)
+            | ProgramExpression::PointerOffsetBytes { pointer, .. } => pointer,
+            _ => break,
+        };
+    }
+    if changed {
+        kept
+    } else {
+        with_written_byte_view(argument)
+    }
+}
+
+/// Whether `pointer` has an element type C's byte conversion would leave: not
+/// `void`, a character type or Click's untyped pointer.
+fn points_to_a_typed_object(pointer: &ProgramExpression) -> bool {
+    matches!(
+        pointer,
+        ProgramExpression::AddressOf(_)
+            | ProgramExpression::PointerOffsetBytes { .. }
+            | ProgramExpression::Subobject { .. }
+    ) || crate::surface::validation::infer_program_expression_type(pointer, &BinderMap::default())
+        .is_some_and(|ty| {
+            let ty = match ty.to_kernel_type() {
+                ProgramType::Array(element, _) => element.get().ptr(),
+                ty => ty,
+            };
+            !ty.is_character_pointer()
+                && ty.pointee().is_some_and(|element| {
+                    !matches!(element, ProgramType::Void | ProgramType::Opaque)
+                })
+        })
+}
+
+/// Whether `pointer` is formed from a selected member. Its bounds are the
+/// member's, and a comparison of whole pointers in any clause reads them.
+fn selects_a_member(pointer: &ProgramExpression) -> bool {
+    match pointer {
+        ProgramExpression::Subobject { .. } => true,
+        // An array member, which decays to its first element's address.
+        ProgramExpression::TypedLoad {
+            value_type: ProgramType::Array(..),
+            ..
+        } => true,
+        ProgramExpression::Cast { expression, .. } => selects_a_member(expression),
+        ProgramExpression::Add(pointer, _)
+        | ProgramExpression::Subtract(pointer, _)
+        | ProgramExpression::PointerOffsetBytes { pointer, .. } => selects_a_member(pointer),
+        _ => false,
+    }
+}
+
+/// Whether the clause has a `defined(p + i)`, which reads the bounds of any
+/// argument, member or not.
+fn claims_a_displaced_position(proposition: &SyntaxProposition) -> bool {
+    match proposition {
+        SyntaxProposition::Defined { expression } => matches!(
+            expression,
+            SyntaxTerm::Add(..)
+                | SyntaxTerm::Subtract(..)
+                | SyntaxTerm::ProgramExpression(
+                    ProgramExpression::Add(..) | ProgramExpression::Subtract(..)
+                )
+        ),
+        SyntaxProposition::At { proposition, .. } | SyntaxProposition::Not(proposition) => {
+            claims_a_displaced_position(proposition)
+        }
+        SyntaxProposition::And(left, right)
+        | SyntaxProposition::Or(left, right)
+        | SyntaxProposition::Implies(left, right) => {
+            claims_a_displaced_position(left) || claims_a_displaced_position(right)
+        }
+        SyntaxProposition::ForAll { body, .. }
+        | SyntaxProposition::Exists { body, .. }
+        | SyntaxProposition::RangeAll { body, .. }
+        | SyntaxProposition::RangeAny { body, .. } => claims_a_displaced_position(body),
+        _ => false,
+    }
 }
 
 // An unbound result is a normal proof state. The source clause is
@@ -4625,6 +4784,14 @@ fn source_backed_call_requirement_surface(
     if source_parameter_names.len() != site.source_arguments.len() + value_parameter_count {
         return None;
     }
+    let claims_position = claims_a_displaced_position(&source_proposition);
+    let written_argument = |argument: &ProgramExpression| {
+        if claims_position || selects_a_member(argument) {
+            with_kept_bounds(argument)
+        } else {
+            with_written_byte_view(argument)
+        }
+    };
     let mut substitutions = source_parameter_names
         .iter()
         .zip(&source_parameter_types)
@@ -4654,14 +4821,14 @@ fn source_backed_call_requirement_surface(
                     None => {
                         caller_record_argument(argument, context.parsed_function, *parameter_type)
                             .unwrap_or_else(|| {
-                                source_call_argument_surface(&with_written_byte_view(argument))
+                                source_call_argument_surface(&written_argument(argument))
                             })
                     }
                 }
             };
             // The call supplies a machine type to argument arithmetic.
             // In a printed comparison that arithmetic defaults to Integer,
-            // unless the printer already shows its type.
+            // unless the printer already shows this type.
             let argument = if let Some(ty) = *parameter_type
                 && MachineIntegerType::from_program_type(ty).is_some()
                 && (crate::surface::parser::has_arithmetic_spine(&argument)
@@ -4674,7 +4841,7 @@ fn source_backed_call_requirement_surface(
                                 | ProgramExpression::Negate(_)
                         )
                     ))
-                && !crate::surface::printing::comparison_types_arithmetic(&argument)
+                && !crate::surface::printing::comparison_types_arithmetic_as(&argument, ty)
             {
                 native_machine_operand(argument, ty)
             } else {
@@ -5875,6 +6042,9 @@ mod scaling_tests {
     }
     mod refuted_goal {
         include!("../../scaling_tests/surface/proof/smart_closures/refuted_goal_tests.rs");
+    }
+    mod conditional_premise {
+        include!("../../scaling_tests/surface/proof/smart_closures/conditional_premise_tests.rs");
     }
     mod pointer_equality_rewrite {
         include!(

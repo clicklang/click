@@ -336,7 +336,7 @@ impl<'a> Proof<'a> {
                         tactic_index,
                         source_index,
                         tactic,
-                        Some(self.state.locals().values.clone()),
+                        Some(self.state.locals().lexical_scope()),
                     );
                 })
                 .map_err(|_| self.step_error("batch capture lost its terminal frontier"))?;
@@ -406,7 +406,7 @@ impl<'a> Proof<'a> {
                     tactic_index,
                     source_index,
                     tactic,
-                    Some(self.state.locals().values.clone()),
+                    Some(self.state.locals().lexical_scope()),
                 );
             })
             .map_err(|error| match error {

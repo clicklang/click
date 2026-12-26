@@ -830,6 +830,61 @@ fn dependency_updates_scale_with_changed_scope_entries() {
     }
 }
 
+/// Lending the piece an owned part leaves of a symbolic owner costs the views
+/// asked for, not the caller's other owners.
+#[test]
+fn lending_the_rest_of_a_symbolic_owner_follows_its_views() {
+    use crate::kernel::test_terms as t;
+    let [split, end] = [72_010, 72_011].map(|id| t::uint64_var(Variable(id)));
+    let zero = || t::uint64_literal(0);
+    let less = t::root_condition::uint64_less_equal;
+    let assumptions = PureFactContext::new()
+        .assume_condition_field(less(zero(), split.clone()), true)
+        .assume_condition_field(less(split.clone(), end.clone()), true);
+    let range = |start: &crate::kernel::KernelTerm, end: &crate::kernel::KernelTerm| {
+        let base = Address::new("symbolic-owner".into(), AddressOffset::constant(0));
+        t::uint64_range(base, start.clone(), end.clone(), 1)
+    };
+    let work = |unrelated: usize, views: usize| {
+        let ledger = BorrowLedger::new();
+        let caller = ledger.fresh_participant().unwrap();
+        let callee = ledger.fresh_participant().unwrap();
+        let mut resources = ResourceContext::new()
+            .unchecked_with_fact(ResourceFact::own_memory(range(&zero(), &end)));
+        for index in 0..unrelated {
+            resources = resources.unchecked_with_fact(owned(&format!("unrelated-{index:04}")));
+        }
+        resources.synchronize_memory_equalities(&assumptions);
+        let mut requirements = vec![checked(ResourceFact::own_memory(range(&zero(), &split)))];
+        requirements
+            .extend((0..views).map(|_| checked(ResourceFact::view_memory(range(&split, &end)))));
+        let (plan, work) = crate::instrumentation::measure_deterministic_work(|| {
+            plan_stable_view_transfer(
+                &resources,
+                &requirements,
+                &assumptions,
+                &ledger,
+                caller,
+                callee,
+            )
+        });
+        assert_eq!(plan.expect("the rest is lent").stable_views().len(), views);
+        work
+    };
+    let ambient = [8, 32, 128].map(|unrelated| work(unrelated, 2));
+    assert!(
+        ambient[2] <= ambient[0] + 16,
+        "lending a piece visited unrelated owners: {ambient:?}"
+    );
+    let related = [4, 8, 16, 32].map(|views| work(8, views));
+    for pair in related.windows(2) {
+        assert!(
+            pair[1] <= pair[0].saturating_mul(3),
+            "views of one piece were compared pairwise: {related:?}"
+        );
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
@@ -1730,6 +1785,98 @@ fn escrow_restoration_ignores_unrelated_frame_owners() {
 }
 
 #[test]
+fn a_held_composite_lends_its_view_children_together() {
+    let mut samples = Vec::new();
+    for count in [16_u32, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let (ledger, caller, callee) = participants();
+        let root = ResourceFact::View(owned("collection").resource().clone());
+        let head = composite("element_view", true);
+        let cell = memory(0, 4, false);
+        let value = composite("payload", false);
+        let resources = ResourceContext::new()
+            .unchecked_with_facts([root.clone(), head.clone()])
+            .unchecked_with_facts((0..count).map(|i| memory(8 + 8 * i, 12 + 8 * i, true)));
+        let root_occurrence = resources.occurrences_for_fact(&root)[0];
+        let (support, _) = resources.unique_owned_occurrence_for_fact(&head).unwrap();
+        let opening = ledger
+            .borrowed_contract_input(caller, root_occurrence, root.clone(), None)
+            .unwrap();
+        let ledger = ledger.apply(&opening.transition).unwrap();
+        let binding = BorrowBinding {
+            borrow: opening.borrow,
+            scope: opening.scope,
+            share: opening.root_share,
+            support: root_occurrence,
+            viewed: root,
+            hold: None,
+        };
+        let (ledger, hold) = ledger.hold(&binding, caller).unwrap();
+        let bindings = BorrowBindings::default()
+            .with_inserted(root_occurrence, binding.clone())
+            .with_inserted(
+                support,
+                BorrowBinding {
+                    hold: Some(hold),
+                    ..binding
+                },
+            );
+        // The cell is still cached. The nested value must come from the
+        // checked expansion of that same held head.
+        let resources = resources.unchecked_with_supported_facts_from_occurrence(
+            support,
+            &head,
+            [cell.clone()],
+        );
+        let backing = CompositeBorrowBacking::from_checked_expansion(
+            support,
+            head,
+            vec![cell.clone(), value.clone()],
+        )
+        .unwrap();
+        let backings = BTreeMap::from([(support, backing)]);
+        let published = resources.occurrences_for_fact(&cell)[0];
+        let requirements = [checked(cell.clone()), checked(value.clone())];
+        let (plan, work) = crate::instrumentation::measure_deterministic_work(|| {
+            plan_stable_view_transfer_with_bindings_and_composites(
+                &resources,
+                &requirements,
+                &assumptions,
+                &ledger,
+                caller,
+                callee,
+                &bindings,
+                &backings,
+            )
+            .unwrap()
+        });
+        let [slot, payload] = plan.stable_views() else {
+            panic!("two views")
+        };
+        assert_eq!(slot.borrow, payload.borrow);
+        assert_eq!(slot.support, support);
+        assert_eq!(payload.support, support);
+        let recovery = plan
+            .recover_stable_views(&assumptions, &BTreeMap::new(), &[])
+            .unwrap();
+        let (restored, restore_work) = crate::instrumentation::measure_deterministic_work(|| {
+            recovery
+                .resources
+                .with_recovered_held_views(&resources, support)
+        });
+        assert_eq!(restored.view_fact_for_occurrence(published), Some(&cell));
+        assert!(!restored.contains_exact_representation(&value));
+        let released = restored
+            .without_exact_representation_for_occurrence(support)
+            .unwrap();
+        assert!(released.view_fact_for_occurrence(published).is_none());
+        samples.push(work + restore_work);
+    }
+    assert!(samples.iter().all(|n| *n <= samples[0] + 32), "{samples:?}");
+}
+
+#[test]
 fn composite_lending_checks_only_the_selected_frontier() {
     for conflicting in [false, true] {
         let mut samples = Vec::new();
@@ -2028,4 +2175,52 @@ fn folding_a_held_view_ignores_equal_owner_observations() {
         samples.push(work);
     }
     crate::instrumentation::assert_constant_work(&samples);
+}
+
+#[test]
+fn loop_borrows_compare_only_completed_changes() {
+    let mut samples = Vec::new();
+    for n in [8, 32, 128, 512] {
+        let (mut head, owner, reader) = participants();
+        for index in 0..n {
+            let fact = owned(&format!("live-{index}"));
+            let opening = head.lend(owner, reader, backing(&fact), fact).unwrap();
+            head = head.apply(&opening.transition).unwrap();
+        }
+        let root = ResourceFact::View(owned("collection").resource().clone());
+        let support = backing(&owned("collection"));
+        let opening = head
+            .borrowed_contract_input(owner, support, root.clone(), None)
+            .unwrap();
+        let head = head.apply(&opening.transition).unwrap();
+        let binding = BorrowBinding {
+            borrow: opening.borrow,
+            scope: opening.scope,
+            share: opening.root_share,
+            support,
+            viewed: root,
+            hold: None,
+        };
+        let mut next = head.clone();
+        for index in 0..n {
+            let (held, hold) = next.hold(&binding, owner).unwrap();
+            assert!(!held.returns_loop_authority(&head));
+            next = held.release(hold, owner).unwrap();
+            if index == 0 || index + 1 == n {
+                let (valid, work) = crate::persistent::measure_persistent_work(|| {
+                    next.returns_loop_authority(&head)
+                });
+                assert!(valid);
+                assert_ne!(next, head);
+                samples.push((n, index, work));
+            }
+        }
+    }
+    assert!(
+        samples[6].2 <= 4 * samples[0].2 + 64,
+        "ambient scan: {samples:?}"
+    );
+    for pair in samples[1..].windows(3).step_by(2) {
+        assert!(pair[2].2 <= 6 * pair[0].2 + 64, "pass cost: {samples:?}");
+    }
 }

@@ -26,5 +26,5 @@ int32 f(int32 c, int32 k) {
 ```
 
 ```expect
-fail: requires proof excluding pointer arithmetic left the pointed-to object
+fail: may write outside `p`
 ```

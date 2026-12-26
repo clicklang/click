@@ -110,6 +110,22 @@ impl std::fmt::Display for SourceLanguage {
     }
 }
 
+/// Refuses to read a source as C when its name says it is C++. The two
+/// languages give some of the same text different values, so C++ is read only
+/// from a capture. A `.h` name belongs to both and is read as C.
+pub fn check_not_cpp_name(path: &str) -> Result<(), String> {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str());
+    match extension {
+        Some("cpp" | "cc" | "cxx" | "hpp" | "hh" | "C" | "H") => Err(format!(
+            "`{path}` is a C++ source, and Click reads C++ only from a capture; list it in a C++ unit of `{}` and run `click capture`",
+            crate::project::FILE_NAME
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Immutable compiler-owned inputs shared by the verification tools.
 #[derive(Clone, Debug)]
 pub enum PreparedProgram {
@@ -263,7 +279,11 @@ pub struct PreparedExecution {
 /// language spells it: a Rust item by its path, `quad::walk`, and a C++
 /// declaration as C++ names it, `Square::area`.
 pub fn display_source_names(text: &str) -> std::borrow::Cow<'_, str> {
-    match rust::names::display_rust_names(text) {
+    let rendered = rust::names::display_rust_names(text);
+    if let std::borrow::Cow::Owned(source) = rust::names::display_parameter_names(&rendered) {
+        return std::borrow::Cow::Owned(cpp::names::display_cpp_names(&source).into_owned());
+    }
+    match rendered {
         std::borrow::Cow::Borrowed(text) => cpp::names::display_cpp_names(text),
         std::borrow::Cow::Owned(text) => {
             std::borrow::Cow::Owned(cpp::names::display_cpp_names(&text).into_owned())

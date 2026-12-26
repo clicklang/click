@@ -2212,6 +2212,14 @@ fn deferred_terminal_tactics_share_ambient_bindings_without_map_work() {
                 SyntaxTerm::IntegerLiteral(i.to_string()),
             )
         });
+        let integers = (0..size).fold(PersistentBinderMap::default(), |integers, i| {
+            integers.with_inserted(
+                format!("integer_{i}"),
+                crate::kernel::SpecIntegerExpression::Term(
+                    crate::kernel::IntegerTerm::constant_i64(i).into(),
+                ),
+            )
+        });
         let mut execution = ExecutionProofState::at_entry(
             ExecutionState::new(),
             ExecutionFrontier::default(),
@@ -2226,7 +2234,11 @@ fn deferred_terminal_tactics_share_ambient_bindings_without_map_work() {
                     index,
                     index,
                     PostExecutionTactic::Solve,
-                    Some(bindings.clone()),
+                    Some(LexicalScope {
+                        values: bindings.clone(),
+                        integers: integers.clone(),
+                        ..Default::default()
+                    }),
                 );
             }
         });
@@ -2241,13 +2253,9 @@ fn deferred_terminal_tactics_share_ambient_bindings_without_map_work() {
             "ambient bindings must not change cursor work"
         );
         for deferred in execution.presentation.post_execution_tactics.iter() {
-            assert!(
-                deferred
-                    .lexical_bindings
-                    .as_ref()
-                    .unwrap()
-                    .shares_root_with(&bindings)
-            );
+            let scope = deferred.lexical_bindings.as_ref().unwrap();
+            assert!(scope.values.shares_root_with(&bindings));
+            assert!(scope.integers.shares_root_with(&integers));
         }
         eprintln!("ambient bindings={size}, cursor work={work}");
     }

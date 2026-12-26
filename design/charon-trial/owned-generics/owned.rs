@@ -71,3 +71,22 @@ pub fn boxed_wrap_nested(x: u32) -> u32 {
     let _ = b;
     x
 }
+
+pub fn duplicate<T: Copy>(x: T, out: &mut T) -> T {
+    *out = x;
+    x
+}
+
+pub fn copy_box<T: Copy>(x: T) -> Box<T> {
+    Box::new(x)
+}
+
+impl<T: Copy> Wrap<T> {
+    pub fn get(&self) -> T {
+        self.value
+    }
+}
+
+pub fn through_box<T: Copy>(x: T) -> Box<T> {
+    boxed(x)
+}

@@ -1,6 +1,6 @@
 use crate::languages::c::address_taken::mentioned_names;
 use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
-use crate::languages::c::thread_runtime::PthreadName;
+pub(in crate::surface) mod transfers;
 use crate::languages::interface::row_major_index_path;
 mod bound_items;
 mod cpp_class_objects;
@@ -8,12 +8,12 @@ mod cpp_generic_templates;
 mod cpp_model;
 mod cpp_syntax;
 mod float_bits;
+mod generic_resources;
 mod name_table;
 mod object_model;
 mod packages;
 mod result_binders;
 mod rust_generic_functions;
-mod rust_generic_resources;
 mod rust_generic_states;
 mod rust_generic_traits;
 mod rust_literals;
@@ -28,7 +28,7 @@ mod rust_syntax;
 mod rust_trait_objects;
 mod spec_arithmetic;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
-pub(super) use spec_arithmetic::{IntegerParameters, written_integer_parameters};
+pub(super) use spec_arithmetic::{SignaturePositions, written_signature_positions};
 pub(in crate::surface) use spec_arithmetic::{
     has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic, wide_literal_results,
 };
@@ -456,6 +456,10 @@ pub(in crate::surface) struct ProgramLayouts {
     /// The Rust functions the import has bodies of, a trait's default methods
     /// among them.
     pub(in crate::surface) rust_bodies: BTreeSet<String>,
+    /// Each verified definition returning a loan, with the library
+    /// operation that specifies the resources of that loan.
+    pub(in crate::surface) rust_returned_loans:
+        BTreeMap<String, crate::languages::rust::LoanInterface>,
     /// Methods that a C++ call invokes through their virtual interface.
     pub(in crate::surface) virtual_dispatches: BTreeSet<String>,
     /// Each instance of a generic Rust function the import declares, with
@@ -503,6 +507,100 @@ pub(in crate::surface) type GenericInstance = (
     Vec<String>,
     bool,
 );
+
+/// Gives each generic function's instance the sidecar does not state the
+/// generic function's contract at its types, and each that implements a trait
+/// method, by `implementations`, the interface it must refine. Reads each
+/// block once and looks the rest up by name.
+fn complete_generic_instances(
+    instances: Vec<GenericInstance>,
+    implementations: &BTreeMap<String, String>,
+    imported: &BTreeMap<&str, &FunctionBlock>,
+    function_blocks: &mut Vec<FunctionBlock>,
+    override_contracts: &mut BTreeMap<OverrideImplementation, ContractDefinition>,
+) -> Result<(), ClickError> {
+    let mut stated = BTreeMap::new();
+    let mut defined = BTreeMap::new();
+    for (index, block) in function_blocks.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        let name = block.signature().name().to_string();
+        if !block.is_external() {
+            defined.entry(name.clone()).or_insert(index);
+        }
+        stated.entry(name).or_insert(index);
+    }
+    for (instance, generic, parameter_types, return_type, _, _) in instances {
+        crate::instrumentation::record_deterministic_work(1);
+        let written = stated.get(&instance).copied();
+        let interface = implementations.get(&instance);
+        let index = if let Some(index) = written {
+            index
+        } else if let Some(&generic_index) = defined.get(&generic) {
+            let alias = function_blocks[generic_index]
+                .generic_instance_alias(&instance, &parameter_types, return_type)
+                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
+            function_blocks.push(alias);
+            stated.insert(instance.clone(), function_blocks.len() - 1);
+            function_blocks.len() - 1
+        } else {
+            // An imported module's implementation answers to an instance
+            // block here or in another import, which that module could not
+            // read.
+            if let Some(mut contract) = interface
+                .and_then(|name| match stated.get(name) {
+                    Some(&index) => Some(&function_blocks[index]),
+                    None => imported.get(name.as_str()).copied(),
+                })
+                .zip(imported.get(instance.as_str()))
+                .and_then(|(interface, implementation)| {
+                    interface.on_override_receiver(implementation, "self")
+                })
+            {
+                contract.split_ensured_conjunctions();
+                override_contracts.insert(OverrideImplementation(instance), contract);
+            }
+            continue;
+        };
+        // A generic trait implementation's method at an instance's types
+        // answers to that instance's interface, read on its receiver. One
+        // whose object carries state has it written out already.
+        let Some(interface) = interface else {
+            continue;
+        };
+        let implementation = OverrideImplementation(instance);
+        if let Some(contract) = override_contracts.get_mut(&implementation) {
+            contract.split_ensured_conjunctions();
+            continue;
+        }
+        let interface_block = |name: &str| {
+            stated
+                .get(name)
+                .map(|&index| &function_blocks[index])
+                .or_else(|| imported.get(name).copied())
+        };
+        if let Some(mut contract) = interface_block(interface)
+            .and_then(|interface| interface.on_override_receiver(&function_blocks[index], "self"))
+        {
+            contract.split_ensured_conjunctions();
+            override_contracts.insert(implementation, contract);
+        }
+        // What the generic method inherits, which its proof establishes,
+        // holds at every type; the instance's own clauses are checked.
+        if written.is_some()
+            && let Some(inherited) = implementations
+                .get(&generic)
+                .and_then(|name| interface_block(name))
+        {
+            let inherited = inherited
+                .generic_instance_alias(inherited.signature().name(), &parameter_types, return_type)
+                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
+            function_blocks[index]
+                .inherit_interface(&inherited, "the trait's interface")
+                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
+        }
+    }
+    Ok(())
+}
 
 /// One of the C++ declarations that share a path: its importer name,
 /// whether a method's receiver is `const`, and its parameters' types after
@@ -813,7 +911,7 @@ pub(super) fn parse_file_items_for_module(
     imported_integer_functions: &BTreeSet<String>,
     imported_proposition_functions: &BTreeSet<String>,
     imported_pointer_functions: &BTreeSet<String>,
-    imported_integer_parameters: &BTreeMap<String, IntegerParameters>,
+    imported_signature_positions: &BTreeMap<String, SignaturePositions>,
     imported_c_library_values: BTreeMap<String, CLibraryValue>,
     layouts: ProgramLayouts,
     catalog: Option<&str>,
@@ -846,8 +944,8 @@ pub(super) fn parse_file_items_for_module(
     parser
         .pointer_result_functions
         .extend(imported_pointer_functions.iter().cloned());
-    parser.integer_parameter_positions.extend(
-        imported_integer_parameters
+    parser.signature_positions.extend(
+        imported_signature_positions
             .iter()
             .map(|(name, positions)| (name.clone(), positions.clone())),
     );
@@ -928,6 +1026,9 @@ pub(super) fn parse_file_items_for_module(
             .insert(definition.name().to_string(), definition.fields().to_vec());
         if let Some(body) = definition.composite_body() {
             parser.record_resource_outputs(definition.name(), body);
+            if !definition.sealed {
+                parser.record_child_projections(definition.name(), definition.parameters(), body);
+            }
         }
     }
     for definition in imported_algebraic_types {
@@ -1007,6 +1108,11 @@ fn written_address(pointer: &ProgramExpression) -> Option<&ProgramExpression> {
 pub(super) enum Token {
     /// The input view carried into the loan of a generated shared pack.
     SharedObjectView,
+    /// A library view label local to the returned loan. The label is
+    /// distinct from the getter's parameters and authored view names.
+    RustLoanSource(String),
+    /// An intact move through a compiler-identified forwarding body.
+    RustLoanMove,
     /// A private composite family selected by a shared Rust binding.
     RustSharedReferenceLoan(std::sync::Arc<crate::kernel::RustObjectConversion>),
     /// Frontend-only marker for a C++ method’s virtual interface.
@@ -1146,6 +1252,8 @@ impl Token {
             | Self::String(_)
             | Self::ByteString(_) => "",
             Self::SharedObjectView => "shared object view",
+            Self::RustLoanSource(_) => "returned loan source",
+            Self::RustLoanMove => "produces",
             Self::RustSharedReferenceLoan(_) => "Rust shared reference loan",
             Self::CppVirtualInterface => "virtual method interface",
             Self::OverrideContract => "implementation interface",
@@ -1376,6 +1484,10 @@ struct Parser {
     /// meets a contract reads the contract's parameters by name.
     contract_parameter_types: BTreeMap<String, BinderMap<InterfaceType>>,
     resource_ids: crate::kernel::ResourceBinderIds,
+    /// The embedded interface can declare an optional deposit. A
+    /// checked helper may only project from an existing input.
+    deferred_types: bool,
+    has_thread_contracts: bool,
     /// How many `at(point, ..)` expressions enclose the one being parsed.
     /// Inside one, a resource instance name whose block has ended names
     /// the instance the point's scope binds it to.
@@ -1397,6 +1509,7 @@ struct Parser {
     /// `fold` may leave out a slot whose child is the in-scope resource of
     /// the same name.
     declared_resource_child_slots: BTreeMap<String, BTreeMap<String, Option<String>>>,
+    child_projections: BTreeMap<String, BTreeMap<String, transfers::ChildProjection>>,
     declared_resource_witnesses: BTreeMap<String, BTreeSet<String>>,
     /// The language of the `verifying` sources. Rust admits a Rust
     /// signature (`fn name(a: T) -> T`).
@@ -1457,6 +1570,7 @@ struct Parser {
     rust_abstract_type_parameters: BTreeSet<String>,
     /// Those of them the current Rust head bounds by `Copy`.
     rust_copy_bounds: BTreeSet<String>,
+    resource_bounds: bounds::ResourceBounds,
     /// See [`ProgramLayouts::rust_copy_parameters`].
     rust_copy_parameters: BTreeMap<String, BTreeSet<String>>,
     /// The generic Rust function instances the import declares, as the
@@ -1475,6 +1589,9 @@ struct Parser {
     /// Each crate trait method implementation read, by name, with the
     /// interface it inherits.
     rust_trait_implementations: Vec<(String, String)>,
+    /// Each crate trait method implementation the import declares, a generic
+    /// one's instances included, with its interface.
+    rust_declared_implementations: BTreeMap<String, String>,
     /// See [`ProgramLayouts::rust_bodies`].
     rust_bodies: BTreeSet<String>,
     cpp_dispatches: BTreeSet<String>,
@@ -1520,11 +1637,18 @@ struct Parser {
     struct_value_types: BTreeMap<String, AlgebraicTypeDefinition>,
     /// See [`ProgramLayouts::rust_enum_types`].
     rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
+    rust_layout_names: RustLayoutNames,
     /// A typed load in an expanded proof names the logical application,
     /// not the source type (which may also carry ownership information).
     rust_load_types: std::collections::HashMap<
         AlgebraicTypeApplication,
         Option<crate::kernel::TypeParameterName>,
+    >,
+    /// The imported carrier of T for each unambiguous K<T>. Calls use
+    /// the interned key even when the element is itself deeply nested.
+    rust_element_types: std::collections::HashMap<
+        crate::kernel::TypeParameterName,
+        crate::kernel::TypeParameterName,
     >,
     union_layouts: BTreeMap<String, syntax::CUnionLayout>,
     object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
@@ -1553,10 +1677,8 @@ struct Parser {
     /// is a pointer operand, so arithmetic on it is pointer arithmetic and
     /// a comparison of it keeps its C meaning.
     pointer_result_functions: BTreeSet<String>,
-    /// The positions of the `Integer` parameters of each pure function and
-    /// theorem this module declares or imports, where an argument's
-    /// arithmetic is exact.
-    integer_parameter_positions: BTreeMap<String, IntegerParameters>,
+    /// Signature positions for arithmetic contexts and generic results.
+    signature_positions: BTreeMap<String, SignaturePositions>,
     /// What each `let` in scope is as an arithmetic operand, so a later
     /// binding's arithmetic on it has a meaning.
     let_operands: spec_arithmetic::LetOperands,
@@ -1637,6 +1759,7 @@ pub(in crate::surface) struct CalleeResourceBinder {
     /// resource arguments with the call's actual expressions.
     pub(in crate::surface) parameter_names: Vec<String>,
     pub(in crate::surface) kind: CalleeResourceBinderKind,
+    transfer: Option<crate::kernel::DependentTransfer>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1773,6 +1896,8 @@ impl NameTable {
 struct ParsedFunctionSignature {
     signature: FunctionSignature,
     reference_params: BTreeSet<String>,
+    /// A Rust `&T` result, before erasing the reference to a pointer.
+    rust_shared_result: bool,
 }
 
 impl ProgramLayouts {
@@ -2142,7 +2267,7 @@ impl Parser {
 
     fn with_program_layouts_and_catalog(
         source: &str,
-        layouts: ProgramLayouts,
+        mut layouts: ProgramLayouts,
         container: Option<&crate::source::SourceContainer>,
         catalog: Option<&str>,
         imported_models: &ObjectModels,
@@ -2171,7 +2296,11 @@ impl Parser {
         parser.c_library_names_by_function = layouts.c_library_names_by_function;
         parser.c_library_globals = layouts.c_library_globals;
         parser.rust_enum_types = layouts.rust_enum_types;
-        for &ty in parser.rust_enum_types.values() {
+        let mut layout_names = BTreeMap::new();
+        for (name, &ty) in &parser.rust_enum_types {
+            layout_names
+                .entry(ty.term_name())
+                .or_insert_with(|| name.clone());
             if let Some(application) =
                 AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::Parameter(ty))
             {
@@ -2187,6 +2316,16 @@ impl Parser {
                     .or_insert(Some(ty));
             }
         }
+        for (application, &carrier) in &parser.rust_load_types {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(carrier) = carrier
+                && let [ClickType::Algebraic(element)] = application.arguments()
+                && let Some(&Some(ty)) = parser.rust_load_types.get(element)
+            {
+                parser.rust_element_types.insert(carrier, ty);
+            }
+        }
+        parser.rust_layout_names = layout_names.into();
         parser.rust_copy_parameters = layouts.rust_copy_parameters;
         parser.rust_bodies = layouts.rust_bodies;
         parser.recursion_peers_by_function = layouts.recursion_peers;
@@ -2200,6 +2339,11 @@ impl Parser {
         parser.locals_by_function = layouts.function_locals;
         parser.closure_captures = layouts.closure_captures;
         parser.rust_generic_instances = layouts.rust_generic_instances;
+        if parser.language == SourceLanguage::Rust {
+            parser.rust_declared_implementations = std::mem::take(&mut layouts.virtual_overrides)
+                .into_iter()
+                .collect();
+        }
         parser.cpp_overloads = layouts.cpp_overloads;
         parser.cpp_signatures = layouts.cpp_signatures;
         // A generic function's instances are written out at their types.
@@ -2219,6 +2363,13 @@ impl Parser {
             {
                 impl_instances
                     .entry(ImplKey::Inherent(record))
+                    .or_default()
+                    .insert(arguments);
+            } else if let Some((implementation, arguments)) =
+                parser.rust_trait_instance(instance, generic)
+            {
+                impl_instances
+                    .entry(ImplKey::Trait(implementation))
                     .or_default()
                     .insert(arguments);
             }
@@ -2243,23 +2394,38 @@ impl Parser {
                 std::mem::take(&mut parser.positions),
                 &parser.locals_by_function,
             );
-            parser.tokens = tokens;
-            parser.positions = positions;
+            // Only the compiler can establish Copy. Sidecar bounds are
+            // checked against their own signature when it is parsed.
+            let copy = parser
+                .rust_copy_parameters
+                .values()
+                .flatten()
+                .cloned()
+                .collect();
+            let (tokens, positions) =
+                rust_type_resources::scope_copy_parameters(tokens, positions, &copy);
+            let (tokens, positions) = rust_generic_functions::write_returned_loans(
+                tokens,
+                positions,
+                &layouts.rust_returned_loans,
+            )?;
             let (tokens, positions, written) = rust_generic_functions::expand_generic_functions(
-                std::mem::take(&mut parser.tokens),
-                std::mem::take(&mut parser.positions),
+                tokens,
+                positions,
                 &function_instances,
                 &impl_instances,
             )?;
             // A generic resource is written out at each type argument list
             // its uses name, the written function instances' included.
-            let (tokens, positions, written) = rust_generic_resources::expand_generic_resources(
-                tokens,
-                positions,
-                written,
-                rust_generic_resources::rust_concrete,
-                &parser.object_models.resource_instances(imported_models),
-            )?;
+            let (tokens, positions, written, requirements) =
+                generic_resources::expand_generic_resources(
+                    tokens,
+                    positions,
+                    written,
+                    generic_resources::Frontend::Rust(&copy),
+                    &parser.object_models.resource_instances(imported_models),
+                )?;
+            parser.resource_bounds = requirements;
             // A reference parameter's type grants the authority a safe
             // caller holds over its referent.
             let (tokens, positions, written) =
@@ -2277,6 +2443,7 @@ impl Parser {
                 written,
                 &parser.struct_layouts,
                 &layouts.rust_enums,
+                copy,
             )?;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
             parser.tokens = tokens;
@@ -2351,13 +2518,15 @@ impl Parser {
             )?;
             // A generic resource is written out at each type argument list
             // its uses name, the written method instances' included.
-            let (tokens, positions, written) = rust_generic_resources::expand_generic_resources(
-                tokens,
-                positions,
-                written,
-                rust_generic_resources::cpp_concrete,
-                &parser.object_models.resource_instances(imported_models),
-            )?;
+            let (tokens, positions, written, requirements) =
+                generic_resources::expand_generic_resources(
+                    tokens,
+                    positions,
+                    written,
+                    generic_resources::Frontend::Cpp,
+                    &parser.object_models.resource_instances(imported_models),
+                )?;
+            parser.resource_bounds = requirements;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
             parser.tokens = tokens;
             parser.positions = positions;
@@ -2368,6 +2537,19 @@ impl Parser {
             parser.record_spellings = layouts.record_spellings;
         }
         Ok(parser)
+    }
+
+    /// The generic trait implementation whose method `generic` is, as
+    /// `ImplKey::Trait` names it, and the trait's type arguments at its
+    /// instance `instance`.
+    fn rust_trait_instance(&self, instance: &str, generic: &str) -> Option<(String, Vec<String>)> {
+        use crate::languages::rust::names::{generic_interface_method, interface_instance};
+        let interface = |name: &str| self.rust_declared_implementations.get(name);
+        let ((_, method), _) = generic_interface_method(interface(generic)?)?;
+        let (_, arguments) = interface_instance(interface(instance)?)?;
+        let mut implementation = generic.strip_suffix(method.as_str())?.to_string();
+        crate::languages::rust::names::push_path_segment(&mut implementation, "");
+        Some((implementation, arguments))
     }
 
     fn new_with_layouts_and_aggregate_objects(
@@ -2532,12 +2714,15 @@ impl Parser {
             contract_proof_bindings: BTreeMap::new(),
             contract_parameter_types: BTreeMap::new(),
             resource_ids: Default::default(),
+            deferred_types: false,
+            has_thread_contracts: false,
             at_depth: 0,
             child_slot_identities: BTreeSet::new(),
             in_resource_definition: false,
             declared_resource_fields: BTreeMap::new(),
             resource_field_indices: BTreeMap::new(),
             declared_resource_child_slots: BTreeMap::new(),
+            child_projections: BTreeMap::new(),
             declared_resource_witnesses: BTreeMap::new(),
             language,
             plain_char: None,
@@ -2558,6 +2743,7 @@ impl Parser {
             rust_trait_type_parameters: BTreeSet::new(),
             rust_abstract_type_parameters: BTreeSet::new(),
             rust_copy_bounds: BTreeSet::new(),
+            resource_bounds: Default::default(),
             rust_copy_parameters: BTreeMap::new(),
             rust_generic_instances: Vec::new(),
             cpp_overloads: BTreeMap::new(),
@@ -2565,6 +2751,7 @@ impl Parser {
             rust_written_instances: BTreeSet::new(),
             cpp_generic_instances: BTreeMap::new(),
             rust_trait_implementations: Vec::new(),
+            rust_declared_implementations: BTreeMap::new(),
             rust_bodies: BTreeSet::new(),
             cpp_dispatches: BTreeSet::new(),
             cpp_receiver_calls: BTreeMap::new(),
@@ -2584,7 +2771,9 @@ impl Parser {
             struct_layouts,
             struct_value_types: BTreeMap::new(),
             rust_enum_types: BTreeMap::new(),
+            rust_layout_names: Default::default(),
             rust_load_types: Default::default(),
+            rust_element_types: Default::default(),
             union_layouts,
             loop_name_context: None,
             loop_proof_value_names: Default::default(),
@@ -2620,7 +2809,7 @@ impl Parser {
             integer_function_names: BTreeSet::new(),
             proposition_function_names: BTreeSet::new(),
             pointer_result_functions: BTreeSet::new(),
-            integer_parameter_positions: BTreeMap::new(),
+            signature_positions: BTreeMap::new(),
             let_operands: Default::default(),
             address_casts: std::collections::HashSet::new(),
             address_terms: std::collections::HashSet::new(),
@@ -2695,25 +2884,34 @@ impl Parser {
     /// file carries. A declaration that does not parse is skipped without a
     /// diagnostic of its own: the item loop reaches it and reports the error
     /// in the order the file is written.
-    fn index_algebraic_variant_fields(&mut self) {
+    /// Returns whether a resource or callback contract declares type parameters.
+    fn index_algebraic_variant_fields(&mut self) -> bool {
+        let mut generic_resources = false;
         let resume = self.position;
         // Closing a nested datatype argument list rewrites the `>>` it ends on
         // into a single `>` and leaves it for the enclosing list to consume,
         // so the rewrite is not idempotent: a second parse would spend that
         // `>` on the inner list and fail on the outer one. Put every `>>` back
         // before the item loop reads the same tokens.
-        let shift_rights = self
-            .tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, token)| **token == Token::ShiftRight)
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
+        let mut shift_rights = Vec::new();
+        for (index, token) in self.tokens.iter().enumerate() {
+            if *token == Token::ShiftRight {
+                shift_rights.push(index);
+            } else if matches!(token, Token::Ident(k) if k == "contract")
+                && self.tokens.get(index + 3) == Some(&Token::LessThan)
+            {
+                generic_resources = true;
+            }
+        }
         crate::instrumentation::record_deterministic_work(self.tokens.len());
         let declarations = names::top_level_declarations(&self.tokens);
         self.symbols.declare_file(&declarations);
         for declaration in declarations {
             match declaration.kind {
+                names::DeclarationKind::Resource => {
+                    generic_resources |=
+                        self.tokens.get(declaration.at + 1) == Some(&Token::LessThan);
+                }
                 names::DeclarationKind::Enum
                     if declaration.at >= 2
                         && matches!(&self.tokens[declaration.at - 2], Token::Ident(spec) if spec == "spec") =>
@@ -2751,21 +2949,19 @@ impl Parser {
                     if names::declares_pointer_result(&self.tokens, parameters) {
                         self.pointer_result_functions.insert(name.clone());
                     }
-                    if let Some(positions) = spec_arithmetic::written_integer_parameters(
+                    if let Some(positions) = spec_arithmetic::written_signature_positions(
                         &self.tokens,
                         declaration.at + 1,
                     ) {
-                        self.integer_parameter_positions
-                            .insert(name.clone(), positions);
+                        self.signature_positions.insert(name.clone(), positions);
                     }
                 }
                 names::DeclarationKind::Theorem | names::DeclarationKind::Predicate => {
-                    if let Some(positions) = spec_arithmetic::written_integer_parameters(
+                    if let Some(positions) = spec_arithmetic::written_signature_positions(
                         &self.tokens,
                         declaration.at + 1,
                     ) {
-                        self.integer_parameter_positions
-                            .insert(declaration.name, positions);
+                        self.signature_positions.insert(declaration.name, positions);
                     }
                 }
                 _ => {}
@@ -2775,6 +2971,7 @@ impl Parser {
             self.tokens[index] = Token::ShiftRight;
         }
         self.position = resume;
+        generic_resources
     }
 
     fn in_interface_file(&self) -> bool {
@@ -2830,7 +3027,12 @@ impl Parser {
         imported_callees: &[ImportedCallee<'_>],
     ) -> Result<ClickFile, ClickError> {
         self.index_default_source_aliases();
-        self.index_algebraic_variant_fields();
+        let generic_resources = self.index_algebraic_variant_fields();
+        // Standalone proofs and C sidecars both write Click types.
+        // Rust and C++ have already expanded their imported instances.
+        if generic_resources && self.language == SourceLanguage::C {
+            self.expand_click_resources()?;
+        }
         let mut imports = Vec::new();
         let mut verifying_sources = Vec::new();
         let mut verify_interfaces = BTreeSet::new();
@@ -2844,7 +3046,7 @@ impl Parser {
         let mut resource_definitions = Vec::new();
         let mut theorem_definitions = Vec::new();
         let mut deferred_theorems = Vec::new();
-        let mut bounds = bounds::Catalog::default();
+        let mut bounds = bounds::Catalog::with_resources(std::mem::take(&mut self.resource_bounds));
         let mut contract_definitions = Vec::new();
         let mut function_blocks = Vec::new();
         let mut cpp_virtual_interfaces = BTreeMap::new();
@@ -2945,7 +3147,7 @@ impl Parser {
                 if thread_runtime.is_some() {
                     return Err(self.error("a Click file declares more than one `runtime`"));
                 }
-                self.record_runtime_resource_binders(runtime);
+                self.import_runtime_contracts(runtime)?;
                 thread_runtime = Some(runtime);
             } else if self.peek_ident() == Some("bound") {
                 self.parse_bound(
@@ -3194,27 +3396,23 @@ impl Parser {
                     })?;
             }
         }
-        // A generic function's instance the sidecar does not state has the
-        // generic function's contract at its types.
-        for (instance, generic, parameter_types, return_type, _, _) in
-            std::mem::take(&mut self.rust_generic_instances)
-        {
-            if function_blocks
+        let instances = std::mem::take(&mut self.rust_generic_instances);
+        let implementations = std::mem::take(&mut self.rust_declared_implementations);
+        if !instances.is_empty() {
+            let imported = imported_callees
                 .iter()
-                .any(|block| block.signature().name() == instance)
-            {
-                continue;
-            }
-            let Some(block) = function_blocks
-                .iter()
-                .find(|block| !block.is_external() && block.signature().name() == generic)
-            else {
-                continue;
-            };
-            let alias = block
-                .generic_instance_alias(&instance, &parameter_types, return_type)
-                .map_err(|message| ClickError::new(message).at_declaration(&generic))?;
-            function_blocks.push(alias);
+                .filter_map(|callee| match callee {
+                    ImportedCallee::Function(block) => Some((block.signature().name(), *block)),
+                    _ => None,
+                })
+                .collect::<BTreeMap<_, _>>();
+            complete_generic_instances(
+                instances,
+                &implementations,
+                &imported,
+                &mut function_blocks,
+                &mut override_contracts,
+            )?;
         }
         // A virtual call without an object interface uses the method's contract.
         if !self.cpp_dispatches.is_empty() {
@@ -4286,7 +4484,10 @@ impl Parser {
         // its parameters and body read as abstract types.
         let previous_abstract = self.rust_abstract_type_parameters.clone();
         let previous_copy = self.rust_copy_bounds.clone();
+        let previous_parameters = self.names.take(NameKind::TypeParameter);
         let definition = self.parse_resource_definition_binding(is_abstract);
+        self.names
+            .replace(NameKind::TypeParameter, previous_parameters);
         self.rust_abstract_type_parameters = previous_abstract;
         self.rust_copy_bounds = previous_copy;
         definition
@@ -4306,6 +4507,13 @@ impl Parser {
             && !self.parse_rust_generic_parameters()?.is_empty()
         {
             return Err(self.error("a resource's type parameters are abstract types"));
+        }
+        // A Click resource can use the same rigid parameters
+        // as a theorem, including in algebraic model fields.
+        if self.language == SourceLanguage::C && name.contains('<') {
+            let (parameters, _) = self.parse_click_type_parameters()?;
+            self.names
+                .replace(NameKind::TypeParameter, parameters.into_iter().collect());
         }
         // A C++ generic resource's instance at abstract arguments binds them
         // after the token naming the instance.
@@ -4327,6 +4535,7 @@ impl Parser {
         let definition_scope = self.names.scope();
         let previous_resource_bindings = std::mem::take(&mut self.names.resource_bindings);
         let previous_resource_targets = std::mem::take(&mut self.names.resource_targets);
+        let previous_definition = std::mem::replace(&mut self.in_resource_definition, true);
         let (parsed_parameters, resource_parameters) = self.parse_resource_parameters()?;
         self.expect(Token::RParen)?;
         for parameter in &resource_parameters {
@@ -4343,7 +4552,6 @@ impl Parser {
         }
         let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
         let previous_contract_bindings = self.names.take(NameKind::ContractBinding);
-        let previous_definition = std::mem::replace(&mut self.in_resource_definition, true);
         let previous_hidden = std::mem::take(&mut self.names.hidden_child_fields);
         let composite_body = match self.peek() {
             Some(Token::Semicolon) if is_abstract => {
@@ -4402,6 +4610,9 @@ impl Parser {
             self.declared_resource_fields
                 .insert(name.clone(), body.fields.clone());
             self.record_resource_outputs(&name, body);
+            if !is_abstract {
+                self.record_child_projections(&name, &parameters, body);
+            }
         }
         self.names.replace_parameters(previous_parameters);
         self.names.resource_bindings = previous_resource_bindings;
@@ -5541,14 +5752,7 @@ impl Parser {
             kind,
             generic_pointer_parameters: parameters
                 .iter()
-                .filter(|parameter| {
-                    matches!(
-                        parameter.click_type(),
-                        ClickType::Program(InterfaceType::Pointer(interned!(
-                            InterfaceType::Parameter(_)
-                        )))
-                    )
-                })
+                .filter(|parameter| parameter.type_parameter_pointed_to().is_some())
                 .map(|parameter| parameter.name().to_owned())
                 .collect(),
             body: DeclarationBody {
@@ -5677,6 +5881,7 @@ impl Parser {
         let ParsedFunctionSignature {
             signature,
             mut reference_params,
+            rust_shared_result,
         } = {
             let previous = std::mem::replace(&mut self.exact_long_rank, true);
             let signature = self.parse_function_signature();
@@ -5768,9 +5973,10 @@ impl Parser {
         let mut contract_let_names = BTreeSet::new();
         let mut requires = Vec::new();
         let mut moves_in = BTreeSet::new();
-        let mut moves_out = BTreeSet::new();
+        let mut moves_out = BTreeMap::new();
         let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
+        let mut loan_inputs = BTreeMap::new();
         let mut shared_object_view = None;
         let mut iterated_views = Vec::new();
         let mut decreases = None;
@@ -5888,7 +6094,11 @@ impl Parser {
                 continue;
             }
             let clause_start = self.here();
-            match self.peek_ident() {
+            if self.parse_dependent_transfer(&signature, None)? {
+                continue;
+            }
+            let forwarded_move = self.peek() == Some(&Token::RustLoanMove);
+            match self.peek_ident().or(forwarded_move.then_some("moves_out")) {
                 Some("let") => {
                     let binding = self.parse_contract_let_binding()?;
                     if parameter_names.contains(binding.name.as_str()) {
@@ -5982,6 +6192,9 @@ impl Parser {
                         continue;
                     }
                     while self.peek() != Some(&Token::RBrace) {
+                        if self.parse_dependent_transfer(&signature, Some(&condition))? {
+                            continue;
+                        }
                         // `consumes R;` under the condition: consumed exactly
                         // when the condition holds at the call.
                         if self.peek_ident() == Some("consumes") {
@@ -6204,6 +6417,11 @@ impl Parser {
                             if shared_object_view.replace(requires.len()).is_some() {
                                 return Err(self.error("duplicate shared object view"));
                             }
+                        } else if let Some(Token::RustLoanSource(name)) = self.peek() {
+                            if loan_inputs.insert(name.clone(), requires.len()).is_some() {
+                                return Err(self.error("duplicate returned loan source"));
+                            }
+                            self.position += 1;
                         } else {
                             let name = self.expect_ident("input view name")?;
                             if view_inputs.insert(name.clone(), requires.len()).is_some() {
@@ -6224,10 +6442,8 @@ impl Parser {
                     );
                 }
                 Some(keyword @ ("moves_in" | "moves_out")) => {
-                    // An assumed transfer has the same resource requirement
-                    // or return as a consume or produce, with one additional
-                    // promise about its effects. Never infer it from a body.
-                    if !external
+                    // Authored move promises remain assumption-only.
+                    if (!external && !forwarded_move)
                         || self.in_contract_definition
                         || self.in_override_contract
                         || self.rust_trait_interface.is_some()
@@ -6260,7 +6476,14 @@ impl Parser {
                         requirement_positions.push(clause_start);
                         requires.push(Requirement::Resource(resource));
                     } else {
-                        moves_out.insert(ensures.len());
+                        moves_out.insert(
+                            ensures.len(),
+                            if forwarded_move {
+                                crate::kernel::IntactTransfer::Forwarded
+                            } else {
+                                crate::kernel::IntactTransfer::Assumed
+                            },
+                        );
                         ensure_kinds.push(ClaimClauseKind::Produces);
                         clause_positions.push(clause_start);
                         ensures.push(resource_ensure(
@@ -6303,9 +6526,19 @@ impl Parser {
                     requirement_positions.push(clause_start.clone());
                     requires.push(Requirement::Resource(resource));
                 }
-                Some(keyword @ ("allocates" | "produces"))
-                    if keyword == "produces" || self.peek_next() == Some(&Token::LParen) =>
+                Some(keyword @ ("allocates" | "produces" | "projects"))
+                    if keyword != "allocates" || self.peek_next() == Some(&Token::LParen) =>
                 {
+                    use crate::kernel::ResourceViewSource;
+                    let projection = keyword == "projects";
+                    if projection
+                        && (!external
+                            || self.in_contract_definition
+                            || self.in_override_contract
+                            || self.rust_trait_interface.is_some())
+                    {
+                        return Err(self.error("projects requires an assumed function interface"));
+                    }
                     let (resource, view_source) = if keyword == "allocates" {
                         // `allocates(result, n)` is `produces allocation(result, n)`
                         // of an allocation the call creates: no pointer that existed
@@ -6328,7 +6561,8 @@ impl Parser {
                         (resource?, None)
                     } else {
                         self.position += 1;
-                        if self.peek_ident() == Some("view")
+                        if !projection
+                            && self.peek_ident() == Some("view")
                             && self.peek_next() == Some(&Token::LParen)
                         {
                             let explicit_source = self.matching_parentheses[self.position + 1]
@@ -6366,7 +6600,7 @@ impl Parser {
                                             ensure: Ensure::Resource(resource),
                                             proof,
                                             borrowed: false,
-                                            view_source: source,
+                                            view_source: source.map(ResourceViewSource::Covered),
                                             condition: None,
                                         },
                                         &contract_lets,
@@ -6384,7 +6618,26 @@ impl Parser {
                                 ));
                             }
                             self.position += 1;
-                            Some(self.parse_view_source(&view_inputs, shared_object_view)?)
+                            Some(if let Some(Token::RustLoanSource(name)) = self.peek() {
+                                let source = loan_inputs
+                                    .get(name)
+                                    .copied()
+                                    .ok_or_else(|| self.error("missing returned loan source"))?;
+                                self.position += 1;
+                                ResourceViewSource::ForwardedProjection(source)
+                            } else {
+                                let source =
+                                    self.parse_view_source(&view_inputs, shared_object_view)?;
+                                if projection {
+                                    ResourceViewSource::Projection(source)
+                                } else {
+                                    ResourceViewSource::Covered(source)
+                                }
+                            })
+                        } else if projection {
+                            return Err(
+                                self.error("projects requires a named input view after `from`")
+                            );
                         } else {
                             None
                         };
@@ -6684,15 +6937,38 @@ impl Parser {
         }
         let mut ensures = ensures;
         for index in 0..ensures.len() {
-            if let Ensure::Resource(clause @ ResourceClause::OwnMemory(_)) = &ensures[index].ensure
-            {
-                for fact in object_boolean_facts(clause) {
-                    let mut stated = ensures[index].clone();
-                    stated.ensure = Ensure::Proposition(fact);
-                    stated.borrowed = false;
-                    ensure_source_clauses.push(ensure_source_clauses[index]);
-                    ensures.push(stated);
+            let facts = match &ensures[index].ensure {
+                Ensure::Resource(clause @ ResourceClause::OwnMemory(_)) => {
+                    object_boolean_facts(clause)
                 }
+                // A projected Rust `&bool` lends a live bool just as a direct
+                // `views *b` does. The projection holds the view inside its
+                // composite, so no separate memory clause names the byte.
+                Ensure::Resource(_)
+                    if rust_shared_result
+                        && boolean_referent(Some(signature.return_type())).is_some()
+                        && matches!(
+                            ensures[index].view_source,
+                            Some(
+                                crate::kernel::ResourceViewSource::Projection(_)
+                                    | crate::kernel::ResourceViewSource::ForwardedProjection(_)
+                            )
+                        ) =>
+                {
+                    vec![boolean_byte_fact(
+                        ProgramExpression::Variable("result".into()),
+                        0,
+                    )]
+                }
+                _ => continue,
+            };
+            for fact in facts {
+                let mut stated = ensures[index].clone();
+                stated.ensure = Ensure::Proposition(fact);
+                stated.borrowed = false;
+                stated.view_source = None;
+                ensure_source_clauses.push(ensure_source_clauses[index]);
+                ensures.push(stated);
             }
         }
         let mut requires = requires;
@@ -6780,7 +7056,21 @@ impl Parser {
             parameters.append(&mut signature.parameters);
             signature.parameters = parameters;
         }
+        let dependent_transfers: Vec<_> = self
+            .callee_resource_binders
+            .get(signature.name())
+            .into_iter()
+            .flat_map(|bindings| bindings.values())
+            .filter_map(|b| b.transfer.clone())
+            .collect();
+        if !self.deferred_types
+            && !dependent_transfers.is_empty()
+            && (external || self.in_contract_definition || self.in_override_contract)
+        {
+            return Err(self.error("abstract resource transfers require a checked C function body"));
+        }
         Ok(FunctionBlock {
+            dependent_transfers,
             body: DeclarationBody {
                 name: name_position,
                 grouped_proof: grouped_proof.as_ref().and(grouped_proof_position),
@@ -6959,6 +7249,7 @@ impl Parser {
                     rust_spelling: Default::default(),
                 },
                 reference_params: parsed_parameters.reference_params,
+                rust_shared_result: false,
             });
         }
         self.rust_vec_params.clear();
@@ -7157,6 +7448,7 @@ impl Parser {
                 rust_spelling: Default::default(),
             },
             reference_params,
+            rust_shared_result: false,
         };
         if self.verifies_rust() && !self.in_contract_definition {
             let replacement = rust_signature_hint(&parsed)
@@ -7183,6 +7475,14 @@ impl Parser {
     /// The right operand of a binary operator, with any `as` casts.
     #[inline(never)]
     fn parse_binary_operand(&mut self) -> Result<SyntaxTerm, ClickError> {
+        // A declared call becomes a resource during declaration expansion.
+        // In `R(p) * memory(*q)`, keep the right operand as a descriptor
+        // until then. Parse one atom so the product stays left associative.
+        if self.peek_ident() == Some("memory") && self.peek_next() == Some(&Token::LParen) {
+            return self
+                .parse_resource_subject_atom(false)
+                .map(|r| SyntaxTerm::Resource(Box::new(r)));
+        }
         let operand = self.parse_contract_unary()?;
         self.parse_casts(operand)
     }
@@ -7450,6 +7750,18 @@ impl Parser {
         )))
     }
 
+    /// Read an abstract value or pointer with its binder still in scope.
+    /// Resource annotations and layout operands must refer to the same T.
+    fn parse_bound_program_type(&mut self, parameter: &str) -> InterfaceType {
+        let mut ty = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(parameter));
+        self.position += 1;
+        while self.peek() == Some(&Token::Star) {
+            self.position += 1;
+            ty = ty.ptr();
+        }
+        ty
+    }
+
     fn parse_type(&mut self) -> Result<ParsedType, ClickError> {
         let mut is_constant = if self.peek_ident() == Some("const") {
             self.position += 1;
@@ -7457,6 +7769,21 @@ impl Parser {
         } else {
             false
         };
+        // In a Click resource, sizeof(T) and alignof(T) are symbolic
+        // until the resource is instantiated at a concrete type.
+        if self.in_resource_definition
+            && self.language == SourceLanguage::C
+            && let Some(name) = self.peek_ident()
+            && self.names.contains(NameKind::TypeParameter, name)
+        {
+            let name = name.to_owned();
+            return Ok(ParsedType {
+                interface_type: self.parse_bound_program_type(&name),
+                constant: is_constant,
+                pointee_constant: false,
+                reference: false,
+            });
+        }
         // Opaque standard exception values have no addressable layout.
         if self.verifies_cpp()
             && (self.peek_ident() == Some("std::ios_base::failure")
@@ -7833,17 +8160,13 @@ impl Parser {
         }
         if self.names.contains(NameKind::TypeParameter, name) {
             let name = name.to_string();
-            self.position += 1;
-            if self.peek() == Some(&Token::Star) {
-                self.position += 1;
+            if self.in_resource_definition || self.peek_next() == Some(&Token::Star) {
                 return Ok((
-                    ClickType::Program(
-                        InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name))
-                            .ptr(),
-                    ),
+                    ClickType::Program(self.parse_bound_program_type(&name)),
                     None,
                 ));
             }
+            self.position += 1;
             return Ok((ClickType::Parameter(name), None));
         }
         let application = self.parse_algebraic_type_application()?;
@@ -9013,13 +9336,19 @@ impl Parser {
                 )));
             }
         }
-        // An empty mutex has no protected resource to deposit. Its named
-        // initialization still produces ordinary lifetime authority.
-        if callee == crate::languages::c::thread_runtime::MutexOperation::Init.name()
-            && !bound.contains("state")
-        {
-            declared.remove("state");
-        }
+        self.instantiate_transfer_types(&mut declared, &binders)?;
+        // Omitted memory selections use the ordinary address-based rule.
+        // An optional declaration participates only when explicitly named.
+        let output_keys: BTreeSet<_> = match &output {
+            Some(CallOutputPattern::Named(names)) => names.iter().map(|(key, _)| key).collect(),
+            _ => BTreeSet::new(),
+        };
+        declared.retain(|name, entry| {
+            let implicit_memory = matches!(&entry.resource,
+                Some(ResourceClause::Named { resource, .. }) if matches!(resource.as_ref(), ResourceClause::OwnMemory(_)));
+            let optional = entry.transfer.as_ref().is_some_and(|t| t.optional);
+            (!implicit_memory && !optional) || bound.contains(name) || output_keys.contains(name)
+        });
         // An unbound named-contract step uses the ordinary contract checker,
         // which can give a combined input-map and output-pattern hint.
         let plain_contract_step = named_contract && output.is_none() && bound.is_empty();
@@ -9037,48 +9366,6 @@ impl Parser {
             return Err(self.error(format!(
                 "call map omits `{callee_spelling}` binder `{missing}`"
             )));
-        }
-        // Instantiate the runtime's ordinary state output from the resource
-        // type argument on the selected access input. This only names a type;
-        // the kernel authenticates the association and grants custody at lock.
-        if callee == crate::languages::c::thread_runtime::MutexOperation::Lock.name() {
-            let protected = binders
-                .iter()
-                .find(|b| b.binder == "access")
-                .and_then(|b| self.names.resource_targets.get(&b.instance))
-                .and_then(|target| match target {
-                    ResourceClause::Named { resource, .. } => match resource.as_ref() {
-                        ResourceClause::Declared {
-                            resource_type_arguments,
-                            ..
-                        } => resource_type_arguments.first(),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .cloned();
-            if let (Some(protected), Some(output)) = (protected, declared.get_mut("state"))
-                && let ResourceClause::Declared {
-                    name, type_schema, ..
-                } = &protected
-            {
-                output.family = Some(name.clone());
-                output.parameter_names.clear();
-                output.resource = Some(ResourceClause::Named {
-                    binding: ResourceInstanceBinding {
-                        unnamed: false,
-                        name: "state".into(),
-                        identity: output.identity,
-                        children: vec![],
-                        schema: type_schema.clone(),
-                        fields: None,
-                        fold_fields: None,
-                        child_bindings: None,
-                        from_call: false,
-                    },
-                    resource: Box::new(protected),
-                });
-            }
         }
         let produced_declarations = declared
             .iter()
@@ -9206,14 +9493,36 @@ impl Parser {
         let family = declaration.family.as_ref().ok_or_else(|| {
             self.error("produced resource assertion parameter has not been instantiated")
         })?;
+        if declaration.transfer.as_ref().is_some_and(|transfer| {
+            matches!(
+                transfer.source,
+                crate::kernel::TransferSource::Suspend { .. }
+            )
+        }) {
+            if self.names.resource_bindings.contains_key(name) {
+                return Err(self.error(format!(
+                    "a completion requires a fresh name; `{name}` is already bound"
+                )));
+            }
+            let identity = crate::kernel::ResourceBinder::Authority(self.resource_ids.authority());
+            self.names
+                .bind_instance(name.into(), (identity, family.clone()));
+            return Ok(CallBinderBinding {
+                binder: produced.into(),
+                binder_identity: declaration.identity,
+                instance: name.into(),
+                identity,
+                family: Some(family.clone()),
+            });
+        }
         let resource = declaration.resource.as_ref().ok_or_else(|| {
             self.error("produced resource assertion parameter has no instantiated target")
         })?;
-        if matches!(family.as_str(), "mutex_live" | "mutex_use" | "mutex_guard")
+        if declaration.identity.authority().is_some()
             && self.names.resource_bindings.contains_key(name)
         {
             return Err(self.error(format!(
-                "produced mutex authority requires a fresh name; `{name}` is already bound"
+                "produced authority requires a fresh name; `{name}` is already bound"
             )));
         }
         let identity = match self.names.resource_bindings.get(name) {
@@ -9224,6 +9533,9 @@ impl Parser {
                     return Err(self.error("produced instance changes the named resource family"));
                 }
                 *identity
+            }
+            None if declaration.identity.authority().is_some() => {
+                crate::kernel::ResourceBinder::Authority(self.resource_ids.authority())
             }
             None => self.fresh_resource_identity(declaration.family.as_deref()),
         };
@@ -9283,102 +9595,6 @@ impl Parser {
         })
     }
 
-    /// Register the runtime's authority clauses through the same named
-    /// resource path as imported functions.
-    fn record_runtime_resource_binders(
-        &mut self,
-        runtime: crate::languages::c::thread_runtime::CThreadRuntime,
-    ) {
-        use crate::kernel::{ResourceTerm, ResourceTransferRole};
-        use crate::languages::c::thread_runtime::{CThreadRuntime, MutexOperation};
-        if runtime != CThreadRuntime::ModeledPthread {
-            return;
-        }
-        let kind = |role| match role {
-            ResourceTransferRole::Borrow | ResourceTransferRole::Consume => {
-                CalleeResourceBinderKind::Supplied
-            }
-            ResourceTransferRole::Produce => CalleeResourceBinderKind::Produced,
-        };
-        for operation in MutexOperation::ALL {
-            let parameters = operation
-                .interface()
-                .parameters()
-                .iter()
-                .map(|p| p.name().to_owned())
-                .collect::<Vec<_>>();
-            for spec in operation.authorities() {
-                let (identity, name) = spec
-                    .mutex_authority_binding()
-                    .expect("named runtime authority");
-                let (family, mutex) = match spec.term() {
-                    ResourceTerm::MutexLive { mutex, .. } => ("mutex_live", mutex),
-                    ResourceTerm::MutexUse { mutex, .. } => ("mutex_use", mutex),
-                    ResourceTerm::MutexGuard { mutex, .. } => ("mutex_guard", mutex),
-                    _ => unreachable!("mutex authority"),
-                };
-                let resource = ResourceClause::Named {
-                    binding: ResourceInstanceBinding {
-                        unnamed: false,
-                        name: name.to_owned(),
-                        identity: crate::kernel::ResourceBinder::MutexAuthority(identity),
-                        children: vec![],
-                        schema: None,
-                        fields: None,
-                        fold_fields: None,
-                        child_bindings: None,
-                        from_call: false,
-                    },
-                    resource: Box::new(ResourceClause::Declared {
-                        type_schema: None,
-                        resource_type_arguments: Vec::new(),
-                        resource_arguments: Vec::new(),
-                        access: ResourceAccessMode::Own,
-                        kind: ResourceKind::Token,
-                        name: family.to_owned(),
-                        arguments: vec![SyntaxTerm::ProgramExpression((**mutex).clone())],
-                        parameter_types: vec![InterfaceType::Void.ptr()],
-                    }),
-                };
-                self.record_callee_resource_binder(
-                    operation.name(),
-                    &resource,
-                    &parameters,
-                    kind(spec.role()),
-                );
-            }
-            if let Some((identity, role)) = operation.state_binding() {
-                self.callee_resource_binders
-                    .entry(operation.name().to_owned())
-                    .or_default()
-                    .insert(
-                        "state".into(),
-                        CalleeResourceBinder {
-                            identity: crate::kernel::ResourceBinder::Instance(identity),
-                            family: None,
-                            resource: None,
-                            parameter_names: parameters,
-                            kind: kind(role),
-                        },
-                    );
-            }
-        }
-        use crate::languages::c::thread_runtime::{ATOMIC_INIT_NAME, atomic_init_payload};
-        self.callee_resource_binders
-            .entry(ATOMIC_INIT_NAME.to_string())
-            .or_default()
-            .insert(
-                "payload".to_string(),
-                CalleeResourceBinder {
-                    identity: crate::kernel::ResourceBinder::Instance(atomic_init_payload()),
-                    family: None,
-                    resource: None,
-                    parameter_names: vec!["object".to_string(), "value".to_string()],
-                    kind: CalleeResourceBinderKind::Type,
-                },
-            );
-    }
-
     /// The value parameters of the C library function `callee`, such as
     /// `strlen`'s `n`, for a call map in a program's sidecar. The library's
     /// declarations are parsed apart from the sidecar, so its parameters are
@@ -9406,6 +9622,7 @@ impl Parser {
     /// name it: the map gives its value.
     fn value_parameter_callee_binder() -> CalleeResourceBinder {
         CalleeResourceBinder {
+            transfer: None,
             identity: crate::kernel::ResourceBinder::Instance(InstanceId::from_variable(Variable(
                 0,
             ))),
@@ -9468,8 +9685,10 @@ impl Parser {
         let ResourceClause::Named { binding, resource } = resource else {
             return;
         };
-        let ResourceClause::Declared { name: family, .. } = resource.as_ref() else {
-            return;
+        let family = match resource.as_ref() {
+            ResourceClause::Declared { name, .. } => name.clone(),
+            ResourceClause::OwnMemory(_) => "memory".into(),
+            _ => return,
         };
         crate::instrumentation::record_deterministic_work(1);
         let binders = if let Some(binding) = &self.current_reference_binding {
@@ -9488,6 +9707,7 @@ impl Parser {
         binders.insert(
             binding.name.clone(),
             CalleeResourceBinder {
+                transfer: None,
                 identity: binding.identity,
                 family: Some(family.clone()),
                 resource: Some(ResourceClause::Named {
@@ -9560,13 +9780,33 @@ impl Parser {
         {
             return Err(self.error(format!("duplicate resource instance binding `{name}`")));
         }
-        let resource = self.parse_resource_target(ResourceAccessMode::Own)?;
+        let resource = if self.peek_ident() == Some("type_of")
+            && self.peek_next() == Some(&Token::LParen)
+            && !self
+                .symbols
+                .declares(names::DeclarationKind::Resource, "type_of")
+        {
+            self.project_input_type()?
+        } else {
+            self.parse_resource_target(ResourceAccessMode::Own)?
+        };
+        if matches!(resource, ResourceClause::OwnMemory(_))
+            && self.in_function_block
+            && !self.in_resource_definition
+            && !self.in_contract_definition
+            && !rebinding
+        {
+            let id = crate::kernel::ResourceBinder::Authority(self.resource_ids.authority());
+            return Ok(self.bind_named_resource(name, "memory".into(), id, resource));
+        }
         let ResourceClause::Declared {
             name: resource_name,
             ..
         } = &resource
         else {
-            return Err(self.error("named ownership requires a field-bearing declared resource"));
+            return Err(
+                self.error("named ownership requires one memory segment or a declared resource")
+            );
         };
         if resource_name == "authority" {
             return Err(self.error(
@@ -9638,11 +9878,14 @@ impl Parser {
     }
 
     fn record_entry_resource_target(&mut self, target: &ResourceClause) {
-        if let ResourceClause::Named { resource, .. } = target
-            && let ResourceClause::Declared { name, .. } = resource.as_ref()
-            && self.is_hidden_record(name)
-        {
-            self.entry_resource_targets.insert_contract_input(target);
+        if let ResourceClause::Named { binding, resource } = target {
+            if matches!(resource.as_ref(), ResourceClause::Declared { name, .. } if self.is_hidden_record(name))
+            {
+                self.entry_resource_targets.insert_contract_input(target);
+            } else if !binding.unnamed {
+                self.entry_resource_targets
+                    .insert(binding.name.clone(), target.clone(), false);
+            }
         }
     }
 
@@ -9838,6 +10081,9 @@ impl Parser {
     fn package_builtin(&self, name: &str) -> bool {
         matches!(name, "pack" | "tag" | "type_of")
             && !self.symbols.is_pure_function(name)
+            && !self
+                .symbols
+                .declares(names::DeclarationKind::Resource, name)
             && !self
                 .symbols
                 .declares(names::DeclarationKind::Predicate, name)
@@ -11483,16 +11729,11 @@ impl Parser {
         Ok(())
     }
 
-    /// The refusal for a name that binds no resource instance here: one
-    /// whose binding block has ended is refused as out of scope.
-    /// A fresh identity for a resource binder this file introduces, in the
-    /// sort its resource family gives it: a named mutex live, use or guard
-    /// authority is a mutex authority binder, and every other resource is an
-    /// exclusive instance. These are the families that lower to mutex
-    /// authority terms.
+    /// A declared resource is an instance unless it names primitive
+    /// authority. A memory segment chooses its sort directly at its clause.
     fn fresh_resource_identity(&mut self, family: Option<&str>) -> crate::kernel::ResourceBinder {
         if matches!(family, Some("mutex_live" | "mutex_use" | "mutex_guard")) {
-            crate::kernel::ResourceBinder::MutexAuthority(self.resource_ids.authority())
+            crate::kernel::ResourceBinder::Authority(self.resource_ids.authority())
         } else {
             crate::kernel::ResourceBinder::Instance(self.resource_ids.instance())
         }
@@ -11753,7 +11994,7 @@ impl Parser {
             }
             let identity = identity
                 .instance()
-                .ok_or_else(|| self.error(format!("child `{name}` names a mutex authority")))?;
+                .ok_or_else(|| self.error(format!("child `{name}` names an authority")))?;
             result.push((slot, name, identity));
         }
         Ok(result)
@@ -13802,6 +14043,13 @@ impl Parser {
         ])
     }
 
+    fn completion_result_follows(&self) -> bool {
+        self.peek() == Some(&Token::Dot)
+            && matches!(self.peek_next(), Some(Token::Ident(step)) if step == "completion")
+            && self.tokens.get(self.position + 2) == Some(&Token::Dot)
+            && matches!(self.tokens.get(self.position + 3), Some(Token::Ident(step)) if step == "result")
+    }
+
     /// Refuses a reference parameter as an assignment's local: binding a
     /// reference is not an assignment to it.
     fn expect_assignment_local(&mut self) -> Result<String, ClickError> {
@@ -13929,6 +14177,9 @@ impl Parser {
             let event = self.expect_index("read event index")?;
             self.expect(Token::RParen)?;
             steps.push(SourcePathStep::ReadEvent(event));
+        } else if self.completion_result_follows() {
+            self.position += 2;
+            steps.push(SourcePathStep::Completion);
         }
         if matches!(steps.as_slice(), [SourcePathStep::Loop(_)]) {
             return Ok(CodeRegionRef::Loop(match steps[0] {
@@ -13996,7 +14247,7 @@ impl Parser {
                 self.expect(Token::LParen)?;
                 let index = self.expect_index("region index")?;
                 self.expect(Token::RParen)?;
-                if self.chained_region_follows(&["read_event"]) {
+                if self.chained_region_follows(&["read_event"]) || self.completion_result_follows() {
                     return self.parse_source_path(vec![SourcePathStep::Region(index)]);
                 }
                 Ok(CodeRegionRef::Region(index))
@@ -15885,10 +16136,14 @@ impl Parser {
                     break;
                 }
             }
+            // Expansion spells a fieldless record as `crate_name::Marker {}`.
+            // The layout below still requires every declared field.
             if segments.len() < 2
                 || self.tokens.get(index) != Some(&Token::LBrace)
-                || !matches!(self.tokens.get(index + 1), Some(Token::Ident(_)))
-                || self.tokens.get(index + 2) != Some(&Token::Colon)
+                || !matches!(
+                    self.tokens.get(index + 1..),
+                    Some([Token::RBrace, ..] | [Token::Ident(_), Token::Colon, ..])
+                )
             {
                 return Ok(None);
             }
@@ -16140,6 +16395,9 @@ impl Parser {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => self.contract_place_type(inner),
+            SyntaxTerm::Call { name, arguments } if self.verifies_rust() => {
+                self.rust_call_value_type(name, arguments)
+            }
             // `p + i` and `p - i` point where `p` does, to the same record.
             SyntaxTerm::Add(pointer, index) | SyntaxTerm::Subtract(pointer, index)
                 if self.contract_expression_struct_name(pointer).is_some()
@@ -16522,9 +16780,16 @@ impl Parser {
         }
         // An explicit conversion through void or a character pointer retains
         // its target layout on the expression. It does not assign a layout to
-        // the source parameter.
+        // the source parameter. Neither does a displacement of such a pointer,
+        // as in `((a as (uint8 *)) + 8) as (struct s *)`.
+        let mut converted = operand;
+        while let ProgramExpression::Add(pointer, _) | ProgramExpression::Subtract(pointer, _) =
+            converted
+        {
+            converted = pointer;
+        }
         if matches!(
-            operand,
+            converted,
             ProgramExpression::Cast {
                 target_type: ProgramType::Pointer(interned!(ProgramType::Void))
                     | ProgramType::Pointer(interned!(ProgramType::UInt8))
@@ -16803,6 +17068,12 @@ impl Parser {
                 ..
             } if value_type.is_thin_pointer() => Self::is_recorded_pointer_source(pointer),
             SyntaxTerm::Field { base, .. } => Self::is_recorded_pointer_source(base),
+            // The displacement is read where the whole term is, so one that
+            // names another point is not covered by the pointer's own scope.
+            SyntaxTerm::Add(pointer, offset) | SyntaxTerm::Subtract(pointer, offset) => {
+                Self::is_recorded_pointer_source(pointer)
+                    && !crate::surface::validation::contains_at_expression(offset)
+            }
             SyntaxTerm::CUnary { operand, op }
                 if matches!(op, CUnaryOp::PointerOffsetBytes(_))
                     || op
@@ -17117,14 +17388,12 @@ impl Parser {
 
     /// The function `&name` addresses at `&`, with its declared signature:
     /// `name` is a C function no value in scope shadows, and no postfix
-    /// operator follows it. `&load<T>(p)` is a typed load's address even
-    /// where the program defines a function named `load`.
+    /// operator follows it.
     fn c_function_address_follows(&self) -> Option<(String, crate::kernel::CallbackSignature)> {
         let Some(Token::Ident(name)) = self.peek_next() else {
             return None;
         };
         if self.names.contains_any(NameKind::VALUES, name)
-            || (name == "load" && self.tokens.get(self.position + 2) == Some(&Token::LessThan))
             || matches!(
                 self.tokens.get(self.position + 2),
                 Some(
@@ -17474,7 +17743,7 @@ impl Parser {
                                             SyntaxTerm::Multiply(
                                                 Box::new(expression),
                                                 Box::new(SyntaxTerm::ProgramExpression(
-                                                    crate::kernel::program_expression::int32_literal(stride),
+                                                    crate::kernel::program_expression::stride_literal(stride),
                                                 )),
                                             )
                                         }
@@ -17625,7 +17894,7 @@ impl Parser {
                             resource_name,
                             identity: identity
                                 .instance()
-                                .ok_or_else(|| self.error("a mutex authority has no fields"))?
+                                .ok_or_else(|| self.error("an authority has no fields"))?
                                 .into(),
                             children: vec![],
                             field,
@@ -18625,7 +18894,7 @@ impl Parser {
                 }
             };
             return Ok(SyntaxTerm::ProgramExpression(
-                crate::kernel::program_expression::int32_literal(bytes),
+                crate::kernel::program_expression::layout_bytes_literal(bytes),
             ));
         }
         if self.peek_ident() == Some("let") {
@@ -18923,7 +19192,7 @@ impl Parser {
                     resource_name: name,
                     identity: identity
                         .instance()
-                        .ok_or_else(|| self.error("a mutex authority has no fields"))?
+                        .ok_or_else(|| self.error("an authority has no fields"))?
                         .into(),
                     children: vec![],
                     field: path.join("."),
@@ -19429,6 +19698,21 @@ self.parse_tuple_components(|parser| {
             let slice = crate::surface::generics::slice_of_element(&ClickType::Program(element))?;
             self.position += 4;
             return Some(ClickType::Program(slice));
+        }
+        if self.in_resource_definition {
+            let mutable = self.peek_next() == Some(&Token::Ident("mut".into()));
+            let start = self.position + 1 + usize::from(mutable);
+            if let Some(Token::Ident(name)) = self.tokens.get(start)
+                && self.rust_abstract_type_parameters.contains(name)
+                && matches!(
+                    self.tokens.get(start + 1),
+                    Some(Token::GreaterThan | Token::ShiftRight | Token::Comma)
+                )
+            {
+                let ty = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(name));
+                self.position = start + 1;
+                return Some(ClickType::Program(ty.ptr()));
+            }
         }
         let Some(Token::Ident(pointee)) = self.peek_next() else {
             return None;
@@ -19993,7 +20277,7 @@ self.parse_tuple_components(|parser| {
             resource_name,
             identity: identity
                 .instance()
-                .ok_or_else(|| self.error("a mutex authority has no fields"))?
+                .ok_or_else(|| self.error("an authority has no fields"))?
                 .into(),
             children: vec![],
             field,
@@ -20491,7 +20775,7 @@ pub(in crate::surface) fn flatten_array_indices(
         } else {
             ProgramExpression::Multiply(
                 Box::new(expression),
-                Box::new(crate::kernel::program_expression::int32_literal(stride)),
+                Box::new(crate::kernel::program_expression::stride_literal(stride)),
             )
         });
     }
@@ -20946,6 +21230,42 @@ fn program_expression_precedence_and_chain_limits() {
     let mut parser = Parser::new("1 ++ 2").unwrap();
     parser.parse_ensure_expression().unwrap();
     assert_eq!(parser.peek(), Some(&Token::PlusPlus));
+}
+
+/// An operation written into a proof reads back as the same term, with no pair of
+/// parentheses its source did not need, so an expression at the nesting limit
+/// is still at the limit once printed.
+#[test]
+fn printed_operators_read_back_without_redundant_parentheses() {
+    let parse = |source: &str| {
+        Parser::new(source)
+            .and_then(|mut parser| parser.parse_contract_expression())
+            .unwrap_or_else(|error| panic!("{source}: {}", error.message()))
+    };
+    let print = |term: &SyntaxTerm| crate::surface::diagnostics::describe_contract_expression(term);
+    let _written_proof = crate::surface::diagnostics::WrittenProofScope::enter();
+    let operators = ["|", "^", "&", "<<", ">>", "+", "-", "*", "/", "%"];
+    for outer in operators {
+        for inner in operators {
+            for [grouped, bare] in [
+                [
+                    format!("((a {inner} b) {outer} c)"),
+                    format!("(a {inner} b {outer} c)"),
+                ],
+                [
+                    format!("(a {outer} (b {inner} c))"),
+                    format!("(a {outer} b {inner} c)"),
+                ],
+            ] {
+                let term = parse(&grouped);
+                let needed = if parse(&bare) == term { bare } else { grouped };
+                assert_eq!(print(&term), needed);
+            }
+        }
+    }
+    let deepest = (0..PARENTHESIS_NESTING_LIMIT)
+        .fold("a".to_string(), |term, _| format!("({term} >> 1 | 1u64)"));
+    assert_eq!(print(&parse(&deepest)), deepest);
 }
 
 #[cfg(test)]
@@ -21621,6 +21941,7 @@ mod tactic_classification_tests {
                 let cell = BTreeMap::from([(
                     "cell".to_string(),
                     CalleeResourceBinder {
+                        transfer: None,
                         identity: crate::kernel::ResourceBinder::Instance(
                             InstanceId::from_variable(Variable(1)),
                         ),
@@ -22154,6 +22475,29 @@ mod layout_query_syntax_tests {
     use crate::languages::interface::RecordLayout;
 
     #[test]
+    fn a_rust_record_literal_may_be_empty_only_for_a_fieldless_layout() {
+        let name = crate::languages::rust::names::qualified_name(["sample", "Item"]);
+        let parse = |layout| {
+            let mut parser = Parser::new("sample::Item {}").unwrap();
+            parser.language = SourceLanguage::Rust;
+            parser.struct_layouts.insert(name.clone(), layout);
+            let expression = parser.parse_contract_expression()?;
+            assert!(parser.peek().is_none());
+            Ok::<_, ClickError>(expression)
+        };
+        let empty = RecordLayout::from_explicit_fields(vec![], 0, 1).unwrap();
+        assert!(matches!(
+            parse(empty).unwrap(),
+            SyntaxTerm::AlgebraicConstructor { variant, arguments, .. }
+                if variant == name && arguments.is_empty()
+        ));
+        let fields = vec![("id".into(), InterfaceType::UInt32, 0, 4)];
+        let nonempty = RecordLayout::from_explicit_fields(fields, 4, 4).unwrap();
+        let error = parse(nonempty).unwrap_err();
+        assert!(error.message().contains("no field `id`"));
+    }
+
+    #[test]
     fn generic_member_offset_round_trips_through_the_selected_layout() {
         let name = "ExpansionNode<T>";
         let layout = RecordLayout::symbolic_for_test(
@@ -22208,6 +22552,16 @@ mod layout_query_syntax_tests {
     }
 }
 
+fn contract_literal_number(term: &SyntaxTerm) -> Option<i128> {
+    match term {
+        SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(bits)) => {
+            bits.int32_word()?.word32_constant().map(i128::from)
+        }
+        _ => None,
+    }
+}
+
 /// A contract condition the types decide: one that compares numbers alone,
 /// `4 != 0` as `sizeof(u32) != 0` reads at an instance, or that compares
 /// with 0 the size of a symbolic layout its fields make positive,
@@ -22222,15 +22576,6 @@ fn closed_contract_condition(condition: &SyntaxProposition) -> Option<bool> {
     else {
         return None;
     };
-    let number = |term: &SyntaxTerm| -> Option<i128> {
-        match term {
-            SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(bits)) => {
-                bits.int32_word()?.word32_constant().map(i128::from)
-            }
-            _ => None,
-        }
-    };
     let positive_size = |term: &SyntaxTerm| match term {
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => value
             .machine_word(crate::kernel::MachineIntegerType::UInt64)
@@ -22238,7 +22583,10 @@ fn closed_contract_condition(condition: &SyntaxProposition) -> Option<bool> {
             .is_some_and(|(layout, field)| field.is_none() && layout.size_is_positive()),
         _ => false,
     };
-    let (left, right) = match (number(left), number(right)) {
+    let (left, right) = match (
+        contract_literal_number(left),
+        contract_literal_number(right),
+    ) {
         (Some(left), Some(right)) => (left, right),
         // A positive size against 0 compares as 1 does.
         (None, Some(0)) if positive_size(left) => (1, 0),

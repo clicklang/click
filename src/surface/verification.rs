@@ -3,7 +3,7 @@ use super::*;
 use crate::languages::PreparedProgram;
 use crate::languages::c::compiler_import::PreparedCImport;
 use crate::languages::c::target::CTarget;
-use crate::languages::c::thread_runtime::{MutexOperation, PthreadName, PthreadOperation};
+use crate::languages::c::thread_runtime::ThreadRuntimeBinding;
 use crate::languages::interface::{RecordLayout, StorageDeclaration};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
@@ -2591,18 +2591,19 @@ fn verify_program_in_context(
             .with_thread_runtime(
                 (selected_thread_runtime
                     == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread)
-                    .then(|| {
-                        crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-                            .kernel_binding()
-                    }),
+                    .then(parser::transfers::runtime_binding)
+                    .transpose()?,
             )
             .with_modeled_mutex_definitions(modeled_mutex_definitions)
             .with_byte_order(selected_target.byte_order());
-        // Contracts are declaration interfaces. A selected function receives
-        // every well-formed callee contract as a scoped assumption, while its
-        // own contract hypothesis supports the existing checked-recursion
-        // rule. Only rules for proofs completed below escape the transaction.
-        for function_block in file.function_blocks() {
+        // Only a body can supply a scoped hypothesis of the frame rule.
+        // An extern already has its description-only rule, even when the
+        // selection contains only a caller (including trace and expansion).
+        for function_block in file
+            .function_blocks()
+            .iter()
+            .filter(|block| !block.is_external())
+        {
             // A header `static inline` helper's body, and so its contract
             // interface, is keyed by its executing name. Looking it up by the
             // sidecar spelling would leave its callers without its contract
@@ -2714,7 +2715,9 @@ fn verify_program_in_context(
     let unselected_function_names = selected_functions.as_ref().map(|selected| {
         file.function_blocks()
             .iter()
-            .filter(|function| !selected.contains(function.signature().name()))
+            .filter(|function| {
+                !function.is_external() && !selected.contains(function.signature().name())
+            })
             .map(|function| function.signature().name().to_string())
             .collect::<Vec<_>>()
     });
@@ -2791,27 +2794,42 @@ fn verify_program_in_context(
         .map(|tactic| tactic.name().to_string())
         .collect::<BTreeSet<_>>();
     let mut ordered_function_blocks = file.function_blocks;
+    let mut needs_workers = BTreeSet::new();
     if selected_thread_runtime
         == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
     {
-        let mut create_callers = BTreeSet::new();
-        for function_block in &ordered_function_blocks {
-            if function_block.is_external() {
+        let runtime = parser::transfers::runtime_binding()?;
+        let mut uses_forwarder = BTreeSet::new();
+        for block in &ordered_function_blocks {
+            if block.is_external() {
                 continue;
             }
-            if let Some((_, _, parsed)) = parsed_function_for_source_name(
-                &parsed_sources,
-                function_block.signature().name(),
-                Some(function_block.signature()),
-            )? && c_statement_calls(parsed)
-                .iter()
-                .any(|name| name == PthreadOperation::Create.name())
+            let name = block.signature().name();
+            if let Some((_, _, parsed)) =
+                parsed_function_for_source_name(&parsed_sources, name, Some(block.signature()))?
             {
-                create_callers.insert(function_block.signature().name().to_string());
+                for (callee, _) in direct_call_sites(parsed.body()) {
+                    if runtime.worker_parameter(callee).is_some() {
+                        needs_workers.insert(name.to_owned());
+                    }
+                    if function_environment.get_function(callee).is_some_and(|f| {
+                        f.contract_interface()
+                            .dependent_transfers()
+                            .iter()
+                            .any(|t| t.source.is_invocation())
+                    }) {
+                        uses_forwarder.insert(name.to_owned());
+                        needs_workers.insert(name.to_owned());
+                    }
+                }
             }
         }
-        ordered_function_blocks
-            .sort_by_key(|block| create_callers.contains(block.signature().name()));
+        // Establish ordinary workers before the invocation that suspends
+        // them, then the forwarding proof before its clients.
+        ordered_function_blocks.sort_by_key(|b| {
+            let name = b.signature().name();
+            (uses_forwarder.contains(name), needs_workers.contains(name))
+        });
     }
     // Name the inputs of every function this file verifies, in the order a
     // whole-file run verifies them, before any proof runs. Naming them when
@@ -2855,16 +2873,7 @@ fn verify_program_in_context(
             == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
             && !early_thread_termination_published
         {
-            let (_, _, parsed) = parsed_function_for_source_name(
-                &parsed_sources,
-                function_block.signature.name(),
-                Some(function_block.signature()),
-            )?
-            .ok_or_else(|| ClickError::new("modeled pthread caller has no C definition"))?;
-            if c_statement_calls(parsed)
-                .iter()
-                .any(|name| name == PthreadOperation::Create.name())
-            {
+            if needs_workers.contains(function_block.signature().name()) {
                 let partial_rules = function_environment.verified_function_rules();
                 let inline_bodies = function_environment.linked_functions();
                 let declared_diverging = external_and_user_function_blocks
@@ -3413,7 +3422,12 @@ pub(in crate::surface) fn tactic_expansion_required_functions(
     if file.selected_thread_runtime()
         == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread
     {
-        required.extend(modeled_pthread_create_workers(parsed));
+        let runtime = parser::transfers::runtime_binding()?;
+        required.extend(invocation_dependencies(
+            parsed,
+            &runtime,
+            &forwarding_contracts(file),
+        ));
     }
     Ok(required)
 }
@@ -4144,64 +4158,109 @@ fn modeled_thread_runtime_names() -> impl Iterator<Item = String> {
         .map(str::to_string)
 }
 
-fn modeled_pthread_create_workers(
+fn forwarding_contracts(file: &ClickFile) -> BTreeMap<&str, &crate::kernel::TransferSource> {
+    file.function_blocks()
+        .iter()
+        .filter_map(|b| {
+            let [transfer] = b.dependent_transfers.as_slice() else {
+                return None;
+            };
+            transfer
+                .source
+                .is_invocation()
+                .then_some((b.signature().name(), &transfer.source))
+        })
+        .collect()
+}
+
+fn invocation_dependencies(
     function: &crate::languages::interface::ImportedFunction,
+    runtime: &ThreadRuntimeBinding,
+    forwards: &BTreeMap<&str, &crate::kernel::TransferSource>,
 ) -> BTreeSet<String> {
-    use syntax::{CExpression as E, CStatement as S};
+    use crate::kernel::{DeferredWorker, TransferSource};
     let mut workers = BTreeSet::new();
-    let mut pending = vec![function.body()];
-    while let Some(statement) = pending.pop() {
-        match statement {
-            S::Call {
-                function_name,
-                arguments,
+    for (name, arguments) in direct_call_sites(function.body()) {
+        if let Some(index) = runtime.worker_parameter(name)
+            && let Some(syntax::CExpression::FunctionAddress(worker)) = arguments.get(index)
+        {
+            workers.insert(worker.clone());
+        }
+        if let Some(source) = forwards.get(name) {
+            workers.insert(name.to_owned());
+            if let TransferSource::Suspend {
+                worker: DeferredWorker::Direct(worker),
                 ..
+            } = source
+            {
+                workers.insert(worker.clone());
             }
-            | S::CallResult {
-                function_name,
-                arguments,
-                ..
-            } if function_name == PthreadOperation::Create.name() => {
-                if let Some(E::FunctionAddress(name)) = arguments.get(2) {
-                    workers.insert(name.clone());
-                }
-            }
-            S::Label { statement, .. } => pending.push(statement),
-            S::Seq(first, second) => {
-                pending.push(second);
-                pending.push(first);
-            }
-            S::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                pending.push(else_branch);
-                pending.push(then_branch);
-            }
-            S::While { test, body, .. } | S::DoWhile { test, body, .. } => {
-                pending.push(body);
-                if let Some(test) = test {
-                    pending.push(test);
-                }
-            }
-            S::For {
-                initializer,
-                step,
-                body,
-                ..
-            } => {
-                pending.push(step);
-                pending.push(body);
-                pending.push(initializer);
-            }
-            S::Switch { cases, .. } => {
-                pending.extend(cases.iter().map(|case| case.body()));
-            }
-            _ => {}
         }
     }
     workers
+}
+
+/// Runtime declaration checks, dependency selection and proof ordering
+/// must agree on every direct call, including calls in loop tests.
+fn direct_call_sites(
+    statement: &syntax::CStatement,
+) -> impl Iterator<Item = (&str, &[syntax::CExpression])> {
+    use syntax::CStatement as S;
+    let mut pending = vec![statement];
+    std::iter::from_fn(move || {
+        while let Some(statement) = pending.pop() {
+            match statement {
+                S::Call {
+                    function_name,
+                    arguments,
+                    callee: None,
+                    ..
+                }
+                | S::CallResult {
+                    function_name,
+                    arguments,
+                    callee: None,
+                    ..
+                } => {
+                    return Some((function_name.as_str(), arguments.as_slice()));
+                }
+                S::Label { statement, .. } => pending.push(statement),
+                S::Seq(first, second) => {
+                    pending.push(second);
+                    pending.push(first);
+                }
+                S::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    pending.push(else_branch);
+                    pending.push(then_branch);
+                }
+                S::While { test, body, .. } | S::DoWhile { test, body, .. } => {
+                    pending.push(body);
+                    pending.extend(test.as_deref());
+                }
+                S::For {
+                    initializer,
+                    test,
+                    step,
+                    body,
+                    ..
+                } => {
+                    pending.push(step);
+                    pending.push(body);
+                    pending.extend(test.as_deref());
+                    pending.push(initializer);
+                }
+                S::Switch { cases, .. } => {
+                    pending.extend(cases.iter().rev().map(|case| case.body()))
+                }
+                _ => {}
+            }
+        }
+        None
+    })
 }
 
 fn with_modeled_pthread_workers(
@@ -4212,6 +4271,8 @@ fn with_modeled_pthread_workers(
 ) -> Result<BTreeSet<String>, ClickError> {
     if runtime == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread {
         let mut workers = BTreeSet::new();
+        let binding = parser::transfers::runtime_binding()?;
+        let forwards = forwarding_contracts(file);
         for name in &selected {
             if let Some((_, _, parsed)) = parsed_function_for_source_name(
                 parsed_sources,
@@ -4221,7 +4282,7 @@ fn with_modeled_pthread_workers(
                     .find(|block| block.signature().name() == name)
                     .map(FunctionBlock::signature),
             )? {
-                workers.extend(modeled_pthread_create_workers(parsed));
+                workers.extend(invocation_dependencies(parsed, &binding, &forwards));
             }
         }
         selected.extend(workers);
@@ -5386,6 +5447,7 @@ impl parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
             rust_enum_types: execution.rust_types.carriers.clone(),
             rust_enums: execution.rust_types.enums.clone(),
+            rust_returned_loans: execution.rust_types.returned_loans.clone(),
             rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
@@ -5881,7 +5943,7 @@ fn validate_modeled_pthread_calls(
     statement: &syntax::CStatement,
     source_path: &str,
 ) -> Result<(), ClickError> {
-    use syntax::{CExpression as E, CStatement as S};
+    use syntax::CExpression as E;
     fn is_null(expression: &E) -> bool {
         match expression {
             E::Int32Literal(0) => true,
@@ -5889,87 +5951,32 @@ fn validate_modeled_pthread_calls(
             _ => false,
         }
     }
-    match statement {
-        S::Call {
-            function_name,
-            arguments,
-            ..
-        }
-        | S::CallResult {
-            function_name,
-            arguments,
-            ..
-        } => match crate::languages::c::thread_runtime::pthread_operation(function_name) {
-            Some(PthreadOperation::Create) => {
-                if arguments.len() != 4
-                    || !is_null(&arguments[1])
-                    || !matches!(&arguments[2], E::FunctionAddress(_))
-                {
-                    return Err(ClickError::new(format!(
-                        "modeled-pthread `pthread_create` in `{source_path}` requires null attributes and a direct worker"
-                    )));
-                }
-            }
-            Some(PthreadOperation::Join) if arguments.len() != 2 || !is_null(&arguments[1]) => {
+    let runtime = parser::transfers::runtime_binding()?;
+    for (function_name, arguments) in direct_call_sites(statement) {
+        if let Some(contract) = runtime.interface(function_name) {
+            if arguments.len() != contract.parameters().len() {
                 return Err(ClickError::new(format!(
-                    "modeled-pthread `pthread_join` in `{source_path}` requires a null result slot"
+                    "modeled-pthread `{function_name}` in `{source_path}` requires {} arguments",
+                    contract.parameters().len()
                 )));
             }
-            Some(PthreadOperation::Mutex(MutexOperation::Init))
-                if arguments.len() != 2 || !is_null(&arguments[1]) =>
+            if let Some(parameter) = runtime.null_parameter(function_name)
+                && !is_null(&arguments[parameter])
             {
                 return Err(ClickError::new(format!(
-                    "modeled-pthread `pthread_mutex_init` in `{source_path}` requires null attributes"
+                    "modeled-pthread `{function_name}` in `{source_path}` requires a null pointer for argument {} (`{} == 0`)",
+                    parameter + 1,
+                    contract.parameters()[parameter].name()
                 )));
             }
-            Some(PthreadOperation::Mutex(
-                MutexOperation::Lock | MutexOperation::Unlock | MutexOperation::Destroy,
-            )) if arguments.len() != 1 => {
+            if let Some(parameter) = runtime.worker_parameter(function_name)
+                && !matches!(arguments[parameter], E::FunctionAddress(_))
+            {
                 return Err(ClickError::new(format!(
-                    "modeled-pthread `{function_name}` in `{source_path}` requires one mutex argument"
+                    "modeled-pthread `{function_name}` in `{source_path}` requires a direct worker"
                 )));
             }
-            _ => {}
-        },
-        S::Label { statement, .. } => validate_modeled_pthread_calls(statement, source_path)?,
-        S::Seq(first, second) => {
-            validate_modeled_pthread_calls(first, source_path)?;
-            validate_modeled_pthread_calls(second, source_path)?;
         }
-        S::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            validate_modeled_pthread_calls(then_branch, source_path)?;
-            validate_modeled_pthread_calls(else_branch, source_path)?;
-        }
-        S::While { test, body, .. } | S::DoWhile { test, body, .. } => {
-            if let Some(test) = test {
-                validate_modeled_pthread_calls(test, source_path)?;
-            }
-            validate_modeled_pthread_calls(body, source_path)?;
-        }
-        S::For {
-            test,
-            initializer,
-            step,
-            body,
-            ..
-        } => {
-            validate_modeled_pthread_calls(initializer, source_path)?;
-            if let Some(test) = test {
-                validate_modeled_pthread_calls(test, source_path)?;
-            }
-            validate_modeled_pthread_calls(step, source_path)?;
-            validate_modeled_pthread_calls(body, source_path)?;
-        }
-        S::Switch { cases, .. } => {
-            for case in cases {
-                validate_modeled_pthread_calls(case.body(), source_path)?;
-            }
-        }
-        _ => {}
     }
     Ok(())
 }
@@ -6316,6 +6323,13 @@ pub(in crate::surface) fn build_function_environment(
                         contract_claims,
                         opaque_supported,
                     )
+                    .with_dependent_transfers(
+                        &function_block.dependent_transfers,
+                        crate::surface::parser::transfers::transfer_runtime(
+                            &function_block.dependent_transfers,
+                        )?,
+                    )
+                    .map_err(ClickError::new)?
                     .with_allocated_object_class(
                         function_block.signature().allocated_object_class(),
                     )
@@ -6937,7 +6951,10 @@ fn check_trait_method_implementations(
         // no interface may stand for it.
         // A C++ override another source defines, which no source here
         // verifies, is assumed by its `extern` contract as any function is.
-        let declared_only = !rust && function.prelowered_kernel_function().is_none();
+        // A generic implementation's method at an instance's types has the
+        // generic method's contract, verified once for every type.
+        let declared_only = function.generic_instance().is_some()
+            || (!rust && function.prelowered_kernel_function().is_none());
         if !function_blocks.iter().any(|block| {
             (declared_only || !block.is_external())
                 && block.signature().name() == function.source_name()
@@ -7021,11 +7038,18 @@ fn check_trait_method_implementations(
                 }
                 crate::kernel::OverrideRefusal::Incompatible => String::new(),
             };
+            // A generic implementation is proved once, against the generic
+            // interface, so what an instance's block adds must follow.
+            let guarantees = if function.generic_instance().is_some() {
+                "its contract, the generic implementation's at these types, must imply each of \
+                 the interface's guarantees"
+            } else {
+                "it inherits the interface's guarantees"
+            };
             return Err(ClickError::new(format!(
                 "`{name}` does not refine {interface}: its contract must accept every call the \
-                 interface allows; it inherits the interface's guarantees, and its `requires` \
-                 must follow from the interface's, each clause read exactly or decided as a \
-                 bare comparison{detail}"
+                 interface allows; {guarantees}, and its `requires` must follow from the \
+                 interface's, each clause read exactly or decided as a bare comparison{detail}"
             ))
             .with_proof_refusal(ProofRefusal::Contract)
             .at_declaration(function.name()));
@@ -7321,12 +7345,22 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             })
             .transpose()?;
         for mut spec in specs {
-            if function_block
+            if let Some(transfer) = function_block
                 .ensure_source_clauses
                 .get(index)
-                .is_some_and(|source| function_block.moves_out.contains(source))
+                .and_then(|source| function_block.moves_out.get(source))
             {
-                spec = move_spec(spec)?;
+                spec = match transfer {
+                    crate::kernel::IntactTransfer::Assumed => move_spec(spec)?,
+                    crate::kernel::IntactTransfer::Forwarded => {
+                        spec.with_forwarded_transfer().ok_or_else(|| {
+                            ClickError::new(
+                                "returning an intact resource requires a single produced owner",
+                            )
+                            .with_kind(ClickErrorKind::Type)
+                        })?
+                    }
+                };
             }
             // Instance ownership is identity-borrowed but field-produced: its
             // selected identity comes from entry while its declared fields are
@@ -7336,7 +7370,8 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                 spec = spec.with_state_source(ResourceStateSource::Post);
             }
             if let Some(source) = ensure.view_source {
-                let input = view_inputs.get(&source).ok_or_else(|| {
+                use crate::kernel::ResourceViewSource;
+                let input = view_inputs.get(&source.input()).ok_or_else(|| {
                     ClickError::new(
                         "the selected borrow source must lower to one memory range or composite",
                     )
@@ -7348,7 +7383,29 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                         "`from` requires a produced view or an unnamed composite resource",
                     ));
                 }
-                spec = spec.with_view_source(*input);
+                spec = match source {
+                    ResourceViewSource::Covered(_) => spec.with_view_source(*input),
+                    ResourceViewSource::ForwardedProjection(_) => spec
+                        .with_forwarded_projection(*input, &requires[*input])
+                        .ok_or_else(|| {
+                            ClickError::new(
+                                "forwarding a loan requires a view of its abstract source",
+                            )
+                            .with_kind(ClickErrorKind::Type)
+                        })?,
+                    ResourceViewSource::Projection(_) => {
+                        if !function_block.is_external() {
+                            return Err(ClickError::new(
+                                "projects requires an assumed function interface",
+                            )
+                            .with_kind(ClickErrorKind::Type));
+                        }
+                        spec.with_projected_view_source(*input, &requires[*input]).ok_or_else(|| {
+                            ClickError::new("projects requires a composite from a view of an abstract resource")
+                                .with_kind(ClickErrorKind::Type)
+                        })?
+                    }
+                };
             } else if !ensure.borrowed() && matches!(resource, ResourceClause::ViewMemory(_)) {
                 let input = direct_view_inputs
                     .as_ref()
@@ -7531,6 +7588,13 @@ pub(in crate::surface) fn composite_resource_definitions(
     // unrelated resources cannot accidentally share a carrier identity.
     let mut next_integer_binding_variable = 0u64;
     for definition in resource_environment.definitions.values() {
+        let spec_definitions = SpecDefinitions {
+            type_bounds: spec_definitions
+                .functions
+                .bounds
+                .resource_scope(definition.name()),
+            ..spec_definitions
+        };
         // An unmatched body's named children are split out of its clauses
         // and facts, as each matched arm's are.
         let unmatched_scope = validation::resource_unmatched_body_scope(definition, |name| {
@@ -8044,9 +8108,9 @@ fn resource_clause_to_resource_spec_with_metadata(
                 lower_argument,
             )?;
             let identity = match binding.identity {
-                crate::kernel::ResourceBinder::MutexAuthority(identity) => {
+                crate::kernel::ResourceBinder::Authority(identity) => {
                     return inner
-                        .with_mutex_authority_binding(identity, binding.name.clone())
+                        .with_authority_binding(identity, binding.name.clone())
                         .map_err(|error| ClickError::new(error.to_string()));
                 }
                 crate::kernel::ResourceBinder::Instance(identity) => identity,
@@ -8105,7 +8169,10 @@ fn resource_clause_to_resource_spec_with_metadata(
                     KernelResourceAccessMode::Own
                 },
                 role,
-                retained_state,
+                match segment.state {
+                    ContractSegmentState::Old => ResourceStateSource::Entry,
+                    ContractSegmentState::Current => retained_state,
+                },
             ))
         }
         ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
@@ -9037,7 +9104,7 @@ mod modeled_pthread_binding_tests {
             parse_binding(CLICK, &source)
                 .unwrap_err()
                 .message()
-                .contains("null result slot")
+                .contains("null pointer for argument 2 (`retval == 0`)")
         );
     }
 
@@ -9056,7 +9123,7 @@ mod modeled_pthread_binding_tests {
             parse_binding(CLICK, &source)
                 .unwrap_err()
                 .message()
-                .contains("null attributes")
+                .contains("null pointer for argument 2 (`attr == 0`)")
         );
     }
 }
@@ -9277,6 +9344,33 @@ int32 reader(int32 p[]) {
             "{}",
             error.message()
         );
+    }
+
+    /// `s + n` can only be formed once a clause gives `s[0..n]`. Writing the
+    /// clauses the other way round is the contract's error, whichever step
+    /// evaluates them first.
+    #[test]
+    fn an_offset_base_before_its_object_is_a_contract_error() {
+        for (access, count) in [("views", "m"), ("views", "4"), ("owns", "m")] {
+            let click = format!(
+                "verifying \"reader.c\";\n\nvoid f(uint8 *s, uint64 n, uint64 m) {{\n    {access} (s + n)[0..{count}];\n    {access} s[0..n];\n}}\n"
+            );
+            let error = verify_sources(
+                &click,
+                "void f(unsigned char *s, unsigned long n, unsigned long m) { return; }",
+            )
+            .expect_err("the first clause's base is not known to be in an object");
+            assert!(
+                error.concise_report().starts_with("contract error"),
+                "{access} {count}: {error}"
+            );
+            assert!(
+                error
+                    .message()
+                    .contains("pointer arithmetic left the pointed-to object"),
+                "{error}"
+            );
+        }
     }
 
     /// An owned range assumed equal to the viewed range is not a partition

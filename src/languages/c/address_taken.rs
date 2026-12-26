@@ -95,6 +95,13 @@ pub fn summarize_address_taken<'a>(
             unreadable_body |= !lowered::summarize(lowered, &mut summary);
             continue;
         }
+        // A bodyless instance borrows its generic contract's parameter
+        // names. They declare no storage in this program. In particular,
+        // an aggregate parameter must not make a same-named scalar local
+        // in an executable function appear addressable.
+        if function.generic_instance().is_some() && matches!(function.body(), CStatement::Skip) {
+            continue;
+        }
         for parameter in function.parameters() {
             declare(
                 &mut summary,

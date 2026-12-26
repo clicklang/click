@@ -196,7 +196,7 @@ struct SourceExecutionLayoutData {
     call_results: BTreeMap<usize, crate::kernel::BindingName>,
     /// The producing call step of a frontend temporary assigned its result.
     call_captures: BTreeMap<crate::kernel::BindingName, u32>,
-    /// Source call ordinals in prelowered bodies, in executable region order.
+    /// Source call ordinals in executable region order.
     named_calls: Option<NamedCalls>,
     allocation_regions: BTreeSet<usize>,
     /// The source path of the statement each region belongs to: the inverse
@@ -233,6 +233,41 @@ struct NamedCalls {
 }
 
 impl NamedCalls {
+    /// Both source and prelowered bodies retain the ordinals of calls.
+    /// Form the index once, after each call has its final name and path.
+    fn for_layout(layout: &SourceExecutionLayoutData) -> Self {
+        let mut named = Self::default();
+        for &region in &layout.calls {
+            crate::instrumentation::record_deterministic_work(1);
+            named.all_in_function.push(region);
+            if let Some(path) = layout.region_paths.get(&region) {
+                named
+                    .all_in_statement
+                    .entry(path.clone())
+                    .or_default()
+                    .push(region);
+            }
+        }
+        for (region, callee) in &layout.call_targets {
+            crate::instrumentation::record_deterministic_work(1);
+            named
+                .in_function
+                .entry(callee.clone())
+                .or_default()
+                .push(*region);
+            if let Some(path) = layout.region_paths.get(region) {
+                named
+                    .in_statement
+                    .entry(path.clone())
+                    .or_default()
+                    .entry(callee.clone())
+                    .or_default()
+                    .push(*region);
+            }
+        }
+        named
+    }
+
     fn all(&self, path: Option<&[u32]>) -> &[usize] {
         crate::instrumentation::record_deterministic_work(1);
         match path {
@@ -326,7 +361,7 @@ fn for_each_operand<'a>(
 // Inspect only expressions owned by this statement, never descendant bodies.
 // Address-of computes an lvalue address without reading its designated cell;
 // nested loads in the pointer/index expressions still count.
-fn expression_reads(expression: &ProgramExpression) -> bool {
+pub(in crate::surface) fn expression_reads(expression: &ProgramExpression) -> bool {
     let mut pending = vec![(expression, true)];
     while let Some((expression, value)) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
@@ -1400,39 +1435,14 @@ impl SourceExecutionLayout {
             || !layout.call_numbers.is_empty()
             || !layout.reference_bindings.is_empty()
         {
-            let mut named = NamedCalls::default();
-            for &region in &layout.calls {
-                crate::instrumentation::record_deterministic_work(1);
-                named.all_in_function.push(region);
-                if let Some(path) = layout.region_paths.get(&region) {
-                    named
-                        .all_in_statement
-                        .entry(path.clone())
-                        .or_default()
-                        .push(region);
+            if imported.has_cpp_call_paths() {
+                for callee in layout.call_targets.values_mut() {
+                    if let Some(source) = imported.cpp_call_path(callee) {
+                        *callee = source;
+                    }
                 }
             }
-            for (region, callee) in &mut layout.call_targets {
-                crate::instrumentation::record_deterministic_work(1);
-                if let Some(source) = imported.cpp_call_path(callee) {
-                    *callee = source;
-                }
-                named
-                    .in_function
-                    .entry(callee.clone())
-                    .or_default()
-                    .push(*region);
-                if let Some(path) = layout.region_paths.get(region) {
-                    named
-                        .in_statement
-                        .entry(path.clone())
-                        .or_default()
-                        .entry(callee.clone())
-                        .or_default()
-                        .push(*region);
-                }
-            }
-            layout.named_calls = Some(named);
+            layout.named_calls = Some(NamedCalls::for_layout(&layout));
         }
         // A construction return already contains the completed result in the
         // caller's destination. Retire private value parameters at its checked
@@ -1975,6 +1985,9 @@ impl SourceExecutionLayout {
         }
         collect_automatic_exits(statement, &mut data);
         finish_loop_phase_regions(&mut data);
+        if !data.calls.is_empty() {
+            data.named_calls = Some(NamedCalls::for_layout(&data));
+        }
         Self {
             data: std::sync::Arc::new(data),
         }
@@ -2636,6 +2649,9 @@ impl SourceExecutionLayout {
                 }
                 SourcePathStep::Binding { .. } | SourcePathStep::ReadEvent(_) => {
                     return Err("`read_event(i)` selects a volatile observation's `.result`, not a statement boundary".into());
+                }
+                SourcePathStep::Completion => {
+                    return Err("`.completion.result` selects a collected return value".into());
                 }
                 SourcePathStep::Loop(_) => {
                     return Err("`loop(i)` starts a chained region".into());
@@ -3669,6 +3685,7 @@ mod source_execution_layout_tests {
         let mut targets = data.call_targets.values_mut();
         *targets.next().unwrap() = instance.clone();
         *targets.next().unwrap() = names::qualified_name(["Box", "new"]);
+        data.named_calls = Some(NamedCalls::for_layout(data));
         let entry = ProgramPointKind::Entry;
         let hint = format!(
             "; it calls `{instance}`: a generic function's call is named with its type arguments, `call({instance}, 0)`"

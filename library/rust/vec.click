@@ -61,3 +61,19 @@ axiom extensionality<T>(v: Vec<T>, w: Vec<T>) {
     requires forall (i: uint64) { i < vec::len(v) implies vec::get(v, i) == vec::get(w, i) };
     ensures v == w;
 }
+
+type SliceRef<T>;
+type SliceMut<T>;
+type Iter<T>;
+type IterMut<T>;
+
+function read_elements<T>(s: SliceRef<T>) -> Vec<T>;
+function write_elements<T>(s: SliceMut<T>) -> Vec<T>;
+function remaining<T>(it: Iter<T>) -> uint64;
+function remaining_mut<T>(it: IterMut<T>) -> uint64;
+
+// The original sequence and the zero-based index of the next element.
+function source<T>(it: Iter<T>) -> Vec<T>;
+function source_mut<T>(it: IterMut<T>) -> Vec<T>;
+function position<T>(it: Iter<T>) -> uint64;
+function position_mut<T>(it: IterMut<T>) -> uint64;

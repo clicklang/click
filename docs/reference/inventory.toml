@@ -563,6 +563,10 @@ id = "language.word.call"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
+id = "language.word.completion"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.cases"
 path = "reference/language/grammar.md#word-index"
 
@@ -867,6 +871,10 @@ path = "reference/language/grammar.md#word-index"
 
 [[item]]
 id = "language.word.produces"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.projects"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -3044,6 +3052,30 @@ id = "library.theorem.bytes::representation_join"
 path = "reference/library/index.md#bytesrepresentation_join"
 
 [[item]]
+id = "library.function.bytes::decode"
+path = "reference/library/index.md#bytesdecode"
+
+[[item]]
+id = "library.theorem.bytes::representation_shift"
+path = "reference/library/index.md#bytesrepresentation_shift"
+
+[[item]]
+id = "library.theorem.bytes::decode_signed"
+path = "reference/library/index.md#bytesdecode_signed"
+
+[[item]]
+id = "library.theorem.bytes::decode_unsigned"
+path = "reference/library/index.md#bytesdecode_unsigned"
+
+[[item]]
+id = "library.theorem.bytes::decode_pointer"
+path = "reference/library/index.md#bytesdecode_pointer"
+
+[[item]]
+id = "library.theorem.bytes::representation_byte"
+path = "reference/library/index.md#bytesrepresentation_byte"
+
+[[item]]
 id = "library.theorem.bytes::same_content_length"
 path = "reference/library/index.md#bytessame_content_length"
 
@@ -3174,6 +3206,10 @@ path = "reference/library/index.md#snprintf"
 [[item]]
 id = "library.extern.memcpy"
 path = "reference/library/index.md#memcpy"
+
+[[item]]
+id = "library.extern.memmove"
+path = "reference/library/index.md#memmove"
 
 [[item]]
 id = "library.extern.memcmp"
@@ -3344,6 +3380,30 @@ id = "library.cpp.std::span<T>::subspan"
 path = "reference/library/index.md#stdspant"
 
 [[item]]
+id = "library.runtime.pthread_mutex_init"
+path = "reference/library/index.md#pthread-contracts"
+
+[[item]]
+id = "library.runtime.pthread_mutex_lock"
+path = "reference/library/index.md#pthread-contracts"
+
+[[item]]
+id = "library.runtime.pthread_mutex_unlock"
+path = "reference/library/index.md#pthread-contracts"
+
+[[item]]
+id = "library.runtime.pthread_mutex_destroy"
+path = "reference/library/index.md#pthread-contracts"
+
+[[item]]
+id = "library.runtime.pthread_create"
+path = "reference/library/index.md#pthread-contracts"
+
+[[item]]
+id = "library.runtime.pthread_join"
+path = "reference/library/index.md#pthread-contracts"
+
+[[item]]
 id = "library.rust.Box::drop"
 path = "reference/library/index.md#boxt"
 
@@ -3354,6 +3414,10 @@ path = "reference/library/index.md#boxt"
 [[item]]
 id = "library.rust.mem::drop"
 path = "reference/library/index.md#memdropt"
+
+[[item]]
+id = "library.rust.mem::swap"
+path = "reference/library/index.md#memswapt"
 
 [[item]]
 id = "library.rust.Option::expect"
@@ -3384,7 +3448,147 @@ id = "library.rust.Result::unwrap_or"
 path = "reference/library/index.md#optiont-and-resultt-e-unwrapping"
 
 [[item]]
+id = "library.rust.Vec::get"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::get::on_expiry"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::get_mut"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::get_mut::on_expiry"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::first"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::first::on_expiry"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::last"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::last::on_expiry"
+path = "reference/library/index.md#optional-vector-elements"
+
+[[item]]
+id = "library.rust.Vec::deref"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.Vec::deref::on_expiry"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.Vec::deref_mut"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.Vec::deref_mut::on_expiry"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.Iter::into_iter"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.IterMut::into_iter"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.slice::iter"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.slice::iter_mut"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.Iter::next"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.Iter::next::on_expiry"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.IterMut::next"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.IterMut::next::on_expiry"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.type.SliceRef"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.type.SliceMut"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.type.Iter"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.type.IterMut"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::read_elements"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::write_elements"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::remaining"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::remaining_mut"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::source"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::source_mut"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::position"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.function.vec::position_mut"
+path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
 id = "library.rust.Vec::index"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::index::on_expiry"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::index_mut"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::index_mut::on_expiry"
 path = "reference/library/index.md#vect-methods"
 
 [[item]]
@@ -3401,6 +3605,10 @@ path = "reference/library/index.md#vect-methods"
 
 [[item]]
 id = "library.rust.Vec::push"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::remove"
 path = "reference/library/index.md#vect-methods"
 
 [[item]]
@@ -5918,6 +6126,10 @@ path = "reference/library/index.md#separationviewable_offset_nonnull"
 
 [[item]]
 id = "language.read-event-result"
+path = "reference/program-points.md#values-a-region-names"
+
+[[item]]
+id = "language.completion-result"
 path = "reference/program-points.md#values-a-region-names"
 
 [[item]]

@@ -1087,6 +1087,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
         program_entry: function.program_entry,
         name: function.name.clone(),
         inline_body: function.inline_body,
+        forwarded_invocation: function.forwarded_invocation.clone(),
         body: walk_execution_statement(function.body(), s),
         source_body: walk_execution_statement(function.source_body(), s),
         control_targets: std::sync::Arc::new(
@@ -1446,7 +1447,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),
         opaque_mutex_acquisitions: state.opaque_mutex_acquisitions.clone(),
-        named_mutex_authorities: state.named_mutex_authorities.clone(),
+        named_authorities: state.named_authorities.clone(),
         preserves_mutex_protocols: state.preserves_mutex_protocols,
         population_access: state.population_access.clone(),
         pending_thread_create: state.pending_thread_create.as_ref().map(|pending| {
@@ -2197,14 +2198,12 @@ fn walk_resource_context<S: VariableSubstitution + ?Sized>(
     // Do not inherit the old graph: its equalities name the pre-substitution
     // variables. A resulting live proof input is published at its admission
     // boundary before execution; this helper performs no resource lookup.
-    ResourceContext::new()
-        .unchecked_with_facts(
-            resources
-                .facts()
-                .iter()
-                .map(|resource| walk_resource_fact(resource, s)),
-        )
-        .with_open_members_of(resources, |member| walk_resource(member, s))
+    ResourceContext::new().unchecked_with_facts(
+        resources
+            .facts()
+            .iter()
+            .map(|resource| walk_resource_fact(resource, s)),
+    )
 }
 
 fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
@@ -2226,6 +2225,7 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
     .expect("pointer substitution preserves resource validity")
     .with_resource_arguments(resource.resource_arguments().to_vec());
     substituted.intact_transfer = resource.intact_transfer;
+    substituted.view_source = resource.view_source;
     substituted.view_iteration = resource.view_iteration.as_deref().map(|(index, lo, hi)| {
         Box::new((
             index.clone(),
@@ -2234,9 +2234,9 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
         ))
     });
     substituted.cell_layout = resource.cell_layout.clone();
-    match resource.mutex_authority_binding() {
+    match resource.authority_binding() {
         Some((identity, binder)) => substituted
-            .with_mutex_authority_binding(identity, binder.to_string())
+            .with_authority_binding(identity, binder.to_string())
             .expect("pointer substitution preserves mutex authority binding"),
         None => substituted,
     }
@@ -3992,6 +3992,10 @@ fn collect_memory_bound_variables(memory: &SymbolicMemory, variables: &mut BTree
     for start in crate::kernel::primitives::padded_starts(&memory.heap.padded_objects) {
         collect_pointer_bound_variables(start, variables);
     }
+    let dropped = memory.heap.dropped_objects.values();
+    for range in dropped.filter_map(|dropped| dropped.range.as_ref()) {
+        collect_memory_range_bound_variables(range, variables);
+    }
     for (pointer, byte) in memory.heap.initialized.partial_map().iter() {
         collect_pointer_bound_variables(pointer, variables);
         if let Some(value) = &byte.value {
@@ -4048,6 +4052,10 @@ fn collect_memory_bound_variables_entering(
     }
     for start in memory.padded_starts_entering(base) {
         collect_pointer_bound_variables(start, variables);
+    }
+    let (before, after) = (&base.heap.dropped_objects, &memory.heap.dropped_objects);
+    for range in crate::kernel::primitives::dropped_ranges_entering(before, after) {
+        collect_memory_range_bound_variables(range, variables);
     }
     let before = base.heap.initialized.partial_map();
     let after = memory.heap.initialized.partial_map();
@@ -7598,6 +7606,18 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .iter()
                 .map(|(base, bytes)| (substitution.pointer(base), *bytes))
                 .collect(),
+            dropped_objects: memory
+                .heap
+                .dropped_objects
+                .iter()
+                .map(|(base, dropped)| {
+                    let mut dropped = dropped.clone();
+                    dropped.range = dropped
+                        .range
+                        .map(|range| walk_memory_range(&range, &substitution));
+                    (substitution.pointer(base), dropped)
+                })
+                .collect(),
             padded_objects: crate::kernel::primitives::map_padded_objects(
                 &memory.heap.padded_objects,
                 |start| substitution.pointer(start),
@@ -8023,6 +8043,21 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     (
                         substitute_pointer_variable_in_pointer(base, from, to),
                         *bytes,
+                    )
+                })
+                .collect(),
+            dropped_objects: memory
+                .heap
+                .dropped_objects
+                .iter()
+                .map(|(base, dropped)| {
+                    let mut dropped = dropped.clone();
+                    dropped.range = dropped
+                        .range
+                        .map(|range| walk_memory_range(&range, &substitution));
+                    (
+                        substitute_pointer_variable_in_pointer(base, from, to),
+                        dropped,
                     )
                 })
                 .collect(),

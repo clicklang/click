@@ -754,28 +754,7 @@ impl Adapter<'_> {
         generics: &a::GenericParams,
         item: LangItem,
     ) -> BTreeSet<String> {
-        generics
-            .trait_clauses
-            .iter()
-            .filter_map(|clause| {
-                let trait_ref = &clause.trait_.skip_binder;
-                let a::TyKind::TypeVar(a::DeBruijnVar::Bound(_, id)) =
-                    trait_ref.generics.types.first()?.kind()
-                else {
-                    return None;
-                };
-                let bound = self
-                    .krate
-                    .trait_decls
-                    .get(trait_ref.id)
-                    .and_then(|decl| decl.item_meta.lang_item.clone())
-                    == Some(item.clone());
-                if !bound {
-                    return None;
-                }
-                Some(generics.types.get(*id)?.name.clone())
-            })
-            .collect()
+        parameters_bound_by(self.krate, generics, item)
     }
 
     /// Whether `pointer` is `Fn::call` on a `dyn Fn` or an `impl Fn`
@@ -971,4 +950,77 @@ impl Adapter<'_> {
 /// imported as addresses.
 pub(super) fn unsized_parameter() -> String {
     unsupported("type parameter that may be unsized (`?Sized`)")
+}
+
+fn parameters_bound_by(
+    krate: &a::TranslatedCrate,
+    generics: &a::GenericParams,
+    item: LangItem,
+) -> BTreeSet<String> {
+    generics
+        .trait_clauses
+        .iter()
+        .filter_map(|clause| {
+            let trait_ref = &clause.trait_.skip_binder;
+            let a::TyKind::TypeVar(a::DeBruijnVar::Bound(_, id)) =
+                trait_ref.generics.types.first()?.kind()
+            else {
+                return None;
+            };
+            let bound = krate
+                .trait_decls
+                .get(trait_ref.id)
+                .and_then(|decl| decl.item_meta.lang_item.clone())
+                == Some(item.clone());
+            if !bound {
+                return None;
+            }
+            Some(generics.types.get(*id)?.name.clone())
+        })
+        .collect()
+}
+
+/// Charon refers to a parameter by slot. Before interning a type, separate
+/// slots that have the same source name but different ownership. Otherwise
+/// even the calls to Box::new<T> in two such bodies share one contract.
+pub(super) fn scope_parameters(krate: &mut a::TranslatedCrate) {
+    use crate::languages::rust::names::{scoped_parameter, scoped_parameter_source};
+    let mut owning = BTreeSet::new();
+    let mut bindings = BTreeMap::new();
+    for f in krate.fun_decls.iter().filter(|f| f.item_meta.is_local) {
+        crate::instrumentation::record_deterministic_work(1);
+        let copy = parameters_bound_by(krate, &f.generics, LangItem::Copy);
+        let mut escaped = false;
+        for parameter in f.generics.types.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            escaped |= scoped_parameter_source(&parameter.name).is_some();
+            if !copy.contains(&parameter.name) {
+                owning.insert(parameter.name.clone());
+            }
+        }
+        if escaped || !copy.is_empty() {
+            bindings.insert(f.def_id, copy);
+        }
+    }
+    for (id, copy) in bindings {
+        let f = &mut krate.fun_decls[id];
+        let rename = |params: &mut a::GenericParams| {
+            for parameter in params.types.iter_mut() {
+                crate::instrumentation::record_deterministic_work(1);
+                let bounded = copy.contains(&parameter.name);
+                if (bounded && owning.contains(&parameter.name))
+                    || scoped_parameter_source(&parameter.name).is_some()
+                {
+                    parameter.name = scoped_parameter(&parameter.name, bounded);
+                }
+            }
+        };
+        rename(&mut f.generics);
+        // The inherent method's path carries the enclosing binder as well.
+        for part in &mut f.item_meta.name.name {
+            if let a::PathElem::Impl(a::ImplElem::Ty(binder)) = part {
+                rename(&mut binder.params);
+            }
+        }
+    }
 }

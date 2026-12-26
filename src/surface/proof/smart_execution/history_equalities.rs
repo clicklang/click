@@ -1029,7 +1029,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if !matches!(left.as_ref(), crate::kernel::Resource::Footprint(_)) {
                 continue;
             }
-            let premise = spellings.surface(fact)?;
+            // A fact proved inside the current nested proof has its written
+            // form in the proof's own map, not the context's.
+            let premise = match search_input.local_surface_facts().recorded_surface(fact) {
+                Some(local) => local,
+                None => spellings.surface(fact)?,
+            };
             if preservation_separation_matches(source, target, premise)
                 && !premises.contains(premise)
             {

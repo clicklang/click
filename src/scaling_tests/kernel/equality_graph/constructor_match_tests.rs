@@ -22,6 +22,59 @@ fn assert_linear(label: &str, costs: &[usize]) {
 }
 
 #[test]
+fn a_narrow_match_decides_disequality_on_the_first_query() {
+    use crate::kernel::test_terms::machine_literal;
+    use crate::kernel::{KernelMatch, KernelTermImport, MachineIntegerType, MachineOperandView};
+
+    for format in [MachineIntegerType::UInt8, MachineIntegerType::UInt16] {
+        let costs = SIZES.map(|count| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut graph = EqualityGraph::default();
+            let scrutinee = KernelMatch::test_scrutinee(vec![]);
+            let ty = &scrutinee.algebraic_type;
+            let witness = AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::Constructor {
+                    variant: "Arm".into(),
+                    fields: vec![],
+                },
+            };
+            // Grow both a related class and unrelated classes without
+            // first interning any narrow constants in this graph.
+            for i in 0..count as u64 {
+                graph.add_algebraic_equality(&variable(ty, 12_000 + i), &scrutinee);
+                graph.add_algebraic_equality(&variable(ty, 13_000 + i), &variable(ty, 14_000 + i));
+            }
+            let matched = KernelMatch::test_arm(
+                KernelTermImport::default().algebraic(&scrutinee),
+                vec![],
+                Default::default(),
+                machine_literal(format, 1),
+            )
+            .into_term();
+            let zero = machine_literal(format, 0);
+            let check = |graph: &EqualityGraph, value| {
+                graph.knows_machine_comparison(
+                    format,
+                    CompareRelation::Equal,
+                    [&matched, &zero].map(MachineOperandView::Shared),
+                    value,
+                )
+            };
+            let unknown = graph.clone();
+            graph.add_algebraic_equality(&scrutinee, &witness);
+            let (holds, work) =
+                crate::instrumentation::measure_deterministic_work(|| check(&graph, false));
+            assert!(holds);
+            assert!(!check(&graph, true));
+            assert!(!check(&unknown, false));
+            work
+        });
+        assert_constant("cold narrow match", &costs);
+    }
+}
+
+#[test]
 fn a_constructor_reaching_one_class_ignores_matches_waiting_on_others() {
     let ty = integer_model();
     let costs = SIZES.map(|count| {

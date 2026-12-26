@@ -237,6 +237,8 @@ The external catalog symbols `memcmp` and `strlen` are verified in
 [`strlen_of_an_empty_string_and_memcmp_use_the_catalog_contracts.md`](strlen_of_an_empty_string_and_memcmp_use_the_catalog_contracts.md),
 `memcpy` in
 [`byte_representation_scalar_copy.md`](byte_representation_scalar_copy.md),
+`memmove` in
+[`memmove_moves_a_symbolic_range_within_one_buffer.md`](memmove_moves_a_symbolic_range_within_one_buffer.md),
 and `memset`'s fill conversion is checked at a call in
 [`c_builtin_memset_header_checks_its_contract.md`](c_builtin_memset_header_checks_its_contract.md).
 
@@ -1130,6 +1132,49 @@ predicate docs_use_str_equal(a: Str, b: Str) {
 
 function docs_use_snapshot(a: uint8[], n: uint64) -> Representation {
     representation(a[0..n])
+}
+
+// The copies in `decode_reads_a_copied_value.md` use these laws across a call.
+theorem equal_snapshots_decode_alike(p: int32*, q: int32*, u: uint32*, v: uint32*, a: int32**, b: int32**) {
+    requires representation((p as Pointer) as (uint8*), 0u64, 4u64) == representation((q as Pointer) as (uint8*), 0u64, 4u64);
+    requires representation((u as Pointer) as (uint8*), 0u64, 4u64) == representation((v as Pointer) as (uint8*), 0u64, 4u64);
+    requires representation((a as Pointer) as (uint8*), 0u64, 8u64) == representation((b as Pointer) as (uint8*), 0u64, 8u64);
+    ensures p[0] == q[0] by {
+        apply(bytes::decode_signed(p));
+        apply(bytes::decode_signed(q));
+        close();
+    }
+    ensures u[0] == v[0] by {
+        apply(bytes::decode_unsigned(u));
+        apply(bytes::decode_unsigned(v));
+        close();
+    }
+    ensures a[0] == b[0] by {
+        apply(bytes::decode_pointer(a));
+        apply(bytes::decode_pointer(b));
+        close();
+    }
+    ensures p[0] == bytes::decode<int32>(representation((p as Pointer) as (uint8*), 0u64, 4u64)) by {
+        apply(bytes::decode_signed(p));
+        close();
+    }
+}
+
+theorem snapshots_hold_equal_bytes(a: uint8[], b: uint8[], n: uint64, i: uint64) {
+    requires i < n;
+    requires representation(a[0..n]) == representation(b[0..n]);
+    ensures a[i] == b[i] by {
+        apply(bytes::representation_byte(a, b, 0u64, n, i));
+        close();
+    }
+}
+
+theorem representation_from(a: uint8[], k: uint64, n: uint64) {
+    requires to_integer(k) <= to_integer(k + n);
+    ensures representation(a + k, 0u64, n) == representation(a, k, k + n) by {
+        apply(bytes::representation_shift(a, k, n));
+        close();
+    }
 }
 
 theorem representation_tail(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: uint64) {
@@ -2387,6 +2432,17 @@ theorem use_separation_empty(A: Resource) {
         apply(separation::separate_symm(separation::emp, A));
     }
 }
+theorem use_borrowed_ranges(s: SliceRef<uint32>, m: SliceMut<uint32>, r: Iter<uint32>, w: IterMut<uint32>) {
+    ensures vec::len(vec::read_elements(s)) == vec::len(vec::read_elements(s));
+    ensures vec::len(vec::write_elements(m)) == vec::len(vec::write_elements(m));
+    ensures vec::source(r) == vec::source(r);
+    ensures vec::source_mut(w) == vec::source_mut(w);
+    ensures vec::position(r) >= 0u64;
+    ensures vec::position_mut(w) >= 0u64;
+    ensures vec::remaining(r) >= 0u64;
+    ensures vec::remaining_mut(w) >= 0u64;
+}
+
 theorem use_vec(v: Vec<uint32>, w: Vec<uint32>, x: uint32, i: uint64, j: uint64) {
     requires vec::len(v) < 18446744073709551615u64;
     requires i < vec::len(v);

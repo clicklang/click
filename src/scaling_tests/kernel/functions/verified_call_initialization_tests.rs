@@ -670,7 +670,11 @@ fn marking_taken_statics_ignores_other_objects_and_equalities() {
             })
             .collect();
         let (memory, work) = crate::instrumentation::measure_deterministic_work(|| {
-            requiring_owners_of_taken_statics(memory, &ranges, &assumptions)
+            let mut memory = memory;
+            for object in taken_static_objects(&ranges, &assumptions) {
+                memory.require_read_authority_for_static(&object);
+            }
+            memory
         });
         for index in 0..others + taken {
             let object = block(format!("global:object-{index}"));
@@ -730,7 +734,11 @@ fn marking_statics_at_compared_addresses_follows_their_own_chain() {
         let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
         let range = MemoryRange::new_with_element_width(parameter(0), &first, &end, 4);
         let (memory, work) = crate::instrumentation::measure_deterministic_work(|| {
-            requiring_owners_of_taken_statics(memory, &[range], &assumptions)
+            let mut memory = memory;
+            for object in taken_static_objects(&[range], &assumptions) {
+                memory.require_read_authority_for_static(&object);
+            }
+            memory
         });
         for index in 0..=others {
             assert_eq!(
@@ -792,12 +800,201 @@ fn reading_storage_named_by_a_neighbour_visits_only_its_own_line() {
         work
     };
     let small = work(0, 0);
-    for others in [16, 128, 1024] {
-        assert_eq!(work(0, others), small, "{others}");
+    // The read asks for its pointer's class. The class roots found while the
+    // pointer's own fact was stated are looked up again once any other
+    // equality joins two classes: one step for each of two roots, however
+    // many equalities follow.
+    let beside_one = work(0, 1);
+    assert!(beside_one <= small + 2, "{small} {beside_one}");
+    for others in [2, 4, 16, 128, 1024] {
+        assert_eq!(work(0, others), beside_one, "{others}");
     }
     let step = work(16, 0) - small;
     for doublings in [1, 3, 5] {
         let nearby = work(16 << doublings, 0) - small;
         assert!(nearby <= (step << doublings) + 16, "{nearby} {step}");
     }
+}
+
+fn dropped_bytes(size: u32) -> crate::kernel::primitives::DroppedBytes {
+    crate::kernel::primitives::DroppedBytes { size, range: None }
+}
+
+/// Returning a borrowed range asks only about what calls dropped since entry,
+/// not about the unwritten objects beside it.
+#[test]
+fn returning_a_borrowed_range_visits_only_what_was_dropped() {
+    let work = |unwritten: u32, dropped: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let at = |start: u64, index: u32| parameter_address(start + u64::from(index));
+        let owned = |at: Address| {
+            let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+            MemoryRange::new_with_element_width(at, &first, &end, 4)
+        };
+        let range = owned(parameter_address(990_000));
+        let mut memory = SymbolicMemory::new().with_uninitialized_object(range.start_pointer(), 4);
+        let mut owners =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone()));
+        for index in 0..unwritten {
+            memory = memory.with_uninitialized_object(at(1_000_000, index), 4);
+        }
+        let entry = ExecutionState::new().with_memory(memory.clone());
+        for index in 0..dropped {
+            let object = at(1_100_000, index);
+            memory = memory.with_dropped_object(object.clone(), 4, dropped_bytes(4));
+            owners = owners.unchecked_with_fact(ResourceFact::own_memory(owned(object)));
+        }
+        let state = ExecutionState::new()
+            .with_memory(memory)
+            .with_resource_context(owners);
+        let assumptions = PureFactContext::new();
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            borrowed_range_keeps_initialization(&entry, &state, &range, None, &assumptions)
+        });
+        assert!(kept);
+        work
+    };
+    let beside = [8, 32, 128, 512].map(|unwritten| work(unwritten, 4));
+    assert!(
+        beside.iter().all(|&work| work <= beside[0] * 2),
+        "{beside:?}"
+    );
+    let dropped = [32, 64, 128].map(|dropped| work(8, dropped));
+    assert!(dropped[1] > dropped[0], "{dropped:?}");
+    assert!(
+        dropped[2] - dropped[1] <= (dropped[1] - dropped[0]) * 3,
+        "{dropped:?}"
+    );
+}
+
+/// A lost prefix of unknown length is told from the rest it meets by their own
+/// bounds, whatever other equalities the facts hold.
+#[test]
+fn a_lost_prefix_is_told_from_the_rest_whatever_else_is_known() {
+    let work = |unrelated: u32, dropped: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = parameter_address(990_000);
+        let split = crate::kernel::test_terms::uint64_var(Variable(980_000));
+        let bound = crate::kernel::test_terms::uint64_literal;
+        let prefix = MemoryRange::new_wide(pointer.clone(), &bound(0), &split, 1);
+        let rest = MemoryRange::new_wide(pointer.clone(), &split, &bound(4), 1);
+        let unbounded = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+        let mut assumptions = PureFactContext::new();
+        for index in 0..unrelated {
+            let at = |start: u64| parameter_address(start + u64::from(index));
+            assumptions = assumptions.assume_condition_field(
+                StoredConditionTerm::address_equal(&at(1_000_000), &at(2_000_000)),
+                true,
+            );
+        }
+        let memory = SymbolicMemory::new().with_uninitialized_object(rest.start_pointer(), 4);
+        let entry = ExecutionState::new().with_memory(memory.clone());
+        let mut memory = memory;
+        // The same prefix is dropped once, however often a call takes it.
+        for _ in 0..dropped {
+            let bytes = crate::kernel::primitives::DroppedBytes {
+                size: unbounded,
+                range: Some(prefix.clone()),
+            };
+            memory = memory.with_dropped_object(pointer.clone(), unbounded, bytes);
+        }
+        let state = ExecutionState::new().with_memory(memory);
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            borrowed_range_keeps_initialization(&entry, &state, &rest, None, &assumptions)
+        });
+        assert!(kept);
+        work
+    };
+    let known = [8, 32, 128, 512].map(|unrelated| work(unrelated, 1));
+    assert!(known.iter().all(|&work| work <= known[0] * 2), "{known:?}");
+    let again = [1, 8, 64].map(|dropped| work(8, dropped));
+    assert!(again.iter().all(|&work| work == again[0]), "{again:?}");
+}
+
+/// Asking whether a lost object was written again steps once over each value
+/// stored in it, whatever else is unwritten beside it.
+#[test]
+fn a_rewritten_loss_is_asked_about_once_per_value() {
+    let work = |unwritten: u32, values: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let object = parameter_address(990_000);
+        let mut memory = SymbolicMemory::new();
+        for index in 0..unwritten {
+            memory = memory
+                .with_uninitialized_object(parameter_address(1_000_000 + u64::from(index)), 4);
+        }
+        let head = ExecutionState::new().with_memory(memory.clone());
+        memory = memory.with_dropped_object(object.clone(), values * 4, dropped_bytes(values * 4));
+        for index in 0..values {
+            let value = ProgramValue::int32_literal(index);
+            memory = memory.store(object.offset_by_bytes(index * 4), value);
+        }
+        let end = ExecutionState::new().with_memory(memory);
+        let assumptions = PureFactContext::new();
+        let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
+            dropped_memory_is_written_again(&head, &end, &assumptions)
+                && without_drops_written_again(&head, &end, &assumptions).is_some()
+        });
+        assert!(written);
+        work
+    };
+    let beside = [8, 32, 128, 512].map(|unwritten| work(unwritten, 4));
+    assert!(
+        beside.iter().all(|&work| work <= beside[0] * 2),
+        "{beside:?}"
+    );
+    let values = [32, 64, 128, 256].map(|values| work(8, values));
+    assert!(values[1] > values[0], "{values:?}");
+    assert!(
+        values[3] - values[2] <= (values[1] - values[0]) * 6,
+        "{values:?}"
+    );
+}
+
+/// Asking whether a copy refills what a call lost looks up its destination and
+/// steps once over each value of its source, whatever else was lost beside it.
+#[test]
+fn a_copy_over_lost_bytes_visits_only_its_own_source() {
+    let work = |lost: u32, values: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (source, destination) = (parameter_address(990_000), parameter_address(990_001));
+        let mut memory = SymbolicMemory::new();
+        for index in 0..lost {
+            let object = parameter_address(1_000_000 + u64::from(index));
+            memory = memory.with_dropped_object(object, 4, dropped_bytes(4));
+        }
+        let size = values * 4;
+        memory = memory.with_dropped_object(destination.clone(), size, dropped_bytes(size));
+        for index in 0..values {
+            let value = ProgramValue::int32_literal(index);
+            memory = memory.store(source.offset_by_bytes(index * 4), value);
+        }
+        let state = ExecutionState::new().with_memory(memory);
+        let assumptions = PureFactContext::new();
+        let refills = |bytes: u32| {
+            lost_object_a_copy_refills(
+                state.memory(),
+                &state.memory_point(),
+                &destination,
+                &source,
+                Some(i64::from(bytes)),
+                &assumptions,
+            )
+        };
+        assert_eq!(refills(size - 1), None);
+        let (lost, work) = crate::instrumentation::measure_deterministic_work(|| refills(size));
+        assert_eq!(lost.as_ref(), Some(&destination));
+        work
+    };
+    let beside = [8, 32, 128, 512].map(|lost| work(lost, 4));
+    assert!(
+        beside.iter().all(|&work| work <= beside[0] * 2),
+        "{beside:?}"
+    );
+    let values = [32, 64, 128, 256].map(|values| work(8, values));
+    assert!(values[1] > values[0], "{values:?}");
+    assert!(
+        values[3] - values[2] <= (values[1] - values[0]) * 6,
+        "{values:?}"
+    );
 }

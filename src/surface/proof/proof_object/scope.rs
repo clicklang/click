@@ -88,7 +88,7 @@ impl<'a> Proof<'a> {
                         restoration: Some(restoration.clone()),
                         output,
                     },
-                    Some(body.state.locals().values.clone()),
+                    Some(body.state.locals().lexical_scope()),
                 );
             } else if let (
                 OpenTarget::Composite(resource),

@@ -1247,7 +1247,7 @@ impl LoweringContext<'_> {
                 // 64-bit size.
                 let bytes = match self.layouts.get(name.as_str()).map(|layout| layout.size()) {
                     Some(crate::kernel::LayoutSize::Of(layout)) => layout.size_expression(),
-                    _ => crate::kernel::program_expression::int32_literal(source.size_bytes),
+                    _ => crate::kernel::program_expression::layout_bytes_literal(source.size_bytes),
                 };
                 // The allocation comes first and each field's value after it,
                 // as C++17 sequences a new-expression.

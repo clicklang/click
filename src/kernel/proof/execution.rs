@@ -1057,7 +1057,7 @@ fn checks_population_member_exchange(
         || before.preserves_mutex_protocols != after.preserves_mutex_protocols
         || before.mutex_input_reservations != after.mutex_input_reservations
         || before.opaque_mutex_acquisitions != after.opaque_mutex_acquisitions
-        || before.named_mutex_authorities != after.named_mutex_authorities
+        || before.named_authorities != after.named_authorities
         || before.pending_thread_create != after.pending_thread_create
         || before.population_access != after.population_access
         || !before
@@ -1730,7 +1730,7 @@ impl CheckedResourceRewrite {
             || before_state.preserves_mutex_protocols != after_state.preserves_mutex_protocols
             || before_state.mutex_input_reservations != after_state.mutex_input_reservations
             || before_state.opaque_mutex_acquisitions != after_state.opaque_mutex_acquisitions
-            || before_state.named_mutex_authorities != after_state.named_mutex_authorities
+            || before_state.named_authorities != after_state.named_authorities
             || before_state.pending_thread_create != after_state.pending_thread_create
             || before_state.population_effects.creation != after_state.population_effects.creation
             || !before_state
@@ -2287,7 +2287,7 @@ impl CheckedResourceRewrite {
                         && !resource_composition_is_supported_by(fact, &child_context, assumptions)
                         && !resource_composition_is_supported_by(
                             fact,
-                            &after_state.owner_partition(),
+                            after_state.resources(),
                             after_facts.assumptions(),
                         )
                 }) {
@@ -2953,7 +2953,24 @@ impl CheckedResourceObservation {
                         .directly_supporting_fact(fact, assumptions)
                         .is_some()
                 });
-        let borrowed = if before_state.borrow_bindings().is_empty() {
+        // A borrowing composite is an owned head with a hold on its
+        // source. The binding names that source, not a view of the head.
+        // Children are projections of the head's own occurrence, removed
+        // with it. Only a directly viewed head lends its borrow to them.
+        let held = observation_support.and_then(|(occurrence, _)| {
+            let binding = before_state.resources().borrow_dependency(occurrence)?;
+            (observed.is_own() && binding.hold.is_some()).then_some((occurrence, binding))
+        });
+        let borrowed = if let Some((_, binding)) = held {
+            let (ledger, holder) = before_state
+                .borrow_ledger()
+                .zip(before_state.borrow_participant())
+                .ok_or("resource observation has no active borrow holder")?;
+            ledger
+                .validate_view_binding(binding.clone(), holder)
+                .map_err(|_| "resource observation refused an inactive parent borrow")?;
+            None
+        } else if before_state.borrow_bindings().is_empty() {
             None
         } else {
             before_state
@@ -2963,13 +2980,28 @@ impl CheckedResourceObservation {
         let all_views = raw_children
             .iter()
             .filter_map(|fact| fact.core_with_assumptions(assumptions));
+        let held_views = held.map(|(owner, binding)| {
+            let resources = before_state.resources();
+            let mut views = resources.projected_views_of(owner);
+            // When the caller lent its own view, an identical observation
+            // of that input can already be present on its original binding.
+            // Return projection does not duplicate it on the new head.
+            if resources.view_fact_for_occurrence(binding.support) == Some(&binding.viewed) {
+                views.insert(&binding.viewed);
+            }
+            views
+        });
         let mut expected_views = Vec::new();
         for child in all_views {
             if before_state
                 .resources()
                 .contains_exact_representation(&child)
             {
-                if let Some(parent) = &borrowed {
+                if let Some(views) = &held_views {
+                    if !views.contains(&child) {
+                        return Err("resource observation cannot reuse a child of another owner");
+                    }
+                } else if let Some(parent) = &borrowed {
                     let existing = before_state
                         .unique_borrowed_resource_dependency(&child)
                         .map_err(
@@ -3126,9 +3158,6 @@ fn resource_composition_is_supported_by(
     // Observing the exact checked context needs no resource consumption.
     // In particular, a retained view and its owner can coexist in that
     // context even though consuming both in sequence would fail.
-    if !available.open_members_marked_in(required) {
-        return false;
-    }
     if available.shares_storage_with(required) || available.contains_exact_facts_of(required) {
         return true;
     }
@@ -6048,6 +6077,8 @@ pub struct EnclosingControl {
     throws: bool,
 }
 
+const LEAVES_ARM: &str = "this statement leaves the `branch` arm for a loop, `switch` or handler around it; write `finish()` before it";
+
 impl EnclosingControl {
     fn with_frames<'a>(
         mut self,
@@ -6095,6 +6126,32 @@ impl ExecutionFrontier {
             && !EnclosingControl::default()
                 .with_frames(self.continuations.iter())
                 .throws
+    }
+
+    /// Whether an entered `try` or unwind cleanup takes a throw made here, so
+    /// that execution goes on there and the exception has not left the function.
+    pub fn throw_is_caught(&self) -> bool {
+        EnclosingControl::default()
+            .with_frames(self.continuations.iter())
+            .throws
+    }
+
+    /// Refuses to publish `outcome` as this function's own exit when a frame
+    /// around the frontier takes it.
+    fn check_leaves_function(&self, outcome: &StatementOutcome) -> Result<(), EvidenceRefusal> {
+        if !matches!(outcome, StatementOutcome::Throw { .. }) {
+            return Ok(());
+        }
+        if self.throw_leaves_arm() {
+            return Err(LEAVES_ARM.into());
+        }
+        if self.throw_is_caught() {
+            return Err(
+                "a caught exception continues at its handler; it does not leave the function"
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     pub fn in_switch_case(&self) -> bool {
@@ -6306,6 +6363,32 @@ pub struct PendingReturnPath {
     pub obligations: Vec<crate::kernel::ProofObligation>,
     pub pure_facts: PureFactStore,
     pub borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
+}
+
+impl PendingReturnPath {
+    /// The value and state this path left its loop with. A throw is read from
+    /// its last statement's theorem when the function's signature declares none: a
+    /// handler around an enclosing loop may still take it.
+    pub fn loop_exit(&self) -> Option<(crate::kernel::LoopExitValue, &ExecutionState)> {
+        use crate::kernel::LoopExitValue::{Returned, Thrown};
+        match &self.outcome {
+            FunctionOutcome::Return { value, state } => Some((Returned(value.clone()), state)),
+            FunctionOutcome::Throw { value, state } => Some((Thrown(value.clone()), state)),
+            _ => {
+                let last = self.trace.iter().rev().find_map(|event| match event {
+                    CheckedExecutionEvent::Statement(theorem) => Some(theorem),
+                    _ => None,
+                })?;
+                match checked_evidence_conclusion(last) {
+                    Proposition::ProgramStatementVerifies {
+                        outcome: StatementOutcome::Throw { value, state },
+                        ..
+                    } => Some((Thrown(value.clone()), &**state)),
+                    _ => None,
+                }
+            }
+        }
+    }
 }
 
 /// Surface-independent execution state owned by a checked proof branch.
@@ -6987,7 +7070,7 @@ fn retain_return_context(
         }
         let published = context.published_state()?;
         for fact in published
-            .owner_partition()
+            .resources()
             .observable_facts_assuming_valid(executed_under)
         {
             *executed_under = std::mem::take(executed_under).assume_proposition(fact);
@@ -7285,7 +7368,7 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                         && !executed_under.settles_exactly(fact)
                         && !resource_composition_is_supported_by(
                             fact,
-                            &state.owner_partition(),
+                            state.resources(),
                             executed_under,
                         )
                         && !matches!(fact, Proposition::ResourceComposition(resources)
@@ -8208,9 +8291,7 @@ impl ExecutionProofCore {
             _ => false,
         };
         if leaves_arm {
-            return Err(EvidenceRefusal::from(
-                "this statement leaves the `branch` arm for a loop, `switch` or handler around it; write `finish()` before it",
-            ));
+            return Err(EvidenceRefusal::from(LEAVES_ARM));
         }
         self.evidence_source = matches!(&outcome, StatementOutcome::Normal(_))
             .then_some(source_after.clone())
@@ -8513,6 +8594,7 @@ impl ExecutionProofCore {
             if matches!(outcome, StatementOutcome::Normal(_)) {
                 return Err("an outcome fork records only completing outcomes".into());
             }
+            self.frontier.check_leaves_function(&outcome)?;
         }
         let prefix = self.execution_evidence.first().cloned().unwrap_or_default();
         let mut traces = Vec::with_capacity(outcomes.len());
@@ -8583,6 +8665,7 @@ impl ExecutionProofCore {
         let mut probe = parent.clone();
         let (statement_outcome, _) =
             probe.check_statement_evidence(function, arguments, theorem, context)?;
+        parent.frontier.check_leaves_function(&statement_outcome)?;
         if !matches!(
             (&statement_outcome, &outcome),
             (

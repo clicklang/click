@@ -547,6 +547,9 @@ fn stored_child_arguments_require_owned_memory() {
     let mut samples = Vec::new();
     for size in [16, 32, 64, 128] {
         let mut framed = open.clone();
+        // Cloning detaches the builder. Publish the unrelated frame as it
+        // is constructed, so the measurement covers the child fold itself.
+        framed.resources.synchronize_memory_equalities(&assumptions);
         for i in 0..size {
             let other = Address::new(
                 AddressBase::ExternalArgument,
@@ -5186,4 +5189,45 @@ fn iterated_views_check_each_member_independently_of_ambient_resources() {
     );
     let unrelated = [16, 64, 256].map(|n| measure(8, n));
     assert!(unrelated[2] <= 2 * unrelated[0] + 64, "{unrelated:?}");
+}
+
+/// Comparing resources unit for unit takes each unit off by its index, where
+/// both sides hold the same units and where one side is a unit short.
+#[test]
+fn unit_for_unit_equality_scales_with_the_units_held() {
+    let samples = [16, 32, 64, 128].map(|size| {
+        let unit = |index: usize| ResourceFact::own_token(format!("token{index}"), Vec::new());
+        let context = |units: Vec<ResourceFact>| ResourceContext::new().unchecked_with_facts(units);
+        let twice = |last: usize| {
+            context(
+                (0..size)
+                    .map(unit)
+                    .chain((0..last).rev().map(unit))
+                    .collect(),
+            )
+        };
+        let (left, same, short) = (twice(size), twice(size), twice(size - 1));
+        let point = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new());
+        let compare = |right: &ResourceContext| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                resource_contexts_definitionally_equal_with_definitions(
+                    &[],
+                    &point,
+                    &left,
+                    &point,
+                    right,
+                    &PureFactContext::new(),
+                )
+            })
+        };
+        let (equal, equal_work) = compare(&same);
+        let (unequal, unequal_work) = compare(&short);
+        assert!(equal);
+        assert!(!unequal);
+        (size, equal_work, unequal_work)
+    });
+    for pair in samples.windows(2) {
+        assert!(pair[1].1 <= 2 * pair[0].1 + 128, "{samples:?}");
+        assert!(pair[1].2 <= 2 * pair[0].2 + 128, "{samples:?}");
+    }
 }

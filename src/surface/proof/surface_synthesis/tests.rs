@@ -6002,6 +6002,66 @@ fn local_read_test_claim(value_type: ProgramType) -> SyntaxProposition {
 }
 
 #[test]
+fn a_later_read_keeps_its_point_when_the_cell_holds_an_earlier_read() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::symbolic(Variable(910_531));
+    let ty = ProgramType::Int32;
+    let entry =
+        ExecutionState::new().with_local("p", ProgramValue::typed_pointer(cell.clone(), ty.ptr()));
+    let held = crate::kernel::test_terms::int32_read_value(
+        entry.program_point().for_exact_read(),
+        cell.clone(),
+    );
+    let written = entry
+        .clone()
+        .with_memory(entry.memory().clone().store(cell.clone(), held));
+    // A new point with the same bytes. The cell walk still selects the
+    // write, but an ordinary load returns the read stored there.
+    let current = written
+        .clone()
+        .with_memory(written.memory().clone().with_block("local:next", 4));
+    assert_ne!(current.program_point_id(), written.program_point_id());
+    let version = written.program_point().for_exact_read();
+    assert_eq!(
+        current
+            .program_point()
+            .point_for_read(&cell, crate::kernel::LoadKind::Int32),
+        Some(version)
+    );
+    let mut claim = local_read_test_claim(ty);
+    let plain = relower_written_proposition(&claim, &current).unwrap();
+    let SyntaxProposition::Comparison { left, .. } = &mut claim else {
+        unreachable!()
+    };
+    *left = SyntaxTerm::Exact(Box::new(left.clone()));
+    let later = relower_written_proposition(&claim, &written).unwrap();
+    assert_ne!(later, plain);
+    let selector = ProgramPointSelector::test_entry("written".into());
+    let mut points = RecordedStates::new();
+    points.insert(selector.clone(), written);
+    let _points = SynthesisRecordedPointsScope::enter(&points);
+    let raised = raise_kernel_term(
+        &local_test_read_root(&later, ty),
+        ParameterBinding::default(),
+        &current,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert!(
+        matches!(&raised, SyntaxTerm::At { selector: at, expression }
+        if at == &selector && matches!(expression.as_ref(), SyntaxTerm::Exact(_)))
+    );
+    let SyntaxProposition::Comparison { left, .. } = &mut claim else {
+        unreachable!()
+    };
+    *left = raised;
+    assert_eq!(
+        relower_written_proposition_with_states(&claim, &current, &entry, &points),
+        Ok(later)
+    );
+}
+
+#[test]
 fn exact_read_raises_at_its_own_point_when_another_point_has_equal_memory() {
     let _session = crate::kernel::VerificationSession::enter();
     let slot = local_read_test_address("slot");
@@ -6642,6 +6702,57 @@ fn volatile_read_event_results_raise_and_lower_exactly() {
         };
         assert_eq!(lowered, expected);
     }
+}
+
+#[test]
+fn completion_result_survives_only_on_agreeing_branches() {
+    let index = 3;
+    let exit = ProgramPointRef {
+        region: CodeRegionRef::Region(index),
+        kind: ProgramPointKind::Exit,
+    };
+    let point = ProgramPointSelector::from(exit.clone());
+    let state = ExecutionState::new();
+    let ancestor = RecordedStates::new();
+    let status = crate::kernel::RetainedProgramValue::from(int32(0));
+    let pointer = |id| {
+        crate::kernel::RetainedProgramValue::from(ProgramValue::typed_pointer(
+            Address::symbolic(Variable(id)),
+            ProgramType::Void.ptr(),
+        ))
+    };
+    let arm = |completion| {
+        let mut records = ancestor.clone();
+        records.insert(exit.clone(), state.clone());
+        records.record_call_transition_result(index, status.clone(), completion);
+        records.set_call_result_snapshot(&point, Some(records.call_results.clone()));
+        records
+    };
+    let first = pointer(762021);
+    let left = arm(Some(first.clone()));
+    for returned in [Some(first.clone()), Some(pointer(762022)), None] {
+        let right = arm(returned.clone());
+        let common = left.common_descendant(&right, &ancestor).unwrap();
+        let expected = (returned.as_ref() == Some(&first)).then_some(&first);
+        for results in [
+            &common.call_results,
+            common.call_results_at(&point).unwrap(),
+        ] {
+            assert_eq!(results.get(&index), Some(&status));
+            assert_eq!(results.completion(index), expected);
+        }
+        let address = first.value().pointer().unwrap().address();
+        assert_eq!(
+            common.call_result_naming_pointer(address).is_some(),
+            expected.is_some()
+        );
+    }
+    let only_one = left.common_descendant(&ancestor, &ancestor).unwrap();
+    assert!(
+        only_one
+            .region_result_value(&left.completion_region(index))
+            .is_err()
+    );
 }
 
 #[test]
@@ -10821,6 +10932,34 @@ impl<'a> ConditionalRoundTrip<'a> {
                 produced,
                 "{spelling}, guard={guard}, reverse={reverse}, truth={truth}, equality={equality:?}: {text}"
             );
+        }
+    }
+}
+
+/// Rewriting by `x == 9` puts a literal in a `uint32` arm. Whatever the other
+/// arm holds, the result must have a spelling that lowers back to it: `9u32`
+/// beside a `uint32` arm, `9` beside a literal of an `int32` conditional.
+#[test]
+fn rewritten_uint32_literal_arms_round_trip_beside_every_arm() {
+    let fixture = ConditionalRoundTrip::new(MachineIntegerType::UInt32, "uint32");
+    let equality = fixture.lower("x == 9");
+    for value in [
+        "if flag { x } else { 3u32 }",
+        "if flag { 3u32 } else { x }",
+        "if flag { x } else { y }",
+        "if flag { x } else { x }",
+        "if flag { x } else { y + 1u32 }",
+        "(if flag { x as int32 } else { 3 }) as uint32",
+        "if flag { x } else { if y == 8u32 { 3u32 } else { y } }",
+        "if flag { 3u32 } else { if y == 8u32 { x } else { y } }",
+        "if flag { 3u32 } else { (if y == 8u32 { x as int32 } else { 5 }) as uint32 }",
+    ] {
+        // The sum is an Integer goal, which another walker rewrites.
+        for goal in [
+            format!("to_integer({value}) <= 100"),
+            format!("to_integer({value}) + to_integer(z) <= 100"),
+        ] {
+            fixture.check(&fixture.lower(&goal), &equality, &goal, false);
         }
     }
 }

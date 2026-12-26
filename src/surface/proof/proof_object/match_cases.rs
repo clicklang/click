@@ -158,10 +158,7 @@ pub(in crate::surface::proof) fn match_arm_group_condition(
 /// to the outcome proof, so a tactic written inside a nested arm reaches that
 /// proof on its own. Tagging only the outermost entry left every nested
 /// tactic without the arm's field bindings.
-fn attach_arm_lexical_scope(
-    tactic: &mut DeferredPostExecutionTactic,
-    scope: &PersistentBinderMap<SyntaxTerm>,
-) {
+fn attach_arm_lexical_scope(tactic: &mut DeferredPostExecutionTactic, scope: &LexicalScope) {
     if tactic.lexical_bindings.is_none() {
         tactic.lexical_bindings = Some(scope.clone());
     }
@@ -205,8 +202,7 @@ pub(in crate::surface::proof) struct OutcomeMatchCases {
 struct OutcomeMatchArm {
     case: usize,
     written: usize,
-    bindings: PersistentBinderMap<SyntaxTerm>,
-    integer_bindings: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    scope: LexicalScope,
 }
 
 impl OutcomeMatchCases {
@@ -239,8 +235,7 @@ impl OutcomeMatchCases {
             .ok_or_else(|| ClickError::new("a `match` constructor case has no written arm"))?;
         Ok(OutcomeMatchSelection {
             written: arm.written,
-            values: arm.bindings.clone(),
-            integers: arm.integer_bindings.clone(),
+            scope: arm.scope.clone(),
         })
     }
 }
@@ -313,18 +308,13 @@ impl<'a> Proof<'a> {
         self.state.locals().values.clone()
     }
 
-    pub(in crate::surface::proof) fn integer_local_scope(
-        &self,
-    ) -> PersistentBinderMap<crate::kernel::SpecIntegerExpression> {
-        self.state.locals().integer_values.clone()
+    pub(in crate::surface::proof) fn lexical_scope(&self) -> LexicalScope {
+        self.state.locals().lexical_scope()
     }
 
-    pub(in crate::surface::proof) fn with_integer_local_scope(
-        &self,
-        bindings: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    ) -> Self {
+    pub(in crate::surface::proof) fn with_lexical_scope(&self, scope: LexicalScope) -> Self {
         let mut locals = self.state.locals().clone();
-        locals.set_integer_values(bindings);
+        locals.set_lexical_scope(scope);
         self.with_kernel_state(self.state.with_locals(locals))
     }
 
@@ -332,36 +322,61 @@ impl<'a> Proof<'a> {
     /// locals. Remove expired obtains from every typed binding map.
     pub(in crate::surface::proof) fn update_deferred_outcome_locals(
         &self,
-        previous: Option<&PersistentBinderMap<SyntaxTerm>>,
-        scope: Option<&PersistentBinderMap<SyntaxTerm>>,
-        obtained: &PersistentBinderMap<SyntaxTerm>,
+        previous: Option<&LexicalScope>,
+        scope: Option<&LexicalScope>,
+        obtained: &LexicalScope,
         expired: &[String],
     ) -> Self {
-        let mut locals = self.state.locals().clone();
-        let mut values = locals.values.clone();
-        if let (Some(previous), Some(scope)) = (previous, scope) {
-            for (name, _, replacement) in previous.diff(scope) {
-                match replacement.or_else(|| obtained.get(name)) {
-                    Some(value) => values.insert(name.clone(), value.clone()),
-                    None => values.remove(name),
+        fn update<V: Clone + PartialEq>(
+            mut current: PersistentBinderMap<V>,
+            previous: Option<&PersistentBinderMap<V>>,
+            scope: Option<&PersistentBinderMap<V>>,
+            obtained: &PersistentBinderMap<V>,
+            expired: &[String],
+        ) -> PersistentBinderMap<V> {
+            if let (Some(previous), Some(scope)) = (previous, scope) {
+                for (name, _, replacement) in previous.diff(scope) {
+                    match replacement.or_else(|| obtained.get(name)) {
+                        Some(value) => current.insert(name.clone(), value.clone()),
+                        None => current.remove(name),
+                    }
                 }
             }
-        }
-        let source = scope.or(previous);
-        let mut integers = locals.integer_values.clone();
-        let mut algebraics = locals.algebraic_values.clone();
-        for name in expired {
-            if let Some(value) = source.and_then(|source| source.get(name)) {
-                values.insert(name.clone(), value.clone());
-            } else {
-                values.remove(name);
+            let source = scope.or(previous);
+            for name in expired {
+                if let Some(value) = source.and_then(|source| source.get(name)) {
+                    current.insert(name.clone(), value.clone());
+                } else {
+                    current.remove(name);
+                }
             }
-            integers.remove(name);
-            algebraics.remove(name);
+            current
         }
-        locals.set_values(values);
-        locals.set_integer_values(integers);
-        locals.set_algebraic_values(algebraics);
+        let mut locals = self.state.locals().clone();
+        let current = locals.lexical_scope();
+        locals.set_lexical_scope(LexicalScope {
+            values: update(
+                current.values,
+                previous.map(|s| &s.values),
+                scope.map(|s| &s.values),
+                &obtained.values,
+                expired,
+            ),
+            integers: update(
+                current.integers,
+                previous.map(|s| &s.integers),
+                scope.map(|s| &s.integers),
+                &obtained.integers,
+                expired,
+            ),
+            algebraics: update(
+                current.algebraics,
+                previous.map(|s| &s.algebraics),
+                scope.map(|s| &s.algebraics),
+                &obtained.algebraics,
+                expired,
+            ),
+        });
         self.with_kernel_state(self.state.with_locals(locals))
     }
 
@@ -561,7 +576,7 @@ impl<'a> Proof<'a> {
             &expression,
             query.assumptions(),
             ContractEnvironment::new(&values, &array_refs).with_parameters(parameters),
-            Default::default(),
+            self.state.locals().algebraic_values.clone(),
             &self.state.locals().integer_values,
             FixedStateFrame::new(pre_state, state, None, retained_states),
             definitions,
@@ -646,8 +661,11 @@ impl<'a> Proof<'a> {
             .map(|(written, ((case, bindings), integers))| OutcomeMatchArm {
                 case,
                 written,
-                bindings,
-                integer_bindings: integers,
+                scope: LexicalScope {
+                    values: bindings,
+                    integers,
+                    algebraics: self.state.locals().algebraic_values.clone(),
+                },
             })
             .collect();
         arms.sort_unstable_by_key(|arm| arm.case);
@@ -794,10 +812,7 @@ impl<'a> Proof<'a> {
                 .case_fact(arm.case)
                 .expect("checked constructor");
             let facts = self.facts().with_kernel_checked_fact(equation.clone());
-            arms[arm.written] = Some(
-                self.enter_outcome_match_case(arm, facts)?
-                    .with_surface_local_scope(&arm.bindings),
-            );
+            arms[arm.written] = Some(self.enter_outcome_match_case(arm, facts)?);
         }
         Ok(arms)
     }
@@ -852,7 +867,7 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn enter_decided_outcome_match(
         &self,
         source: &ProofMatch,
-    ) -> Result<(Self, usize, PersistentBinderMap<SyntaxTerm>), ClickError> {
+    ) -> Result<(Self, usize, LexicalScope), ClickError> {
         let data = self.focused_outcome_data().ok_or_else(|| {
             self.step_error("post-execution `match` requires a focused outcome goal")
         })?;
@@ -869,7 +884,7 @@ impl<'a> Proof<'a> {
         })?;
         let arm = &cases.arms[case];
         let successor = self.enter_outcome_match_case(arm, facts)?;
-        Ok((successor, arm.written, arm.bindings.clone()))
+        Ok((successor, arm.written, arm.scope.clone()))
     }
 
     fn enter_outcome_match_case(
@@ -878,7 +893,7 @@ impl<'a> Proof<'a> {
         facts: PureFactStore,
     ) -> Result<Self, ClickError> {
         let mut locals = self.state.locals().clone();
-        locals.set_integer_values(arm.integer_bindings.clone());
+        locals.set_lexical_scope(arm.scope.clone());
         self.enter_return_case(locals, facts)
     }
 
@@ -967,8 +982,8 @@ impl<'a> Proof<'a> {
                 self.facts().assumptions(),
                 ContractEnvironment::new(&values, &array_refs)
                     .with_parameters(context.parameter_binding()),
-                Default::default(),
-                &PersistentBinderMap::default(),
+                self.state.locals().algebraic_values.clone(),
+                &self.state.locals().integer_values,
                 FixedStateFrame::new(
                     context.old_reference_state(&execution.core.frontier, &execution.core.state),
                     &execution.core.state,
@@ -1245,7 +1260,7 @@ impl<'a> Proof<'a> {
         plan: &ExecutionMatchPlan,
         keep_binders: bool,
     ) -> Result<Self, ClickError> {
-        let scope = self.state.locals().values.clone();
+        let scope = self.state.locals().lexical_scope();
         let (proof, result) = self.clone().edit_execution_presentation(|presentation| {
             let suffix = presentation
                 .post_execution_tactics

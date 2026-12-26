@@ -2193,8 +2193,9 @@ impl Printer<'_> {
             if !self.source_mode() {
                 return None;
             }
-            if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
-                return Some(atom(crate::languages::display_source_names(&layout)));
+            if let Some(layout) = crate::surface::diagnostics::source_layout_term(name, words.len())
+            {
+                return Some(atom(layout));
             }
             if name == "c_float32_to_float64" && words.len() == 1 {
                 let child = words.iter().next()?;

@@ -628,6 +628,14 @@ Write `owns` for the memory in the resource body, or take it as a `views` input
 of the function
 (`mdtests/a_loop_body_may_not_store_a_view_the_loop_does_not_declare.md`).
 
+At the back edge, resources are compared unit for unit: a pass that spends one of
+two equal units has not returned to its head
+([example](https://github.com/clicklang/click/blob/master/mdtests/a_loop_may_not_keep_a_unit_it_spends_token.md)).
+It may end with more units than the head holds
+([example](https://github.com/clicklang/click/blob/master/mdtests/a_loop_may_drop_the_units_it_gains.md)),
+except of a resource that owns an allocation or belongs to an authorized
+population.
+
 At the back edge, a resource the loop holds covers what its body reads there,
 not what it read at the head. With `owns d[0..*n]` in the body of `vec(n, d)`, a
 loop that stores a larger `*n` must hold the added cells to end its pass with

@@ -68,6 +68,15 @@ impl EqualityGraph {
         aliases.iter().next().map(|(alias, _)| alias)
     }
 
+    /// The true condition stating a direct alias.
+    pub(in crate::kernel) fn exact_alias_source(
+        &self,
+        pointer: &Address,
+        alias: &Address,
+    ) -> Option<&StoredConditionTerm> {
+        self.admitted.address_base_aliases.get(pointer)?.get(alias)
+    }
+
     /// The one string-literal address `pointer` is stated equal to, by a
     /// keyed get and the bucket's cached length: none when it is stated equal
     /// to no literal, or to two different ones.

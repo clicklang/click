@@ -1,3 +1,49 @@
+/// A generic resource can read its own viewed T while its body is being
+/// formed, before there is a graph of equality classes. No other object,
+/// differently sized type or write is authorized by that read.
+#[test]
+fn a_view_of_an_abstract_object_is_readable_by_base() {
+    use crate::kernel::{ProgramType, ResourceContext, ResourceFact, TypeParameterName};
+    let mut samples = Vec::new();
+    for size in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let object = |i, name: &str| {
+            MemoryRange::access(
+                Address::symbolic(Variable(i)),
+                ProgramType::Parameter(TypeParameterName::intern(name)),
+            )
+        };
+        let selected = object(0, "T");
+        let unrelated = object(size, "T");
+        let other = object(0, "U");
+        let held = ResourceContext::new()
+            .unchecked_with_facts((0..size).map(|i| ResourceFact::view_memory(object(i, "T"))));
+        let repeated = held
+            .clone()
+            .unchecked_with_facts((0..size).map(|_| ResourceFact::view_memory(selected.clone())));
+        let returned = ResourceContext::new()
+            .unchecked_with_fact(ResourceFact::own_memory(selected.clone()))
+            .unchecked_with_facts((0..size).map(|_| ResourceFact::view_memory(other.clone())));
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(held.permits_object_access(&selected, false, &facts));
+            assert!(returned.permits_object_access(&selected, false, &facts));
+            assert!(!returned.permits_object_access(&other, true, &facts));
+            assert!(repeated.permits_object_access(&selected, false, &facts));
+            assert!(!repeated.permits_object_access(&selected, true, &facts));
+            assert!(!repeated.permits_object_access(&other, false, &facts));
+            assert!(!held.permits_object_access(&selected, true, &facts));
+            assert!(!held.permits_object_access(&unrelated, false, &facts));
+            assert!(!held.permits_object_access(&other, false, &facts));
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples[0] > 0 && samples.iter().all(|w| *w <= samples[0] + 16),
+        "{samples:?}"
+    );
+}
+
 /// Whether a held range covers a required one is decided by the covering
 /// routes alone. A stated separation used to veto every coverage they
 /// proved, and asking it walked each separation filed under the ranges'

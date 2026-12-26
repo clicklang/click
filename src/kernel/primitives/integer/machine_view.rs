@@ -1292,6 +1292,19 @@ impl<'a> MachineOperandView<'a> {
                     .is_some_and(|(format, op, _)| format == ty && op.is_uint128_operator()))
     }
 
+    /// A 128-bit conditional whose two arms are both admitted 128-bit values:
+    /// its value is one of theirs. The walk covers the written arms only.
+    pub(in crate::kernel) fn wide_conditional(self, ty: MachineIntegerType) -> bool {
+        let Self::Shared(root) = self;
+        let KernelTermNode::If { arguments } = root.node() else {
+            return false;
+        };
+        root.ty() == &KernelType::Program(ty.program_type())
+            && arguments[1..]
+                .iter()
+                .all(|arm| ty.accepts_wide_operand(Self::Shared(arm)))
+    }
+
     pub(crate) fn accepts_cast_operand(mut self, mut ty: MachineIntegerType) -> bool {
         loop {
             if let Some((format, bits)) = self.written_literal_bits() {
@@ -1332,7 +1345,9 @@ impl<'a> MachineOperandView<'a> {
                 }
                 return true;
             }
-            return ty.bits() != 128 || self.unsigned_wide_operation(ty);
+            return ty.bits() != 128
+                || self.unsigned_wide_operation(ty)
+                || self.wide_conditional(ty);
         }
     }
 
@@ -1791,6 +1806,7 @@ impl<'a> MachineOperandView<'a> {
             Self::Shared(term)
                 if ty.bits() == 128
                     && !self.unsigned_wide_operation(ty)
+                    && !self.wide_conditional(ty)
                     && !matches!(term.node(), KernelTermNode::Variable(_))
                     && !matches!(self.read(), Some((_, _, kind))
                         if LoadKind::of_type(ty.program_type()) == Some(kind))

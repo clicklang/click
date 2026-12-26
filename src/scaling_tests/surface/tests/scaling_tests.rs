@@ -6851,6 +6851,62 @@ fn applying_an_element_law_does_not_scan_unrelated_facts() {
     }
 }
 
+/// Applying a decoding law builds one read, one snapshot and one equality. It
+/// reads neither the other facts nor the other cells of the block, and the
+/// stores between them do not make it walk.
+#[test]
+fn applying_a_decoding_law_does_not_scan_unrelated_state() {
+    use crate::instrumentation::{VerificationEvent, collect};
+    let measure = |facts: usize, cells: usize| {
+        let parameters = (0..facts)
+            .map(|k| format!(", int32 x{k}"))
+            .collect::<String>();
+        let c_parameters = parameters.replace("int32", "int");
+        let requires = (1..facts)
+            .map(|k| format!("requires x{} != x{k};\n", k - 1))
+            .collect::<String>();
+        let stores = (1..=cells)
+            .map(|k| format!("d[{k}] = {k};\n"))
+            .collect::<String>();
+        let steps = "step();\n".repeat(cells);
+        let extent = cells + 1;
+        let source = format!(
+            "import click::bytes; verifying \"f.c\";
+             void f(int32 *d{parameters}) {{
+                 {requires}
+                 owns d[0..{extent}];
+                 ensures d[0] == bytes::decode<int32>(
+                     representation((d as Pointer) as (uint8*), 0u64, 4u64));
+             }} by {{ {steps} apply(bytes::decode_signed(d)); step(); close(); }}"
+        );
+        let c = format!("void f(int *d{c_parameters}) {{ {stores} }}");
+        let (verified, events) = collect(|| verify_c_sources(&source, &[("f.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{facts} facts, {cells} cells: {}", error.report()));
+        events
+            .into_iter()
+            .find_map(|event| match event {
+                VerificationEvent::TacticFinished { tactic, work, .. }
+                    if tactic.tactic_name == "apply" =>
+                {
+                    Some(work)
+                }
+                _ => None,
+            })
+            .expect("one application")
+    };
+    measure(8, 8);
+    let facts = [8, 32, 128].map(|size| measure(size, 1));
+    let cells = [8, 32, 128].map(|size| measure(1, size));
+    eprintln!("decoding law: facts={facts:?} cells={cells:?}");
+    for work in [facts, cells] {
+        assert!(work[0] > 0);
+        assert!(
+            work[2] <= work[0] + work[0] / 4,
+            "{work:?} at 8, 32 and 128"
+        );
+    }
+}
+
 /// Carry the checked value of the first cell across a store to a later index.
 fn step_preserving_first_ordered_cell(
     array: &str,
@@ -11293,6 +11349,74 @@ fn recorded_pointer_call_results_scale_and_follow_replacement() {
 }
 
 #[test]
+fn recorded_completion_results_survive_replacement_and_branching() {
+    use crate::kernel::{Address, ProgramType, Variable};
+    let pointer = |index: usize| {
+        ProgramValue::typed_pointer(
+            Address::symbolic(Variable(730_000 + index as u64)),
+            ProgramType::Void.ptr(),
+        )
+    };
+    let status = || RetainedProgramValue::from(t::int32_literal_value(0));
+    let address = Address::symbolic(Variable(730_000));
+    for size in [1usize, 16, 256, 1024] {
+        let mut points = RecordedStates::new();
+        for i in 0..size {
+            points.record_call_transition_result(i, status(), Some(pointer(i).into()));
+        }
+        let expected =
+            CodeRegionRef::Path(vec![SourcePathStep::Region(0), SourcePathStep::Completion]);
+        let branch = points.clone();
+        let (((), work), indexed) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                let named = points.call_result_naming_pointer(&address).unwrap();
+                assert_eq!(named, expected);
+                assert_eq!(
+                    points.region_result_value(&named).unwrap(),
+                    pointer(0).into()
+                );
+                assert_eq!(
+                    points
+                        .region_result_value(&CodeRegionRef::Region(0))
+                        .unwrap(),
+                    status()
+                );
+                // A second worker returned the same address. Only this
+                // occurrence still names it after a new pass replaces #0.
+                points.record_call_transition_result(size, status(), Some(pointer(0).into()));
+                points.record_call_result(0, Some(t::int32_literal_value(0)));
+                assert!(points.region_result_value(&named).is_err());
+                assert_eq!(
+                    points.call_result_naming_pointer(&address),
+                    Some(CodeRegionRef::Path(vec![
+                        SourcePathStep::Region(size),
+                        SourcePathStep::Completion
+                    ]))
+                );
+                points.record_call_result(size, None);
+                assert!(points.call_result_naming_pointer(&address).is_none());
+            })
+        });
+        assert_eq!(branch.call_result_naming_pointer(&address), Some(expected));
+        let height = (usize::BITS - size.leading_zeros()) as usize;
+        assert!(work <= 16, "{size}: {work} non-index work");
+        assert!(indexed <= 48 * height + 64, "{size}: {indexed} index work");
+
+        // The two arms share every other recorded call. Intersecting the
+        // snapshots visits the changed paths and retains their common status.
+        let (common, merge) = crate::persistent::measure_persistent_work(|| {
+            branch.call_results.intersection(&points.call_results)
+        });
+        assert_eq!(common.get(&0), Some(&status()));
+        assert!(common.completion(0).is_none());
+        if size > 1 {
+            assert_eq!(common.completion(size - 1), Some(&pointer(size - 1).into()));
+        }
+        assert!(merge <= 24 * height + 32, "{size}: {merge} merge work");
+    }
+}
+
+#[test]
 fn recorded_call_results_scale_and_replace_execution_occurrences() {
     for size in [16usize, 64, 256, 1024] {
         let mut retained_states = RecordedStates::new();
@@ -11652,6 +11776,52 @@ fn two_read_transport_replay_cost(indexed: bool) {
         costs.windows(2).all(|pair| pair[1] <= pair[0] * 3),
         "{costs:?}"
     );
+}
+
+/// Each conjunct is lowered where the ones before it hold. That context is
+/// carried along the chain, so a conjunction of `n` reads costs a constant
+/// factor of the same reads written as `n` separate `ensures`.
+#[test]
+fn an_ensured_conjunction_of_reads_costs_a_constant_factor_of_separate_clauses() {
+    let work = |fields: usize, joined: bool| {
+        let each = |write: &dyn Fn(usize) -> String| (0..fields).map(write).collect::<Vec<_>>();
+        let c = format!(
+            "struct r {{ {} }}; void copy(struct r *a, const struct r *b) {{ {} }}",
+            each(&|i| format!("int f{i};")).concat(),
+            each(&|i| format!("a->f{i} = b->f{i};")).concat(),
+        );
+        let claims = each(&|i| format!("a->f{i} == b->f{i}"));
+        let ensures = if joined {
+            format!("ensures {};", claims.join(" and "))
+        } else {
+            claims
+                .iter()
+                .map(|claim| format!("ensures {claim};"))
+                .collect()
+        };
+        let source = format!(
+            r#"
+            verifying "copy.c";
+            void copy(struct r* a, const struct r* b) {{
+                owns *a; views *b;
+                requires separate(memory(*a), memory(*b));
+                {ensures}
+            }}
+        "#
+        );
+        let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&source, &[("copy.c", c.as_str())])
+        });
+        verified.unwrap();
+        work
+    };
+    let samples = [4, 8, 16].map(|fields| (work(fields, true), work(fields, false)));
+    eprintln!("joined and separate read claims: {samples:?}");
+    let base = |index: usize| samples[index].0.saturating_sub(samples[index].1);
+    // What joining adds doubles with the leaves; assuming the prefix again at
+    // each leaf made it grow fourfold.
+    assert!(base(2) <= base(1) * 5 / 2, "{samples:?}");
+    assert!(base(1) <= base(0) * 5 / 2, "{samples:?}");
 }
 
 #[test]
@@ -13795,4 +13965,26 @@ fn representation_prefix_step() {
             "{store}: {samples:?}"
         );
     }
+}
+
+#[test]
+fn a_call_that_takes_a_written_parameter_range_does_not_visit_its_elements() {
+    use crate::instrumentation::measure_deterministic_work;
+    let program =
+        "void touch(int32* q); int32 caller(int32* p) { int32 r = p[1]; touch(p); return 1; }";
+    // The first size only warms what the session keeps.
+    let samples = [2u32, 16, 1_024, 1 << 20].map(|size| {
+        let source = format!(
+            "verifying \"range.c\"; extern void touch(int32* q) {{ owns q[0..{size}]; }} \
+             int32 caller(int32* p) {{ owns p[0..{size}]; ensures result == 1; }}"
+        );
+        let (result, work) =
+            measure_deterministic_work(|| verify_c_sources(&source, &[("range.c", program)]));
+        result.expect("the caller keeps nothing it needs");
+        work
+    });
+    assert!(
+        samples[2..].iter().all(|work| *work <= samples[1] + 64),
+        "{samples:?}"
+    );
 }

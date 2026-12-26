@@ -35,5 +35,5 @@ int32 k() {
 ```
 
 ```expect
-fail: write to storage outside the owned footprint
+fail: is writable (8 bytes)
 ```

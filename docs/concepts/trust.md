@@ -108,7 +108,7 @@ Click verifies C as it models it. The following are trusted:
   through either character type as the same eight bits. See
   [Supported C](../reference/language/c.md#c-implementation-target).
 - Modeled system headers: `src/languages/c/modeled_*.h` declare `memcpy`,
-  `memcmp`, `memset`, `strcmp`, `strlen`, the allocation functions, and the selected
+  `memmove`, `memcmp`, `memset`, `strcmp`, `strlen`, the allocation functions, and the selected
   pthread and atomic interfaces. They carry no executable semantics; their
   behavior comes from the [library interfaces](#library-interfaces).
 
@@ -185,15 +185,15 @@ theorem certification consumes checks that theorem once. A proved library
 theorem is trusted to the extent that the check of its proof is; a kernel
 standard theorem is trusted to the extent that its builder is.
 
-The library also declares 166 trusted `axiom`s.
+The library also declares 173 trusted `axiom`s.
 Seven are the laws of the primitive type `Vec<T>` in
 `library/rust/vec.click`, which relate its bodyless operations `vec::len`,
 `vec::get`, `vec::push` and `vec::set`
 ([Rust vectors](../reference/library/index.md#rust-vectors)). Finite
 sequences of fewer than 2^64 values satisfy them all, so they are consistent.
-Rust's iterators need none: the importer holds a slice iterator as the
-slice it still covers and a `chunks_exact` iterator as its own fields, and
-runs `core`'s code over them.
+The borrowed range and cursor types in the same module add no axioms.
+Their contracts specify cursor movement, the initial value of a
+yielded cell and the single-index update on mutable loan expiry. Verification trusts each reached library contract.
 
 `separation::viewable_offset_nonnull` states C11 6.3.2.3p3 for viewed
 memory: an address from the start of a nonempty viewable range through one
@@ -202,6 +202,16 @@ object, which C never places at the null pointer, and pointer arithmetic
 past one beyond an object is already undefined, so every such address is an
 object address. An empty range is excluded because C allows a null pointer
 with a zero length.
+
+Seven axioms in `library/bytes.click` are laws of the snapshot type
+`Representation`. Four treat a snapshot as a finite sequence of stored
+fragments: the empty, slice, join and shift laws. The other three,
+`bytes::decode_signed`, `bytes::decode_unsigned` and `bytes::decode_pointer`,
+say that a typed read is a function of the fragments and the type. That holds
+because an integer's or a pointer's whole value, with a pointer's origin, is in
+its own bytes. It would not hold for a library value such as `Vec<T>`, which
+also stands for its heap contents, so no law covers other types. No law
+turns equal numeric bytes into equal snapshots.
 
 The unsigned address-word library adds twelve elementary word axioms and thirty
 scalar-pointer offset axioms (ten pointee types, with `int32`, `int64` and
@@ -376,7 +386,7 @@ proved. Each family is an assumption in the same sense:
 | --- | --- | --- | --- |
 | Your `extern` contracts | `extern` | Each `extern` block a sidecar declares | Your sidecars |
 | Interface theorem exports | `loaded interface theorems` | The conclusions of each proofless pure theorem whenever its premises hold | A loaded `*.interface.click` file |
-| C library | `C library` | `memcpy`, `memcmp`, `memset`, `strcmp` and `strlen` meet their contracts | `library/c/string.interface.click` |
+| C library | `C library` | `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp` and `strlen` meet their contracts | `library/c/string.interface.click` |
 | C library | `C library` | `__errno_location` returns a nonnull pointer. `fabs`, `fabsf`, and `__builtin_isinf_sign` meet their floating-point contracts. | `library/c/errno.interface.click`, `library/c/math.interface.click` |
 | C library | `C library` | `__builtin_abort` requires an unreachable call path. | `library/c/assert.interface.click` |
 | C library objects | `C library` | A linked library-provided scalar or pointer object has a stable value of its declared type | The C object's declaration in an imported `*.interface.click` |
@@ -386,9 +396,9 @@ proved. Each family is an assumption in the same sense:
 | Formatted stream output | `printf` | The `fprintf` transition on the hosted `stdout` stream | `library/c/printf.interface.click` |
 | Formatted stream output | `fprintf` | The same transition on the stream identified by the `FILE *` argument, for a format of ordinary characters, `%%`, and `%d`, `%i` and `%u` conversions with `0`, a width and `l`/`ll`, stated with `click::c::stdio`'s format functions | `library/c/fprintf.interface.click` |
 | C++ standard library | `C++ std` | The catalog contract of each `std::span`, `std::array`, `std::as_writable_bytes` and selected `std::vector` function an import calls, plus the C++ `memcpy` and `memcmp` interfaces, and the explicitly pinned opaque exception constructor in the `ios_failure` profile | `library/cpp/span.interface.click` (`std::span<T>` and static-extent `std::span<T, N>`), `library/cpp/span_state_contracts.interface.click` (copy construction and `empty()` for dynamic `std::span<int>`), `library/cpp/array.interface.click` (`std::array<T, N>`, its `const` and mutable overloads), and `library/cpp/as_writable_bytes.interface.click` (`std::as_writable_bytes<T, N>`), `library/cpp/vector.interface.click` and `library/cpp/vector_state.click` (logical descriptor, read-only queries, and const subscript of an existing byte vector), `library/cpp/memcmp.interface.click` (bounded byte comparison), `library/cpp/memcpy.interface.click` (byte copy through native `void*` parameters), and Click templates written out at each called element type and extent; `src/languages/cpp/standard_library.rs` keeps the standard-library name table |
-| Rust core library | `Rust core` | The contract of each core method an import calls: integer methods (including `u32::min`, `u8::is_ascii_digit` and `u8::is_ascii_whitespace`), `Vec`, slice, `str` (including UTF-8 validity of string inputs, ASCII tests and trimming, decimal parsing for `u32` with the error type modeled in `library/rust/num.interface.click`, suffix matching, prefix matching and removal, character boundaries, splitting, range indexing and standard content equality), and `Option`/`Result` unwrapping ([core library methods](../reference/rust.md#core-library-methods)), with the 7 `axiom`s above. `Box` and `Vec` also assume a correct global allocator; a `#[global_allocator]` is not checked | `library/rust/core.interface.click` (the opaque `Vec<T>` type resource, its constructors, push, pop, length and scalar index contracts, `slice::swap<T>`, `slice::split_at<T>`, `slice::split_at_mut<T>`, `Option`/`Result` unwrapping contracts, `Box::new<T>`, `Box::drop<T>` and the abstract drop `mem::drop<T>`, generic contracts written out at each called type) and `library/rust/integers.interface.click` (one contract per integer method and type, using `bytes::ascii_whitespace` and `bytes::ascii_digit` for byte classification and `library/rust/<type>.click` for arithmetic; only the called methods' lines are appended), and `library/rust/str.interface.click` (one contract per `str` method over the string slice's bytes; only the called methods' lines are appended) |
+| Rust core library | `Rust core` | The contract of each core method an import calls: integer methods (including `u32::min`, `u8::is_ascii_digit` and `u8::is_ascii_whitespace`), `Vec`, slice, `str` (including UTF-8 validity of string inputs, ASCII tests and trimming, decimal parsing for `u32` with the error type modeled in `library/rust/num.interface.click`, suffix matching, prefix matching and removal, character boundaries, splitting, range indexing and standard content equality), and `Option`/`Result` unwrapping ([core library methods](../reference/rust.md#core-library-methods)), with the 7 `axiom`s above. `Box` and `Vec` also assume a correct global allocator; a `#[global_allocator]` is not checked | `library/rust/core.interface.click` (the opaque `Vec<T>` type resource, its constructors, push, pop, remove, and length contracts, `mem::swap<T>`, `slice::swap<T>`, `slice::split_at<T>`, `slice::split_at_mut<T>`, `Option`/`Result` unwrapping contracts, `Box::new<T>`, `Box::drop<T>` and the abstract drop `mem::drop<T>`, generic contracts written out at each called type) `library/rust/borrowed.interface.click` (vector reborrows, optional element access, iteration and item expiry), `library/rust/index.interface.click` (shared and exclusive element loans and their expiry), and `library/rust/integers.interface.click` (one contract per integer method and type, using `bytes::ascii_whitespace` and `bytes::ascii_digit` for byte classification and `library/rust/<type>.click` for arithmetic; only the called methods' lines are appended), and `library/rust/str.interface.click` (one contract per `str` method over the string slice's bytes; only the called methods' lines are appended) |
 | Verifier primitive | `primitive` | The compiler decides the value of [`__builtin_constant_p`](../reference/language/index.md#__builtin_constant_p), which is 0 or 1 | The C frontend and the kernel |
-| Thread runtime | `runtime` | The selected `modeled-pthread` specification: create/join, shared mutex calls and one-shot atomic publication obey it. Also assumed, not checked: no deadlock, and a valid pointer at each `atomic_load_explicit` | `src/kernel/thread_runtime.rs` (operations and their contracts), `src/languages/c/thread_runtime.rs` (the names bound to them) |
+| Thread runtime | `runtime` | The selected `modeled-pthread` specification: create/join, shared mutex calls and one-shot atomic publication obey it. Also assumed, not checked: no deadlock, and a valid pointer at each `atomic_load_explicit` | `library/c/pthread.interface.click` (mutex and thread contracts), `src/kernel/thread_runtime.rs` (trusted transitions), `src/languages/c/thread_runtime.rs` (binding) |
 
 The hosted C target supplies a stable, nonnull standard output handle when
 the program uses Click's projected `<stdio.h>`. Startup can hand one
@@ -412,7 +422,7 @@ that the library function is the method Rust runs; the functions themselves
 are ordinary Click definitions, and `mdtests/stdlib_every_symbol.md` checks
 each at the edge of its type. The `Vec` contracts also assume that pushing
 past `u64::MAX` elements, the model's bound, cannot happen before Rust's own
-allocation limit aborts. The Rust core contracts for `Vec::push`, `Vec::pop`,
+allocation limit aborts. The Rust core contracts for `Vec::push`, `Vec::pop`, `Vec::remove`,
 `Option::unwrap` and `Option::expect` assume that moving an element
 preserves the allocations and memory its type resource owns. The vector's
 own storage and the resources of the initialized prefix stay behind one

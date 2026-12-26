@@ -8,7 +8,9 @@
 
 use super::*;
 use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
-use crate::kernel::primitives::{ReadAuthority, exact_shifted_range, indexed_byte_bounds};
+use crate::kernel::primitives::{
+    ReadAuthority, exact_shifted_range, indexed_byte_bounds, offset_stem_and_constant,
+};
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
@@ -327,10 +329,13 @@ pub(super) fn input_may_meet_unwritten_object(
             return true;
         }
         let (bases, authority) = lent.get_or_insert_with(|| {
-            (
-                base_spellings(range.base(), assumptions),
-                caller.designated_input(range, assumptions),
-            )
+            let bases = base_spellings(range.base(), assumptions);
+            // The clause may name the range by an equal pointer.
+            let mut named = bases
+                .iter()
+                .map(|base| caller.designated_input(&range.with_base(base.clone()), assumptions));
+            let authority = named.find(ReadAuthority::is_supplied);
+            (bases, authority.unwrap_or(true.into()))
         });
         if authority.is_apart_from(object, size, assumptions) {
             return false;
@@ -388,7 +393,7 @@ pub(in crate::kernel) fn read_may_meet_unwritten_padding(
     assumptions: &PureFactContext,
 ) -> bool {
     memory.has_padded_objects()
-        && base_spellings(pointer, assumptions)
+        && padded_object_spellings(memory, pointer, assumptions)
             .iter()
             .any(|spelling| memory.may_meet_unwritten_padding(spelling, width, Some(assumptions)))
 }
@@ -426,7 +431,7 @@ pub(in crate::kernel) fn loop_body_loses_written_padding(
     let memory = head.memory();
     let readable = |at: &Address| !read_may_meet_unwritten_padding(memory, at, 1, assumptions);
     end.padded_objects_changed_since(memory).any(|objects| {
-        base_spellings(&objects.start, assumptions)
+        padded_object_spellings(memory, &objects.start, assumptions)
             .iter()
             .any(|start| {
                 let ranges = || head.resources().owned_memory_ranges_from_root(start);
@@ -510,10 +515,21 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
                 && memory.written_storage_may_be_uninitialized(alias, width)
                 && !part_is_written(alias)
                 && !(length < width && part_is_written(pointer))
+                && !holds_a_stored_cell(written, alias, width)
                 && !assumptions
                     .has_memory_read_defined_evidence(written, read_point, alias, value_type)
         })
         && !stored_through_it()
+}
+
+/// Whether a store left its value at exactly this spelling, which writes the
+/// bytes at an index no interval of the record can place. A cell holding what
+/// a read of it gives was only observed.
+fn holds_a_stored_cell(memory: &SymbolicMemory, pointer: &Address, width: u32) -> bool {
+    memory.known_retained_value(pointer).is_some_and(|value| {
+        value.byte_width() >= width
+            && !crate::kernel::eval::retained_cell_holds_its_own_read(&value, pointer)
+    })
 }
 
 /// Whether a stated equality places the cell at `pointer` in storage not known
@@ -587,30 +603,49 @@ pub(super) fn bytes_are_written(
             && (0..bytes).all(|at| written(at, 1)))
 }
 
-/// Every spelling of `base` that a chain of exact equalities reaches, about
-/// the pointer itself or the one it was computed from. Each link is one
-/// indexed lookup, and each root pointer is visited once, so facts that
-/// contradict each other cannot extend the chain without end.
+/// Every spelling of `base` the facts give, about the pointer itself or the
+/// one it was computed from: along a chain of exact equalities, and in any
+/// equality about a pointer that congruence makes equal, as two loads of one
+/// cell are. Each step is an indexed lookup. Each root pointer and each class
+/// is visited once, so facts that contradict each other cannot extend the
+/// chain without end.
 pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> Vec<Address> {
     let mut spellings = vec![base.clone()];
     let mut roots = BTreeSet::from([base.object_base()]);
+    let mut classes = BTreeSet::new();
+    // Pointers named by a class already read: their class is that one.
+    let mut classed = BTreeSet::new();
     let mut next = 0;
     while let Some(pointer) = spellings.get(next).cloned() {
         crate::instrumentation::record_deterministic_work(1);
         next += 1;
+        // The pointer it was computed from, and that one at its index: only a
+        // constant sets the fields of one element apart.
         let root = pointer.object_base();
-        let displacement = pointer.offset_from_base(&root);
-        let through_root = displacement.into_iter().flat_map(|displacement| {
-            assumptions.exact_pointer_aliases(&root).map(move |alias| {
-                let offset = AddressOffset::add(alias.offset.clone(), displacement.clone());
-                alias.with_offset(offset)
-            })
-        });
-        for alias in assumptions
+        let element = match offset_stem_and_constant(&pointer.offset) {
+            (Some(stem), _) => pointer.with_offset(stem.clone()),
+            (None, _) => root.clone(),
+        };
+        let mut aliases: Vec<_> = assumptions
             .exact_pointer_aliases(&pointer)
             .cloned()
-            .chain(through_root)
-        {
+            .collect();
+        for line in std::iter::once(&root).chain((element != root).then_some(&element)) {
+            let Some(displacement) = pointer.offset_from_base(line) else {
+                continue;
+            };
+            let mut equals: Vec<_> = assumptions.exact_pointer_aliases(line).cloned().collect();
+            if !classed.contains(line) {
+                let stated = assumptions.stated_pointers_in_new_class(line, &mut classes);
+                classed.extend(stated.iter().cloned());
+                equals.extend(stated);
+            }
+            aliases.extend(equals.into_iter().map(|alias| {
+                let offset = AddressOffset::add(alias.offset.clone(), displacement.clone());
+                alias.with_offset(offset)
+            }));
+        }
+        for alias in aliases {
             if roots.insert(alias.object_base()) {
                 spellings.push(alias);
             }
@@ -619,11 +654,15 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
     spellings
 }
 
-/// Every name the facts give an address in padded objects.
+/// Every name the facts give an address in the padded objects of `memory`,
+/// those the memory itself holds them under included.
 pub(in crate::kernel) fn padded_object_spellings(
+    memory: &SymbolicMemory,
     address: &Address,
     assumptions: &PureFactContext,
 ) -> Vec<Address> {
+    let objects = &memory.heap.padded_objects;
+    assumptions.equality_graph.file_padded_starts(objects);
     base_spellings(address, assumptions)
 }
 
@@ -644,6 +683,17 @@ pub(super) fn spellings_on_its_line(
     });
     spelled.bases.extend(through_inner.collect::<Vec<_>>());
     spelled.bases
+}
+
+/// Whether the facts place all of `range` before the address `at`.
+pub(super) fn ends_before(
+    range: &MemoryRange,
+    at: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let unbounded = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+    same_root(&base_spellings(range.base(), assumptions), at)
+        .any(|base| proven_apart(base, range, at, unbounded, assumptions))
 }
 
 /// Whether the facts place all of `range` before `object` or after it.

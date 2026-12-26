@@ -274,9 +274,6 @@ pub(in crate::surface) struct SynthesisStructOwners {
     /// The scalar fields of the function's global and static struct objects,
     /// by the address of the field: the object, the field and its type.
     storage_fields: BTreeMap<Address, StorageField>,
-    /// The layouts of those struct objects, by kernel name.
-    storage_layouts:
-        BTreeMap<crate::kernel::BindingName, crate::languages::interface::RecordLayout>,
     /// Declaration spellings for kernel identifiers in retained C arguments.
     storage_source_names: BTreeMap<String, SyntaxTerm>,
 }
@@ -424,17 +421,6 @@ impl LocalStructLayoutScope {
                     .collect::<Vec<_>>()
             })
             .collect();
-        let storage_layouts = function
-            .global_aggregates()
-            .values()
-            .map(|object| (object.kernel_name().clone(), object.layout().clone()))
-            .chain(
-                function
-                    .static_aggregates()
-                    .values()
-                    .map(|object| (object.kernel_name().clone(), object.layout().clone())),
-            )
-            .collect();
         let storage_source_names = function
             .globals()
             .values()
@@ -489,7 +475,6 @@ impl LocalStructLayoutScope {
             storage_source_names,
             storage_scalars,
             storage_fields,
-            storage_layouts,
             locals,
             structs: function.structs().clone(),
             prepared_record_layouts: function.prepared_record_layouts().clone(),
@@ -515,54 +500,6 @@ pub(in crate::surface) fn source_c_argument(argument: &ProgramExpression) -> Pro
             &owners.storage_source_names,
         )
         .expect("declaration names are C fragments")
-    })
-}
-
-/// A call argument `&s.f`, where `s` is a struct object, written as that
-/// member. The member keeps its own bounds; the typed load the C retains
-/// prints without them and would read back as another pointer.
-pub(in crate::surface) fn source_member_address(
-    argument: &ProgramExpression,
-) -> Option<SyntaxTerm> {
-    let ProgramExpression::AddressOf(place) = argument else {
-        return None;
-    };
-    let ProgramExpression::TypedLoad {
-        pointer,
-        value_type,
-        volatile: false,
-        ..
-    } = place.as_ref()
-    else {
-        return None;
-    };
-    let mut root = pointer.as_ref();
-    let mut offset = 0u32;
-    loop {
-        root = match root {
-            ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
-                offset = offset.checked_add(bytes.bytes()?)?;
-                pointer
-            }
-            ProgramExpression::Subobject { pointer, .. } => pointer,
-            _ => break,
-        };
-    }
-    let ProgramExpression::Variable(object) = root else {
-        return None;
-    };
-    let member = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
-        let owners = slot.borrow();
-        let owners = owners.as_ref()?;
-        let layout = owners
-            .storage_layouts
-            .get(object)
-            .or_else(|| owners.structs.get(object.program_type()?.struct_name()?))?;
-        Some(scalar_field_read_at_offset(layout, source_c_argument(root), offset, *value_type)?.0)
-    })?;
-    Some(SyntaxTerm::CUnary {
-        operand: Box::new(member),
-        op: CUnaryOp::split(argument)?.0,
     })
 }
 
@@ -6592,12 +6529,11 @@ fn raise_kernel_term_unaudited(
             }
             // A shift count keeps its own type; every other operand of a signed
             // operation is read signed, whatever format produced its word.
-            if *format == MachineIntegerType::Int64
-                && !matches!(
-                    operator,
-                    MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
-                )
-            {
+            let shift_count = matches!(
+                operator,
+                MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
+            ) && std::ptr::eq(child, &arguments[1]);
+            if *format == MachineIntegerType::Int64 && !shift_count {
                 synthesize_signed_wide_operand(child, expression, parameter_binding, state)
             } else {
                 Some(expression)
@@ -7036,6 +6972,13 @@ fn raise_pointer_comparison(
                     inputs.parameter_binding,
                     inputs.state,
                     inputs.bound_variables,
+                )?;
+                let expression = spelled_with_kept_bounds(
+                    expression,
+                    value.node().program_type,
+                    &value.node().array,
+                    inputs.parameter_binding,
+                    inputs.state,
                 )?;
                 spelled_with_checked_root_bounds(
                     expression,
@@ -7554,7 +7497,14 @@ fn raise_predicate_pointer_argument(
     {
         return synthesize_allocation_byte_view(expression, pointer.program_type());
     }
-    spelled_at_character_view(expression, pointer, state, pointer.program_type())
+    let expression = spelled_at_character_view(expression, pointer, state, pointer.program_type())?;
+    spelled_with_kept_bounds(
+        expression,
+        pointer.program_type(),
+        &pointer.shared().node().array,
+        parameter_binding,
+        state,
+    )
 }
 
 /// Converting between character pointer types preserves their existing
@@ -8175,6 +8125,14 @@ fn raise_conditional(
                 .iter()
                 .any(|arm| spells_int64_with(arm, unsigned_variable)),
             Node::Call { .. } => false,
+            // An operation is spelled at its own format, `y as uint64` or
+            // `y & 1u64`, whatever format the equality files it at.
+            Node::MachineBinary { format, .. }
+            | Node::MachineUnary { format, .. }
+            | Node::MachineCast {
+                destination: format,
+                ..
+            } => *format == MachineIntegerType::Int64,
             _ => term.ty() == &int64 && !unsigned_variable(term),
         }
     }
@@ -8751,6 +8709,13 @@ fn raise_kernel_term_dispatch(
         }
         Node::ArrayReference { point, pointer } => {
             let raise = |selected: &ExecutionState| {
+                if let Some(element) = term.ty().array_reference_element()
+                    && let Some(ProgramValue::Pointer(value)) = pointer.old_pointer_value()
+                    && let Some(member) =
+                        raise_member_byte_view(value, element.ptr(), parameter_binding, selected)
+                {
+                    return Some(member);
+                }
                 let expression = match raise_call_argument(
                     pointer,
                     SynthesisInputs {
@@ -8770,14 +8735,22 @@ fn raise_kernel_term_dispatch(
                 let element = term.ty().array_reference_element()?;
                 // An opaque local has no conflicting declared element type.
                 // Raw loads still need the explicit view handled below.
-                if spelled_declared_type(&expression, parameter_binding, selected).is_some_and(
-                    |ty| {
-                        ty.is_thin_pointer()
-                            && ty != ProgramType::Opaque.ptr()
-                            && ty != element.ptr()
-                    },
-                ) {
-                    return synthesize_observation_operand(expression, element.ptr());
+                // `byte_offset(s, 4)` and `s + 1` keep the type of `s`.
+                let spelled = spelled_pointer_type(&expression, parameter_binding, selected);
+                if spelled.ty.is_some_and(|ty| {
+                    ty.is_thin_pointer() && ty != ProgramType::Opaque.ptr() && ty != element.ptr()
+                }) {
+                    let expression = synthesize_observation_operand(expression, element.ptr())?;
+                    return match pointer.pointer_payload() {
+                        Some(value) => spelled_with_kept_bounds(
+                            expression,
+                            element.ptr(),
+                            &value.node().array,
+                            parameter_binding,
+                            selected,
+                        ),
+                        None => Some(expression),
+                    };
                 }
                 // An allocation's name has the type its call returned, which
                 // is not the byte type of an argument over its bytes.
@@ -9511,6 +9484,14 @@ fn wide_kernel_term_sign(
         Node::MachineBinary {
             format: MachineIntegerType::UInt64,
             ..
+        }
+        | Node::MachineUnary {
+            format: MachineIntegerType::UInt64,
+            ..
+        }
+        | Node::MachineCast {
+            destination: MachineIntegerType::UInt64,
+            ..
         } => WideOperandSign::Unsigned,
         Node::MachineLiteral(literal) => match literal.written_bits().0 {
             MachineIntegerType::UInt64 => WideOperandSign::Unsigned,
@@ -10174,12 +10155,15 @@ fn recorded_result_range_base(
     {
         return None;
     }
+    // Keep the result's declared pointee. A complete datatype cell may
+    // be wider than any scalar (e.g. 24 bytes for a Rust vector).
+    let width = pointer.program_type().pointee_width()?;
     Some((
         SyntaxTerm::At {
             selector,
             expression: Box::new(SyntaxTerm::RegionResult(region.clone())),
         },
-        pointer.program_type().pointee_width()?,
+        width,
     ))
 }
 
@@ -10471,6 +10455,21 @@ pub(super) fn synthesize_surface_resource_subject(
                     )?),
                 })
             };
+            // The region may consume a result of an earlier call in the
+            // same statement. Function entry can have the same memory
+            // without the result that is in scope at the region's entry.
+            if let Some(selector) = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone())
+                && let Some(raised) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                    let points = slot.borrow();
+                    crate::instrumentation::record_deterministic_work(1);
+                    let entry = points.as_ref()?.get(&selector)?;
+                    resource
+                        .names_resource_of(&entry.description())
+                        .then(|| raise_at(selector, entry))
+                })
+            {
+                return raised;
+            }
             let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
             if let Some(entry) = entry.filter(|entry| moment.is_of(entry.memory())) {
                 return raise_at(
@@ -10562,81 +10561,6 @@ pub(super) fn synthesize_surface_resource_subject(
     // consumed, produced or remade instance is another value of the binder.
     // Such an instance is spelled `at(P, b)`, with `P` the point its mint
     // recorded on it, when the state named there holds this very instance.
-    if let Resource::Instance(instance) = resource
-        && let Some(moment) = resource.moment()
-    {
-        let identity = instance.identity();
-        // The instance a state holds that this describes, with its storage.
-        let held_in = |state: &ExecutionState| {
-            let held = state.resource_instance_at_path(identity, &[])?;
-            let plain = resource.held_in(&state.description());
-            (plain == Resource::Instance(held.clone())).then(|| Resource::Instance(held.clone()))
-        };
-        if let Some(held) = held_in(state) {
-            return synthesize_surface_resource_subject(
-                &held,
-                parameter_binding,
-                state,
-                bound_variables,
-            );
-        }
-        let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
-        let recorded = entry
-            .filter(|entry| moment.is_of(entry.memory()))
-            .map(|entry| {
-                (
-                    ProgramPointSelector::from(ProgramPointRef {
-                        region: CodeRegionRef::Function,
-                        kind: ProgramPointKind::Entry,
-                    }),
-                    entry,
-                )
-            })
-            .or_else(|| {
-                SYNTHESIS_RECORDED_POINTS.with(|slot| {
-                    slot.borrow()
-                        .as_ref()?
-                        .point_describing(moment)
-                        .map(|(selector, recorded)| (selector.clone(), recorded.clone()))
-                })
-            });
-        if let Some((selector, recorded)) = recorded
-            && let Some(held) = held_in(&recorded)
-        {
-            return Some(ResourceSubject::At {
-                selector,
-                resource: Box::new(synthesize_surface_resource_subject(
-                    &held,
-                    parameter_binding,
-                    &recorded,
-                    bound_variables,
-                )?),
-            });
-        }
-        // Points between which only the proof moved share one memory, and the
-        // one above can precede the instance. The instance records where it was
-        // made, which names the state when it is described in that one.
-        let made = synthesize_surface_resource_subject(
-            &resource.undescribed(),
-            parameter_binding,
-            state,
-            bound_variables,
-        );
-        if let Some(ResourceSubject::At { selector, .. }) = &made
-            && SYNTHESIS_RECORDED_POINTS.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .and_then(|points| points.get(selector))
-                    .is_some_and(|recorded| resource.names_resource_of(&recorded.description()))
-            })
-        {
-            return made;
-        }
-        crate::surface::proof::raise_lower_audit::note_reason(|| {
-            "resource instance: no recorded state is the one it is described in".to_string()
-        });
-        return None;
-    }
     if let Resource::Instance(instance) = resource {
         let identity = instance.identity();
         let recorded_proof_resource = || {
@@ -12738,9 +12662,8 @@ fn synthesize_spelled_point_read(
             .as_ref()
             == Some(version)
     };
-    // The plain read of the place at `state` is named at the newest point
-    // after which nothing changed the cell; when that is this version, the
-    // plain read lowers back to this load.
+    // The cell walk selects the newest point after which nothing changed
+    // the cell. A materialized read of the same cell can take precedence.
     let unchanged_at = |state: &ExecutionState| {
         // A symbolic typed Bool read uses its observation point, even
         // though its truth test reads a UInt8 carrier.
@@ -12764,6 +12687,15 @@ fn synthesize_spelled_point_read(
     };
     let exact_names = |state: &ExecutionState| {
         version.is_exact_read() && state.program_point().names_exact_read(version)
+    };
+    let holds_other_read = |state: &ExecutionState, ty: ProgramType| {
+        MachineIntegerType::from_program_type(ty)
+            .and_then(|format| {
+                state
+                    .program_point()
+                    .materialized_word_read(pointer, format)
+            })
+            .is_some_and(|held| held != *version)
     };
     let expression = |state: &ExecutionState| {
         let (expression, ty) = place(state)?;
@@ -12789,13 +12721,10 @@ fn synthesize_spelled_point_read(
         // inferred version when that walk selects it: pinning it with exact
         // would prevent a later address rewrite from reselecting the cell.
         if matches!(expression, SyntaxTerm::MemoryLoad { .. })
-            && let Some(format) = MachineIntegerType::from_program_type(ty)
+            && MachineIntegerType::from_program_type(ty).is_some()
             && version.is_cell_version()
             && state.program_point().names_exact_read(version)
-            && (state
-                .program_point()
-                .materialized_word_read(pointer, format)
-                .is_some_and(|held| held != *version)
+            && (holds_other_read(state, ty)
                 || matches!(pointer.base, AddressBase::Load(_))
                     && !selects_at(state, ty)
                     && !unchanged_at(state))
@@ -12837,7 +12766,12 @@ fn synthesize_spelled_point_read(
                     .is_some_and(|(_, ty)| place_names(state, ty) || selects_at(state, ty));
         }
         if unchanged_at(state) {
-            true
+            // A call can leave the cell holding its pre-call read. If
+            // the plain load would return that read, only the version's
+            // own point can spell the later read with `exact`.
+            exact_names(state)
+                || !holds_other_read(state, value_type)
+                || selects_at(state, value_type)
         } else if version.is_exact_read() {
             point.names_exact_read(version)
         } else if untyped {
@@ -12974,30 +12908,47 @@ fn qualify_recorded_load_pointer(
     let SyntaxTerm::RegionResult(region) = pointer.as_ref() else {
         return;
     };
-    let Some(region) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+    let Some((call, result)) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let points = slot.borrow();
         let points = points.as_ref()?;
-        let index = points.result_region_index(region).ok()?;
-        if !points.result_uses_snapshot(index) {
+        let parent = region.completion_call();
+        let index = points
+            .result_region_index(parent.as_ref().unwrap_or(region))
+            .ok()?;
+        let held = match &parent {
+            Some(_) if points.records_call_snapshots() => points
+                .call_results_at(selector)
+                .and_then(|calls| calls.completion(index)),
+            None if points.result_uses_snapshot(index) => points
+                .call_results_at(selector)
+                .and_then(|calls| calls.get(&index)),
+            _ => return None,
+        };
+        if held
+            .and_then(|v| v.value().pointer())
+            .is_some_and(|p| p.address() == address)
+        {
             return None;
         }
-        let at_point = points
-            .call_results_at(selector)
-            .and_then(|results| results.get(&index))
-            .and_then(|value| value.value().pointer());
-        at_point
-            .is_none_or(|value| value.address() != address)
-            .then(|| points.source_call_region(region.clone()))
+        // The point is the collecting call's exit. Only the value inside
+        // `at` includes the projection onto the suspended invocation.
+        Some(match parent {
+            Some(call) => (points.source_call_region(call), region.clone()),
+            None => {
+                let call = points.source_call_region(region.clone());
+                (call.clone(), call)
+            }
+        })
     }) else {
         return;
     };
     **pointer = SyntaxTerm::At {
         selector: ProgramPointRef {
-            region: region.clone(),
+            region: call,
             kind: ProgramPointKind::Exit,
         }
         .into(),
-        expression: Box::new(SyntaxTerm::RegionResult(region)),
+        expression: Box::new(SyntaxTerm::RegionResult(result)),
     };
 }
 
@@ -16202,6 +16153,13 @@ fn synthesize_pointer_equality_operand(
         state,
         bound_variables,
     )?;
+    expression = spelled_with_kept_bounds(
+        expression,
+        value.program_type(),
+        &value.shared().node().array,
+        parameter_binding,
+        state,
+    )?;
     expression = with_root_bounds(expression)?;
     // A literal can carry the complete admitted pointer. Rebuilding it from
     // the address alone discards its declaration's qualifiers and domain.
@@ -16719,6 +16677,180 @@ fn spelled_with_checked_root_bounds(
         let byte_view = synthesize_observation_operand(expression, ProgramType::UInt8.ptr())?;
         synthesize_observation_operand(byte_view, program_type)
     }
+}
+
+/// The opposite case: a character pointer that kept the bounds of the object
+/// pointer it was converted from, as `memcpy(d, ...)` keeps those of `int *d`.
+/// `d as (uint8 *)` would form the whole allocation's byte view, so the
+/// conversion goes through Click's untyped pointer, which keeps the value:
+/// `(d as Pointer) as (uint8 *)`.
+fn spelled_with_kept_bounds(
+    expression: SyntaxTerm,
+    program_type: ProgramType,
+    array: &crate::kernel::KernelArrayObject,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if !program_type.is_character_pointer() {
+        return Some(expression);
+    }
+    let whole_allocation = matches!(array, crate::kernel::KernelArrayObject::Allocation);
+    let mut inner = &expression;
+    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
+        inner = expression;
+    }
+    let source = match inner {
+        SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::Cast(shape),
+        } if shape.target_type == program_type => operand,
+        _ => inner,
+    };
+    let spelled = spelled_pointer_type(source, parameter_binding, state);
+    if !spelled.ty.is_some_and(|ty| {
+        ty.is_thin_pointer() && !ty.is_character_pointer() && ty != ProgramType::Opaque.ptr()
+    }) {
+        return Some(expression);
+    }
+    let mut kept = if whole_allocation {
+        // A plain pointer name already has its allocation's view here.
+        if !spelled.displaced && !spelled.names_object {
+            return Some(expression);
+        }
+        synthesize_allocation_byte_view(source.clone(), program_type)?
+    } else {
+        synthesize_observation_operand(
+            synthesize_observation_operand(source.clone(), ProgramType::Opaque.ptr())?,
+            program_type,
+        )?
+    };
+    // Put the conversion back inside the selectors the source was read at.
+    let mut selectors = Vec::new();
+    let mut outer = &expression;
+    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = outer {
+        selectors.push(outer);
+        outer = expression;
+    }
+    for selector in selectors.into_iter().rev() {
+        kept = match selector {
+            SyntaxTerm::At { selector, .. } => SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(kept),
+            },
+            _ => SyntaxTerm::Old(Box::new(kept)),
+        };
+    }
+    Some(kept)
+}
+
+/// What [`spelled_pointer_type`] reads off a raised pointer spelling.
+struct SpelledPointer {
+    ty: Option<ProgramType>,
+    /// The spelling is an offset from the pointer it names.
+    displaced: bool,
+    /// The spelling names an array or struct local, not a pointer value.
+    names_object: bool,
+}
+
+/// The type a raised pointer spelling has. `p + k`, `&p[k]` and
+/// `byte_offset(p, k)` keep the type of `p`; an array names its first element
+/// and a struct local its own object. This follows only the written spine to
+/// its one name.
+fn spelled_pointer_type(
+    spelled: &SyntaxTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> SpelledPointer {
+    let mut term = spelled;
+    let mut displaced = false;
+    loop {
+        term = match term {
+            SyntaxTerm::Add(pointer, _) | SyntaxTerm::Subtract(pointer, _) => pointer,
+            SyntaxTerm::CUnary {
+                operand,
+                op: CUnaryOp::PointerOffsetBytes(_),
+            } => operand,
+            _ => break,
+        };
+        displaced = true;
+    }
+    let mut result = SpelledPointer {
+        ty: spelled_declared_type(term, parameter_binding, state),
+        displaced,
+        names_object: false,
+    };
+    let Some(mut expression) = contract_expression_to_program_expression(term) else {
+        return result;
+    };
+    loop {
+        expression = match expression {
+            ProgramExpression::Add(pointer, _)
+            | ProgramExpression::Subtract(pointer, _)
+            | ProgramExpression::PointerOffsetBytes { pointer, .. } => *pointer,
+            ProgramExpression::AddressOf(place) => match *place {
+                ProgramExpression::Index(pointer, _) => *pointer,
+                _ => return result,
+            },
+            _ => break,
+        };
+        result.displaced = true;
+    }
+    if let ProgramExpression::Variable(name) = &expression
+        && let Some(object) = state.locals().array_object_element_type(name).or_else(|| {
+            state.locals().aggregate_layout(name)?;
+            name.struct_name().map(ProgramType::struct_type)
+        })
+    {
+        result.ty = Some(object.ptr());
+        result.names_object = true;
+    } else {
+        result.ty = spelled_declared_type(
+            &SyntaxTerm::ProgramExpression(expression),
+            parameter_binding,
+            state,
+        );
+    }
+    result
+}
+
+/// The bytes of one struct member, as `decode_signed(&s->y)` reads them. The
+/// pointer's bounds are the member's extent, so they select the member, and
+/// `s` or an offset from it would name wider bounds. `None` when the bounds
+/// are not a scalar member's, or the member already has the view's type.
+fn raise_member_byte_view(
+    pointer: &crate::kernel::Pointer,
+    view: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if !view.is_character_pointer() {
+        return None;
+    }
+    let address = pointer.address();
+    let bounds = pointer.bounds()?;
+    if bounds.start() != address {
+        return None;
+    }
+    let width = bounds.constant_width()?;
+    let member = |program_type| {
+        synthesize_member_subobject_address(address, width, program_type, parameter_binding, state)
+    };
+    if member(view).is_some() {
+        return None;
+    }
+    // The lookup at `void *` finds the member whatever its type, and writes
+    // that conversion around it.
+    let SyntaxTerm::CUnary {
+        operand,
+        op: CUnaryOp::Cast(_),
+    } = member(ProgramType::Void.ptr())?
+    else {
+        return None;
+    };
+    synthesize_observation_operand(
+        synthesize_observation_operand(*operand, ProgramType::Opaque.ptr())?,
+        view,
+    )
 }
 
 fn synthesize_pointer_equality_address(

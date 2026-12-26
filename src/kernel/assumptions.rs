@@ -1513,7 +1513,7 @@ fn assumptions_memo_id(assumptions: &PureFactContext) -> u64 {
         // context alive until the next verification boundary. They are
         // excluded from PureFactContext equality and hashing.
         let mut key = assumptions.clone();
-        key.equality_graph = assumptions.equality_graph.identity_only();
+        key.equality_graph = assumptions.equality_graph.identity_only().into();
         key.atomic_connection_facts = crate::persistent::PersistentMap::default();
         key.fact_admission = Default::default();
         key.atomic_ground_facts = crate::kernel::fact_collections::ScanSet::default();
@@ -3741,6 +3741,9 @@ impl PureFactContext {
             };
         }
         for (key, alias) in [(left, right), (right, left)] {
+            if source.is_some() {
+                self.equality_graph.record_stated_pointer(key);
+            }
             let aliases = self
                 .equality_graph
                 .admitted
@@ -4621,6 +4624,30 @@ impl PureFactContext {
         pointer: &Address,
     ) -> impl Iterator<Item = &Address> {
         self.equality_graph.aliased_pointers_on_line_of(pointer)
+    }
+
+    /// The pointers that stated equalities name in `pointer`'s class, or none
+    /// when `classes` already holds the class.
+    pub(in crate::kernel) fn stated_pointers_in_new_class(
+        &self,
+        pointer: &Address,
+        classes: &mut BTreeSet<u64>,
+    ) -> Vec<Address> {
+        if !self.equality_graph.has_stated_pointers() {
+            return Vec::new();
+        }
+        match self.equality_graph.address_class(pointer) {
+            Some(class) if classes.insert(class) => self.equality_graph.stated_pointers(class),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Files the padded objects `state` holds under their names in this
+    /// context, as a lookup of one does. What a lookup files in a clone is lost
+    /// with it, so a context kept from step to step asks for it itself.
+    pub fn file_padded_objects(&self, state: &ExecutionState) {
+        self.equality_graph
+            .file_padded_starts(&state.memory().heap.padded_objects);
     }
 
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
@@ -6155,6 +6182,92 @@ impl PureFactContext {
             }
             for block in wide_blocks {
                 visit(&self.wide_separation_facts_by_block, &block);
+            }
+        }
+        candidates
+    }
+
+    /// The memory separations whose two sides may hold `left` and `right`
+    /// shallowly, one each. A narrow side holds an address only in that
+    /// address's own block; a wide side may be spelled at any block of its
+    /// affine class or related roots, as in [`Self::memory_separations_near`].
+    pub(in crate::kernel) fn memory_separations_between(
+        &self,
+        left: &Address,
+        right: &Address,
+    ) -> BTreeSet<&Proposition> {
+        let blocks = |pointer: &Address| {
+            if self.wide_separation_facts_by_block.is_empty() {
+                BTreeSet::from([pointer.base.clone()])
+            } else {
+                self.separation_side_blocks(pointer)
+            }
+        };
+        self.memory_separations_between_blocks(&blocks(left), &blocks(right))
+    }
+
+    /// The blocks at which a separation's side can be spelled and still hold
+    /// `pointer`, up to memory resolution: its related roots, and its affine
+    /// class, which `a + i == q + i` joins with no root in common.
+    pub(in crate::kernel) fn separation_side_blocks(
+        &self,
+        pointer: &Address,
+    ) -> BTreeSet<AddressBase> {
+        let mut blocks = crate::kernel::primitives::related_pointer_root_blocks(pointer, self);
+        blocks.extend(self.equality_graph.pointer_class_blocks(&pointer.base));
+        blocks
+    }
+
+    /// The memory separations with one side in `left` and the other in
+    /// `right`, from the block-pair index, so the other facts about any of
+    /// these blocks cost nothing. When the blocks make more pairs than one
+    /// side has facts, that side's facts are read instead, which may add
+    /// facts between other blocks. Results retain proposition order.
+    pub(in crate::kernel) fn memory_separations_between_blocks(
+        &self,
+        left: &BTreeSet<AddressBase>,
+        right: &BTreeSet<AddressBase>,
+    ) -> BTreeSet<&Proposition> {
+        let indexes = [
+            &self.separation_facts_by_block,
+            &self.wide_separation_facts_by_block,
+        ];
+        let filed = |blocks: &BTreeSet<AddressBase>| {
+            blocks
+                .iter()
+                .flat_map(|block| indexes.iter().filter_map(move |index| index.get(block)))
+                .map(crate::persistent::PersistentSet::len)
+                .sum::<usize>()
+                + blocks.len()
+        };
+        let mut candidates = BTreeSet::new();
+        crate::instrumentation::record_deterministic_work(left.len() + right.len());
+        let (left_filed, right_filed) = (filed(left), filed(right));
+        if left.len() * right.len() <= left_filed.min(right_filed) {
+            for left in left {
+                for right in right {
+                    crate::instrumentation::record_deterministic_work(1);
+                    for (fact, _, _) in self.memory_separation_candidates(left, right) {
+                        crate::instrumentation::record_deterministic_work(1);
+                        candidates.insert(fact);
+                    }
+                }
+            }
+            return candidates;
+        }
+        let fewer = if left_filed <= right_filed {
+            left
+        } else {
+            right
+        };
+        for block in fewer {
+            for fact in indexes
+                .iter()
+                .filter_map(|index| index.get(block))
+                .flat_map(crate::persistent::PersistentSet::iter)
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                candidates.insert(fact);
             }
         }
         candidates
@@ -11137,6 +11250,7 @@ impl ProofObligation {
             statement_entry_required: false,
             live_view_write: false,
             call_requirement_site: None,
+            refused_call_state: None,
             introductions: None,
         }
     }
@@ -11158,6 +11272,7 @@ impl ProofObligation {
             statement_entry_required: false,
             live_view_write: false,
             call_requirement_site: None,
+            refused_call_state: None,
             introductions: None,
         }
     }
@@ -11362,6 +11477,11 @@ impl ProofObligation {
         self
     }
 
+    /// The state the refused call had reached when this obligation arose.
+    pub fn refused_call_state(&self) -> Option<&ExecutionState> {
+        self.refused_call_state.as_deref()
+    }
+
     pub(super) fn shared_introductions(
         &self,
     ) -> Option<&std::sync::Arc<crate::kernel::LoweringIntroductions>> {
@@ -11423,6 +11543,7 @@ impl ProofObligation {
             statement_entry_required: self.statement_entry_required,
             live_view_write: self.live_view_write,
             call_requirement_site: None,
+            refused_call_state: None,
             // The chain describes the head nodes of the proposition it was
             // recorded for. A rewrite adds or removes head nodes, so the
             // record is dropped rather than left describing another shape.
@@ -11903,7 +12024,12 @@ impl SymbolicExecutionPath {
     }
 
     pub fn call_result(&self) -> Option<&StoredExecutionValue> {
-        self.call_result.as_ref()
+        Some(&self.call_result.as_ref()?.value)
+    }
+
+    /// The result of a suspended invocation collected by this step.
+    pub fn completion_result(&self) -> Option<&super::RetainedProgramValue> {
+        self.call_result.as_ref()?.completion.as_ref()
     }
 
     /// The entry premises this path was checked under.

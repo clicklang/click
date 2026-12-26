@@ -227,22 +227,33 @@ pub(super) fn execute_program_call_paths(
         budget.check_path_width(paths.len())?;
         return Ok(paths);
     }
-    if let Some(operation) = execution_context
-        .environment
-        .thread_runtime
-        .as_ref()
-        .and_then(|binding| binding.thread_operation(function_name))
-    {
-        return super::pthread::execute_paths(
-            operation,
-            function_name,
-            state,
-            result_call,
-            arguments,
-            assumptions,
-            execution_context.environment,
-            budget,
-        );
+    let environment = execution_context.environment;
+    if let Some(runtime) = environment.thread_runtime.as_ref() {
+        // A checked forwarding body has the same effect as the selected
+        // declaration, with its own public binders and call arguments.
+        let declaration = runtime
+            .thread_operation(function_name)
+            .map(|op| (op, runtime.interface(function_name)))
+            .or_else(|| {
+                let function = &environment
+                    .get_verified_function_rule(function_name)?
+                    .function;
+                let forward = function.forwarded_invocation.as_ref()?;
+                Some((forward.operation, Some(function.contract_interface())))
+            });
+        if let Some((operation, interface)) = declaration {
+            return super::pthread::execute_paths(
+                operation,
+                interface,
+                function_name,
+                state,
+                result_call,
+                arguments,
+                assumptions,
+                environment,
+                budget,
+            );
+        }
     }
     if !matches!(
         state.locals.object_type(function_name),
@@ -409,7 +420,7 @@ fn call_statement_paths(
                 FunctionOutcome::Return { value, .. }
                     if value.program_type() != ProgramType::Void =>
                 {
-                    Some(value.clone())
+                    Some(value.clone().into())
                 }
                 _ => None,
             },
@@ -440,7 +451,7 @@ fn indirect_call_statement_paths(paths: Vec<FunctionPath>) -> Vec<StatementExecu
                 FunctionOutcome::Return { value, .. }
                     if value.program_type() != ProgramType::Void =>
                 {
-                    Some(value.clone())
+                    Some(value.clone().into())
                 }
                 _ => None,
             },
@@ -1064,7 +1075,7 @@ fn loop_state_components_match_at_back_edge_inner(
         preserves_mutex_protocols: _,
         mutex_input_reservations: _,
         opaque_mutex_acquisitions: _,
-        named_mutex_authorities: _,
+        named_authorities: _,
         pending_thread_create: _,
         population_access: _,
         observed_population_families: _,
@@ -1121,13 +1132,14 @@ fn loop_state_components_match_at_back_edge_inner(
     // memory, `owns d[0..*n]` would be returned by the old cells after a store
     // to `*n`.
     let back_edge = next_state.program_point();
-    if !crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
+    if !crate::kernel::api::contract_certification::resource_contexts_equal_unit_for_unit(
         composite_resource_definitions,
         &back_edge,
         &top_resources,
         &back_edge,
         &next_resources,
         assumptions,
+        true,
     ) {
         changed.push("resource ownership");
     }
@@ -1136,7 +1148,12 @@ fn loop_state_components_match_at_back_edge_inner(
     {
         changed.push("counted resource populations");
     }
-    if top_state.borrow_ledger != next_state.borrow_ledger {
+    let returns_authority = match (top_state.borrow_ledger(), next_state.borrow_ledger()) {
+        (Some(head), Some(next)) => next.returns_loop_authority(head),
+        (None, None) => true,
+        _ => false,
+    };
+    if !returns_authority {
         changed.push("stable-view borrow authority");
     }
     // The head keeps a pointer local's subobject only if every back edge
@@ -1179,7 +1196,11 @@ fn loop_state_components_match_at_back_edge_inner(
     if top_state.borrow_participant != next_state.borrow_participant {
         changed.push("stable-view borrow participant");
     }
-    if top_state.borrow_bindings() != next_state.borrow_bindings() {
+    if !next_state.borrow_bindings().returns_loop_bindings(
+        &top_state.borrow_bindings(),
+        top_state,
+        next_state,
+    ) {
         changed.push("stable-view occurrence bindings");
     }
     // Joining a thread consumes its completion right, so a pass that joins
@@ -1199,10 +1220,8 @@ fn loop_state_components_match_at_back_edge_inner(
     if top_state.opaque_mutex_acquisitions != next_state.opaque_mutex_acquisitions {
         changed.push("opaque mutex acquisitions");
     }
-    let same_named_authorities = match (
-        &top_state.named_mutex_authorities,
-        &next_state.named_mutex_authorities,
-    ) {
+    let same_named_authorities = match (&top_state.named_authorities, &next_state.named_authorities)
+    {
         (None, None) => true,
         (Some(top), Some(next)) => top.same_logical_bindings(next),
         _ => false,
@@ -1210,7 +1229,7 @@ fn loop_state_components_match_at_back_edge_inner(
     // Checked preserving calls may refresh occurrence indexes. The raw
     // resource/protocol checks still require the same authority at the edge.
     if !same_named_authorities {
-        changed.push("named mutex authority bindings");
+        changed.push("named memory and mutex authority bindings");
     }
     if top_state.mutex_input_reservations != next_state.mutex_input_reservations {
         changed.push("mutex input storage reservations");
@@ -1768,6 +1787,7 @@ fn join_loop_exits(
     if let Some((scope, source_exits)) = exit_fact_scope.zip(source_exits) {
         let (admitted, written_exports) = scope(
             &exit_state,
+            &head.top,
             &head.iterations,
             &source_exits,
             &facts,
@@ -1919,6 +1939,18 @@ fn abstract_loop_exit_states(
             Ok(state) => rebound.push(state),
             Err(failure) => {
                 return Err(format!("at loop exit {}, {failure}", index + 1));
+            }
+        }
+    }
+    if rebound.len() > 1 {
+        for (index, state) in rebound.iter_mut().enumerate() {
+            let assumptions = contexts.get(index).unwrap_or(assumptions);
+            if let Some(kept) = crate::kernel::functions::without_drops_written_again(
+                &head.body,
+                state,
+                assumptions,
+            ) {
+                *state = kept;
             }
         }
     }
@@ -2236,10 +2268,6 @@ fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
-}
-
-fn is_loop_exit_state_marker(block: &AddressBase) -> bool {
-    block.is_havoc_block() || block.is_call_havoc_block() || block.starts_with("call-write-set:")
 }
 
 #[cfg(test)]
@@ -2943,6 +2971,8 @@ fn abstract_loop_exit_initialization(
 ///   (in `heap.initialized`, or in a dropped automatic cell that exit still
 ///   caches).
 ///
+/// - **Memory a call handed back unwritten: the union.**
+///
 /// Applied only when an exit differs from the successor in one of these, so
 /// a loop whose exits agree keeps its memory's identity and every read
 /// equality through it. Returns whether it applied.
@@ -2960,6 +2990,13 @@ fn join_loop_exit_storage_bookkeeping(
     let initialized_differ = exits
         .iter()
         .any(|state| state.memory().heap.initialized != successor.memory().heap.initialized);
+    let dropped = crate::kernel::primitives::join_dropped_objects(
+        &successor.memory().heap.dropped_objects,
+        exits
+            .iter()
+            .map(|state| &state.memory().heap.dropped_objects),
+    );
+    let dropped_differ = dropped != successor.memory().heap.dropped_objects;
     let counter = exits
         .iter()
         .map(|state| state.next_local_lifetime)
@@ -2980,7 +3017,7 @@ fn join_loop_exit_storage_bookkeeping(
     for state in exits {
         for change in state.memory().blocks.diff(&successor.memory().blocks) {
             crate::instrumentation::record_deterministic_work(1);
-            if is_loop_exit_state_marker(change.key()) {
+            if change.key().is_memory_history_marker() {
                 marker_delta.insert(change.key().clone());
             }
         }
@@ -2988,6 +3025,7 @@ fn join_loop_exit_storage_bookkeeping(
     let markers_differ = !marker_delta.is_empty();
     if !forgotten_differ
         && !initialized_differ
+        && !dropped_differ
         && !counters_differ
         && !frames_differ
         && !markers_differ
@@ -2996,8 +3034,9 @@ fn join_loop_exit_storage_bookkeeping(
     }
     successor.next_local_lifetime = counter;
     successor.next_local_frame = frame_counter;
-    if forgotten_differ || markers_differ || initialized_differ {
+    if forgotten_differ || markers_differ || initialized_differ || dropped_differ {
         let mut memory = successor.memory().clone();
+        std::sync::Arc::make_mut(&mut memory.heap).dropped_objects = dropped;
         if forgotten_differ || markers_differ {
             for key in marker_delta {
                 std::sync::Arc::make_mut(&mut memory.blocks).remove(&key);
@@ -3478,14 +3517,15 @@ fn loop_exit_residual_difference(
         witness.next_local_lifetime = seated.next_local_lifetime;
         let diagnostic_base = witness.memory().clone();
         witness.memory_mut().forgotten = seated.memory().forgotten.clone();
-        std::sync::Arc::make_mut(&mut witness.memory_mut().heap).initialized =
-            seated.memory().heap.initialized.clone();
+        let heap = std::sync::Arc::make_mut(&mut witness.memory_mut().heap);
+        heap.initialized = seated.memory().heap.initialized.clone();
+        heap.dropped_objects = seated.memory().heap.dropped_objects.clone();
         let changes = witness
             .memory()
             .blocks
             .diff(&seated.memory().blocks)
             .map(|change| change.key().clone())
-            .filter(is_loop_exit_state_marker)
+            .filter(|block| block.is_memory_history_marker())
             .collect::<Vec<_>>();
         for key in changes {
             crate::instrumentation::record_deterministic_work(1);
@@ -3626,7 +3666,7 @@ fn loop_exit_state_difference(
         preserves_mutex_protocols,
         mutex_input_reservations,
         opaque_mutex_acquisitions,
-        named_mutex_authorities,
+        named_authorities,
         pending_thread_create,
         population_access,
         observed_population_families,
@@ -3717,7 +3757,10 @@ fn loop_exit_state_difference(
     );
     component!(mutex_input_reservations, "mutex input reservations");
     component!(opaque_mutex_acquisitions, "opaque mutex acquisitions");
-    component!(named_mutex_authorities, "named mutex authority bindings");
+    component!(
+        named_authorities,
+        "named memory and mutex authority bindings"
+    );
     component!(pending_thread_create, "pending thread creation");
     component!(population_access, "population access");
     component!(observed_population_families, "observed population families");
@@ -7218,11 +7261,13 @@ fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
 /// `produces`, is owned at the head and outside that set.
 pub(super) fn unabstracted_loop_write(
     head: &LoopHead,
+    function: &FunctionContractInterface,
     state: &ExecutionState,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let entry_locals = &head.entry.locals;
+    let points = std::cell::LazyCell::new(|| (head.body.program_point(), state.program_point()));
     for name in head.body.locals.differing_names(&state.locals) {
         // A pass may initialize a local the head reads as uninitialized: a
         // read there is refused, so no stale value is used.
@@ -7241,6 +7286,20 @@ pub(super) fn unabstracted_loop_write(
                 "the loop body writes the local `{name}` through a pointer the loop head does not know points to it"
             ));
         }
+        // The head's reads of a `_Bool` rest on every pass leaving 0 or 1.
+        if let LocalBinding::Object {
+            program_type: ProgramType::Bool,
+            slot,
+            ..
+        } = at_head
+            && crate::kernel::primitives::local_byte_can_be_written(slot)
+            && points.0.stores_boolean(slot)
+            && !crate::kernel::eval::holds_boolean_byte(&points.1, slot, assumptions)
+        {
+            return Some(format!(
+                "the loop body may leave the `_Bool` local `{name}` holding a byte other than 0 or 1; state `(&{name} as (uint8*))[0] <= 1u8` as a loop invariant"
+            ));
+        }
     }
     // The head forgets values, never that their bytes were initialized.
     if !state.memory().keeps_initialization_of(head.body.memory())
@@ -7252,6 +7311,18 @@ pub(super) fn unabstracted_loop_write(
     {
         return Some(
             "the loop body leaves memory uninitialized that was initialized at the loop head"
+                .to_owned(),
+        );
+    }
+    if function.borrows_memory_its_caller_may_have_written()
+        && !crate::kernel::functions::dropped_memory_is_written_again(
+            &head.body,
+            state,
+            assumptions,
+        )
+    {
+        return Some(
+            "a call in the loop body returned bytes unwritten that the function's caller may have written; write them again before the pass ends, or produce them as initialized memory"
                 .to_owned(),
         );
     }
@@ -8603,6 +8674,7 @@ pub(super) fn havoc_loop_modified_locals(
         names.extend(escaped.iter().cloned());
     }
     let locals = head_locals::LoopHeadLocals::new(state, names, variables, budget)?;
+    let booleans = locals.booleans(escaped);
     let mut state = locals.prepare();
     let memory = if may_write_memory {
         // Keep only scalar stack local cells (constructed above); every other
@@ -8626,7 +8698,7 @@ pub(super) fn havoc_loop_modified_locals(
     } else {
         state.memory().clone()
     };
-    state.set_loop_head_memory(memory);
+    state.set_loop_head_memory(memory, &booleans);
     Ok(state)
 }
 

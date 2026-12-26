@@ -1265,7 +1265,10 @@ fn holds_its_own_read(stored: &ProgramValue, pointer: &Address) -> bool {
         .is_some_and(|read| read.written_read_parts().1 == pointer)
 }
 
-fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -> bool {
+pub(in crate::kernel) fn retained_cell_holds_its_own_read(
+    value: &ExecutionValue,
+    pointer: &Address,
+) -> bool {
     use crate::kernel::execution_value::storage_keys::AddressKey;
     let own_address = |read: WrittenMachineRead| read.written_read_parts().1 == pointer;
     let Some(root) = value.shared() else {
@@ -1866,6 +1869,48 @@ pub(super) fn owe_boolean_byte(
     }
 }
 
+/// [`owe_boolean_byte`] for a `_Bool` local whose address is taken. The value
+/// kept for a local loses its byte where paths join and where a loop ends, so
+/// the question is about the byte in its cell.
+pub(super) fn owe_local_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    path: &mut ExecutionValuePath,
+    assumptions: &PureFactContext,
+) {
+    if matches!(path.outcome, ExpressionOutcome::Value(_))
+        && !owe_cell_boolean_byte(point, pointer, &mut path.obligations, assumptions)
+    {
+        path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
+    }
+}
+
+/// Whether the byte at `pointer` is known to be 0 or 1 at `point`.
+pub(in crate::kernel) fn holds_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut owed = Vec::new();
+    owe_cell_boolean_byte(point, pointer, &mut owed, assumptions) && owed.is_empty()
+}
+
+/// Owe that the byte at `pointer` is 0 or 1, unless only `_Bool` stores
+/// reach `point`. False when the facts refute it.
+fn owe_cell_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
+    if point.stores_boolean(pointer) {
+        return true;
+    }
+    let word = ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
+    let (_, word) = word.machine().expect("a byte read");
+    owe_boolean_word(word.clone(), obligations, assumptions)
+}
+
 /// What a struct copy stores for the `_Bool` member `value` it reads at
 /// `pointer`: the byte itself, unless a `_Bool` store wrote it. A copy is
 /// defined whatever the member holds (C23 6.2.6.1p6), so it owes nothing, and
@@ -1889,9 +1934,16 @@ fn owe_boolean_value(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let Some(word) = unchecked_boolean_byte(point, pointer, value) else {
-        return true;
-    };
+    unchecked_boolean_byte(point, pointer, value)
+        .is_none_or(|word| owe_boolean_word(word, obligations, assumptions))
+}
+
+/// Owe that the byte `word` is 0 or 1. False when the facts refute it.
+fn owe_boolean_word(
+    word: KernelTerm,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
     let byte = MachineIntegerType::UInt8;
     let one = crate::kernel::KernelMachineLiteral::constant_term(
         crate::kernel::MachineIntegerConstant::from_term_bits(byte, 1),
@@ -1920,10 +1972,7 @@ fn unchecked_boolean_byte(
     pointer: &Address,
     value: &ExecutionValue,
 ) -> Option<KernelTerm> {
-    if point
-        .indexed_typed_version(pointer, ProgramType::Bool)
-        .is_some_and(|version| version.indexed_stored_value().is_some())
-    {
+    if point.stores_boolean(pointer) {
         return None;
     }
     let read =
@@ -5710,10 +5759,8 @@ pub(crate) fn pointer_read_over_write_program_value(pointer: &Address) -> Option
 /// same read. Like the read-over-write authority this is term metadata,
 /// decided from the call edge alone: its recorded kept members and their
 /// placement premises, never the querying context's facts. One indexed
-/// member lookup; it never walks older states. Pointer and scalar reads ask
-/// this one question ([`call_kept_pointer_read_source`],
-/// [`call_kept_scalar_read_source`]).
-fn call_kept_read_source_point(
+/// member lookup for [`call_kept_scalar_read_source`].
+pub(in crate::kernel) fn call_kept_read_source_point(
     point: &ProgramPoint,
     cell: &Address,
     bytes: u32,
@@ -5736,16 +5783,19 @@ fn call_kept_read_source_point(
     let starts_at = |base: &SharedMemory| {
         before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base)
     };
-    if !starts_at(&base) {
-        // A call that hands back memory forgets it in a second edge, over the
-        // one for its inputs. The caller kept the range across both.
-        base = kept_call_edge_base(
-            path.recorded_call_havoc_before(&base)?.as_ref(),
-            cell,
-            bytes,
-        )?;
+    // A call that hands back memory forgets it in a second edge, over the one
+    // for its inputs, and the caller kept the range across both. Between them
+    // the call may declare the record it returns and claim the allocation it
+    // returns, one step each, which change no byte.
+    let mut steps = path.recorded_steps_before(&base).take(3);
+    while !starts_at(&base) {
+        base = match &*steps.next()? {
+            MemoryDerivation::BlockDeclared { base, .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { base } => base.clone(),
+            edge => kept_call_edge_base(edge, cell, bytes)?,
+        };
     }
-    starts_at(&base).then(|| ProgramPoint::of_fact(base.memory(), before))
+    Some(ProgramPoint::of_fact(base.memory(), before))
 }
 
 /// The memory a call's edge starts from, when the edge records a range the
@@ -5765,18 +5815,6 @@ fn kept_call_edge_base(
     };
     kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
     Some(base.clone())
-}
-
-/// The same pointer read made just before the call its version names, when
-/// the caller kept owning the whole cell across that call
-/// ([`call_kept_read_source_point`]).
-pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<Address> {
-    let before = call_kept_read_source_point(
-        &read.point,
-        &read.defining_address,
-        crate::kernel::C_POINTER_BYTE_WIDTH,
-    )?;
-    Some(Address::loaded_value_at(&before, &read.defining_address))
 }
 
 /// The same scalar read of `bytes` at `cell` as `kind` made just before the

@@ -82,7 +82,10 @@ The memory model can use certain postconditions to transfer typed cells.
 `FunctionContractInterface::representation_transfer` indexes a direct
 equality between a final and an entry snapshot in either order. It matches
 distinct byte pointer parameters and a common `uint64` count parameter to
-an exact source view and a single borrowed `owns uninitialized` destination.
+a single borrowed `owns uninitialized` destination, and the source to its
+exact view if there is one. A contract with raw views but none of the whole
+source, as [`memmove`](../reference/library/index.md#memmove) has, transfers
+too: the equality describes the source at entry, so the ranges may overlap.
 All inputs for this transfer must be unconditional borrowed memory.
 An equality outside this subset is still a usable proposition.
 The index supplies no evidence for the postcondition. The verifier must
@@ -155,6 +158,15 @@ their types, but the copy does not populate the heap's separate effective-type
 index. A known cell can still rule out an incompatible typed load. See
 [Reinterpretation stays refused](#reinterpretation-stays-refused) and
 `design/effective-types.md` for the limits of that check.
+
+Where the transfer finds no cell, as when the caller only views the source or a
+wrapper made the copy, a proof can apply `bytes::decode_signed`,
+`bytes::decode_unsigned` or `bytes::decode_pointer`
+([regression](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md)).
+Each states that a typed read is a function of the snapshot, so equal snapshots
+give equal values. The struct case also needs `bytes::representation_slice` and
+`bytes::representation_shift`
+([regression](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md)).
 
 The copy effect supplies typed observations beyond numeric `bytes::equal`.
 A comparison alone cannot transfer pointer bounds (see

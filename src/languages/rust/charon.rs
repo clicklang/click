@@ -32,7 +32,9 @@ mod str_methods;
 mod temporaries;
 pub(super) use temporaries::{
     children as expression_children, moved_drop_operands, scalar_expression_operands,
+    statement_expressions, terminator_expressions,
 };
+mod borrowed_methods;
 mod traits;
 mod try_flow;
 mod user_iterators;
@@ -631,6 +633,36 @@ fn core_declaration<'a>(
     }
 }
 
+/// An expiry takes the saved inputs and, for an element loan, the
+/// returned slot. A mutable receiver can also supply its entry value.
+pub(super) fn expiry_declaration(function: &out::Function, expiry: &str) -> out::Function {
+    let inputs = function
+        .parameters
+        .iter()
+        .filter(|_| !super::standard_library::detached_result(function))
+        .map(|p| {
+            (
+                p.name.source_name().expect("library parameter"),
+                p.value_type.clone(),
+            )
+        });
+    core_declaration(
+        expiry,
+        Type::Unit,
+        inputs
+            .chain(super::standard_library::expiry_backing(function).map(|ty| ("v", ty)))
+            .chain(
+                super::standard_library::expiry_uses_slot(function)
+                    .then(|| ("slot", function.return_type.clone())),
+            )
+            .chain(
+                super::standard_library::expiry_snapshot(function).map(|ty| ("before", ty.clone())),
+            ),
+        format!("{}::on_expiry", function.core_method.as_ref().unwrap()),
+        function.span.clone(),
+    )
+}
+
 impl Adapter<'_> {
     fn with_callable_parameters<R>(&self, types: Vec<Option<Type>>, read: impl FnOnce() -> R) -> R {
         let previous = self.callable_parameters.replace(types);
@@ -730,7 +762,7 @@ impl Adapter<'_> {
     /// the import declares it: a trait implementation's method is named for
     /// the instance of its trait, `<Echo as Keep<i32>>::keep`; another
     /// function, by its path then each type argument.
-    fn generic_instance(
+    pub(super) fn generic_instance(
         &self,
         id: a::FunDeclId,
         callee: &a::FunDecl,
@@ -993,6 +1025,9 @@ impl GenericInstanceTarget {
 }
 
 struct Adapter<'a> {
+    /// Only bodies with a scalar slice iterator use the dedicated
+    /// SharedArrayOption representation for its next() results.
+    scalar_iteration: bool,
     cargo: &'a super::cargo::Plan,
     crate_mode: bool,
     krate: &'a a::TranslatedCrate,
@@ -1172,7 +1207,14 @@ impl Adapter<'_> {
                 };
                 let element = self.ty(element)?;
                 if !element.is_integer() {
-                    return Err(unsupported("slice elements other than integers"));
+                    return self.borrowed_type(
+                        if *kind == a::RefKind::Mut {
+                            "SliceMut"
+                        } else {
+                            "SliceRef"
+                        },
+                        element,
+                    );
                 }
                 Type::slice_ref(element, *kind == a::RefKind::Mut)
             }
@@ -1200,18 +1242,13 @@ impl Adapter<'_> {
                 if matches!(pointee.kind(), a::TyKind::TypeVar(_)) =>
             {
                 match self.ty(pointee)? {
-                    // `&T` of an abstract type parameter, or of the scalar a
-                    // generic callee's instance takes for it: a reference to
-                    // one value.
-                    value
-                        if value.is_scalar()
-                            || matches!(value, Type::Parameter { .. } | Type::Record { .. }) =>
-                    {
-                        Type::Reference {
-                            mutable: false,
-                            pointee: Box::new(value),
-                        }
-                    }
+                    // An instance still borrows the value, including when
+                    // its type owns resources. Only callable parameters
+                    // are already represented by their callable value.
+                    value if value.resource_type_name().is_some() => Type::Reference {
+                        mutable: false,
+                        pointee: Box::new(value),
+                    },
                     callable => callable,
                 }
             }
@@ -1275,6 +1312,9 @@ impl Adapter<'_> {
                 Type::SharedArrayOption {
                     element: Box::new(self.ty(self.shared_option_element(t, false).unwrap())?),
                 }
+            }
+            a::TyKind::Adt(_) if let Some((name, element)) = self.borrowed_iterator(t) => {
+                self.borrowed_type(name, self.type_argument(element)?)?
             }
             a::TyKind::Adt(_) if self.range_element(t, false).is_some() => Type::Range {
                 element: Box::new(self.ty(self.range_element(t, false).unwrap())?),
@@ -1693,6 +1733,15 @@ impl Adapter<'_> {
     fn option_enum(&self, payload: Type) -> Result<Type, String> {
         let argument = match &payload {
             ty if ty.is_str_ref() => "&str".to_owned(),
+            // A borrowed payload is distinct from an owning box, even when
+            // both lower to the same program pointer. Keep this spelling
+            // local to the enum: references have no standalone owner.
+            Type::Reference { mutable, pointee } if !payload.is_wide_reference() => {
+                let ty = pointee
+                    .resource_type_name()
+                    .ok_or_else(|| unsupported("unnamed borrowed payload"))?;
+                format!("&{}{ty}", if *mutable { "mut " } else { "" })
+            }
             _ => payload.resource_type_name().ok_or_else(|| {
                 unsupported(
                     "Option of a type other than a type parameter, a supported enum, \
@@ -1758,7 +1807,7 @@ impl Adapter<'_> {
     }
     /// Whether a drop of a value of `ty` is the abstract drop: `ty` is a
     /// crate struct with no `Drop` of its own and no glue the import checks,
-    /// one of whose fields is a value of a type parameter.
+    /// one of whose fields is a value of a type parameter or holds a vector.
     fn drops_abstractly(&self, ty: &a::Ty) -> Result<bool, String> {
         let Ok(id) = self.struct_id(ty) else {
             return Ok(false);
@@ -1766,10 +1815,16 @@ impl Adapter<'_> {
         if self.destructors.contains_key(&id) || self.drop_glues.contains_key(&id) {
             return Ok(false);
         }
-        Ok(self
-            .fields(id)?
-            .iter()
-            .any(|field| matches!(field.ty.kind(), a::TyKind::TypeVar(_))))
+        Ok(self.fields(id)?.iter().any(|field| {
+            matches!(field.ty.kind(), a::TyKind::TypeVar(_)) || self.holds_vec(&field.ty)
+        }))
+    }
+    fn holds_vec(&self, ty: &a::Ty) -> bool {
+        self.vec_element(ty).is_some()
+            || self.option_payload(ty).is_some_and(|p| self.holds_vec(p))
+            || self
+                .result_payloads(ty)
+                .is_some_and(|(a, b)| self.holds_vec(a) || self.holds_vec(b))
     }
     /// The drop of the value of type `ty` in a box, before the box is
     /// freed: the drop a local of that type has. A record runs its
@@ -2586,6 +2641,10 @@ impl BodyAdapter<'_, '_> {
                     (Some((src, src_mut)), Some((dst, dst_mut))) => {
                         dst_mut == mutable && (!mutable || src_mut) && src == dst
                     }
+                    _ if matches!(source, Type::Borrowed { .. }) => {
+                        source == destination
+                            && matches!(ty.kind(), a::TyKind::Ref(_, _, k) if (*k == a::RefKind::Mut) == mutable)
+                    }
                     _ => source.is_str_ref() && destination.is_str_ref() && !mutable,
                 };
                 if !matches!(
@@ -2599,9 +2658,14 @@ impl BodyAdapter<'_, '_> {
                 {
                     return Err(unsupported("slice reborrow pointer/metadata/type mismatch"));
                 }
-                E::Borrow {
-                    place: Box::new(self.place(base)?),
-                    value_type: destination,
+                if matches!(source, Type::Borrowed { .. }) {
+                    // Reborrow the same opaque slice value, never its address.
+                    self.place(base)?
+                } else {
+                    E::Borrow {
+                        place: Box::new(self.place(base)?),
+                        value_type: destination,
+                    }
                 }
             }
             a::Rvalue::Ref {
@@ -2969,6 +3033,34 @@ impl BodyAdapter<'_, '_> {
             ),
         })
     }
+    /// The drop, at the end of its scope or by `mem::drop`, of a local whose
+    /// type `drops_abstractly`: a call of `mem::drop<X>`, which consumes the
+    /// value's type resource, `X(w)`.
+    fn abstract_drop(&self, ty: &a::Ty, local: a::LocalId, target: usize) -> Result<T, String> {
+        let value_type = self.adapter.ty(ty)?;
+        let Type::Record { name: record } = &value_type else {
+            return Err(unsupported("abstract drop of a non-record"));
+        };
+        let local = self.local(local)?;
+        let function = self
+            .adapter
+            .box_library_function(super::standard_library::MEM_DROP, &value_type);
+        Ok(T::Call {
+            function: function.into(),
+            arguments: vec![E::Local {
+                name: local.clone(),
+            }],
+            owned_arguments: vec![out::OwnedArgument {
+                index: 0,
+                local: Some(local),
+                record: record.clone(),
+                moved: true,
+            }],
+            destination: None,
+            target,
+            result: None,
+        })
+    }
     fn terminator(&self, t: &u::Terminator) -> Result<T, String> {
         if let Some(terminator) = self.iterator_switch(t)? {
             return Ok(terminator);
@@ -3107,41 +3199,17 @@ impl BodyAdapter<'_, '_> {
                 }
             }
             // A struct with no `Drop` of its own and no glue the import
-            // checks, whose field owns what a type parameter's value owns,
-            // `Wrap<T>`: its drop is the abstract drop, `mem::drop<X>`, which
-            // consumes the value's type resource, `X(w)`.
+            // checks, one of whose fields owns something, `Wrap<T>`.
             u::TerminatorKind::Drop {
                 kind: a::DropKind::Precise,
                 place,
                 target,
                 ..
             } if self.adapter.drops_abstractly(&place.ty)? => {
-                let value_type = self.adapter.ty(&place.ty)?;
-                let Type::Record { name: record } = &value_type else {
-                    return Err(unsupported("abstract drop of a non-record"));
-                };
                 let a::PlaceKind::Local(local) = place.kind else {
                     return Err(unsupported("partial drop"));
                 };
-                let local = self.local(local)?;
-                let function = self
-                    .adapter
-                    .box_library_function(super::standard_library::MEM_DROP, &value_type);
-                T::Call {
-                    function: function.into(),
-                    arguments: vec![E::Local {
-                        name: local.clone(),
-                    }],
-                    owned_arguments: vec![out::OwnedArgument {
-                        index: 0,
-                        local: Some(local),
-                        record: record.clone(),
-                        moved: true,
-                    }],
-                    destination: None,
-                    target: target.index(),
-                    result: None,
-                }
+                self.abstract_drop(&place.ty, local, target.index())?
             }
             u::TerminatorKind::Drop {
                 kind: a::DropKind::Precise,
@@ -3360,7 +3428,10 @@ impl BodyAdapter<'_, '_> {
                     Adapter::str_method_call,
                     Adapter::slice_split_at_call,
                     Adapter::option_take_method_call,
+                    Adapter::mem_swap_call,
                     Adapter::vec_method_call,
+                    Adapter::optional_vec_method,
+                    Adapter::borrowed_method_call,
                 ] {
                     let Some(function) = recognize(self.adapter, callee, ptr, call)? else {
                         continue;
@@ -3431,7 +3502,8 @@ impl BodyAdapter<'_, '_> {
                     }
                     if matches!(
                         dropped_type,
-                        Type::Box { .. }
+                        Type::Borrowed { .. }
+                            | Type::Box { .. }
                             | Type::Enum { .. }
                             | Type::Parameter { .. }
                             | Type::Vec { .. }
@@ -3441,6 +3513,9 @@ impl BodyAdapter<'_, '_> {
                             action: self.adapter.value_drop(&p.ty)?,
                             target: target.index(),
                         });
+                    }
+                    if self.adapter.drops_abstractly(&p.ty)? {
+                        return self.abstract_drop(&p.ty, local, target.index());
                     }
                     let record = self.adapter.record_id(&p.ty)?;
                     T::Drop {
@@ -3666,7 +3741,7 @@ pub(super) fn decode_with_interfaces(
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
     }
-    let krate = data.translated;
+    let mut krate = data.translated;
     let opts = &krate.options;
     let mut expected = charon_lib::options::CliOpts {
         ullbc: true,
@@ -3763,7 +3838,9 @@ pub(super) fn decode_with_interfaces(
             return Err("Rust single-file import requires exactly one locked source file".into());
         }
     }
+    closures::scope_parameters(&mut krate);
     let mut adapter = Adapter {
+        scalar_iteration: false,
         cargo: &cargo,
         crate_mode: crate_config.is_some(),
         krate: &krate,
@@ -4163,6 +4240,15 @@ pub(super) fn decode_with_interfaces(
     {
         return Err(unsupported("destructor of a struct holding a box"));
     }
+    for id in adapter.destructors.keys() {
+        if adapter
+            .fields(*id)?
+            .iter()
+            .any(|field| adapter.holds_vec(&field.ty))
+        {
+            return Err(unsupported("destructor of a struct holding a vector"));
+        }
+    }
     let mut records = Vec::new();
     for (id, name) in &adapter.records {
         let decl = &krate.type_decls[*id];
@@ -4273,6 +4359,9 @@ pub(super) fn decode_with_interfaces(
             return Err(unsupported("colliding proof function names"));
         }
         let f = &krate.fun_decls[*id];
+        adapter.scalar_iteration = matches!(&f.body, a::Body::Unstructured(body)
+            if body.locals.locals.iter().any(|local|
+                adapter.shared_iterator_element(&local.ty, false).is_some()));
         // A sidecar's generic block of a library function's name is the
         // library's, so the crate `Box`'s own `new<T>` has no name to state a
         // contract under, and its instances would take the library's.
@@ -4333,7 +4422,6 @@ pub(super) fn decode_with_interfaces(
             Adapter::box_free_body,
             |adapter: &Adapter, body: &u::ExprBody| Ok(adapter.box_place_drop_body(body)),
             |adapter: &Adapter, body: &u::ExprBody| Ok(adapter.referent_match_body(body)),
-            Adapter::vec_index_body,
         ] {
             if let Some(rewritten) = rewrite(&adapter, &current).map_err(|e| {
                 format!(
@@ -4700,6 +4788,10 @@ pub(super) fn decode_with_interfaces(
             .collect();
         temporaries::substitute_literals(&mut locals, &mut blocks, &temporaries, &parameter_types);
         temporaries::bind_component_places(&mut locals, &mut blocks, &temporaries);
+        // Remove an adjacent transfer to a call's final argument before
+        // folding its earlier arguments. Otherwise the copy in f(&*v, x)
+        // separates the reborrow from its sole read.
+        temporaries::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
         temporaries::substitute_pure_values(
             &mut locals,
             &mut blocks,
@@ -4710,12 +4802,24 @@ pub(super) fn decode_with_interfaces(
         // Dead pure writes, such as a drop flag or a discriminant the
         // branch re-tests, would otherwise hide a call result's shape.
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
-        temporaries::call_steps(&mut locals, &mut blocks, &temporaries);
+        temporaries::vector_receivers(
+            &mut locals,
+            &mut blocks,
+            &temporaries,
+            &adapter.core_methods.borrow(),
+        )?;
+        temporaries::call_steps(&mut locals, &mut blocks, &temporaries, |name| {
+            adapter
+                .core_methods
+                .borrow()
+                .get(name)
+                .and_then(super::standard_library::on_expiry)
+                .is_some()
+        });
         temporaries::collapse_iterator_moves(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_range_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_slice_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_copied_slice_elements(&mut locals, &mut blocks, &temporaries);
-        temporaries::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
         temporaries::return_values(&mut locals, &mut blocks, &return_place);
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
         temporaries::fold_try_result_aliases(&mut locals, &mut blocks, &temporaries);
@@ -4728,6 +4832,7 @@ pub(super) fn decode_with_interfaces(
             &temporaries,
             &parameter_types,
         );
+        temporaries::fold_borrowed_field_reads(&mut locals, &mut blocks, &parameter_types);
         let kept: BTreeSet<_> = locals.iter().map(|local| &local.name).collect();
         spellings.retain(|key, _| kept.contains(key));
         temporaries.retain(|key| kept.contains(key));
@@ -4782,6 +4887,7 @@ pub(super) fn decode_with_interfaces(
             span: span(f.item_meta.span),
         });
     }
+    adapter.scalar_iteration = false;
     // Each crate trait's methods are external functions, whose contracts are
     // the interfaces. A call through the trait reaches whichever
     // implementation the value has, so every one must be imported, to be
@@ -4796,6 +4902,13 @@ pub(super) fn decode_with_interfaces(
             }
             functions.push(function);
         }
+    }
+    // A call through `Keep<i32>` may run a generic implementation's method
+    // at `i32`, whether or not one names that instance, so each is declared
+    // and checked against that instance's interface.
+    let mut instance_interfaces = BTreeMap::new();
+    for imp in krate.trait_impls.iter() {
+        adapter.generic_implementation_instances(imp, &mut instance_interfaces)?;
     }
     // Each instance of a generic function a call names is declared at its
     // types, with the generic function's parameter names; its contract is
@@ -4827,15 +4940,28 @@ pub(super) fn decode_with_interfaces(
             .collect();
         functions.push(out::Function {
             instance_of: Some(generic_name.clone()),
+            implements: instance_interfaces.remove(&name),
             ..external_declaration(name, output, parameters, generic.span.clone())
         });
     }
     for (name, function) in adapter.core_methods.take() {
+        // A native integer slice has no opaque range interface. Its
+        // conversion is only accepted as part of a checked Vec receiver.
+        if vec_methods::native_receiver(&function) {
+            continue;
+        }
         // The crate `Box`'s own `new<T>` would take the contract of the
         // library's, which its instances name alike, `Box::new<T>`.
         let (generic, _) = super::names::split_type_arguments(&name);
         if used_names.contains(&name) || used_names.contains(&generic) {
             return Err(unsupported("colliding proof function names"));
+        }
+        if let Some(expiry) = super::standard_library::on_expiry(&function) {
+            let (generic, _) = super::names::split_type_arguments(&expiry);
+            if used_names.contains(&expiry) || used_names.contains(&generic) {
+                return Err(unsupported("colliding proof function names"));
+            }
+            functions.push(expiry_declaration(&function, &expiry));
         }
         functions.push(function);
     }

@@ -12,11 +12,165 @@
 //!
 //! Every other token is kept, with its position.
 
-use super::rust_generic_resources::abstract_parameters;
+use super::generic_resources::abstract_parameters;
 use super::rust_generic_traits::INSTANCE_SCALARS;
-use super::rust_trait_objects::{Spanned, error_at, is_ident, matching};
+use super::rust_trait_objects::{Spanned, error_at, is_ident, matching, split_clauses};
 use super::*;
 use std::borrow::Cow;
+
+/// Write the resources of a returned loan into the *definition*, before
+/// specialization. Parameter names come from the user's head. Reuse the
+/// originating interface's type substitution and leave the user's own
+/// logical requirements and guarantees to the ordinary proof.
+pub(super) fn write_returned_loans(
+    tokens: Vec<Token>,
+    positions: Vec<SourcePosition>,
+    loans: &BTreeMap<String, crate::languages::rust::LoanInterface>,
+) -> Result<(Vec<Token>, Vec<SourcePosition>), ClickError> {
+    use crate::languages::rust::{LoanInput, names, standard_library};
+    if loans.is_empty() {
+        return Ok((tokens, positions));
+    }
+    let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
+    let mut library = BTreeMap::new();
+    let mut heads = Vec::new();
+    let mut depth = 0i32;
+    for (at, (token, position)) in source.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        if depth == 0
+            && is_ident(source.get(at), "fn")
+            && let Some((name, mut open)) = function_path(&source, at)
+        {
+            if standard_library::is_library_generic(&name) {
+                if let Some((_, block)) = block_at(&source, at)?
+                    && library.insert(name, loan_template(block)).is_some()
+                {
+                    return Err(error_at(position, "duplicate library function"));
+                }
+            } else if let Some(loan) = loans.get(&name) {
+                if matches!(source.get(open), Some((Token::LessThan, _))) {
+                    let Some(close) = matching(&source, open) else {
+                        continue;
+                    };
+                    open = close + 1;
+                }
+                if matches!(source.get(open), Some((Token::LParen, _)))
+                    && let Some(close) = matching(&source, open)
+                    && let Some(body) = (close + 1..source.len())
+                        .find(|&i| matches!(source[i].0, Token::LBrace | Token::Semicolon))
+                        .filter(|&i| source[i].0 == Token::LBrace)
+                {
+                    heads.push((body, open, close, loan));
+                }
+            }
+        }
+        match token {
+            Token::LBrace | Token::LParen | Token::LBracket => depth += 1,
+            Token::RBrace | Token::RParen | Token::RBracket => depth -= 1,
+            _ => {}
+        }
+    }
+    let mut output = Vec::with_capacity(source.len());
+    let mut next = 0;
+    for (body, open, close, loan) in heads {
+        let position = &source[body].1;
+        let (generic, arguments) = names::split_type_arguments(&loan.operation);
+        let block = library
+            .get(&generic)
+            .ok_or_else(|| error_at(position, "missing returned loan interface"))?;
+        if block.parameters_named.len() != loan.inputs.len() || block.names.len() != arguments.len()
+        {
+            return Err(error_at(
+                position,
+                "returned loan interface has the wrong arity",
+            ));
+        }
+        let parameters = parameter_names(&source, open, close)
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| error_at(position, "name the parameters of a returned loan"))?;
+        let end = matching(&source, body)
+            .ok_or_else(|| error_at(position, "unterminated loan contract"))?;
+        // Explicit authority for this loan takes the place of the default.
+        // Clauses for other arguments are independent of the returned slot.
+        let receiver = match loan.inputs.first() {
+            Some(LoanInput::Parameter(index)) => parameters.get(*index),
+            _ => None,
+        }
+        .ok_or_else(|| error_at(position, "missing returned loan receiver"))?;
+        if split_clauses(&source[body + 1..end]).iter().any(|clause| {
+            rust_reference_authority::states_authority(clause, receiver)
+                || rust_reference_authority::states_authority(clause, "result")
+        }) {
+            continue;
+        }
+        let mut bindings = BTreeMap::new();
+        for (name, &input) in block.parameters_named.iter().zip(&loan.inputs) {
+            let name = name
+                .as_deref()
+                .ok_or_else(|| error_at(position, "unnamed library loan argument"))?;
+            let value = match input {
+                LoanInput::Parameter(index) => Token::Ident(
+                    parameters
+                        .get(index)
+                        .ok_or_else(|| error_at(position, "missing returned loan parameter"))?
+                        .clone(),
+                ),
+                LoanInput::Usize(value) => Token::UInt64Number(value),
+            };
+            bindings.insert(name, value);
+        }
+        let mut contract = Vec::new();
+        write_specialized_contract(&mut contract, block, &arguments, &[], bindings)?;
+        let clauses = contract
+            .iter()
+            .position(|(t, _)| *t == Token::LBrace)
+            .expect("the library block has a contract");
+        output.extend_from_slice(&source[next..=body]);
+        next = body + 1;
+        for mut clause in split_clauses(&contract[clauses + 1..contract.len() - 1]) {
+            let Some((Token::Ident(access), _)) = clause.first_mut() else {
+                continue;
+            };
+            match access.as_str() {
+                "views" | "owns" | "consumes" | "produces" => {}
+                // Only assumed interfaces can promise an opaque projection
+                // or intact transfer. The definition must prove the returned
+                // resource, including the source of a held view.
+                "projects" => {
+                    *access = "produces".into();
+                    if !matches!(clause.last(), Some((Token::RustLoanSource(_), _))) {
+                        return Err(error_at(position, "missing source of a projected loan"));
+                    }
+                }
+                "moves_out" if loan.transparent => clause[0].0 = Token::RustLoanMove,
+                "moves_out" => *access = "produces".into(),
+                "moves_in" => *access = "consumes".into(),
+                _ => continue,
+            }
+            output.extend(clause.into_iter().map(|(t, _)| (t, position.clone())));
+            output.push((Token::Semicolon, position.clone()));
+        }
+    }
+    output.extend_from_slice(&source[next..]);
+    Ok(output.into_iter().unzip())
+}
+
+/// Keep the interface's `as` and `from` binders private before substituting
+/// parameters. A getter can itself take a parameter called e.g. `backing`.
+fn loan_template(mut block: Block<'_>) -> Block<'_> {
+    for at in 1..block.contract.len().saturating_sub(1) {
+        crate::instrumentation::record_deterministic_work(1);
+        if block.contract[at + 1].0 == Token::Semicolon
+            && matches!(&block.contract[at - 1].0, Token::Ident(word)
+                if matches!(word.as_str(), "as" | "from"))
+            && let Token::Ident(name) = &block.contract[at].0
+        {
+            block.contract.to_mut()[at].0 = Token::RustLoanSource(name.clone());
+        }
+    }
+    block
+}
 
 /// An instantiated extern retains the claims of a verified function.
 /// A proof attached to an individual claim, like a proof attached to the
@@ -96,6 +250,9 @@ pub(super) type Instances = BTreeMap<Vec<String>, Vec<String>>;
 pub(super) enum ImplKey {
     Inherent(String),
     Destruct(String),
+    /// A generic crate trait implementation, by its methods' names before
+    /// the method, `<Echo as Keep<T>>`.
+    Trait(String),
 }
 
 /// Writes out each instance of the sidecar's generic functions, by the
@@ -173,22 +330,29 @@ pub(super) fn expand_generic_functions(
     Ok((tokens, positions, written))
 }
 
-/// The generic `fn` block at `start`, with the function's importer name,
-/// when its type parameters are all abstract, `<T>` or `<T: Copy>`.
-fn block_at(source: &[Spanned], start: usize) -> Result<Option<(String, Block<'_>)>, ClickError> {
+fn function_path(source: &[Spanned], start: usize) -> Option<(String, usize)> {
     let path_start = start + 1;
     let mut segments = Vec::new();
     let mut index = path_start;
     while let Some((Token::Ident(segment), _)) = source.get(index) {
-        segments.push(segment.clone());
+        segments.push(segment.as_str());
         index += 1;
         if source.get(index).map(|(token, _)| token) != Some(&Token::ColonColon) {
             break;
         }
         index += 1;
     }
-    let open = index;
-    if segments.is_empty() || source.get(open).map(|(token, _)| token) != Some(&Token::LessThan) {
+    (!segments.is_empty()).then(|| (crate::languages::rust::names::path_name(&segments), index))
+}
+
+/// The generic `fn` block at `start`, with the function's importer name,
+/// when its type parameters are all abstract, `<T>` or `<T: Copy>`.
+fn block_at(source: &[Spanned], start: usize) -> Result<Option<(String, Block<'_>)>, ClickError> {
+    let path_start = start + 1;
+    let Some((name, open)) = function_path(source, start) else {
+        return Ok(None);
+    };
+    if source.get(open).map(|(token, _)| token) != Some(&Token::LessThan) {
         return Ok(None);
     }
     let Some(close) = matching(source, open) else {
@@ -221,9 +385,6 @@ fn block_at(source: &[Spanned], start: usize) -> Result<Option<(String, Block<'_
     {
         end = matching(source, end + 1).ok_or_else(unterminated)? + 1;
     }
-    let name = crate::languages::rust::names::path_name(
-        &segments.iter().map(String::as_str).collect::<Vec<_>>(),
-    );
     let parameters_close = matching(source, close + 1).ok_or_else(unterminated)?;
     Ok(Some((
         name,
@@ -269,22 +430,54 @@ fn parameter_names(source: &[Spanned], open: usize, close: usize) -> Vec<Option<
 struct ImplBlock<'a> {
     /// The index after its closing brace.
     end: usize,
-    /// The indices of its path's first segment and of the `<` after it.
-    path: (usize, usize),
-    /// The struct's type arguments: the block's parameters, `T` of
-    /// `Cell<T>`, in the struct's order.
+    /// The tokens between its type parameters and its `{`: `path::Cell<T>`,
+    /// `Destruct for path::Node<T>`, or `path::Keep<T> for path::Echo`.
+    head: std::ops::Range<usize>,
+    /// The type arguments an instance gives: the struct's, the block's
+    /// parameters in the struct's order, `T` of `Cell<T>`, or the trait's.
     arguments: Vec<String>,
     /// Each method from `fn` through its proof-free clause block.
     methods: Vec<Cow<'a, [Spanned]>>,
-    /// Whether the block is `impl<T> Destruct for path::Node<T>`, the
-    /// contract of a generic struct's drop glue, rather than the struct's
-    /// own methods.
-    destruct: bool,
 }
 
-/// The generic struct's `impl<T: Copy> path::Cell<T> { ... }` block at
-/// `start`, with the struct's importer name: an inherent block whose type's
-/// arguments are its abstract parameters.
+/// The path at `start` with its type arguments, `path::Keep<T, i32>`: its
+/// instance's importer name, the arguments, and the index after it.
+fn instance_path(source: &[Spanned], start: usize) -> Option<(String, Vec<String>, usize)> {
+    let mut segments = Vec::new();
+    let mut index = start;
+    while let Some((Token::Ident(segment), _)) = source.get(index) {
+        segments.push(segment.as_str());
+        index += 1;
+        if source.get(index).map(|(token, _)| token) != Some(&Token::ColonColon) {
+            break;
+        }
+        index += 1;
+    }
+    if segments.len() < 2 {
+        return None;
+    }
+    let mut name = crate::languages::rust::names::path_name(&segments);
+    let mut arguments = Vec::new();
+    if source.get(index).map(|(token, _)| token) == Some(&Token::LessThan) {
+        let close = matching(source, index)?;
+        for (at, (token, _)) in source[index + 1..close].iter().enumerate() {
+            match (at % 2, token) {
+                (0, Token::Ident(argument)) => {
+                    crate::languages::rust::names::push_type_argument(&mut name, argument);
+                    arguments.push(argument.clone());
+                }
+                (1, Token::Comma) => {}
+                _ => return None,
+            }
+        }
+        index = close + 1;
+    }
+    Some((name, arguments, index))
+}
+
+/// The generic `impl` block at `start`, with its key: a struct's own methods,
+/// `impl<T: Copy> path::Cell<T> { ... }`, whose type's arguments are its
+/// abstract parameters, its drop glue, or a crate trait's implementation.
 fn impl_block_at(
     source: &[Spanned],
     start: usize,
@@ -302,52 +495,40 @@ fn impl_block_at(
         return Ok(None);
     };
     // `impl<T> Destruct for path::Node<T>` names the glue's struct after
-    // `for`.
+    // `for`, as a crate trait's implementation names its type.
     let destruct =
         is_ident(source.get(close + 1), "Destruct") && is_ident(source.get(close + 2), "for");
-    let path_start = if destruct { close + 3 } else { close + 1 };
-    let mut segments = Vec::new();
-    let mut index = path_start;
-    while let Some((Token::Ident(segment), _)) = source.get(index) {
-        segments.push(segment.clone());
-        index += 1;
-        if source.get(index).map(|(token, _)| token) != Some(&Token::ColonColon) {
-            break;
-        }
-        index += 1;
-    }
-    let arguments_open = index;
-    if segments.len() < 2
-        || source.get(arguments_open).map(|(token, _)| token) != Some(&Token::LessThan)
-    {
-        return Ok(None);
-    }
-    let Some(arguments_close) = matching(source, arguments_open) else {
+    let first = if destruct { close + 3 } else { close + 1 };
+    let Some((mut name, arguments, mut body_open)) = instance_path(source, first) else {
         return Ok(None);
     };
-    let mut arguments = Vec::new();
-    for (at, (token, _)) in source[arguments_open + 1..arguments_close]
-        .iter()
-        .enumerate()
-    {
-        match (at % 2, token) {
-            (0, Token::Ident(argument)) if parameters.contains(argument) => {
-                arguments.push(argument.clone())
-            }
-            (1, Token::Comma) => {}
-            _ => return Ok(None),
+    let implements = !destruct && is_ident(source.get(body_open), "for");
+    if implements {
+        let Some((type_name, _, end)) = instance_path(source, body_open + 1) else {
+            return Ok(None);
+        };
+        name = crate::languages::rust::names::trait_method_name(&type_name, &name, "");
+        body_open = end;
+    } else {
+        let (record, _) = crate::languages::rust::names::split_type_arguments(&name);
+        name = record;
+        if arguments.len() != parameters.len()
+            || !arguments
+                .iter()
+                .all(|argument| parameters.contains(argument))
+        {
+            return Ok(None);
         }
     }
-    if arguments.len() != parameters.len()
-        || source.get(arguments_close + 1).map(|(token, _)| token) != Some(&Token::LBrace)
+    if arguments.is_empty() || source.get(body_open).map(|(token, _)| token) != Some(&Token::LBrace)
     {
         return Ok(None);
     }
     let position = &source[start].1;
     let unterminated = || error_at(position, "unterminated `impl` block");
-    let body_close = matching(source, arguments_close + 1).ok_or_else(unterminated)?;
+    let body_close = matching(source, body_open).ok_or_else(unterminated)?;
     let mut methods = Vec::new();
-    let mut at = arguments_close + 2;
+    let mut at = body_open + 1;
     while at < body_close {
         if !is_ident(source.get(at), "fn") {
             return Ok(None);
@@ -375,22 +556,20 @@ fn impl_block_at(
             at = matching(source, at + 1).ok_or_else(unterminated)? + 1;
         }
     }
-    let record = crate::languages::rust::names::path_name(
-        &segments.iter().map(String::as_str).collect::<Vec<_>>(),
-    );
     let key = if destruct {
-        ImplKey::Destruct(record)
+        ImplKey::Destruct(name)
+    } else if implements {
+        ImplKey::Trait(name)
     } else {
-        ImplKey::Inherent(record)
+        ImplKey::Inherent(name)
     };
     Ok(Some((
         key,
         ImplBlock {
             end: body_close + 1,
-            path: (path_start, arguments_open),
+            head: close + 1..body_open,
             arguments,
             methods,
-            destruct,
         },
     )))
 }
@@ -417,18 +596,7 @@ fn impl_instance(
         token => (token.clone(), position.clone()),
     };
     let mut tokens = vec![source[start].clone()];
-    if block.destruct {
-        tokens.extend(source[block.path.0 - 2..block.path.0].iter().cloned());
-    }
-    tokens.extend(source[block.path.0..block.path.1].iter().cloned());
-    tokens.push((Token::LessThan, position.clone()));
-    for (at, argument) in arguments.iter().enumerate() {
-        if at > 0 {
-            tokens.push((Token::Comma, position.clone()));
-        }
-        tokens.push((Token::Ident(argument.clone()), position.clone()));
-    }
-    tokens.push((Token::GreaterThan, position.clone()));
+    tokens.extend(source[block.head.clone()].iter().map(substituted));
     tokens.push((Token::LBrace, position.clone()));
     for method in &block.methods {
         tokens.push((Token::Ident("extern".into()), method[0].1.clone()));
@@ -494,7 +662,7 @@ fn moved_boxes(
             .iter()
             .filter(|clause| {
                 matches!(clause.first(), Some((Token::Ident(word), _))
-                    if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out"))
+                    if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out"))
             })
             .any(|clause| {
                 clause.iter().enumerate().any(|(at, (token, _))| {
@@ -573,11 +741,6 @@ fn instance(
     parameters: &[String],
 ) -> Result<Vec<Spanned>, ClickError> {
     let position = source[start].1.clone();
-    let substitution = block
-        .names
-        .iter()
-        .zip(arguments)
-        .collect::<BTreeMap<_, _>>();
     // A block names its declaration's parameters, which an instance may
     // name otherwise; a count that differs is the signature check's.
     let renaming = if block.parameters_named.len() == parameters.len() {
@@ -589,7 +752,7 @@ fn instance(
                 generic
                     .as_ref()
                     .filter(|generic| *generic != instance)
-                    .map(|generic| (generic.as_str(), instance.as_str()))
+                    .map(|generic| (generic.as_str(), Token::Ident(instance.clone())))
             })
             .collect::<BTreeMap<_, _>>()
     } else {
@@ -609,6 +772,32 @@ fn instance(
         tokens.push((Token::Ident(argument.clone()), position.clone()));
     }
     tokens.push((Token::GreaterThan, position.clone()));
+    write_specialized_contract(&mut tokens, block, arguments, parameters, renaming)?;
+    Ok(tokens)
+}
+
+/// Substitute the types and argument bindings into the proof-free
+/// contract. An ordinary instance renames parameters. A returned loan
+/// can also supply a constant argument or permute the parameters.
+fn write_specialized_contract(
+    tokens: &mut Vec<Spanned>,
+    block: &Block<'_>,
+    arguments: &[String],
+    parameters: &[String],
+    renaming: BTreeMap<&str, Token>,
+) -> Result<(), ClickError> {
+    let substitution = block
+        .names
+        .iter()
+        .zip(arguments)
+        .collect::<BTreeMap<_, _>>();
+    let reserved = renaming
+        .values()
+        .filter_map(|value| match value {
+            Token::Ident(name) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
     let contract = &block.contract;
     let moved = moved_boxes(contract, &substitution, parameters);
     for (at, (token, position)) in contract.iter().enumerate() {
@@ -655,11 +844,10 @@ fn instance(
             Token::Ident(word) if substitution.contains_key(word) => {
                 (Token::Ident(substitution[word].clone()), position.clone())
             }
-            Token::Ident(word) if !member && renaming.contains_key(word.as_str()) => (
-                Token::Ident(renaming[word.as_str()].into()),
-                position.clone(),
-            ),
-            Token::Ident(word) if !member && renaming.values().any(|name| name == word) => {
+            Token::Ident(word) if !member && renaming.contains_key(word.as_str()) => {
+                (renaming[word.as_str()].clone(), position.clone())
+            }
+            Token::Ident(word) if !member && reserved.contains(word.as_str()) => {
                 return Err(error_at(
                     position,
                     format!(
@@ -671,7 +859,7 @@ fn instance(
             token => (token.clone(), position.clone()),
         });
     }
-    Ok(tokens)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -724,6 +912,63 @@ mod tests {
                  `>` `)` `->` i32 `{` ensures result `==` `(` `*` cell `)` `.` c `;` `}`"
             ),
             "{written}"
+        );
+    }
+
+    // A generic implementation of a crate trait is written out at each
+    // instance of the trait it covers; another of the same type and trait,
+    // `Pick<U, u8>`, is not.
+    #[test]
+    fn a_trait_implementation_is_written_at_each_instance_of_its_trait() {
+        let (tokens, positions) = tokenizer::tokenize(
+            "impl<T> m::Pick<T, i32> for m::Wrap<T> {
+                fn pick(&self, a: T, b: i32) -> T { ensures result == a; } by { step(); }
+            }
+            impl<U> m::Pick<U, u8> for m::Wrap<U> {
+                fn pick(&self, a: U, b: u8) -> U { ensures result == a; }
+            }",
+            None,
+        )
+        .unwrap();
+        let name = |path: &[&str], arguments: &[&str]| {
+            let mut name = crate::languages::rust::names::path_name(path);
+            for argument in arguments {
+                crate::languages::rust::names::push_type_argument(&mut name, argument);
+            }
+            name
+        };
+        let key = ImplKey::Trait(crate::languages::rust::names::trait_method_name(
+            &name(&["m", "Wrap"], &["T"]),
+            &name(&["m", "Pick"], &["T", "i32"]),
+            "",
+        ));
+        let instances =
+            BTreeMap::from([(key, BTreeSet::from([vec!["bool".into(), "i32".into()]]))]);
+        let (tokens, _, written) =
+            expand_generic_functions(tokens, positions, &BTreeMap::new(), &instances).unwrap();
+        let externs = tokens
+            .iter()
+            .filter(|token| **token == Token::Ident("extern".into()))
+            .count();
+        assert_eq!(externs, 1);
+        let [at] = written.into_iter().collect::<Vec<_>>()[..] else {
+            panic!("one written instance");
+        };
+        let words = tokens[at..]
+            .iter()
+            .map(|token| match token {
+                Token::Ident(word) => word.clone(),
+                token => token.describe(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            words.starts_with(
+                "impl m `::` Pick `<` bool `,` i32 `>` for m `::` Wrap `<` bool `>` `{` extern fn \
+                 pick `(` `&` self `,` a `:` bool `,` b `:` i32 `)` `->` bool `{` ensures result \
+                 `==` a `;` `}` `}`"
+            ),
+            "{words}"
         );
     }
 

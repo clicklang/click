@@ -29,7 +29,7 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
 ) -> Result<CheckedFixedStateTheoremApplication, ClickError> {
     let resource_facts = fixed_state
         .state
-        .owner_partition()
+        .resources()
         .observable_facts_assuming_valid(available.assumptions());
     let mut lowering_assumptions = available.assumptions().clone();
     for fact in resource_facts {
@@ -50,12 +50,13 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
         crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(written) => {
             let mut resolved = Vec::with_capacity(written.len());
             for surface_premise in written {
-                let premise = lower_fixed_state_proposition_with_integer_values(
+                let premise = lower_fixed_state_proposition_with_mathematical_locals(
                     surface_premise,
                     &lowering_assumptions,
                     parameter_binding,
                     fixed_state,
                     integer_values,
+                    algebraic_values,
                     spec_definitions,
                 )
                 .map_err(|message| {

@@ -5282,6 +5282,49 @@ fn a_rust_option_of_a_box_keeps_its_imported_enum_type() {
     assert_eq!(signature.return_type(), InterfaceType::Parameter(slot));
 }
 
+#[test]
+fn a_layout_query_keeps_the_imported_rust_type_arguments() {
+    use crate::kernel::{
+        AlgebraicType, AlgebraicValueType, ProgramType, TypeApplication, TypeParameterName,
+    };
+    use crate::languages::rust::names;
+    use crate::surface::diagnostics::{
+        CapturedRustSpelling, enter_rust_spelling, source_layout_term,
+    };
+
+    // A type used only in the body must still be available to expansion.
+    let option = TypeApplication::new(
+        "Option".into(),
+        vec![AlgebraicValueType::Program(ProgramType::UInt32)],
+    );
+    let vector = TypeParameterName::of(&AlgebraicType::primitive(TypeApplication::new(
+        "Vec".into(),
+        vec![AlgebraicValueType::Application(option)],
+    )));
+    let name = names::vec_type_name(&names::option_type_name("u32"));
+    let parsed = parser::parse_with_layouts_and_aggregate_objects(
+        r#"verifying "cells.rs"; fn read(x: u32) -> u32 { ensures result == x; }"#,
+        parser::ProgramLayouts {
+            rust_enum_types: [(name, vector)].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let saved = CapturedRustSpelling::capture();
+    let query = format!("sizeof<{}>", vector.term_name());
+    enter_rust_spelling(Some(parsed.function_blocks()[0].signature()));
+    assert_eq!(
+        source_layout_term(&query, 0).as_deref(),
+        Some("sizeof(Vec<Option<u32>>)")
+    );
+    enter_rust_spelling(None);
+    assert_eq!(
+        source_layout_term(&query, 0).as_deref(),
+        Some("sizeof(Vec<Option<uint32>>)")
+    );
+    saved.install();
+}
+
 /// A resource indexed by a program enum may only name fields of the
 /// selected variant. The normal resource grammar admits these patterns,
 /// so the elaboration that introduces field projections checks them.

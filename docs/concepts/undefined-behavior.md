@@ -131,8 +131,67 @@ return q == p;
 A pointer counts as freed when its own block holds an allocation base the
 path has deallocated by the current point: the exact base, or an offset into it.
 Copies count too, so a pointer restored through a byte-representation copy
-is refused in the same way. A symbolic pointer the verifier cannot tie to a
-freed block keeps its ordinary meaning.
+is refused in the same way.
+
+A known equality ties a pointer to the freed block as well: the result of a
+call whose contract ensures `result == x`, a parameter with `requires r == p`,
+a pointer that the path found `== p` in a condition
+(`mdtests/a_pointer_a_comparison_found_equal_to_a_freed_one_is_not_usable.md`),
+or a pointer equal to a place inside the block. The equality can be learned
+before or after the free
+(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). The block's end
+is a place in it
+(`mdtests/a_pointer_to_the_end_of_a_freed_block_is_not_usable.md`). When the
+verifier cannot tell whether the place is inside, it refuses the use.
+
+A pointer known to be in a live object, or at its end, stays usable, since a
+live object can start where the freed one ended: static storage, or an object
+the function owns or views part of
+(`mdtests/a_live_object_at_the_end_of_a_freed_block_stays_usable.md`). Pointer
+equality must say which object that is; two addresses a comparison found equal
+do not.
+
+A place at a variable index, `r == p + n`, is outside when a constant or a
+constant bound is known for `n`: `n == 4`, `n > 3` or `n < 0` for a block of
+three elements. At `n >= 3` it may be the end, and stays usable only if it is
+in a live object
+(`mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md`).
+A lower bound on an unsigned 64-bit `n` is not used yet; state its exact value.
+
+Up to three displacements are followed between a pointer and the block, with any
+equalities between them, such as `u == r` and `r == p + 1`
+(`mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md`).
+Each equality must give the pointer that is used, or the next one on the way to
+the block, alone on one side; which side does not matter
+(`mdtests/a_freed_pointer_is_followed_whichever_way_its_equality_is_written.md`).
+A use of `r` reached only through a longer chain, or through an equality such as
+`r - 1 == p` or `p == r - 1`, is not refused.
+
+A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
+meaning. That includes a pointer returned by a call whose contract does not say
+which block it points into.
+
+A cell the function owns or views across a free keeps its value, so a pointer
+read from it afterwards is tied to the block as it was before: under
+`requires b->p == p`, `b->p` is refused after `free(p)`
+(`mdtests/a_freed_pointer_read_from_a_viewed_cell_is_refused.md`), also after
+later writes to other storage, loops and calls
+(`mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md`).
+
+This does not yet cover:
+
+- a cell at a symbolic index (`a[i]`), or a global;
+- a viewed field, when another field of the same object is held too and the
+  function stores through another pointer, such as `a[1] = r`;
+- an owned cell read after a loop that neither declares its resources nor states
+  the cell's value. `invariant b->p == p` keeps the value, and the use is refused.
+
+There the read is a new value that nothing ties to the freed block. That is a
+known unsound gap, since a compiler may assume such a pointer differs from a
+later allocation.
+
+After branches that join under one interface, a block freed in either branch
+counts as freed.
 
 The same operations are refused on a pointer to a local whose lifetime has
 ended, by the end of its block or the return of its function
@@ -188,10 +247,13 @@ the answer.
 A write through `unsigned char *`, `memcpy` or `memset` can leave any byte in
 a `_Bool`, and a byte other than 0 or 1 is no value of the type (C23
 6.2.6.1p5). A read therefore owes that the byte is 0 or 1, unless a `_Bool`
-store of the same function wrote it. A memory clause for a whole struct
-object, a `_Bool` field or a `_Bool` global states this of each `_Bool` it
-names: a caller proves it, and an `owns` clause returns it. In a `loop`
-block, `owns *p;` keeps it as an invariant, and `owns p->n;` leaves the other
+store of the same function wrote it. A `_Bool` local or parameter whose address
+is never taken has no other writes, so reading it owes nothing. Where branches
+join, every arm must have stored it; a loop keeps the byte of a local its body
+only assigns, and a pass that writes it another way is refused. A memory clause
+for a whole struct object, a `_Bool` field or a `_Bool` global states this of
+each `_Bool` it names: a caller proves it, and an `owns` clause returns it. In a
+`loop` block, `owns *p;` keeps it as an invariant, and `owns p->n;` leaves the other
 members and their facts alone. Copying a struct owes nothing; reading the
 copied member does.
 
@@ -207,11 +269,20 @@ loop that writes the object without declaring it:
 - `requires (r as (uint8*))[i] <= 1u8;` for element `i` of an array at the
   start of `*r`;
 - `fact ((&p->on) as (uint8*))[0] <= 1u8;` in a resource body;
-- `invariant ((&p->on) as (uint8*))[0] <= 1u8` in the loop.
+- `invariant ((&p->on) as (uint8*))[0] <= 1u8` in the loop, or
+  `invariant (&o as (uint8*))[0] <= 1u8` for a local `o` the loop body takes the
+  address of;
+- `have (&o as (uint8*))[0] <= 1u8 by close();` for a local, after the call that
+  was given its address, or `fact` of the same in a `branch ensuring` block.
 
 Checked examples: `mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md`,
 `mdtests/a_bool_read_after_a_copy_of_a_good_byte.md`,
-`mdtests/a_bool_read_after_a_byte_write_is_refused.md` and
+`mdtests/a_bool_read_after_a_byte_write_is_refused.md`,
+`mdtests/a_bool_local_written_through_its_address_is_refused.md`,
+`mdtests/a_bool_local_written_on_one_branch_is_refused.md`,
+`mdtests/a_bool_local_read_owes_a_byte_only_once_its_address_is_taken.md`,
+`mdtests/a_bool_local_assigned_on_every_path_keeps_its_byte.md`,
+`mdtests/a_loop_that_writes_a_bool_local_through_a_stored_pointer_is_refused.md` and
 `mdtests/a_bool_read_after_a_representation_copy_is_refused.md`.
 
 ## Requirements are safety facts

@@ -67,7 +67,9 @@ pub use functions::{
     instantiate_private_member_body_facts, lower_composite_resource_condition,
     lower_composite_resource_contained, lower_composite_resource_required_facts,
 };
-pub use functions::{memory_range_is_initialized, returned_range_is_initialized};
+pub use functions::{
+    borrowed_range_keeps_initialization, memory_range_is_initialized, returned_range_is_initialized,
+};
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;
 mod iterated;
@@ -229,7 +231,6 @@ pub use functions::StorageWriteOutsideFootprint;
 pub use functions::arm_algebraic_payload_spelling;
 pub use functions::checked_composite_projection_evidence;
 pub use functions::decide_resource_model_arm;
-pub use functions::establish_resource_derived_loop_frames;
 pub use functions::evaluate_guarded_contract_condition_with_loop_entry;
 pub use functions::guard_contract_refusal;
 pub use functions::initialize_program_function_globals;
@@ -242,6 +243,7 @@ pub use functions::publish_instance_arms;
 pub(crate) use functions::select_resource_model_arm;
 pub use functions::symbolic_call_result;
 pub use functions::with_static_pointer_read_cached;
+pub use functions::{LoopFrameRefusal, establish_resource_derived_loop_frames};
 pub use functions::{
     contract_entry_partition_facts, evaluate_function_resource_context_with_metadata,
     quantified_resource_requirement_assumptions, resource_clause_position_note,

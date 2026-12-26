@@ -1007,7 +1007,7 @@ fn naming_context() -> std::rc::Rc<PureFactContext> {
             return current.clone();
         }
         let mut fresh = PureFactContext::new();
-        fresh.equality_graph = crate::kernel::equality_graph::EqualityGraph::for_naming();
+        fresh.equality_graph = crate::kernel::equality_graph::EqualityGraph::for_naming().into();
         let fresh = std::rc::Rc::new(fresh);
         *context = Some(fresh.clone());
         fresh

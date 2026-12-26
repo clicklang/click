@@ -745,6 +745,7 @@ impl FunctionContractInterface {
             parameters,
             proof_parameters: Default::default(),
             value_parameters: Vec::new(),
+            dependent_transfers: Default::default(),
             resource_requires: Vec::new(),
             resource_ensures: Vec::new(),
             resource_transfer_rule: Default::default(),
@@ -762,7 +763,7 @@ impl FunctionContractInterface {
             opaque_contract_supported: true,
             composite_resource_definitions: Default::default(),
             composite_definitions_need_entry_cases: false,
-            ordinary_abstract_families: Vec::new(),
+            ordinary_abstract_families: Arc::default(),
             predicate_unfoldings: Vec::new(),
             predicate_unfolding_clauses: PredicateUnfoldingClauses::default(),
             recursion_measure: Vec::new(),
@@ -1046,6 +1047,7 @@ impl FunctionContractInterface {
         };
         let mut views = BTreeMap::new();
         let mut destination = None;
+        let mut has_raw_view = false;
         for (index, input) in self.resource_requires.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
             let segment = input.memory_segment()?;
@@ -1078,6 +1080,7 @@ impl FunctionContractInterface {
                 ))
             };
             if input.is_view() {
+                has_raw_view |= segment.is_uninitialized();
                 if let Some(key) = range() {
                     views
                         .entry(key)
@@ -1099,13 +1102,23 @@ impl FunctionContractInterface {
             {
                 return None;
             }
-            let (source_input, raw) = (*views.get(&(src, len))?)?;
+            // The equality describes the source at entry, so it holds whatever
+            // clause lends those bytes. Without one view of them all, they
+            // count as written only by the caller's own evidence.
+            let source = match views.get(&(src, len)) {
+                Some(&view) => match view? {
+                    (index, true) => RepresentationCopySource::RawView(index),
+                    (_, false) => RepresentationCopySource::Initialized,
+                },
+                None if has_raw_view => RepresentationCopySource::RawInParts,
+                None => return None,
+            };
             Some(RepresentationCopyEffect {
                 destination_input,
                 destination_argument: dst,
                 source_argument: src,
                 bytes_argument: len,
-                raw_source_input: raw.then_some(source_input),
+                source,
             })
         })
     }
@@ -1211,8 +1224,40 @@ impl FunctionContractInterface {
         Some(self)
     }
 
+    /// Each named clause once. An `owns` postcondition returns the same
+    /// binding, so only a producing postcondition declares a new one.
+    pub fn named_transfers(&self) -> impl Iterator<Item = &ResourceSpec> {
+        self.resource_requires
+            .iter()
+            .chain(
+                self.resource_ensures
+                    .iter()
+                    .filter(|spec| spec.role() == ResourceTransferRole::Produce),
+            )
+            .filter(|spec| spec.binding_identity().is_some())
+    }
+
+    pub fn dependent_transfers(&self) -> &[DependentTransfer] {
+        &self.dependent_transfers
+    }
+
     pub fn resource_requires(&self) -> &[ResourceSpec] {
         &self.resource_requires
+    }
+
+    /// Whether some memory is borrowed as `uninitialized(...)` by a contract
+    /// that takes no initialization away, so its caller still counts on what
+    /// it wrote there. One that also borrows a raw view may take it away.
+    pub fn borrows_memory_its_caller_may_have_written(&self) -> bool {
+        self.resource_transfer_rule.raw_outputs.is_empty()
+            && self.resource_requires.iter().any(|resource| {
+                resource.role() == ResourceTransferRole::Borrow
+                    && !resource.is_view()
+                    && resource
+                        .term()
+                        .memory_segment()
+                        .is_some_and(MemorySegment::is_uninitialized)
+            })
     }
 
     pub fn resource_ensures(&self) -> &[ResourceSpec] {
@@ -1619,7 +1664,8 @@ impl FunctionContractInterface {
         .or_else(|| {
             whole(
                 ResourceDefinitions,
-                self.composite_resource_definitions == other.composite_resource_definitions
+                self.dependent_transfers == other.dependent_transfers
+                    && self.composite_resource_definitions == other.composite_resource_definitions
                     && self.predicate_unfoldings == other.predicate_unfoldings,
             )
         })
@@ -1670,6 +1716,9 @@ impl FunctionContractInterface {
                         && left.pointee_constant == right.pointee_constant
                 })
             && self.resource_constructors == other.resource_constructors
+            // Refinement checks ordinary resources and mutable ranges below
+            // this boundary. It cannot erase a completion or a projection.
+            && self.dependent_transfers == other.dependent_transfers
             && self.composite_resource_definitions == other.composite_resource_definitions
     }
 
@@ -1720,6 +1769,7 @@ impl ProgramFunction {
             }),
             string_literals: Vec::new(),
             address_taken_locals: AddressTakenLocals::default(),
+            forwarded_invocation: None,
             loop_source_index: LoopSourceIndexCache::default(),
             callee_static_storage: CalleeStaticStorage::default(),
             natural_loop_source: None,
@@ -1919,6 +1969,7 @@ impl ProgramFunction {
 
     pub fn with_body(mut self, body: ProgramStatement) -> Self {
         self.body = body;
+        self.forwarded_invocation = None;
         self.address_taken_locals = AddressTakenLocals::default();
         self.loop_source_index = LoopSourceIndexCache::default();
         self
@@ -1933,6 +1984,7 @@ impl ProgramFunction {
             shared_static_storage,
             name,
             inline_body,
+            forwarded_invocation,
             body: _,
             source_body,
             control_targets,
@@ -1952,6 +2004,7 @@ impl ProgramFunction {
             && *shared_static_storage == other.shared_static_storage
             && name == &other.name
             && *inline_body == other.inline_body
+            && forwarded_invocation == &other.forwarded_invocation
             && natural_loop_source == &other.natural_loop_source
             && source_body == &other.source_body
             && control_targets == &other.control_targets
@@ -1976,6 +2029,64 @@ impl ProgramFunction {
             super::super::functions::SummaryResourceTransferRule::compile(&self.contract_interface);
         Arc::make_mut(&mut self.contract_interface).resource_transfer_rule = Arc::new(rule);
         self
+    }
+
+    /// Link a dependent clause to the checked operation that justifies it.
+    /// A completion can be kept in the caller's frame or transferred by a
+    /// forwarding body. An abstract payload travels with its guard and is
+    /// instantiated from the selected permission at the call site.
+    pub fn with_dependent_transfers(
+        mut self,
+        transfers: &[DependentTransfer],
+        runtime: Option<&super::super::thread_runtime::ThreadRuntimeBinding>,
+    ) -> Result<Self, &'static str> {
+        if transfers.is_empty() {
+            return Ok(self);
+        }
+        let [transfer] = transfers else {
+            return Err("a function can declare one dependent resource transfer");
+        };
+        if let TransferSource::Completion { handle } = transfer.source
+            && transfer.role == ResourceTransferRole::Borrow
+        {
+            if runtime.is_none()
+                || !self
+                    .parameters()
+                    .get(handle)
+                    .is_some_and(|p| p.program_type() == ProgramType::UInt64)
+                || transfer.identity.authority().is_none()
+                || transfer.optional
+            {
+                return Err("a preserved completion needs a thread handle input");
+            }
+            // A preserving proof has no access to the suspended worker's
+            // state. Its right stays in the caller's frame throughout.
+            Arc::make_mut(&mut self.contract_interface).dependent_transfers = transfers.into();
+            return Ok(self);
+        }
+        if transfer.source.is_invocation() {
+            let rule = super::super::thread_runtime::ForwardedInvocation::link(
+                &self,
+                transfer,
+                runtime.ok_or("completion requires a selected runtime")?,
+            )?;
+            self.forwarded_invocation = Some(Arc::new(rule));
+            Arc::make_mut(&mut self.contract_interface).dependent_transfers = transfers.into();
+            return Ok(self);
+        }
+        let interface = Arc::make_mut(&mut self.contract_interface);
+        let helper = super::super::mutexes::helper_contracts::classify(interface)?
+            .ok_or("an abstract payload must travel with its guard")?;
+        if helper.payload.is_some()
+            || helper.guard.role() != transfer.role
+            || transfer.optional
+            || transfer.source
+                != TransferSource::Payload(helper.access.binding_identity().expect("named access"))
+        {
+            return Err("an abstract payload must travel with its guard and permission");
+        }
+        interface.dependent_transfers = transfers.into();
+        Ok(self)
     }
 
     pub fn with_resource_constructors(mut self, constructors: Vec<ResourceSpec>) -> Self {
@@ -2158,7 +2269,7 @@ impl ProgramFunction {
     pub fn with_ordinary_abstract_families(mut self, mut families: Vec<String>) -> Self {
         families.sort();
         families.dedup();
-        Arc::make_mut(&mut self.contract_interface).ordinary_abstract_families = families;
+        Arc::make_mut(&mut self.contract_interface).ordinary_abstract_families = families.into();
         self
     }
 

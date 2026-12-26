@@ -694,6 +694,7 @@ fn advance_execution_proof_statement(
             }
         };
         let scope_exit_facts = |state: &ExecutionState,
+                                head: &ExecutionState,
                                 iterations: &crate::kernel::IntegerTerm,
                                 exits: &[(ExecutionState, crate::kernel::ExecutionFacts)],
                                 facts: &crate::kernel::ExecutionFacts,
@@ -701,6 +702,7 @@ fn advance_execution_proof_statement(
             scoped_loop_exit_facts(
                 loop_index.expect("selected loop"),
                 state,
+                head,
                 iterations,
                 exits,
                 facts,
@@ -824,7 +826,11 @@ fn advance_execution_proof_statement(
                 );
                 recorded_states.record_read_events(statement_index, &transition.execution_facts);
                 if let Some(result) = &transition.call_result {
-                    recorded_states.record_call_transition_result(statement_index, result.clone());
+                    recorded_states.record_call_transition_result(
+                        statement_index,
+                        result.clone(),
+                        transition.native_step.completion_result().cloned(),
+                    );
                 }
             }
             if matches!(statement, ProgramStatement::Loop { .. }) {

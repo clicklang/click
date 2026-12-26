@@ -47,6 +47,21 @@ impl FunctionParameter {
             _ => None,
         }
     }
+
+    /// The type parameter `T` of a `T*`, `T**` or deeper pointer parameter.
+    pub(super) fn type_parameter_pointed_to(&self) -> Option<&'static str> {
+        let ClickType::Program(InterfaceType::Pointer(pointee)) = self.click_type() else {
+            return None;
+        };
+        let mut pointee = pointee.get();
+        while let InterfaceType::Pointer(next) = pointee {
+            pointee = next.get();
+        }
+        match pointee {
+            InterfaceType::Parameter(element) => Some(element.name()),
+            _ => None,
+        }
+    }
 }
 
 impl AlgebraicFieldType {

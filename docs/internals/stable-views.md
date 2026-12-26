@@ -220,15 +220,23 @@ plain view of it would be, and the composite needs no owner
 value of that width there. A missing fact is refused by name, as an assembly
 from owned pieces is
 (`mdtests/a_local_char_array_lends_its_c_string_view.md`,
-`mdtests/a_local_char_array_view_names_the_fact_its_bytes_lack.md`). Cross-clause conflicts (an owned clause overlapping a
+`mdtests/a_local_char_array_view_names_the_fact_its_bytes_lack.md`). A
+contract that owns memory which a resource among its inputs views, at any
+depth, is refused at entry, as one that also states the `views` itself is: the
+held resource keeps that memory unchanged, so no caller can supply both
+(`admit_declared_entry_resources`,
+`mdtests/a_contract_may_not_own_a_cell_its_resource_views.md`). Cross-clause conflicts (an owned clause overlapping a
 viewed one, or an owned piece inside a viewed frontier) are refused at
 planning as proven overlaps. For a composite lend, the planner checks the
 selected body frontier against the original entry partition, which still
 indexes the owners removed by reservation. The check visits the explicit
 frontier and uses indexed boundary queries. An undecided boundary retains
-its ordinary separation obligation. A view adapter that materializes a head
-from the caller's own pieces carries the partition established by consuming
-those pieces into the borrow.
+its ordinary separation obligation. Where owned clauses split a
+symbolic owner, each remaining piece is lent whole for the views it covers, so
+a view that may reach into the owned part has no piece to come from
+(`mdtests/a_call_owns_and_views_parts_of_one_symbolic_buffer.md`). A view
+adapter that materializes a head from the caller's own pieces carries the
+partition established by consuming those pieces into the borrow.
 
 A declared mutable effect is a consequence of the transferred authority.
 Each effect range is compared with the full checked view frontier; an effect
@@ -239,6 +247,8 @@ be separate from the caller's pre-existing live borrows. The proof uses the
 ranges selected at call entry. The standard-library `memcpy` uses its
 checked destination byte range for this obligation. Its source view still
 participates in the call's resource partition.
+A range the caller's facts prove empty writes no byte, so it owes neither this
+separation nor one from the caller's owners.
 The call projection retains exact owned ranges from finite folded bodies,
 including nested ordinary owners and named children with known fields.
 A matched body contributes exact ranges when the projection selects its
@@ -265,7 +275,11 @@ arms cannot disagree about a protected byte, and the join keeps the cells the
 borrow protects and forgets the others
 ([`a_branch_join_under_a_view_owes_no_separation.md`](https://github.com/clicklang/click/blob/master/mdtests/a_branch_join_under_a_view_owes_no_separation.md)).
 A join with active memory borrows still requires the arms to agree on
-allocation and block state.
+allocation and block state (`SymbolicMemory::declares_same_storage_as`). The
+markers that calls, loops and inner joins leave in the block map, and the heap's
+records of which bytes were written, are not storage: the arms may differ in
+them, and the join merges them
+([`a_branch_join_under_a_view_accepts_a_call_on_one_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/a_branch_join_under_a_view_accepts_a_call_on_one_arm.md)).
 
 Population member exchanges and opening or closing a private body or an
 authority wrapper check each owned memory range in the selected body against
@@ -343,6 +357,48 @@ A head with a `views` of its own (`has_a_view`) whose guard is undecided at the
 call is refused for the same reason: its body stays folded and shows no view. Consuming a composite releases its hold unless
 the call transfers it to a returned head. Recovery restores the owner after
 the last hold for its borrow ends.
+
+An assumed `projects S(...) from input;` uses a named view of a token.
+The interface supplies the one fact hidden by abstraction, coverage of
+these read-only children by this input. `ResourceViewSource::Projection`
+retains its normalized requirement index through substitution and
+interface comparison. The call selects that stable view by index and
+uses the same escaping hold and recovery as for a covered return.
+If an already held composite publishes the selected token, the call
+borrows that composite. Recovery retains its original hold and gives
+the new head a separate hold on the same borrow. Either head can then
+be consumed while the other keeps the backing live.
+A missing view, a transferred hold in its place, an owned child or an
+undecided frontier cannot supply this operation. Body certification
+refuses the extra assumption.
+
+A [Rust getter](../reference/rust.md#returning-a-borrowed-element) can
+forward the projection it obtained from a call. The importer follows
+the MIR return place to one call and retains the input position through
+copies, reborrows and generic instances. Its generated
+`ResourceViewSource::ForwardedProjection` requires a produced composite
+with a live hold at exit. The held view must equal the selected input,
+and the borrow and support occurrence must match the entry binding.
+The checker looks up the unique output and the indexed input directly.
+It cannot use an equal-looking view on another borrow. The caller
+receives a hold on its own selected backing until the returned loan
+ends. No new opaque coverage promise is available to the getter.
+
+A helper can reborrow a projected cell. Its support index selects the
+held composite that published the cell. Expand that head once and lend
+the whole head in a single escrow, including any checked child views the
+helper requests. The caller recovers that same head with its hold and
+the observations it published on entry. The reverse support index
+selects those observations by occurrence. Each keeps its identity and
+memory dependencies. A local assignment may already have invalidated
+an observation of the payload. The checked expansion can still lend
+that payload, but recovery only restores observations present at entry.
+
+When observing a held head, select its published children by the same
+reverse index. A child can name the input view itself. If the caller
+already holds that view, the return omits a duplicate. In this case
+the active binding identifies the original input occurrence. An equal
+view from an unrelated occurrence cannot supply a missing child.
 
 ## Footprints and storage
 
@@ -553,5 +609,5 @@ between compiler-checked borrow legality and Click's functional claims.
 | Loops and branches | `loop_havoc_requires_a_checked_set_disjoint_from_active_borrows`, `loop_back_edge_refuses_a_dropped_share_or_a_regenerated_root`, `abstract_join_rejects_a_borrow_ended_on_only_one_arm` |
 | Suspended workers | `src/kernel/tests/thread_transition_tests.rs` (both join orders, linear completion rights, refusal paths, scoped termination, withheld guarantees, backing lifetime, and four-size recovery scaling) |
 | Evidence | `hostile_transition_payload_is_rechecked`, `transitions_are_bound_to_their_exact_predecessor`, `session_rejects_a_stale_identity_before_reverification` |
-| Scaling | `local_view_work_tracks_the_explicit_delta_not_ambient_local_storage`, the four-size curves in `src/scaling_tests/kernel/borrows/`, `interface_binding_inheritance_visits_only_claimed_bindings`, `loop_head_havoc_work_over_cells_and_symbolic_borrows` |
+| Scaling | `local_view_work_tracks_the_explicit_delta_not_ambient_local_storage`, `lending_the_rest_of_a_symbolic_owner_follows_its_views`, the four-size curves in `src/scaling_tests/kernel/borrows/`, `interface_binding_inheritance_visits_only_claimed_bindings`, `loop_head_havoc_work_over_cells_and_symbolic_borrows` |
 | Model | the `r27_`, `r28_`, `r29_`, and `r30_` tests in `borrow_model_tests.rs` |
