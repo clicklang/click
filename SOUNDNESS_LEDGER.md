@@ -3204,3 +3204,4 @@ generated in resource bodies. Speed not measured.
 - 16:55 (real, 12-26): lane 27 no-Surface-form fix saved (surface-form.patch, pr-surface-form.md) -> USER item 4. 364/365: 326/332 does NOT close them (UB-only pointer forms remain: 2 of 20 false); rows stay open.
 - 16:56 (real, 12-26): #8039 MERGED (master b0a62dfd03, also #8037/#8038 not ours). #8041 opened = free follow-up 2 (5059b8865f), auto-merge; last of the eleven.
 - 16:59 (real, 12-26): row 394 added. C++ front end refuses break/continue/for/range-for/do, so 393 forms limited there.
+- 17:00 (real, 12-26): USER 'yes to all four': #8042 memmove (dc9b74a6d0), #8043 debug-cells/384-crash (bd6f19dcf0), #8044 surface-form (80e6ef52bd) opened, auto-merge; 319 approved incl. 3 losses, after lane 13 merges + rerun.
