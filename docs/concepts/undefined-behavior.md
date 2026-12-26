@@ -152,7 +152,10 @@ A lower bound on an unsigned 64-bit `n` is not used yet; state its exact value.
 Up to three displacements are followed between a pointer and the block, with any
 equalities between them, such as `u == r` and `r == p + 1`
 (`mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md`).
-A use reached only through a longer chain is not refused.
+Each equality must give a pointer alone on one side; which side does not matter
+(`mdtests/a_freed_pointer_is_followed_whichever_way_its_equality_is_written.md`).
+A use reached only through a longer chain, or an equality such as `r - 1 == p`,
+is not refused.
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning. That includes a pointer returned by a call whose contract does not say

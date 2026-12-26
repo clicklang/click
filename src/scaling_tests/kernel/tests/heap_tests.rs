@@ -852,6 +852,10 @@ fn a_freed_pointer_query_through_displacements_ignores_the_chain_and_the_class()
                 Some(freed.clone())
             );
             assert_eq!(
+                memory.deallocated_heap_allocation_equal_to(&near.offset_by_bytes(2), &facts),
+                Some(freed.clone())
+            );
+            assert_eq!(
                 memory.deallocated_heap_allocation_equal_to(&far, &facts),
                 None
             );

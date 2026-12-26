@@ -614,7 +614,7 @@ pub fn logical_pointer_read_cell(value: &Address) -> Option<crate::kernel::Kerne
     ))
 }
 /// How many places are asked for a freed block: a pointer's own, then each one
-/// it was displaced from.
+/// that replacing terms by equal sums gives.
 const FREED_PLACES: usize = 4;
 
 impl EqualityGraph {
@@ -1444,37 +1444,9 @@ impl EqualityGraph {
                 .to_offset_term()?;
             Some(Address::new(AddressBase::ExternalArgument, offset))
         });
-        for start in additive.into_iter().chain(translated) {
-            let mut place = start.clone();
-            let mut displaced: Option<AddressOffset> = None;
-            for _ in 0..FREED_PLACES {
-                let id = state.register_pointer_address(&place);
-                if let Some(base) = state.terms.freed_address(id) {
-                    let offset = match displaced {
-                        Some(by) => AddressOffset::raw_add(base.offset.clone(), by),
-                        None => base.offset.clone(),
-                    };
-                    spellings.push(base.with_offset(offset));
-                    break;
-                }
-                // A sum is its left operand displaced: go on from that operand.
-                if !matches!(place.offset.view(), OffsetView::Add(..)) {
-                    let sum = state.terms.additive_address(id).or_else(|| {
-                        let offset = state.terms.additive_offset(&place.offset, false)?;
-                        Some(place.with_offset(offset))
-                    });
-                    let Some(sum) = sum else { break };
-                    place = sum;
-                }
-                let OffsetView::Add(left, right) = place.offset.view() else {
-                    break;
-                };
-                displaced = Some(match displaced {
-                    Some(outer) => AddressOffset::raw_add(right.clone(), outer),
-                    None => right.clone(),
-                });
-                place = place.with_offset(left.clone());
-            }
+        spellings.extend(additive);
+        for start in std::iter::once(pointer.clone()).chain(translated) {
+            state.push_freed_places(&start, &mut spellings);
             spellings.push(start);
         }
         spellings.extend(coordinate.and_then(|coordinate| {
@@ -3355,6 +3327,51 @@ impl EqualityGraph {
 }
 
 impl EqualityGraphState {
+    /// Add the freed blocks that `pointer` is a displacement from, each with
+    /// that displacement. A place is a sum of terms, one of which may be the
+    /// freed pointer. If none is, each term with a known equal sum is replaced
+    /// by it, so neither the order nor the side an equality was written in
+    /// matters. The work is the size of the sums, for a fixed number of places.
+    fn push_freed_places(&mut self, pointer: &Address, spellings: &mut Vec<Address>) {
+        let mut next = AffineOffset::of(&pointer.offset);
+        for _ in 0..FREED_PLACES {
+            let Some(place) = next.take() else { return };
+            let mut parts = vec![place.clone(), place.clone()];
+            parts[1].constant = 0;
+            parts.extend(place.terms.iter().map(|(atom, coefficient)| {
+                let mut term = AffineOffset::default();
+                term.terms.insert(atom.clone(), *coefficient);
+                term
+            }));
+            let mut replaced = Some(AffineOffset::constant(place.constant));
+            for (index, part) in parts.iter().enumerate() {
+                let Some(offset) = part.to_offset_term() else {
+                    continue;
+                };
+                let id = self.register_pointer_address(&pointer.with_offset(offset.clone()));
+                if let Some(base) = self.terms.freed_address(id).cloned() {
+                    let rest = place
+                        .checked_sub(part)
+                        .and_then(|rest| rest.to_offset_term());
+                    spellings.extend(rest.map(|rest| {
+                        base.with_offset(AddressOffset::raw_add(base.offset.clone(), rest))
+                    }));
+                    return;
+                }
+                let sum = self.terms.additive_offset(&offset, false);
+                let sum = sum.and_then(|sum| AffineOffset::of(&sum));
+                if index == 0 {
+                    next = sum;
+                } else if index > 1 {
+                    replaced =
+                        replaced.and_then(|all| all.checked_add(sum.as_ref().unwrap_or(part)));
+                }
+            }
+            // With no term to replace, go on from a sum equal to the whole.
+            next = replaced.filter(|sum| *sum != place).or(next);
+        }
+    }
+
     fn find(&self, block: &AddressBase) -> (AddressBase, AffineOffset) {
         crate::instrumentation::record_deterministic_work(1);
         self.parent
