@@ -4299,6 +4299,7 @@ impl<'a> AnnotationLowerer<'a> {
             retained_states: None,
             reads_retired_instances: false,
             unfolding_predicates: None,
+            denied: false,
             loop_records: None,
         }
     }
@@ -4369,6 +4370,9 @@ pub(in crate::surface) struct AnnotationLowerer<'a> {
     /// being unfolded, so a recursive one is refused. A composite resource
     /// lowers its condition and facts this way, as its primitive definition.
     unfolding_predicates: Option<UnfoldingPredicates>,
+    /// Whether the clause being lowered denies the part being lowered: an odd
+    /// number of `not`s and `implies` premises enclose it, or a condition does.
+    denied: bool,
     /// What a whole-function walk saw at each loop it lowered, in loop
     /// order, when a later annotation may lower one loop alone
     /// (`LoopAnnotation`).

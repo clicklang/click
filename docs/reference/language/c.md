@@ -314,6 +314,26 @@ refuses. The headers carry no contracts: a call is checked against Click's
 contract for the function's name, whichever declaration the compiler selected,
 and that declaration must be compatible with the library's, as above.
 
+## Generic resources
+
+A Click sidecar can declare `resource buffer<T>(p: T*)` and use it with
+several C pointer types. Write the type argument explicitly at each use.
+For example, `buffer<int32>(p)` expects an `int32*`. In the resource body,
+`sizeof(T)` and `alignof(T)` use the layout of the selected type.
+
+The [optional pointer example](https://github.com/clicklang/click/blob/master/mdtests/c_generic_resources_optional_pointer.md)
+uses null for an empty slot. For a non-null pointer, the resource owns the
+allocation and the value it points to. The slot and the pointee have
+separate permissions. Both versions of insert own the slot through
+`owns *s`.
+
+- An owning insert consumes `buffer<int32>(p)` and produces
+  `buffer<int32>(*s)`. Taking the pointer transfers the resource to the
+  result. Destroying a populated slot frees the allocation.
+- A borrowing insert uses `views buffer<int32>(p)`. The caller retains
+  ownership. Clearing the slot leaves the caller responsible for freeing
+  the allocation. Click rejects [freeing through a view](https://github.com/clicklang/click/blob/master/mdtests/c_generic_resources_borrow_free.md).
+
 ## Program-entry static ownership
 
 A definition of parameterless `main` in the selected C sources is verified
@@ -436,6 +456,10 @@ through two calls to a pointer-taking helper without resetting the state.
   including pointers produced by casts that drop `const`.
 <!-- verified-example: mdtests/c_const_automatic_array.md -->
 <!-- verified-example: mdtests/c_const_automatic_array_cast_write.md -->
+- `const` on a pointed-to struct: `const struct h *h` makes every member of
+  `*h` read-only, including struct members and the elements of array members,
+  but not what a pointer member points to, so `*(h->q) = r` is accepted.
+<!-- verified-example: mdtests/a_struct_is_assigned_through_a_pointer_in_a_const_struct.md -->
 - Fixed-dimensional local arrays of copyable structs with nested positional
   element initializers and integer array-element designators at each dimension;
   omitted fields and elements are zero-filled.

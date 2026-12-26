@@ -8205,9 +8205,11 @@ impl Parser {
                 self.expression_is_constant_lvalue(pointer)
                     || self.expression_pointee_is_constant(pointer)
             }
+            // The aggregate the address points to, not the pointer that
+            // holds the address: `*h->q` is writable in a const `*h`.
             CExpression::AggregateAddress { pointer, .. }
             | CExpression::UnionAddress { pointer, .. } => {
-                self.expression_is_constant_lvalue(pointer)
+                self.expression_pointee_is_constant(pointer)
             }
             CExpression::StatementExpression {
                 aggregate_lvalue: true,
@@ -8220,10 +8222,19 @@ impl Parser {
 
     fn expression_pointee_is_constant(&self, expression: &CExpression) -> bool {
         match expression {
+            // An array member decays to a pointer to its elements, which are
+            // const where the object holding them is.
             CExpression::Field {
-                pointee_constant, ..
+                pointer,
+                field_type,
+                pointee_constant,
+                ..
+            } => {
+                *pointee_constant
+                    || (field_type.array_length().is_some()
+                        && self.expression_pointee_is_constant(pointer))
             }
-            | CExpression::UnionField {
+            CExpression::UnionField {
                 pointee_constant, ..
             } => *pointee_constant,
             CExpression::Assignment {

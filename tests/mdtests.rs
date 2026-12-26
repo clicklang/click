@@ -45,6 +45,16 @@ const QUARANTINED: &[(&str, &str)] = &[];
 /// libraries stay in the gate so it checks both sides of their imports. Run
 /// one with `MDTEST_FILTER=<name>`.
 const NIGHTLY: &[&str] = &[
+    "cpp_generic_slot_optional_pointer.md", // 6.56s focused: transfer, lend and destroy cells
+    "cpp_generic_slot_borrow_delete.md",    // 0.90s focused: reject deletion through a view
+    "cpp_generic_slot_borrow_own.md",       // 1.00s focused: reject ownership from a view
+    "cpp_generic_slot_duplicate.md",        // 0.99s focused: reject duplicate ownership on insert
+    "cpp_generic_slot_two_owners.md",       // 2.71s focused: require a buffer for each destructor
+    "c_generic_resources_optional_pointer.md", // 3.70s focused: transfer and lend an optional buffer
+    "c_generic_resources_borrow_free.md",      // 1.41s focused: reject freeing a viewed allocation
+    "c_generic_resources_borrow_own.md",       // 1.29s focused: reject ownership from a view
+    "c_generic_resources_double_free.md",      // 1.38s focused: reject a second free
+    "c_generic_resources_duplicate.md", // 1.61s focused: reject duplicate ownership on insert
     "ascii_trim.md", // 21s focused: prove the retained interval has two UTF-8 boundaries
     "stable_view_first_borrow_on_loop_exit.md", // 0.8s focused: the first loan is on one break path
     "c_function_type_typedef.md", // 0.86s focused: verify callback dispatch through an alias parameter and a field
@@ -118,6 +128,7 @@ const NIGHTLY: &[&str] = &[
     "cpp_generic_stack_is_a_container.md",
     "a_bounded_symbolic_read_of_an_initialized_local_array_is_initialized.md", // 0.6s
     "a_frame_holds_across_a_write_at_a_64_bit_index.md",                       // 0.7s
+    "a_freed_cell_is_not_dereferenced_through_another_owner_after_a_loop.md",  // 1.2s
     "a_freed_cell_is_not_read_through_another_owner_after_a_loop.md",          // 1.2s
     "a_pointer_saved_before_a_loop_is_not_read_through_the_owner_after_it.md", // 1.0s
     "a_read_back_across_a_store_that_misses_its_cell_is_the_earlier_store.md", // 0.5s
