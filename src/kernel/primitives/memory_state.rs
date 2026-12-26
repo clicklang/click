@@ -13563,6 +13563,7 @@ impl ExecutionState {
         // made.
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
+        self.maybe_freed = from.maybe_freed.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -13608,6 +13609,7 @@ impl ExecutionState {
         // path made (the call's own among them).
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
+        self.maybe_freed = from.maybe_freed.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -13670,6 +13672,11 @@ impl ExecutionState {
             let kept = Arc::new((before.program_point(), kept.clone(), written));
             self.kept_since.insert(id, kept);
         }
+    }
+
+    /// Whether no pointer value held here can be stale.
+    pub(in crate::kernel) fn has_no_stale_pointers(&self) -> bool {
+        self.maybe_freed.is_empty() && self.memory().has_no_stale_pointers()
     }
 
     /// `pointer`, read from a cell that the step its read is named after

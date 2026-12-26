@@ -1440,6 +1440,15 @@ type UncollectedForm = &'static str;
 ///
 /// Work is linear in the expression, which is the declared component; nothing
 /// ambient is scanned.
+pub(super) fn collect_spec_program_reads(root: SpecNode<'_>, reads: &mut BTreeSet<BindingName>) {
+    let _ = walk_spec::<()>(root, WalkBudget::Unmetered, |node| {
+        if let SpecNode::Expression(SpecExpression::ProgramExpression(expression)) = node {
+            collect_program_expression_variables(expression, reads);
+        }
+        Visit::Descend
+    });
+}
+
 fn collect_spec_program_variables(
     root: SpecNode<'_>,
     reads: &mut MeasureReads,

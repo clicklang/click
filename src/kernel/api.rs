@@ -919,6 +919,8 @@ pub struct LoopBackEdges {
     /// The fresh-variable counter after the head was built: identities
     /// below it may belong to the head.
     pub(super) next_kernel_variable: u64,
+    /// The head's overwritten locals some pass leaves freed.
+    pub(super) freed_locals: std::collections::BTreeSet<BindingName>,
 }
 
 /// The loop rule joins these paths with its direct guard-false exit into the
@@ -1195,13 +1197,29 @@ impl LoopPreservationContext {
     /// The states this context's checked body reached when it returned to the
     /// head or left through its exit, for the loop rule. `exits_at_head` says whether some pass
     /// may leave at a false guard and has no exit candidate of its own.
-    pub fn back_edges(&self, states: Vec<ExecutionState>, exits_at_head: bool) -> LoopBackEdges {
+    pub fn back_edges(
+        &self,
+        states: Vec<ExecutionState>,
+        freed_locals: std::collections::BTreeSet<BindingName>,
+        exits_at_head: bool,
+    ) -> LoopBackEdges {
         LoopBackEdges {
             head: self.head.clone(),
             states,
             exits_at_head,
             next_kernel_variable: self.next_kernel_variable,
+            freed_locals,
         }
+    }
+
+    /// The locals the loop always assigns before reading that a pass ending
+    /// in `state` leaves pointing into a freed allocation.
+    pub fn locals_left_freed(
+        &self,
+        state: &ExecutionState,
+        assumptions: &PureFactContext,
+    ) -> Vec<BindingName> {
+        super::loops::locals_left_freed(&self.head, state, assumptions)
     }
 
     /// Why a pass that returns to the head may not: it wrote memory the

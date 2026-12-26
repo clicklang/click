@@ -1443,6 +1443,18 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
         kept_since: Default::default(),
+        maybe_freed: state
+            .maybe_freed
+            .iter()
+            .fold(Default::default(), |mut freed, (block, ())| {
+                freed.insert(
+                    s.pointer(&Address::new(block.clone(), AddressOffset::constant(0)))
+                        .base
+                        .clone(),
+                    (),
+                );
+                freed
+            }),
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),

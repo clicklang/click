@@ -1464,6 +1464,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut seen_final_exits = SeenLoopExits::default();
     let mut seen_early_exits = SeenLoopExits::default();
     let mut back_edge_states = Vec::new();
+    let mut freed_locals = std::collections::BTreeSet::new();
     let mut exits_at_head = false;
     let mut next_kernel_variable = preservation.next_kernel_variable();
 
@@ -1689,6 +1690,10 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             ) {
                 return Err(checked.step_error(reason));
             }
+            freed_locals.extend(
+                preservation
+                    .locals_left_freed(boundary.state(), boundary.prepared_edge().assumptions()),
+            );
             back_edge_states.push(boundary.state().clone());
         }
         exits_at_head |= boundary.as_ref().is_some_and(LoopBoundary::exits_at_head);
@@ -2011,7 +2016,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         return_exits,
         nested_loop_rules,
         exit_points,
-        back_edges: preservation.back_edges(back_edge_states, exits_at_head),
+        back_edges: preservation.back_edges(back_edge_states, freed_locals, exits_at_head),
     })
 }
 
