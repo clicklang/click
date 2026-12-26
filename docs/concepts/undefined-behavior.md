@@ -133,6 +133,17 @@ path has deallocated by the current point: the exact base, or an offset into it.
 Copies count too, so a pointer restored through a byte-representation copy
 is refused in the same way.
 
+A block may also be named from a pointer that lies in it. After
+`consumes allocation(x - 1, 8)`, `x` counts as freed
+(`mdtests/a_pointer_into_the_middle_of_a_freed_block_is_unusable.md`), and so
+it does for `x - n` when the constant bounds known for `n` put `x` inside the
+block
+(`mdtests/a_pointer_a_bounded_distance_into_a_freed_block_is_unusable.md`).
+Bounds that do not decide it leave `x` usable. After
+`consumes allocation(x - 2, 8)`, `x` is the end of the block, and counts as
+freed unless it is known to be in a live object
+(`mdtests/a_pointer_at_the_end_of_a_freed_block_named_from_it_is_unusable.md`).
+
 A known equality ties a pointer to the freed block as well: the result of a
 call whose contract ensures `result == x`, a parameter with `requires r == p`,
 or a pointer equal to a place inside the block. The equality can be learned
@@ -162,8 +173,10 @@ equalities between them, such as `u == r` and `r == p + 1`
 Each equality must give the pointer that is used, or the next one on the way to
 the block, alone on one side; which side does not matter
 (`mdtests/a_freed_pointer_is_followed_whichever_way_its_equality_is_written.md`).
-A use of `r` reached only through a longer chain, or through an equality such as
-`r - 1 == p` or `p == r - 1`, is not refused.
+An equality that gives the block's own start from the pointer, such as
+`p == r - 1`, is followed too, for a constant distance
+(`mdtests/a_pointer_known_to_lie_in_a_freed_block_is_unusable.md`). A use of `r`
+reached only through a longer chain, or through `p == r - n`, is not refused.
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning. That includes a pointer returned by a call whose contract does not say

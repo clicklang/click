@@ -15,6 +15,9 @@ use crate::persistent::{PersistentMap, PersistentSet};
 use std::borrow::Cow;
 use std::sync::Arc;
 
+/// How many places beside freed blocks are kept for one argument.
+const FREED_ARGUMENT_PLACES: usize = 4;
+
 mod class_links;
 mod congruence;
 use class_links::ClassLinks;
@@ -581,6 +584,9 @@ pub(super) struct TermClasses {
     // One freed allocation base per address class; see
     // `EqualityGraph::freed_spellings`.
     freed_addresses: PersistentMap<u64, Address>,
+    // At most `FREED_ARGUMENT_PLACES` places per address class of an argument
+    // that freed blocks are named from; see `Self::retain_freed_argument`.
+    freed_arguments: PersistentMap<u64, Vec<Address>>,
     // One producer-registered additive spelling per index width and address
     // class. A narrow spelling must not discard the wide coordinate whose
     // bounds justify a borrow. Queries never enumerate class members.
@@ -1140,6 +1146,23 @@ impl TermClasses {
 
     pub(super) fn freed_address(&self, id: u64) -> Option<&Address> {
         self.freed_addresses.get(&self.root(id))
+    }
+
+    /// Keep `place` as one place, beside a freed block, of the argument `id`
+    /// that the block is named from. It need not lie in the block.
+    pub(super) fn retain_freed_argument(&mut self, id: u64, place: &Address) {
+        let root = self.root(id);
+        let mut places = self.freed_arguments.get(&root).cloned().unwrap_or_default();
+        if places.len() < FREED_ARGUMENT_PLACES && !places.contains(place) {
+            places.push(place.clone());
+            self.freed_arguments.insert(root, places);
+        }
+    }
+
+    pub(super) fn freed_argument(&self, id: u64) -> &[Address] {
+        self.freed_arguments
+            .get(&self.root(id))
+            .map_or(&[], Vec::as_slice)
     }
 
     fn merge_address_offsets(&mut self, moved: u64, kept: u64, pending: &mut PendingUnions) {
@@ -2920,6 +2943,12 @@ impl TermClasses {
             if let Some(freed) = self.freed_addresses.get(&moved).cloned() {
                 self.freed_addresses.remove(&moved);
                 self.freed_addresses.insert(kept, freed);
+            }
+            if let Some(places) = self.freed_arguments.get(&moved).cloned() {
+                self.freed_arguments.remove(&moved);
+                for place in &places {
+                    self.retain_freed_argument(kept, place);
+                }
             }
             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
                 self.numeric_addresses.remove(&moved);

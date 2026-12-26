@@ -1405,7 +1405,9 @@ impl EqualityGraph {
             let id = state.register_pointer_address(base);
             state.terms.retain_freed_address(id, base);
             // Every external argument shares one block.
-            if base.base != AddressBase::ExternalArgument {
+            if base.base == AddressBase::ExternalArgument {
+                state.file_freed_argument(base);
+            } else {
                 let (root, _) = state.find(&base.base);
                 state.freed_anchors.insert(root, base.clone());
             }
@@ -3392,6 +3394,33 @@ impl EqualityGraph {
 }
 
 impl EqualityGraphState {
+    /// File a freed `base` under the argument its owner names it from as well,
+    /// with that argument's place: `x` for a block at `x - 1` or `x - n`, and
+    /// `y + 1` for a block at `y` known to be `x - 1`.
+    fn file_freed_argument(&mut self, base: &Address) {
+        let known = self.terms.additive_offset(&base.offset, false);
+        for sum in std::iter::once(&base.offset).chain(&known) {
+            // A pointer is written before what is added to it.
+            let mut argument = sum;
+            while let OffsetView::Add(left, _) = argument.view() {
+                argument = left;
+            }
+            let place = if sum == &base.offset {
+                base.with_offset(argument.clone())
+            } else {
+                let distance = AffineOffset::of(argument)
+                    .zip(AffineOffset::of(sum))
+                    .and_then(|(argument, sum)| argument.constant_difference(&sum))
+                    .and_then(|distance| i64::try_from(distance).ok());
+                let Some(distance) = distance else { continue };
+                let distance = AddressOffset::constant(distance);
+                base.with_offset(AddressOffset::raw_add(base.offset.clone(), distance))
+            };
+            let id = self.register_pointer_address(&base.with_offset(argument.clone()));
+            self.terms.retain_freed_argument(id, &place);
+        }
+    }
+
     /// Add the freed blocks that `pointer` is a displacement from, each with
     /// that displacement. A place is a sum of terms, one of which may be the
     /// freed pointer. If none is, each term with a known equal sum is replaced
@@ -3414,13 +3443,19 @@ impl EqualityGraphState {
                     continue;
                 };
                 let id = self.register_pointer_address(&pointer.with_offset(offset.clone()));
-                if let Some(base) = self.terms.freed_address(id).cloned() {
-                    let rest = place
+                let freed = self.terms.freed_address(id);
+                let bases = self.terms.freed_argument(id).iter().chain(freed);
+                let mut bases = bases.cloned().peekable();
+                if bases.peek().is_some()
+                    && let Some(rest) = place
                         .checked_sub(part)
-                        .and_then(|rest| rest.to_offset_term());
-                    spellings.extend(rest.map(|rest| {
-                        base.with_offset(AddressOffset::raw_add(base.offset.clone(), rest))
+                        .and_then(|rest| rest.to_offset_term())
+                {
+                    spellings.extend(bases.map(|base| {
+                        base.with_offset(AddressOffset::raw_add(base.offset.clone(), rest.clone()))
                     }));
+                }
+                if freed.is_some() {
                     return;
                 }
                 let sum = self.terms.additive_offset(&offset, false);

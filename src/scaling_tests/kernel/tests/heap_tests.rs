@@ -3,7 +3,9 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::test_terms::{int32_literal, int32_var, scaled_int32_root, stored};
+use crate::kernel::test_terms::{
+    int32_literal, int32_subtract, int32_var, int32_variable, scale_int32, scaled_int32_root, stored,
+};
 
 #[test]
 fn aliased_read_validity_lookup_ignores_unrelated_facts() {
@@ -854,6 +856,86 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
             "first {first:?}, repeated {repeated:?}"
         );
     }
+}
+
+/// Asks whether the argument that a freed block is named from lies in it, for a
+/// constant and an index distance, as the argument's class, the other frees and
+/// the unrelated bounds grow.
+#[test]
+fn a_freed_block_named_from_an_argument_is_found_beside_any_class_and_frees() {
+    let argument = |offset| Address::new(AddressBase::ExternalArgument, offset);
+    let named = AddressOffset::variable(Variable(987_000));
+    let back = scale_int32(int32_subtract(int32_literal(0), int32_variable(987_001)), 4);
+    let mut samples = Vec::new();
+    for count in [16, 64, 256] {
+        let bounded = |facts: PureFactContext, id| {
+            use crate::kernel::test_terms::root_condition::signed_less_equal;
+            [
+                signed_less_equal(int32_literal(0), int32_variable(id)),
+                signed_less_equal(int32_variable(id), int32_literal(3)),
+            ]
+            .into_iter()
+            .fold(facts, |facts, bound| {
+                facts.assume_proposition(Proposition::condition_is(bound, true))
+            })
+        };
+        for start in [AddressOffset::constant(-4), back.clone()] {
+            let mut facts = bounded(PureFactContext::new(), 987_001);
+            let mut memory = SymbolicMemory::new();
+            let query = argument(named.clone());
+            for other in 0..count {
+                let alias = Address::symbolic(Variable(988_000 + other));
+                facts = bounded(facts, 990_000 + other).assume_proposition(
+                    Proposition::condition_is(
+                        StoredConditionTerm::address_equal(&alias, &query),
+                        true,
+                    ),
+                );
+                let block = Address::new(
+                    AddressBase::Heap(989_000 + other),
+                    AddressOffset::constant(0),
+                );
+                memory = memory
+                    .with_heap_allocation_claim(
+                        block.clone(),
+                        AllocationSize::int32(int32_literal(4)),
+                    )
+                    .expect("a fresh claim")
+                    .free_heap_block(&block, &facts)
+                    .expect("a live block");
+            }
+            memory.retain_freed_allocations(&facts);
+            let freed = argument(AddressOffset::add(named.clone(), start));
+            let memory = memory
+                .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(int32_literal(16)))
+                .expect("a fresh claim")
+                .free_heap_block(&freed, &facts)
+                .expect("a live block");
+            let alias = Address::symbolic(Variable(988_000));
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(
+                    memory.deallocated_heap_allocation_holding(&query, &facts),
+                    Some(freed.clone())
+                );
+                assert_eq!(
+                    memory.deallocated_heap_allocation_equal_to(&alias, &facts),
+                    Some(freed.clone())
+                );
+                assert_eq!(
+                    memory.deallocated_heap_allocation_equal_to(
+                        &alias.offset_by_bytes(28),
+                        &facts
+                    ),
+                    None
+                );
+            });
+            samples.push(work);
+        }
+    }
+    assert!(
+        samples.windows(3).all(|window| window[2] <= window[0] + 24),
+        "{samples:?}"
+    );
 }
 
 /// Asks whether a pointer displaced from a freed block through equalities is
