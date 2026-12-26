@@ -3042,3 +3042,4 @@ generated in resource bodies. Speed not measured.
 - 07:21 (real, 12-26): 375 = #8015 head 4fcf6b0826 (~200 lines): 0/64 false (45 before); 10 of 80 aimed correct lost, all with way round; audits, CI, cJSON pending -> next USER list. #7992 B cJSON 33/33.
 - 07:23 (real, 12-26): 7942 repair = PR #8024 (6256276f6d), auto-merge on. 13 head 7565cb92fc (holes fixed; arena edit temporary). #7992 B cJSON +0.03%.
 - 07:25 (real, 12-26): #7992 B PASS lane 26 (0/2,305 false; 454 gained, 0 lost; 29 failing ones now budget errors) -> READY FOR USER. #8024 open.
+- 07:28 (real, 12-26): 322 head 26496466a7 on 1682ba26c5: rbtree ok, call cost flat; full run started, not final. For lane 20 then: structural_holder/UnheldIndex, protects_only_views_of.
