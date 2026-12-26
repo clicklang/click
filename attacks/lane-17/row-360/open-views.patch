@@ -1,8 +1,8 @@
-From 751a265399b46b9f20dede3f471e9a8f8f02eab8 Mon Sep 17 00:00:00 2001
+From 6325a924281d52b6b1f75e84ecd40add77bc0777 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 14:39:40 +0000
-Subject: [PATCH] Withdraw what an opened resource published until its scope
- closes
+Subject: [PATCH 1/2] Withdraw what an opened resource published until its
+ scope closes
 
 While `with(r)` was open, `r` stayed listed beside its body and kept the
 views it had published. A call could take the body and free or write it, and
@@ -15,22 +15,38 @@ and observing an open resource requires its body to be held.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
 ---
+ docs/reference/tactics/index.md               |  2 +
  ...nside_and_after_the_scope_that_opens_it.md | 23 ++++++++
  ..._can_be_observed_while_its_body_is_held.md | 25 +++++++++
  ...rce_does_not_lend_a_child_its_body_lost.md | 25 +++++++++
  ...ource_does_not_let_a_freed_cell_be_read.md | 23 ++++++++
  ...e_does_not_restate_a_fact_its_body_lost.md | 25 +++++++++
+ ...ource_that_owns_nothing_can_be_observed.md | 18 ++++++
  src/kernel/primitives/resource_algebra.rs     | 50 +++++++++++++++++
- src/kernel/proof/execution.rs                 | 34 ++++++++++--
- .../kernel/population_access/tests.rs         | 54 +++++++++++++++++++
- src/surface/proof/resources.rs                | 18 ++++++-
- 9 files changed, 273 insertions(+), 4 deletions(-)
+ src/kernel/proof/execution.rs                 | 55 ++++++++++++++-----
+ .../kernel/population_access/tests.rs         | 54 ++++++++++++++++++
+ src/surface/proof/resources.rs                | 18 +++++-
+ 11 files changed, 304 insertions(+), 14 deletions(-)
  create mode 100644 mdtests/a_cell_is_read_inside_and_after_the_scope_that_opens_it.md
  create mode 100644 mdtests/an_open_resource_can_be_observed_while_its_body_is_held.md
  create mode 100644 mdtests/an_open_resource_does_not_lend_a_child_its_body_lost.md
  create mode 100644 mdtests/an_open_resource_does_not_let_a_freed_cell_be_read.md
  create mode 100644 mdtests/an_open_resource_does_not_restate_a_fact_its_body_lost.md
+ create mode 100644 mdtests/an_open_resource_that_owns_nothing_can_be_observed.md
 
+diff --git a/docs/reference/tactics/index.md b/docs/reference/tactics/index.md
+index 69aa5b2b1f..d228cde771 100644
+--- a/docs/reference/tactics/index.md
++++ b/docs/reference/tactics/index.md
+@@ -4128,6 +4128,8 @@ children, then `observe(r.child)` to observe an exposed child.
+ - Writing the body's memory, or consuming a child: `unfold` it.
+ - A resource not held, including one held only inside another composite:
+   `observe` the parent first, one layer per step.
++- A resource whose `with` scope is open, after a call took what its body owns:
++  `observe` it before the scope opens or after it closes.
+ 
+ When projecting a composite body, `observe` reports an undecided guard and
+ names the condition to prove or refute. A known-false guard selects an empty
 diff --git a/mdtests/a_cell_is_read_inside_and_after_the_scope_that_opens_it.md b/mdtests/a_cell_is_read_inside_and_after_the_scope_that_opens_it.md
 new file mode 100644
 index 0000000000..9c6646d3a5
@@ -182,11 +198,35 @@ index 0000000000..a880118ff1
 +```expect
 +fail: its body is not held here
 +```
+diff --git a/mdtests/an_open_resource_that_owns_nothing_can_be_observed.md b/mdtests/an_open_resource_that_owns_nothing_can_be_observed.md
+new file mode 100644
+index 0000000000..655c9f381f
+--- /dev/null
++++ b/mdtests/an_open_resource_that_owns_nothing_can_be_observed.md
+@@ -0,0 +1,18 @@
++# An open resource that owns nothing can be observed
++
++`small(3)` holds only a fact, so no call can take its body while its scope is
++open.
++
++```c filename=an_open_resource_that_owns_nothing_can_be_observed.c
++int f(int *s) { int a; a = *s; return a; }
++```
++
++```click
++verifying "an_open_resource_that_owns_nothing_can_be_observed.c";
++resource small(k: int32) { fact k < 5; }
++int32 f(int32* s) { owns *s; owns small(3); } by { step(); with (small(3)) { observe(small(3)); step(); } step_until(function.exit); close(); }
++```
++
++```expect
++pass
++```
 diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
-index 0fc2243cca..461f5046a3 100644
+index 02695a29af..e380879d98 100644
 --- a/src/kernel/primitives/resource_algebra.rs
 +++ b/src/kernel/primitives/resource_algebra.rs
-@@ -4497,6 +4497,56 @@ impl ResourceContext {
+@@ -4540,6 +4540,56 @@ impl ResourceContext {
          self
      }
  
@@ -244,7 +284,7 @@ index 0fc2243cca..461f5046a3 100644
          self.storage
              .index
 diff --git a/src/kernel/proof/execution.rs b/src/kernel/proof/execution.rs
-index c356300a6d..6178fe6501 100644
+index 6827cdc549..3520b604dd 100644
 --- a/src/kernel/proof/execution.rs
 +++ b/src/kernel/proof/execution.rs
 @@ -1527,7 +1527,10 @@ impl CheckedResourceRewrite {
@@ -304,18 +344,39 @@ index c356300a6d..6178fe6501 100644
                  };
                  if !after_state
                      .resources()
-@@ -2953,6 +2976,11 @@ impl CheckedResourceObservation {
-                         .directly_supporting_fact(fact, assumptions)
-                         .is_some()
-                 });
-+        if !body_is_already_exposed && before_state.views_open_member(observed, assumptions) {
+@@ -2943,16 +2966,22 @@ impl CheckedResourceObservation {
+         };
+         let observed_at = after_state.program_point();
+         let described = after_state.description();
+-        let body_is_already_exposed = raw_children.iter().any(ResourceFact::is_own)
+-            && raw_children
+-                .iter()
+-                .filter(|fact| fact.is_own())
+-                .all(|fact| {
+-                    before_state
+-                        .resources()
+-                        .directly_supporting_fact(fact, assumptions)
+-                        .is_some()
+-                });
++        let body_is_held = raw_children
++            .iter()
++            .filter(|fact| fact.is_own())
++            .all(|fact| {
++                before_state
++                    .resources()
++                    .directly_supporting_fact(fact, assumptions)
++                    .is_some()
++            });
++        let body_is_already_exposed = body_is_held && raw_children.iter().any(ResourceFact::is_own);
++        // Its facts were stated of a body a call may since have taken.
++        if !body_is_held && before_state.views_open_member(observed, assumptions) {
 +            return Err(
 +                "the observed resource is open and its body is not held here; observe it after its scope closes",
 +            );
 +        }
-         let borrowed = if before_state.borrow_bindings().is_empty() {
-             None
-         } else {
+         // A borrowing composite is an owned head with a hold on its
+         // source. The binding names that source, not a view of the head.
+         // Children are projections of the head's own occurrence, removed
 diff --git a/src/scaling_tests/kernel/population_access/tests.rs b/src/scaling_tests/kernel/population_access/tests.rs
 index 15dee581b1..2b2f874f36 100644
 --- a/src/scaling_tests/kernel/population_access/tests.rs
@@ -379,10 +440,10 @@ index 15dee581b1..2b2f874f36 100644
 +    );
 +}
 diff --git a/src/surface/proof/resources.rs b/src/surface/proof/resources.rs
-index f219a05f0d..7f5003fb2e 100644
+index c1e57c05d5..8fc5f4eb04 100644
 --- a/src/surface/proof/resources.rs
 +++ b/src/surface/proof/resources.rs
-@@ -2945,10 +2945,16 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
+@@ -2956,10 +2956,16 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
          // Opening exposes the population body but does not consume one of its
          // units. Keeping the folded unit in the context is also essential for
          // certifying execution against the enclosing function contract.
@@ -400,7 +461,7 @@ index f219a05f0d..7f5003fb2e 100644
      } else {
          state
              .resources()
-@@ -4566,6 +4572,16 @@ fn fold_composite_resources_on_outcome_with_facts(
+@@ -4578,6 +4584,16 @@ fn fold_composite_resources_on_outcome_with_facts(
                      &selected,
                      pure_facts.assumptions(),
                  );
@@ -417,6 +478,123 @@ index f219a05f0d..7f5003fb2e 100644
              post_state = Box::new(post_state.with_resource_context(resources));
              if let Resource::Composite { name, arguments } | Resource::Token { name, arguments } =
                  selected.resource()
+-- 
+2.43.0
+
+
+From 032671b50a6516dc80354598342f603b3801c925 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 18:31:34 +0000
+Subject: [PATCH 2/2] Test that an open resource does not lend bytes left
+ unwritten
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...t_unwritten_is_not_lent_by_another_name.md | 42 ++++++++++++++++++
+ ...esource_lends_its_bytes_by_another_name.md | 44 +++++++++++++++++++
+ 2 files changed, 86 insertions(+)
+ create mode 100644 mdtests/a_byte_an_open_resource_left_unwritten_is_not_lent_by_another_name.md
+ create mode 100644 mdtests/an_open_resource_lends_its_bytes_by_another_name.md
+
+diff --git a/mdtests/a_byte_an_open_resource_left_unwritten_is_not_lent_by_another_name.md b/mdtests/a_byte_an_open_resource_left_unwritten_is_not_lent_by_another_name.md
+new file mode 100644
+index 0000000000..774afb6939
+--- /dev/null
++++ b/mdtests/a_byte_an_open_resource_left_unwritten_is_not_lent_by_another_name.md
+@@ -0,0 +1,42 @@
++# A byte left unwritten inside an open resource is lent under another name
++
++`z` is `p`, stated only through two stored pointers. Inside the scope `wipe`
++leaves `p[0..4]` unwritten, and `look` then reads it.
++
++```c filename=t.c
++void wipe(unsigned char *q) { }
++int look(const unsigned char *q) { return q[0]; }
++void fill(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; }
++int f(unsigned char *p, unsigned char **pp, unsigned char **qq, unsigned char *z) {
++    wipe(p);
++    int r = look(z);
++    fill(p);
++    return r;
++}
++```
++
++```click
++resource buf(p: uint8*) { owns p[0..4]; }
++
++verifying "t.c";
++
++void wipe(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
++int32 look(const uint8* q) { views q[0..4]; ensures result == q[0]; }
++void fill(uint8* q) { consumes uninitialized(q[0..4]); produces q[0..4]; }
++int32 f(uint8* p, uint8** pp, uint8** qq, uint8* z) {
++    views pp[0..1];
++    requires qq == pp;
++    requires pp[0] == p;
++    requires z == qq[0];
++    owns buf(p);
++    ensures result == result;
++} by {
++    with(buf(p)) { step(); step(); step(); step(); }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: has not initialized every byte
++```
+diff --git a/mdtests/an_open_resource_lends_its_bytes_by_another_name.md b/mdtests/an_open_resource_lends_its_bytes_by_another_name.md
+new file mode 100644
+index 0000000000..dd8bf0d3eb
+--- /dev/null
++++ b/mdtests/an_open_resource_lends_its_bytes_by_another_name.md
+@@ -0,0 +1,44 @@
++# An open resource lends its bytes under another name
++
++Only `y` is left unwritten. `p[0..4]` still holds what it held, and `look`
++reads it through `z`, which is `p` stated only through two stored pointers.
++
++```c filename=t.c
++void wipe(unsigned char *q) { }
++int look(const unsigned char *q) { return q[0]; }
++void fill(unsigned char *q) { q[0] = 1; q[1] = 1; q[2] = 1; q[3] = 1; }
++int f(unsigned char *p, unsigned char **pp, unsigned char **qq, unsigned char *z,
++      unsigned char *y) {
++    wipe(y);
++    int r = look(z);
++    fill(y);
++    return r;
++}
++```
++
++```click
++resource buf(p: uint8*) { owns p[0..4]; }
++
++verifying "t.c";
++
++void wipe(uint8* q) { consumes q[0..4]; produces uninitialized(q[0..4]); }
++int32 look(const uint8* q) { views q[0..4]; ensures result == q[0]; }
++void fill(uint8* q) { consumes uninitialized(q[0..4]); produces q[0..4]; }
++int32 f(uint8* p, uint8** pp, uint8** qq, uint8* z, uint8* y) {
++    views pp[0..1];
++    requires qq == pp;
++    requires pp[0] == p;
++    requires z == qq[0];
++    owns buf(p);
++    owns y[0..4];
++    ensures result == result;
++} by {
++    with(buf(p)) { step(); step(); step(); step(); }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
 -- 
 2.43.0
 

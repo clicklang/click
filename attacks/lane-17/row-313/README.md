@@ -41,9 +41,9 @@ the related scaling tests have been run on it, not the full checks.
 For master `d2345f4857`, replacing every patch above and
 `../shape-a/prototype.patch`:
 
-1. `series-on-master-d2345f4857.patch`: six commits; tree
-   `d5ae8075df`. Closes rows 313, 346 and 348.
-2. `contains-chain-on-top.patch`: one optional commit on top, tree `feda370d37`.
+1. `series-on-master-d2345f4857.patch`: eight commits; tree
+   `22b712cbae`. Closes rows 313, 346 and 348.
+2. `contains-chain-on-top.patch`: one optional commit on top, tree `ab121b0473`.
    It keeps `contains` claims about a resource that is opened and folded again.
 
 The struct fix is not in it: master has it from #7990. `pr-text.md` has the pull
@@ -51,6 +51,11 @@ request text with the known limits.
 
 `generators/` holds `gen6.py` (swaps in loops, blocks, calls and branches),
 `gen7.py` (children and repeated openings) and `gen8.py` (`gen6` with `contains`).
+`gen10.py` opens one parent two to four times in a row.
 Names with `FALSE` must be refused. Run `python3 gen6.py`, then
 `python3 run.py <click binary> g6 out.tsv 4`. `open-scope/` holds lane 26's
 three lost shapes and their ways round.
+
+`grown-parts/gen.py` writes claims about the `contains` fact a fold gives when a
+resource grew: `BAD` ones leave out a part and must be refused. `guard_1_ok` is
+refused, because no fact is given for a body with a `forall` clause.

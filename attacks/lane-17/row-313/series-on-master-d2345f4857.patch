@@ -1,7 +1,7 @@
 From 3310bf389cf29783b9f5562f0511a9db91fb3eb8 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 06:56:58 +0000
-Subject: [PATCH 1/6] Name the state a separation of a resource with fields
+Subject: [PATCH 1/8] Name the state a separation of a resource with fields
  describes it in
 
 A `separate` or `contains` fact about a resource with fields did not say
@@ -692,7 +692,7 @@ index 106460c9ff..3163c19f84 100644
 From ad8c4468007fa0e251fab8544bf85162ab58a575 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 07:38:40 +0000
-Subject: [PATCH 2/6] Restart a resource's stretch when a with scope closes
+Subject: [PATCH 2/8] Restart a resource's stretch when a with scope closes
  over a write
 
 `with` on a resource without fields leaves it listed in the state beside its
@@ -2295,7 +2295,7 @@ index 96eadd4049..f219a05f0d 100644
 From 8d6a6da8ecdcd9da4e0ce28ac38420df0be19823 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 08:45:03 +0000
-Subject: [PATCH 3/6] Keep a separation of a held list across writes to other
+Subject: [PATCH 3/8] Keep a separation of a held list across writes to other
  cells
 
 A resource keeps the separations it had while it is held folded only if its
@@ -2786,7 +2786,7 @@ index 0000000000..9af07ff7b1
 From f49e49cf08e8e25d43a0fed1e073758d6fddcdb0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 18:38:06 +0000
-Subject: [PATCH 4/6] Read a separation of two owners from the state its claim
+Subject: [PATCH 4/8] Read a separation of two owners from the state its claim
  names
 
 A `separate` claim can describe a resource at an earlier point, such as
@@ -3100,7 +3100,7 @@ index a2709c48c0..cf6e29aede 100644
 From bd730e689f50484a275b9b80b82eb55bead1eacf Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 19:45:12 +0000
-Subject: [PATCH 5/6] Keep a separation when an opened resource gives back the
+Subject: [PATCH 5/8] Keep a separation when an opened resource gives back the
  bytes it exposed
 
 A write made while a resource was open ended its `separate` and `contains`
@@ -4042,7 +4042,7 @@ index f219a05f0d..3c19ab837a 100644
 From 44428e692d6906711318364ec0872fc0562138f0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 22:55:02 +0000
-Subject: [PATCH 6/6] Keep what a resource covers through loops, children and
+Subject: [PATCH 6/8] Keep what a resource covers through loops, children and
  block locals
 
 Opening a resource can rewrite memory into a view the proof reads. That
@@ -5247,6 +5247,469 @@ index 3163c19f84..6ba38584ee 100644
              return Some(ResourceSubject::At {
                  selector,
                  resource: Box::new(synthesize_surface_resource_subject(
+-- 
+2.43.0
+
+
+From 45957eeec3f06e7684365c2a255cf70718f7f8fd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 03:02:05 +0000
+Subject: [PATCH 7/8] Keep what a parent covers when a child is opened again
+ under one name
+
+Opening a child twice in a row keeps the record of the first opening, but
+the parent opened around it was described with the second. When both took
+one name, folding the parent found no record of its child, and a
+separation or containment of the parent was lost. The record now knows
+the later description too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ ...ive_a_swap_when_a_child_is_opened_again.md | 56 +++++++++++++++++++
+ ...es_opening_a_child_again_under_one_name.md | 55 ++++++++++++++++++
+ src/kernel/primitives/opened_extent.rs        | 12 +++-
+ .../kernel/primitives/opened_extent.rs        | 38 +++++++++++++
+ 4 files changed, 159 insertions(+), 2 deletions(-)
+ create mode 100644 mdtests/a_separation_does_not_survive_a_swap_when_a_child_is_opened_again.md
+ create mode 100644 mdtests/a_separation_survives_opening_a_child_again_under_one_name.md
+
+diff --git a/mdtests/a_separation_does_not_survive_a_swap_when_a_child_is_opened_again.md b/mdtests/a_separation_does_not_survive_a_swap_when_a_child_is_opened_again.md
+new file mode 100644
+index 0000000000..5ae5226e6b
+--- /dev/null
++++ b/mdtests/a_separation_does_not_survive_a_swap_when_a_child_is_opened_again.md
+@@ -0,0 +1,56 @@
++# A separation does not survive a swap when a child is opened again
++
++The parent is opened and folded twice in a row, and the child takes the same
++name both times. The second write gives the child `w`'s cells, and `z` can
++point into them.
++
++```c filename=t.c
++struct vec { int *data; int len; int cap; };
++void f(struct vec *m, int *z, int *w) {
++    m->len = 3;
++    m->data = w;
++}
++```
++
++```click
++import click::separation;
++
++resource cells(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..3];
++    fact p->cap == cap;
++}
++
++resource outer(p: struct vec*) {
++    field size: int32;
++    owns inner: cells(p);
++    fact inner.cap == size;
++}
++
++verifying "t.c";
++
++void f(struct vec* m, int32* z, int32* w) {
++    owns l: outer(m);
++    consumes w[0..3];
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++} by {
++    let { inner: c } = unfold(l);
++    unfold(c);
++    step();
++    fold(c);
++    fold(l);
++    let { inner: c } = unfold(l);
++    unfold(c);
++    step();
++    fold(c);
++    fold(l);
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: did not retain a complete proof
++```
+diff --git a/mdtests/a_separation_survives_opening_a_child_again_under_one_name.md b/mdtests/a_separation_survives_opening_a_child_again_under_one_name.md
+new file mode 100644
+index 0000000000..a1dadf8436
+--- /dev/null
++++ b/mdtests/a_separation_survives_opening_a_child_again_under_one_name.md
+@@ -0,0 +1,55 @@
++# A separation survives opening a child again under one name
++
++The parent is opened, written through its child and folded, twice in a row, and
++the child takes the same name both times. Neither write changes what the parent
++covers.
++
++```c filename=t.c
++struct vec { int *data; int len; int cap; };
++void f(struct vec *m, int *z) {
++    m->len = 3;
++    m->len = 1;
++}
++```
++
++```click
++import click::separation;
++
++resource cells(p: struct vec*) {
++    field cap: int32;
++    owns *p;
++    owns p->data[0..3];
++    fact p->cap == cap;
++}
++
++resource outer(p: struct vec*) {
++    field size: int32;
++    owns inner: cells(p);
++    fact inner.cap == size;
++}
++
++verifying "t.c";
++
++void f(struct vec* m, int32* z) {
++    owns l: outer(m);
++    requires separate(l, memory(*z));
++    ensures separate(l, memory(*z));
++} by {
++    let { inner: c } = unfold(l);
++    unfold(c);
++    step();
++    fold(c);
++    fold(l);
++    let { inner: c } = unfold(l);
++    unfold(c);
++    step();
++    fold(c);
++    fold(l);
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/primitives/opened_extent.rs b/src/kernel/primitives/opened_extent.rs
+index c4e63e35e4..f999c24b47 100644
+--- a/src/kernel/primitives/opened_extent.rs
++++ b/src/kernel/primitives/opened_extent.rs
+@@ -11,6 +11,7 @@ use super::{
+     CompositeResourceDefinition, ExecutionState, Proposition, PureFactContext, Resource,
+     ResourceArguments, ResourceFact, StateDescription,
+ };
++use crate::persistent::PersistentSet;
+ use std::sync::Arc;
+ 
+ /// The family and arguments an opening is filed under. This only nominates a
+@@ -22,6 +23,9 @@ pub(super) type OpenedKey = (String, ResourceArguments);
+ pub(in crate::kernel) struct OpenedExtent {
+     /// The opened resource, described in the state it was opened in.
+     pub(super) resource: Resource,
++    /// The same bytes as `resource`, described where they were opened again:
++    /// the body around it can have been exposed with any of these.
++    pub(super) reopened: PersistentSet<Resource>,
+     clauses: Arc<[BodyClause]>,
+     /// Whether a program point can name `resource`. A fact is stated only
+     /// about one that can be written down; the body around an unnamed one
+@@ -53,6 +57,7 @@ impl OpenedExtent {
+         if same {
+             Arc::new(Self {
+                 clauses: self.clauses,
++                reopened: earlier.reopened.with_value(self.resource),
+                 folded: None,
+                 ..(**earlier).clone()
+             })
+@@ -71,9 +76,11 @@ impl OpenedExtent {
+ 
+     /// Whether this record says `outer` covers `inner`.
+     fn relates(&self, outer: &Resource, inner: &Resource) -> bool {
++        let opened =
++            |resource: &Resource| self.resource == *resource || self.reopened.contains(resource);
+         self.folded.as_ref().is_some_and(|folded| {
+-            (folded.within_opened && self.resource == *outer && folded.resource == *inner)
+-                || (folded.covers_opened && folded.resource == *outer && self.resource == *inner)
++            (folded.within_opened && opened(outer) && folded.resource == *inner)
++                || (folded.covers_opened && folded.resource == *outer && opened(inner))
+         })
+     }
+ }
+@@ -178,6 +185,7 @@ impl ExecutionState {
+             OpenedExtent {
+                 resource: described,
+                 clauses,
++                reopened: PersistentSet::default(),
+                 named: true,
+                 folded: None,
+             },
+diff --git a/src/scaling_tests/kernel/primitives/opened_extent.rs b/src/scaling_tests/kernel/primitives/opened_extent.rs
+index 1e26aced04..873f9cdfd2 100644
+--- a/src/scaling_tests/kernel/primitives/opened_extent.rs
++++ b/src/scaling_tests/kernel/primitives/opened_extent.rs
+@@ -111,3 +111,41 @@ fn a_join_forgets_an_opening_only_one_arm_made() {
+         assert!(kept(&joined).is_empty());
+     }
+ }
++
++#[test]
++fn a_resource_opened_again_and_again_is_found_by_any_description() {
++    let _session = crate::kernel::VerificationSession::enter();
++    let facts = PureFactContext::new();
++    // Held at no program point, so every opening after the first is unnamed.
++    let resource = named(9);
++    let key = opened_key(&resource).unwrap();
++    let samples = [16usize, 64, 256].map(|times| {
++        let mut state = holding(3);
++        let mut before = state.clone();
++        for index in 0..=times {
++            state.remember_opened_extent(&before, &resource, &body(2, 4), &[]);
++            let written = write(&state, index as u64);
++            state = written.clone();
++            state.extents_kept_since_opened(&written, &resource, &body(2, 4), &[], &facts);
++            before = state.clone();
++        }
++        let record = state.opened_extent(&key).unwrap();
++        assert_eq!(record.reopened.len(), times);
++        let folded = &record.folded.as_ref().unwrap().resource;
++        assert!(record.relates(&record.resource, folded));
++        record
++            .reopened
++            .iter()
++            .map(|earlier| {
++                assert!(record.relates(earlier, folded) && record.relates(folded, earlier));
++                record.reopened.lookup_comparisons(earlier)
++            })
++            .max()
++            .unwrap()
++    });
++    // One ordered lookup: at most two levels more per doubling.
++    assert!(
++        samples.windows(2).all(|pair| pair[1] <= pair[0] + 4),
++        "{samples:?}"
++    );
++}
+-- 
+2.43.0
+
+
+From 682d702d6b5bfd0182c3500eb01a734abe2cdaf2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 04:47:55 +0000
+Subject: [PATCH 8/8] Say what a resource that grew is covered by
+
+A separation proved about a vector before it grew says nothing about it
+afterwards, and nothing tied the grown vector to the parts it was folded
+from. A fold whose body does not lie within what the opening exposed now
+says that the parts contain the resource, so `separate_star` and
+`separate_restrict` can build the new claim. The fold holds the parts
+already: this adds one fact and reads nothing else.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ docs/reference/program-points.md              |  9 ++-
+ ...not_separate_from_what_a_part_may_reach.md | 57 ++++++++++++++++++
+ ...resource_is_separate_when_its_parts_are.md | 59 +++++++++++++++++++
+ src/kernel/primitives/opened_extent.rs        | 14 +++++
+ .../kernel/primitives/opened_extent.rs        |  3 +-
+ 5 files changed, 139 insertions(+), 3 deletions(-)
+ create mode 100644 mdtests/a_grown_resource_is_not_separate_from_what_a_part_may_reach.md
+ create mode 100644 mdtests/a_grown_resource_is_separate_when_its_parts_are.md
+
+diff --git a/docs/reference/program-points.md b/docs/reference/program-points.md
+index 1148a2bf9f..c697b6414d 100644
+--- a/docs/reference/program-points.md
++++ b/docs/reference/program-points.md
+@@ -75,8 +75,13 @@ opened inside its parent
+ (`mdtests/a_separation_survives_opening_a_named_child.md`).
+ The fold then adds `contains(...)` facts between the resource before and the
+ resource now. A `separate(...)` fact needs only that the new body lies within
+-the old one. A resource whose body has a witness, is chosen by `match` in a
+-resource without fields, or belongs to an authorized family is not compared.
++the old one. When it does not, as when a vector grows, the fold says
++`contains(part * part, resource)` of the parts it was folded from, and
++`separate_star` and `separate_restrict` build the claim from theirs
++(`mdtests/a_grown_resource_is_separate_when_its_parts_are.md`). That fact is
++not given when a named child was folded into it. A resource whose body has a
++witness, is chosen by `match` in a resource without fields, or belongs to an
++authorized family is not compared.
+ 
+ The plain spelling stops proving it when:
+ 
+diff --git a/mdtests/a_grown_resource_is_not_separate_from_what_a_part_may_reach.md b/mdtests/a_grown_resource_is_not_separate_from_what_a_part_may_reach.md
+new file mode 100644
+index 0000000000..93bc7aea38
+--- /dev/null
++++ b/mdtests/a_grown_resource_is_not_separate_from_what_a_part_may_reach.md
+@@ -0,0 +1,57 @@
++# A grown resource is not separate from what a new part may reach
++
++The vector takes in `d[0]`, which `y` can point to. The fold says that its parts
++contain it, but nothing separates the new part from `*y`.
++
++```c filename=t.c
++void f(int *n, int *d, int *y) {
++    *n = 1;
++}
++```
++
++```click
++import click::separation;
++
++resource vec(n: int32*, d: int32*) {
++    field tag: int32;
++    owns *n;
++    owns d[0..*n];
++    fact 0 <= *n;
++    fact *n <= 1;
++}
++
++verifying "t.c";
++
++void f(int32* n, int32* d, int32* y) {
++    owns v: vec(n, d);
++    consumes d[0..1];
++    requires *n == 0;
++    requires separate(v, memory(*y));
++    requires separate(memory(*n), memory(*y));
++    ensures separate(v, memory(*y));
++} by {
++    unfold(v);
++    step();
++    fold(v);
++    have contains(memory(*n) * memory(d[0..*n]), v) by { close(); }
++    have separate(memory(*n) * memory(d[0..*n]), memory(*y)) by {
++        apply(separation::separate_star(memory(*n), memory(d[0..*n]), memory(*y)));
++        close();
++    }
++    have separate(v, memory(*y)) by {
++        have contains(memory(*y), memory(*y)) by {
++            apply(separation::contains_refl(memory(*y)));
++            close();
++        }
++        apply(separation::separate_restrict(
++            memory(*n) * memory(d[0..*n]), memory(*y), v, memory(*y)));
++        close();
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++fail: `separate(memory(d[0..*n]), memory(y[0..1]))`
++```
+diff --git a/mdtests/a_grown_resource_is_separate_when_its_parts_are.md b/mdtests/a_grown_resource_is_separate_when_its_parts_are.md
+new file mode 100644
+index 0000000000..ec65ee3d99
+--- /dev/null
++++ b/mdtests/a_grown_resource_is_separate_when_its_parts_are.md
+@@ -0,0 +1,59 @@
++# A grown resource is separate from what all its parts are separate from
++
++The vector takes in `d[0]`, so what was proved about it before says nothing
++about it now. The fold says that its parts contain it, and the claim follows
++from a separation of each part.
++
++```c filename=t.c
++void f(int *n, int *d, int *y) {
++    *n = 1;
++}
++```
++
++```click
++import click::separation;
++
++resource vec(n: int32*, d: int32*) {
++    field tag: int32;
++    owns *n;
++    owns d[0..*n];
++    fact 0 <= *n;
++    fact *n <= 1;
++}
++
++verifying "t.c";
++
++void f(int32* n, int32* d, int32* y) {
++    owns v: vec(n, d);
++    consumes d[0..1];
++    requires *n == 0;
++    requires separate(v, memory(*y));
++    requires separate(memory(*n), memory(*y));
++    requires separate(memory(d[0..1]), memory(*y));
++    ensures separate(v, memory(*y));
++} by {
++    unfold(v);
++    step();
++    fold(v);
++    have contains(memory(*n) * memory(d[0..*n]), v) by { close(); }
++    have separate(memory(*n) * memory(d[0..*n]), memory(*y)) by {
++        apply(separation::separate_star(memory(*n), memory(d[0..*n]), memory(*y)));
++        close();
++    }
++    have separate(v, memory(*y)) by {
++        have contains(memory(*y), memory(*y)) by {
++            apply(separation::contains_refl(memory(*y)));
++            close();
++        }
++        apply(separation::separate_restrict(
++            memory(*n) * memory(d[0..*n]), memory(*y), v, memory(*y)));
++        close();
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/src/kernel/primitives/opened_extent.rs b/src/kernel/primitives/opened_extent.rs
+index f999c24b47..7b418a8909 100644
+--- a/src/kernel/primitives/opened_extent.rs
++++ b/src/kernel/primitives/opened_extent.rs
+@@ -228,6 +228,20 @@ impl ExecutionState {
+         if opened.named && covers_opened {
+             kept.push(contains(&folded, &opened.resource));
+         }
++        // What the body gained is not in the old resource, so a fact about the
++        // new one needs its parts. An instance folded into it has no name now.
++        let named_parts = clauses
++            .iter()
++            .all(|(_, part)| !matches!(part, Resource::Instance(_)));
++        if !within_opened
++            && named_parts
++            && let Some(parts) = clauses
++                .iter()
++                .map(|(_, part)| part.clone())
++                .reduce(Resource::star)
++        {
++            kept.push(contains(&parts, &folded));
++        }
+         self.put_opened_extent(
+             key,
+             Arc::new(OpenedExtent {
+diff --git a/src/scaling_tests/kernel/primitives/opened_extent.rs b/src/scaling_tests/kernel/primitives/opened_extent.rs
+index 873f9cdfd2..bb31253907 100644
+--- a/src/scaling_tests/kernel/primitives/opened_extent.rs
++++ b/src/scaling_tests/kernel/primitives/opened_extent.rs
+@@ -88,7 +88,8 @@ fn comparing_an_opened_body_costs_the_body_alone() {
+ #[test]
+ fn a_grown_or_shrunk_body_is_contained_one_way_only() {
+     let _session = crate::kernel::VerificationSession::enter();
+-    assert_eq!(open_and_fold(4, 4, (4, 5)).2, 1);
++    // A grown one is also contained in its parts.
++    assert_eq!(open_and_fold(4, 4, (4, 5)).2, 2);
+     assert_eq!(open_and_fold(4, 4, (5, 4)).2, 1);
+ }
+ 
 -- 
 2.43.0
 

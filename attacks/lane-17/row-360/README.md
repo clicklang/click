@@ -4,7 +4,8 @@ While `with(r)` is open, `r` stays listed beside its body and kept its read
 views after a call took the body. `observe(r)` there also restated the body's
 facts.
 
-- `open-views.patch`: the fix, one commit on top of `row-313/instance-moments.patch`.
+- `open-views.patch`: the fix, two commits on top of the row 313 series, with or
+  without its `contains` patch.
 - `false/`: every program verifies without the fix and is refused with it.
   `u` reads freed memory and `o1` proves 1 for a function that returns 2. Both
   have every body verified. `F1`, `F2` and `F8_uninit` are lane 2's.

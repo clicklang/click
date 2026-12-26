@@ -1,4 +1,4 @@
-From 520d9f886328a7ce5f534a9f2dfaa16dd6a55c02 Mon Sep 17 00:00:00 2001
+From 974628f2362e8bd132fd0467b329255b92f25852 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 23:27:59 +0000
 Subject: [PATCH] Close a containment by following the contains facts a fold
@@ -18,7 +18,7 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
 ---
  build_support/proof_search_edges.tsv          |  3 +
  build_support/proof_search_targets.txt        |  1 +
- docs/reference/program-points.md              |  4 +-
+ docs/reference/program-points.md              |  9 ++-
  ...oes_not_survive_a_swap_after_an_opening.md | 47 ++++++++++++
  ...rvives_a_scope_that_writes_another_cell.md | 19 +++++
  ...ntainment_survives_an_opening_in_a_loop.md | 56 ++++++++++++++
@@ -27,7 +27,7 @@ Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
  .../kernel/search/contains_chain.rs           | 63 +++++++++++++++
  src/surface/proof/smart_closures/search.rs    | 76 +++++++++++++++++++
  src/surface/tests/expansion_tests.rs          | 39 ++++++++++
- 11 files changed, 377 insertions(+), 1 deletion(-)
+ 11 files changed, 380 insertions(+), 3 deletions(-)
  create mode 100644 mdtests/a_containment_does_not_survive_a_swap_after_an_opening.md
  create mode 100644 mdtests/a_containment_survives_a_scope_that_writes_another_cell.md
  create mode 100644 mdtests/a_containment_survives_an_opening_in_a_loop.md
@@ -67,20 +67,25 @@ index 330a280dd4..12d2e56560 100644
  try_resource_descriptor_rewrite_closure
  recorded_entry_separation_sources
 diff --git a/docs/reference/program-points.md b/docs/reference/program-points.md
-index 1148a2bf9f..ac6a2f0dee 100644
+index c697b6414d..d0aae32778 100644
 --- a/docs/reference/program-points.md
 +++ b/docs/reference/program-points.md
-@@ -75,7 +75,9 @@ opened inside its parent
- (`mdtests/a_separation_survives_opening_a_named_child.md`).
- The fold then adds `contains(...)` facts between the resource before and the
- resource now. A `separate(...)` fact needs only that the new body lies within
--the old one. A resource whose body has a witness, is chosen by `match` in a
-+the old one. `close()` follows a chain of assumed `contains` facts from a
-+resource, reading at most 64 of them; `contains_trans` in `library/separation.click`
-+is the written form (`mdtests/a_containment_survives_an_opening_in_a_loop.md`). A resource whose body has a witness, is chosen by `match` in a
- resource without fields, or belongs to an authorized family is not compared.
+@@ -79,9 +79,12 @@ the old one. When it does not, as when a vector grows, the fold says
+ `contains(part * part, resource)` of the parts it was folded from, and
+ `separate_star` and `separate_restrict` build the claim from theirs
+ (`mdtests/a_grown_resource_is_separate_when_its_parts_are.md`). That fact is
+-not given when a named child was folded into it. A resource whose body has a
+-witness, is chosen by `match` in a resource without fields, or belongs to an
+-authorized family is not compared.
++not given when a named child was folded into it. `close()`
++follows a chain of assumed `contains` facts from a resource, reading at most 64
++of them; `contains_trans` in `library/separation.click` is the written form
++(`mdtests/a_containment_survives_an_opening_in_a_loop.md`). A resource whose
++body has a witness, is chosen by `match` in a resource without fields, or
++belongs to an authorized family is not compared.
  
  The plain spelling stops proving it when:
+ 
 diff --git a/mdtests/a_containment_does_not_survive_a_swap_after_an_opening.md b/mdtests/a_containment_does_not_survive_a_swap_after_an_opening.md
 new file mode 100644
 index 0000000000..908734d3ee
