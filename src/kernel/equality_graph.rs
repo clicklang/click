@@ -92,7 +92,6 @@ mod uint64_tests;
 mod wide_pointer_tests;
 mod wide_sources;
 pub(in crate::kernel) use evidence::offset_evidence_pair;
-pub(in crate::kernel) use inputs::InputKey;
 pub use inputs::ReadEqualityCheckpoint;
 pub(crate) use inputs::ReadEqualityDelta;
 pub(in crate::kernel) use wide_sources::{NumericAddressConnectivity, NumericAddressOwners};
