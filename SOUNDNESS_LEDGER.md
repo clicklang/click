@@ -3393,3 +3393,4 @@ generated in resource bodies. Speed not measured.
 - 23:14 (real, 12-26): six rows COMBINATION 1773fbcd38 (claude/soundness-12-six-rows, +141 on e2967ffaa6): branch shape + pointer exchange back; still lost: branch shape with FIELD resource (way round), pointer moved to owned cell and back in next with. Gate running, then merge master + contains change.
 - 23:23 (real, 12-26): six rows 73217c01 cJSON 33/33. 383 fdd31047 verdict ~23:38.
 - 23:26 (real, 12-26): 391 78c19a59d0 gate PASS, audits same, cost +0.5% max; new head (slot fix) coming: 0 false of 120 var-distance, 4/51 true lost (x+n==b+2*n); 17 newly refused (block end). Then page.
+- 23:29 (real, 12-26): lane 19: baseline on 3d72187aa0 best yet (rbtree -6.7%, C++ -13.3%, examples -12.6% vs before #8046); 372 CLEAN: 0 of 290 items +1%; worst made-up shape +77% (told user). Lane 19 -> 360, 383.
