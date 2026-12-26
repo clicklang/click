@@ -3023,3 +3023,4 @@ generated in resource bodies. Speed not measured.
 - 05:37 (real, 12-26): READY cJSON expansion 693d00ee07 (+242/-22, one .click; proof edit -> user). leaks cJSON work +0.001%. expand defects 1+2 -> lane 21.
 - 05:41 (real, 12-26): 13 11fed4c59d UNSOUND after merge (loop pass with C branch unwrites p[0]); arena_write over budget; new head coming, 20/23/26 hold. 322 rbtree culprit 74359566f7 (region_writing_read).
 - 05:45 (real, 12-26): leaks READY d08a22de6c (gate ok on master 724b83d924). 370 back to 75d92777fc source; 995a117a36 withdrawn (broke parse_buffer mdtest). #7710 on top is still +1,797/-281; 25 false tests accepted without it, one 'result==7' for return 1.
+- 05:45 (real, 12-26): ASKED USER (05:45): five = leaks d08a22de6c, 7942 repair 3a8c09e635 (if audits+speed pass), memcpy 78de321289, cJSON 693d00ee07, slow tests+clippy. 350 head f459de5085 gate/audits ok; lanes 26,1 next; idiom prototype building. #7992 B = ed6efe520 local.
