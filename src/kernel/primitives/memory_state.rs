@@ -5597,6 +5597,12 @@ impl SymbolicMemory {
         self.with_uninitialized_object(pointer, size)
     }
 
+    /// How many bytes a call lost at `pointer`, where that many is known.
+    pub(in crate::kernel) fn bytes_dropped_at(&self, pointer: &Address) -> Option<u32> {
+        let dropped = self.heap.dropped_objects.get(pointer)?;
+        dropped.range.is_none().then_some(dropped.size)
+    }
+
     /// What was dropped at `pointer` was written again.
     pub(in crate::kernel) fn without_dropped_object(mut self, pointer: &Address) -> Self {
         std::sync::Arc::make_mut(&mut self.heap)
@@ -7795,6 +7801,9 @@ impl SymbolicMemory {
                     .initialized
                     .record(destination, *bytes);
             }
+            Some(CallInitialization::Rewritten(object)) => {
+                self = self.without_dropped_object(object);
+            }
             Some(CallInitialization::Forget(spans)) => {
                 for (start, bytes) in spans {
                     self.forget_initialized_bytes(start, *bytes);
@@ -9377,13 +9386,7 @@ impl SymbolicMemory {
         if !self.heap.uninitialized_objects.is_empty()
             && self.declares_whole_value(&pointer, value.program_type())
         {
-            let written: Vec<_> = self
-                .unwritten_objects_in_block(&pointer.base)
-                .map(|(object, _)| object.clone())
-                .collect();
-            for object in &written {
-                self = self.without_uninitialized_object(object);
-            }
+            self = self.without_unwritten_objects_in_block(&pointer.base);
         }
         if let Some(class) = effective_type
             && matches!(pointer.base, AddressBase::Heap(_))
@@ -11012,6 +11015,41 @@ impl SymbolicMemory {
                 .blocks
                 .get(&start.base)
                 .is_some_and(|block| block.declared_scalar_type == Some(ty))
+    }
+
+    fn without_unwritten_objects_in_block(mut self, block: &AddressBase) -> Self {
+        let written: Vec<_> = self
+            .unwritten_objects_in_block(block)
+            .map(|(object, _)| object.clone())
+            .collect();
+        for object in &written {
+            self = self.without_uninitialized_object(object);
+        }
+        self
+    }
+
+    /// Records that a call wrote `range`, at `start`, when it is all of a
+    /// block declared for one value of a type of unknown size.
+    pub(in crate::kernel) fn with_whole_value_written(
+        self,
+        start: &Address,
+        range: &MemoryRange,
+    ) -> Self {
+        let declared = self.blocks.get(&start.base);
+        match declared.and_then(|block| block.declared_scalar_type) {
+            Some(ty @ ProgramType::Parameter(parameter))
+                if self.declares_whole_value(start, ty)
+                    && *range
+                        == MemoryRange::of_access(
+                            start,
+                            crate::kernel::AccessExtent::of_type(ty),
+                        ) =>
+            {
+                self.without_unwritten_objects_in_block(&start.base)
+                    .with_initialized_object(start, parameter.cell_width())
+            }
+            _ => self,
+        }
     }
 
     /// Whether `at` is in a block declared for one value of a type of unknown

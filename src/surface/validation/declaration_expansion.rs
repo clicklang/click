@@ -1236,7 +1236,7 @@ fn expand_declarations(
             resource_definitions.begin_declaration();
             resource_definitions.constructors.enter_declaration(
                 declaration_parameter_types(definition.parameters()),
-                &NO_TYPE_BOUNDS,
+                file.bounds.resource_scope(definition.name()),
             );
             expand_declared_resource_definition(definition, &resource_definitions)
         })

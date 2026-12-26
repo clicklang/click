@@ -1196,6 +1196,21 @@ bytes no store changed since the resource stated its value is that value,
 whether the read is the C body's (`out = node->value`) or a `fold`'s
 (`fact p->value == value` at a later point).
 
+The [optional pointer example](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_slot_optional_pointer.md)
+uses one `buffer<T>` for two class templates. For a non-null `Cell<T>* p`,
+the buffer owns `allocation(p, sizeof(Cell<T>))` and `*p`. For null it
+owns nothing.
+
+- `Owner<T>::insert` consumes the buffer and produces it at the stored
+  pointer. `take` returns the buffer with the pointer and clears the slot.
+  Transferring a cell this way leaves two destructors to run. Only the
+  destination deletes the cell. [Giving both owners the same pointer](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_slot_two_owners.md)
+  leaves one destructor without its required buffer.
+- `Loan<T>::insert` and `take` use `views`. The destructor can clear the
+  slot but [cannot delete the cell](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_slot_borrow_delete.md).
+  In `fresh`, the caller proves the value survives destruction of the
+  borrowing slot and then deletes its own cell.
+
 The exporter keeps the body the same at every type argument. It refuses a
 listed template, or a template its generic bodies use at abstract arguments,
 `Node<T>`, that has an explicit or partial specialization, or an explicitly

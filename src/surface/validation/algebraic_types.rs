@@ -1275,6 +1275,7 @@ pub(super) fn validate_algebraic_type_uses(
         })?;
     }
     for definition in local.resource_definitions() {
+        let type_bounds = local.bounds.resource_scope(definition.name());
         let Some(body) = definition.composite_body() else {
             continue;
         };
@@ -1292,7 +1293,7 @@ pub(super) fn validate_algebraic_type_uses(
                 AlgebraicValidator {
                     catalog,
                     datatypes,
-                    type_bounds: &no_bounds,
+                    type_bounds,
                     click_functions,
                     predicates: predicate_types,
                     definitions: &definitions,
@@ -1304,7 +1305,7 @@ pub(super) fn validate_algebraic_type_uses(
                 AlgebraicValidator {
                     catalog,
                     datatypes,
-                    type_bounds: &no_bounds,
+                    type_bounds,
                     click_functions,
                     predicates: predicate_types,
                     definitions: &definitions,

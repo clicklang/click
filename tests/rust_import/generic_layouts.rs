@@ -185,7 +185,7 @@ fn borrow::{signature} {{ {size} ensures 0 == 0; }} by {{
 "
         );
         fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
-        ProgramVerificationSession::new_program_prepared(&sidecar, &p.prepared().unwrap())
+        ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap())
             .map(|_| ())
             .map_err(|error| format!("{error:?} {error}"))
     };
@@ -195,7 +195,7 @@ fn borrow::put<T>(p: &mut Option<T>, y: Option<T>) { owns *p; ensures *p == y; }
 fn borrow::look<T>(p: &Option<T>) { views *p; ensures 0 == 0; }
 fn borrow::lend<T>(a: Option<T>, y: Option<T>) { ensures 0 == 0; }
 ";
-    ProgramVerificationSession::new_program_prepared(lend, &p.prepared().unwrap()).unwrap();
+    ProgramVerificationSession::new_program_prepared(lend, p.prepared().unwrap()).unwrap();
     let two = "requires sizeof(Option<T>) == 2;";
     let past = "viewable((p as (uint8 *))[2..3])";
     for (signature, old, entry) in [
@@ -256,6 +256,95 @@ fn borrow::lend<T>(a: Option<T>, m: u64) {{
                 "{size} {end}: {error}"
             );
         }
+    }
+}
+
+/// A store through a pointer fills the whole value of unknown size that a
+/// clause left unwritten, and so does a call that hands a local back written.
+/// A store on one path, a store elsewhere, and bytes taken later do not.
+#[test]
+fn a_whole_store_fills_an_unwritten_rust_value_of_unknown_size() {
+    let source = "pub fn put<T: Copy>(p: &mut Option<T>, y: Option<T>) { *p = y; }
+pub fn plain<T: Copy>(p: &mut T, y: T) { *p = y; }
+pub fn both<T: Copy>(p: &mut Option<T>, y: Option<T>, b: bool) { if b { *p = y; } else { *p = None; } }
+pub fn one<T: Copy>(p: &mut Option<T>, y: Option<T>, b: bool) { if b { *p = y; } }
+pub fn other<T: Copy>(p: &mut Option<T>, q: &mut Option<T>, y: Option<T>) { *q = y; }
+pub fn take<T: Copy>(p: &mut Option<T>) {}
+pub fn taken<T: Copy>(p: &mut Option<T>, y: Option<T>) { *p = y; take(p); }
+pub fn again<T: Copy>(p: &mut Option<T>, y: Option<T>) { *p = y; take(p); *p = y; }
+pub fn look<T: Copy>(p: &Option<T>) {}
+pub fn refilled<T: Copy>(mut a: Option<T>, y: Option<T>) { take(&mut a); put(&mut a, y); look(&a); }
+pub fn emptied<T: Copy>(mut a: Option<T>, y: Option<T>) { put(&mut a, y); take(&mut a); look(&a); }";
+    let names = [
+        "put", "plain", "both", "one", "other", "take", "taken", "again", "look", "refilled",
+        "emptied",
+    ];
+    let p = project(source, &names.map(|root| format!("borrow::{root}")));
+    let prepared = p.prepared().unwrap();
+    let fills = "consumes uninitialized(*p); produces *p;";
+    let option = "p: &mut Option<T>, y: Option<T>";
+    let verify = |contract: &str, taking: &str| {
+        let sidecar = format!(
+            "verifying \"borrow.rs\";
+
+fn borrow::take<T>(p: &mut Option<T>) {{ {taking} }}
+fn borrow::look<T>(p: &Option<T>) {{ views *p; ensures 0 == 0; }}
+fn borrow::put<T>({option}) {{ {fills} }}
+{contract}
+"
+        );
+        let line = sidecar[..sidecar.find(contract).unwrap()].lines().count() + 1;
+        let column = contract.find(" { ").unwrap() + 4;
+        fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
+        click::surface::verify_sources_at(
+            &sidecar,
+            &click::surface::ProgramInputs::program(&prepared),
+            line,
+            column,
+        )
+        .map(|_| ())
+        .map_err(|error| format!("{error:?} {error}"))
+    };
+    let whole = "consumes *p; produces uninitialized(*p);";
+    let bytes = "consumes (p as (uint8 *))[0..sizeof(Option<T>)];
+        produces uninitialized((p as (uint8 *))[0..sizeof(Option<T>)]);";
+    for contract in [
+        format!("fn borrow::plain<T>(p: &mut T, y: T) {{ {fills} }}"),
+        format!("fn borrow::both<T>({option}, b: bool) {{ {fills} }}"),
+        format!("fn borrow::again<T>({option}) {{ {fills} }}"),
+        "fn borrow::refilled<T>(a: Option<T>, y: Option<T>) { ensures 0 == 0; }".to_string(),
+    ] {
+        verify(&contract, whole).unwrap_or_else(|error| panic!("{contract}: {error}"));
+    }
+    for (contract, taking) in [
+        (
+            format!("fn borrow::one<T>({option}, b: bool) {{ {fills} }}"),
+            whole,
+        ),
+        (
+            format!(
+                "fn borrow::other<T>(p: &mut Option<T>, q: &mut Option<T>, y: Option<T>) {{ {fills} owns *q; }}"
+            ),
+            whole,
+        ),
+        (
+            format!("fn borrow::taken<T>({option}) {{ {fills} }}"),
+            whole,
+        ),
+        (
+            format!("fn borrow::taken<T>({option}) {{ {fills} }}"),
+            bytes,
+        ),
+        (
+            "fn borrow::emptied<T>(a: Option<T>, y: Option<T>) { ensures 0 == 0; }".to_string(),
+            whole,
+        ),
+    ] {
+        let error = verify(&contract, taking).unwrap_err();
+        assert!(
+            error.contains("unwritten") || error.contains("initialized"),
+            "{contract}: {error}"
+        );
     }
 }
 
