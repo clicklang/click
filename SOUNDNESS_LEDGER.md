@@ -3384,3 +3384,4 @@ generated in resource bodies. Speed not measured.
 - 23:02 (real, 12-26): row 399 (lanes 3+20). 391 head 78c19a59d0 lane 20: 0 of 925 true lost, distance map holds; open kinds: constant+variable step, two variable distances. Total 397 confirmed, 343 fixed.
 - 23:03 (real, 12-26): 399: returning/storing a freed pointer is NOT a use (documented rule, undefined-behavior.md); only the comparison form is the hole; corrected to user.
 - 23:03 (real, 12-26): 383 FULL READY fdd3104758 (gate OK), waits for lane 26 (begin/end acceptance) + lane 1 cJSON, then ASK USER; 6 mdtests change; loses 75/1,833 (null-or-held; way round). shared_log.click fails on plain master too: lane 21 bisects.
+- 23:04 (real, 12-26): 360 stands alone on 3d72187aa0: +109/-14, 0/20 false, 16/16 true; gate+sets first on lane 17's machine; STANDING APPROVAL if no loss.
