@@ -36,6 +36,12 @@ pub struct Span {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Type {
+    /// Opaque by-value handle borrowing an element range. The library
+    /// defines its logical observations and permissions.
+    Borrowed {
+        constructor: String,
+        element: Box<Type>,
+    },
     // Named Charon-only shared-byte chunk protocol; not general external ADTs.
     ChunkIterator,
     ChunkOption,
@@ -260,6 +266,14 @@ impl Type {
         match self {
             Self::Parameter { name } | Self::Record { name } | Self::Enum { name } => {
                 Some(name.clone())
+            }
+            Self::Borrowed {
+                constructor,
+                element,
+            } => {
+                let mut name = constructor.clone();
+                super::names::push_type_argument(&mut name, &element.resource_type_name()?);
+                Some(name)
             }
             Self::Box { pointee } => {
                 let mut name = String::from("Box");

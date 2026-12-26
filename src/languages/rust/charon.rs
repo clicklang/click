@@ -34,6 +34,7 @@ pub(super) use temporaries::{
     children as expression_children, moved_drop_operands, scalar_expression_operands,
     statement_expressions, terminator_expressions,
 };
+mod borrowed_methods;
 mod traits;
 mod try_flow;
 mod user_iterators;
@@ -635,12 +636,16 @@ fn core_declaration<'a>(
 /// An expiry takes the evaluated arguments, the loaned pointer, and,
 /// for a mutable receiver, the value saved before the original call.
 pub(super) fn expiry_declaration(function: &out::Function, expiry: &str) -> out::Function {
-    let inputs = function.parameters.iter().map(|p| {
-        (
-            p.name.source_name().expect("library parameter"),
-            p.value_type.clone(),
-        )
-    });
+    let inputs = function
+        .parameters
+        .iter()
+        .filter(|_| !super::standard_library::result_only(function))
+        .map(|p| {
+            (
+                p.name.source_name().expect("library parameter"),
+                p.value_type.clone(),
+            )
+        });
     core_declaration(
         expiry,
         Type::Unit,
@@ -1195,7 +1200,14 @@ impl Adapter<'_> {
                 };
                 let element = self.ty(element)?;
                 if !element.is_integer() {
-                    return Err(unsupported("slice elements other than integers"));
+                    return self.borrowed_type(
+                        if *kind == a::RefKind::Mut {
+                            "SliceMut"
+                        } else {
+                            "SliceRef"
+                        },
+                        element,
+                    );
                 }
                 Type::slice_ref(element, *kind == a::RefKind::Mut)
             }
@@ -1293,6 +1305,9 @@ impl Adapter<'_> {
                 Type::SharedArrayOption {
                     element: Box::new(self.ty(self.shared_option_element(t, false).unwrap())?),
                 }
+            }
+            a::TyKind::Adt(_) if let Some((name, element)) = self.borrowed_iterator(t) => {
+                self.borrowed_type(name, self.type_argument(element)?)?
             }
             a::TyKind::Adt(_) if self.range_element(t, false).is_some() => Type::Range {
                 element: Box::new(self.ty(self.range_element(t, false).unwrap())?),
@@ -1711,6 +1726,15 @@ impl Adapter<'_> {
     fn option_enum(&self, payload: Type) -> Result<Type, String> {
         let argument = match &payload {
             ty if ty.is_str_ref() => "&str".to_owned(),
+            // A borrowed payload is distinct from an owning box, even when
+            // both lower to the same program pointer. Keep this spelling
+            // local to the enum: references have no standalone owner.
+            Type::Reference { mutable, pointee } if !payload.is_wide_reference() => {
+                let ty = pointee
+                    .resource_type_name()
+                    .ok_or_else(|| unsupported("unnamed borrowed payload"))?;
+                format!("&{}{ty}", if *mutable { "mut " } else { "" })
+            }
             _ => payload.resource_type_name().ok_or_else(|| {
                 unsupported(
                     "Option of a type other than a type parameter, a supported enum, \
@@ -2610,6 +2634,10 @@ impl BodyAdapter<'_, '_> {
                     (Some((src, src_mut)), Some((dst, dst_mut))) => {
                         dst_mut == mutable && (!mutable || src_mut) && src == dst
                     }
+                    _ if matches!(source, Type::Borrowed { .. }) => {
+                        source == destination
+                            && matches!(ty.kind(), a::TyKind::Ref(_, _, k) if (*k == a::RefKind::Mut) == mutable)
+                    }
                     _ => source.is_str_ref() && destination.is_str_ref() && !mutable,
                 };
                 if !matches!(
@@ -2623,9 +2651,14 @@ impl BodyAdapter<'_, '_> {
                 {
                     return Err(unsupported("slice reborrow pointer/metadata/type mismatch"));
                 }
-                E::Borrow {
-                    place: Box::new(self.place(base)?),
-                    value_type: destination,
+                if matches!(source, Type::Borrowed { .. }) {
+                    // Reborrow the same opaque slice value, never its address.
+                    self.place(base)?
+                } else {
+                    E::Borrow {
+                        place: Box::new(self.place(base)?),
+                        value_type: destination,
+                    }
                 }
             }
             a::Rvalue::Ref {
@@ -3390,6 +3423,7 @@ impl BodyAdapter<'_, '_> {
                     Adapter::option_take_method_call,
                     Adapter::mem_swap_call,
                     Adapter::vec_method_call,
+                    Adapter::borrowed_method_call,
                 ] {
                     let Some(function) = recognize(self.adapter, callee, ptr, call)? else {
                         continue;
@@ -3460,7 +3494,8 @@ impl BodyAdapter<'_, '_> {
                     }
                     if matches!(
                         dropped_type,
-                        Type::Box { .. }
+                        Type::Borrowed { .. }
+                            | Type::Box { .. }
                             | Type::Enum { .. }
                             | Type::Parameter { .. }
                             | Type::Vec { .. }
@@ -4755,7 +4790,14 @@ pub(super) fn decode_with_interfaces(
         // Dead pure writes, such as a drop flag or a discriminant the
         // branch re-tests, would otherwise hide a call result's shape.
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
-        temporaries::call_steps(&mut locals, &mut blocks, &temporaries);
+        temporaries::call_steps(&mut locals, &mut blocks, &temporaries, |name| {
+            adapter
+                .core_methods
+                .borrow()
+                .get(name)
+                .and_then(super::standard_library::on_expiry)
+                .is_some()
+        });
         temporaries::collapse_iterator_moves(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_range_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_slice_payloads(&mut locals, &mut blocks, &temporaries);

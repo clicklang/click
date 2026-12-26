@@ -379,7 +379,8 @@ pub(super) fn lower(
                     !mutable,
                 )
             }
-            t if (t.is_algebraic_value() || matches!(t, Type::Parameter { .. }))
+            t if (t.is_algebraic_value()
+                || matches!(t, Type::Parameter { .. } | Type::Borrowed { .. }))
                 && borrowed.contains(&local.name) =>
             {
                 let value_type = scalar_type(t)?.to_kernel_type();
@@ -2135,6 +2136,7 @@ mod tests {
                 records: &records,
                 functions: &functions,
                 returned_loans: &BTreeMap::new(),
+                loan_carriers: &BTreeSet::new(),
             };
             let nodes = (0..mir.blocks.len())
                 .map(|i| {

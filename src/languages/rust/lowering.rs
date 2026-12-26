@@ -139,7 +139,7 @@ impl ImportedTypes {
                             .fields
                             .iter()
                             .map(|field| {
-                                // The library's `Option` of a shared slice,
+                                // The library's `Option` of a borrowed slice,
                                 // which a chunk iterator's `next()` returns,
                                 // holds that slice, one wide pointer
                                 // (`design/rust-slice-values.md`).
@@ -149,12 +149,12 @@ impl ImportedTypes {
                                     return Ok(AlgebraicValueType::Program(slice));
                                 }
                                 let interface_type = scalar_type(field)?;
-                                // The library's `Option` of a shared
+                                // The library's `Option` of a borrowed
                                 // reference, which a slice iterator's
                                 // `next()` returns, holds that reference.
                                 let reference_payload = matches!(field, Type::Box { .. })
                                     || (declared.generic.as_deref() == Some("Option")
-                                        && matches!(field, Type::Reference { mutable: false, .. }));
+                                        && matches!(field, Type::Reference { .. }));
                                 if interface_type == InterfaceType::Void
                                     || (interface_type.is_thin_pointer() && !reference_payload)
                                 {
@@ -624,6 +624,14 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
         Type::Parameter { name } => Ok(InterfaceType::Parameter(
             crate::kernel::TypeParameterName::intern(name),
         )),
+        Type::Borrowed {
+            constructor,
+            element,
+        } => Ok(InterfaceType::Parameter(ImportedTypes::primitive(
+            t,
+            constructor,
+            element,
+        )?)),
         Type::Vec { element } => Ok(InterfaceType::Parameter(ImportedTypes::primitive(
             t, "Vec", element,
         )?)),
@@ -955,6 +963,7 @@ fn lower_function(
                 | Type::Enum { .. }
                 | Type::Parameter { .. }
                 | Type::Vec { .. }
+                | Type::Borrowed { .. }
                 | Type::Box { .. }
                 | Type::Tuple { .. }
         ))
@@ -1155,7 +1164,7 @@ fn lower_function(
             } else if let Some(&ordinal) = mir.borrowed_scalars.get(&local.name) {
                 LocalBindingId::temporary(owner.clone(), ordinal)
             } else if matches!(local.name, MirLocalId::Compiler(_))
-                && (matches!(local.value_type, Type::Tuple { .. })
+                && (matches!(local.value_type, Type::Tuple { .. } | Type::Borrowed { .. })
                     || local.value_type.is_algebraic_value()
                     || local.value_type.is_wide_reference())
                 && !mir.spellings.contains_key(&local.name)
@@ -1225,6 +1234,7 @@ fn lower_function(
         records,
         functions: &index.functions,
         returned_loans: &index.returns,
+        loan_carriers: &index.carriers,
     };
     let lowered = moves::lower(&mut cx, f, mir, &owner)?;
     let regions = lowered
@@ -1338,6 +1348,7 @@ struct Context<'a> {
     layouts: &'a BTreeMap<String, RecordLayout>,
     records: &'a BTreeMap<&'a str, &'a Record>,
     functions: &'a BTreeMap<&'a str, &'a Function>,
+    loan_carriers: &'a BTreeSet<&'a str>,
     returned_loans: &'a BTreeMap<String, returned_loans::ReturnedLoan<'a>>,
 }
 impl<'ctx> Context<'ctx> {

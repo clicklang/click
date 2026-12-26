@@ -901,6 +901,7 @@ const SIDECAR_LIBRARY_FILES: &[(&str, &str)] = &[
     ("library/cpp/", "cpp"),
     ("library/rust/core.interface.click", "rust"),
     ("library/rust/index.interface.click", "rust"),
+    ("library/rust/borrowed.interface.click", "rust"),
     ("library/rust/integers.interface.click", "rust"),
     ("library/rust/str.interface.click", "rust"),
 ];
@@ -1366,6 +1367,10 @@ fn every_sidecar_library_contract_has_a_cited_use() {
         let call = match (path, method.split('<').next().expect("contract name")) {
             (path, _) if path.starts_with("str::index_") => "[".to_string(),
             // Indexing opens the loan and the last use ends it.
+            // A method call on a vector reborrows the corresponding slice.
+            ("Vec::deref" | "Vec::deref::on_expiry", _) => ".iter(".to_string(),
+            ("Vec::deref_mut" | "Vec::deref_mut::on_expiry", _) => ".iter_mut(".to_string(),
+            ("Iter::next::on_expiry" | "IterMut::next::on_expiry", _) => ".next(".to_string(),
             ("Vec::index::on_expiry", _) => "&v[".to_string(),
             ("Vec::index_mut" | "Vec::index_mut::on_expiry", _) => "&mut v[".to_string(),
             (_, "operator[]" | "index") => "[".to_string(),

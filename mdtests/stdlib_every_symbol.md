@@ -2432,6 +2432,13 @@ theorem use_separation_empty(A: Resource) {
         apply(separation::separate_symm(separation::emp, A));
     }
 }
+theorem use_borrowed_ranges(s: SliceRef<uint32>, m: SliceMut<uint32>, r: Iter<uint32>, w: IterMut<uint32>) {
+    ensures vec::len(vec::read_elements(s)) == vec::len(vec::read_elements(s));
+    ensures vec::len(vec::write_elements(m)) == vec::len(vec::write_elements(m));
+    ensures vec::remaining(r) >= 0u64;
+    ensures vec::remaining_mut(w) >= 0u64;
+}
+
 theorem use_vec(v: Vec<uint32>, w: Vec<uint32>, x: uint32, i: uint64, j: uint64) {
     requires vec::len(v) < 18446744073709551615u64;
     requires i < vec::len(v);

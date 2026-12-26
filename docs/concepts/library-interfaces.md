@@ -163,6 +163,7 @@ A gap is a missing feature in an interface that follows the principles:
 
 - The [`Vec<T>` owner](../reference/rust.md#vec-values) covers the buffer
   and initialized elements opaquely. The indexing contracts lend a single
-  element through `&v[i]` or `&mut v[i]`. Borrowing a range through
-  `iter_mut` or `as_mut_slice` still needs contracts relating the borrowed
-  cells to the sequence.
+  element through `&v[i]` or `&mut v[i]`. The [borrowed iterator contracts](../reference/library/index.md#borrowed-vector-iteration)
+  track the remaining count and permissions for yielded cells. Relating
+  those cells to sequence indices and specifying the final element
+  values after mutable iteration remain open.
