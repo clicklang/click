@@ -2570,6 +2570,7 @@ impl CompositeResourceDefinition {
             thread_confined: false,
             contains_mutex_authority: false,
             has_a_view: false,
+            hides_witnesses: false,
             nests_a_view: false,
             authorized: false,
             reaches_population: false,

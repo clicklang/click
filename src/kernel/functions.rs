@@ -12287,8 +12287,9 @@ fn apply_verified_heap_allocation_delta(
         // and provenance but dropping any narrower pointer bounds.
         retired_allocations
             .push(allocation_range.with_pointer_carrier(&pointer.clone().with_root_bounds()));
-        if continuity_is_undecided {
-            // An undecided return admits a free, but does not assert one.
+        // An undecided return admits a free, but does not assert one. The free
+        // of a second hidden block under one name is recorded already.
+        if continuity_is_undecided || memory.freed_a_hidden_block_named(&base) {
             memory = memory.retire_contract_heap_allocation_claim(
                 &base,
                 &bytes,
@@ -12335,6 +12336,11 @@ fn apply_verified_heap_allocation_delta(
             {
                 memory = memory.with_restated_heap_allocation_claim(base, bytes);
             }
+            continue;
+        }
+        // Another hidden block of this name was freed, which says nothing
+        // about this one. The record stays and this one gets no claim.
+        if memory.freed_a_hidden_block_named(base) {
             continue;
         }
         memory = memory
@@ -16850,7 +16856,11 @@ impl AnonymousResourceWitness {
             return None;
         };
         let sort = crate::kernel::Sort::for_pointer(program_type, None)?;
-        (variable.producer() == Some(crate::kernel::Producer::ResourceWitness)).then(|| Self {
+        matches!(
+            variable.producer(),
+            Some(Producer::ResourceWitness | Producer::HiddenWitness)
+        )
+        .then(|| Self {
             name: name.to_owned(),
             variable: *variable,
             sort,
@@ -16939,14 +16949,18 @@ fn bind_composite_witness_values(
             if let Some(scope) = instance_scope {
                 scope.hash(&mut hasher);
             }
+            let producer = if definition.hides_witnesses {
+                Producer::HiddenWitness
+            } else {
+                Producer::ResourceWitness
+            };
             // The canonical form names a load by its cell rather than by
             // the state it was read from, so the key is the same before
             // and after the body's cells are materialized.
             word.as_ref()
                 .map(|root| super::eval::canonical_root(root).scalar_storage_key())
                 .hash(&mut hasher);
-            let variable =
-                Variable::produced(crate::kernel::Producer::ResourceWitness, hasher.finish());
+            let variable = Variable::produced(producer, hasher.finish());
             Address::symbolic(variable)
         });
         if let Some(anonymous) = anonymous.as_deref_mut()
@@ -22274,6 +22288,25 @@ fn spec_proposition_mentions_any_name(fact: &SpecProposition, names: &BTreeSet<S
             .any(|name| program_expression_mentions_variable(expression, &name.into())),
         _ => true,
     })
+}
+
+/// Computes [`CompositeResourceDefinition::hides_witnesses`].
+pub(super) fn hides_witnesses(definition: &CompositeResourceDefinition) -> bool {
+    let names = definition.witnesses.iter();
+    let names = names.map(|witness| witness.name().to_owned()).collect();
+    let has_fields = definition.instance_schema.as_ref();
+    let has_fields = has_fields.is_some_and(|schema| !schema.fields().is_empty());
+    !has_fields
+        && definition.matched.is_none()
+        && definition
+            .contains
+            .iter()
+            .all(|clause| match clause.term() {
+                ResourceTerm::Memory(_) => true,
+                ResourceTerm::Token { name, .. } => name == ResourceFact::ALLOCATION_RESOURCE_NAME,
+                _ => false,
+            })
+        && !(definition.facts().iter()).any(|fact| spec_proposition_mentions_any_name(fact, &names))
 }
 
 // Read-only cells declared by one positive folded composite. Both the

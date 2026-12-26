@@ -36,6 +36,7 @@ pub(super) fn propagate_thread_confinement(definitions: &mut [CompositeResourceD
     let dependents = definition_dependents(definitions);
     propagate_population_reach_with(definitions, &dependents);
     propagate_nested_views(definitions);
+    mark_hidden_witnesses(definitions);
     let mut pending: VecDeque<_> = definitions
         .iter()
         .enumerate()
@@ -86,6 +87,13 @@ fn propagate_nested_views(definitions: &mut [CompositeResourceDefinition]) {
     }
 }
 
+/// Marks each definition whose body states nothing about its witnesses.
+fn mark_hidden_witnesses(definitions: &mut [CompositeResourceDefinition]) {
+    for definition in definitions.iter_mut() {
+        definition.hides_witnesses = super::functions::hides_witnesses(definition);
+    }
+}
+
 /// Marks what each definition reaches through its body: a population, or a
 /// `views`. The surface's own definition list and the kernel-installed one
 /// must agree, so both run these passes.
@@ -93,6 +101,7 @@ pub fn propagate_body_reach(definitions: &mut [CompositeResourceDefinition]) {
     let dependents = definition_dependents(definitions);
     propagate_population_reach_with(definitions, &dependents);
     propagate_nested_views(definitions);
+    mark_hidden_witnesses(definitions);
     super::owned_footprint_reach::propagate_footprint_reads(definitions, &dependents);
 }
 

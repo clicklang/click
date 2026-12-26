@@ -986,6 +986,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             thread_confined: definition.thread_confined,
             contains_mutex_authority: definition.contains_mutex_authority,
             has_a_view: definition.has_a_view,
+            hides_witnesses: definition.hides_witnesses,
             nests_a_view: definition.nests_a_view,
             authorized: definition.authorized,
             sealed: definition.sealed,

@@ -608,6 +608,9 @@ pub enum Producer {
     RuntimeResourceBinder,
     /// The unknown address a `return` of the function's own local leaves.
     EndedLocalAddress,
+    /// A [`Producer::ResourceWitness`] whose resource states nothing about
+    /// it, so that no fact follows from two instances sharing the name.
+    HiddenWitness,
 }
 
 // Hash the number before the origin, as before the fields were reordered for
@@ -7150,6 +7153,9 @@ pub struct CompositeResourceDefinition {
     /// Whether the body has a `views` clause of its own. Computed when
     /// definitions are installed.
     pub(super) has_a_view: bool,
+    /// Whether the body only owns cells and allocations and none of its facts
+    /// mentions a witness. Computed when definitions are installed.
+    pub(super) hides_witnesses: bool,
     /// Whether the body owns a resource whose own body has a `views`, at any
     /// depth. The body's own `views` clauses do not count. Computed when
     /// definitions are installed.
@@ -13340,7 +13346,11 @@ fn resource_witness_pointer(address: &Address) -> Option<Variable> {
     else {
         return None;
     };
-    (variable.producer() == Some(Producer::ResourceWitness)).then_some(*variable)
+    matches!(
+        variable.producer(),
+        Some(Producer::ResourceWitness | Producer::HiddenWitness)
+    )
+    .then_some(*variable)
 }
 
 /// What a resource-history entry records. Restoring a cached expansion
