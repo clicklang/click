@@ -695,10 +695,16 @@ pub(in crate::kernel) fn open_body_initialization<'a>(
     let mut recorded = Vec::new();
     let mut returned_locals = Vec::new();
     for (segment, range) in written {
-        let Some(bytes) = range.constant_byte_count() else {
-            continue;
+        let (start, bytes) = match range.constant_byte_count() {
+            Some(bytes) => (range.start_pointer(), bytes),
+            // Fields the facts know, as in `d[lo..hi]`, may bound the clause.
+            None => match range.known_constant_span(assumptions) {
+                Some((first, bytes)) if segment.value_runs().is_none() => {
+                    (range.base().offset_by_bytes(first), bytes)
+                }
+                _ => continue,
+            },
         };
-        let start = range.start_pointer();
         let valueless = locals_without_value(&state, &start, assumptions);
         // Bytes with no unwritten record under this address need none that
         // says they are written.
