@@ -3237,3 +3237,4 @@ generated in resource bodies. Speed not measured.
 - 18:08 (real, 12-26): 394 fix: two throws to one handler stay refused for now (join = 393's; ~120-150 lines, after 393); before/after examples for user in notification 20db0b5a; random 0/93 false, 47/59 true; gate compiling. switch internal error program same place.
 - 18:09 (real, 12-26): lane 20 on 393 fix: SOUND (0/422, 0/528 random, 0/138 hand); true 311/556 vs 318 (44 lost passed via the hole, +37), random 320/672 vs 332 (38 lost, 26 gained). Ordinary loss, no way round: nested loop, inner break writes *q, outer invariant on *p. Lane 12 looking (second commit); lane 20/19 check pre-#8004.
 - 18:09 (real, 12-26): 393 fix cJSON 33/33 incl. parse_string (work later).
+- 18:09 (real, 12-26): 393 fix 9febb6bd8e NOT LANDABLE: linux-rbtree rbtree_erase_color.click refused (loop 1416:3 over work limit, join cost). Lane 12 -> cheaper version + nested loop shape. Rest of projects ok.
