@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "f.cpp": {
+              "compilation_database_sha256": "ee2691906888f8c123e97d6749abbf0f0a744bfcd1e88d06e7cd3c5b90cf9302",
+              "dependencies": {},
+              "logical_source_sha256": "a8a98d2504ce493cbaf58a6b4bbcf537478d42273caba6f9bc5fb754db15b710",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fexceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "f.cpp",
+                  "-o",
+                  "f.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "f.cpp",
+                "exceptions": true,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "a8a98d2504ce493cbaf58a6b4bbcf537478d42273caba6f9bc5fb754db15b710"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "51c3885986555be5dec0b181e2d107fdeae84d1f6854a4315edadbe463b7c6fc",
+          "name": "clang"
+        },
+        "sources": {
+          "f.cpp": {
+            "artifact": {
+              "bytes": 23321,
+              "path": ".click/captures/fixture/f.cpp.click-cpp.json",
+              "sha256": "165c218023d65d6434e1e6434116847997a128ac4e02da9297d62fa6c7188326"
+            },
+            "identity": "f5f6d947f8d7ce8b63c10d5e785e96376de38f70b8fc7c90a46ab93ebac7c2bd",
+            "inputs": {
+              "$unit/f.cpp": "a8a98d2504ce493cbaf58a6b4bbcf537478d42273caba6f9bc5fb754db15b710"
+            }
+          }
+        },
+        "unit": "496366d10ef3d12e3c6358d73178c7ba7c5a7787e1b7c09152e9dfb9d1a37842"
+      }
+    }
+  }
+}
