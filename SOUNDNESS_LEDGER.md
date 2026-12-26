@@ -500,7 +500,7 @@ local libc++ copy, which is not included.
 | 394 | 21 | C++: a `throw` inside a loop skips the enclosing `catch` (treated as leaving the function); needs `throws int32` on the contract | loop exit vs handler, to be traced | open on 2f7de7ae88 | FIXED, PR #8057 merged |
 | 395 | 26 | pointer one past the end of a freed block, known only by contract/condition equality (`id(p + 1)`, `requires q == p + 1`, `*b == p + 1`), still usable after `free(p)` | equality with the block's end does not retire the pointer | open on e3e13af0e9 | FIXED, PR #8053 merged |
 | 396 | 21 | an uncaptured C++-named source (.cpp, .cc, .cxx, .hpp, .C) is silently read as C: `sizeof('a')` proved 4, g++ gives 1; also `#ifdef __cplusplus` | `SourceLanguage::of_source_path`, src/languages.rs:78 | open (to confirm on plain master) | FIXED, PR #8063 merged |
-| 397 | 13 | a memory clause with a proof name (`consumes a: *p; produces b: *p`) skips the exit checks: unwritten bytes come back as written; a borrowed place is read at exit instead of entry | exit check matches clauses by shape and misses the name (new with #8051) | open on 072c195e39 | fix written by lane 13, gate pending |
+| 397 | 13 | a memory clause with a proof name (`consumes a: *p; produces b: *p`) skips the exit checks: unwritten bytes come back as written; a borrowed place is read at exit instead of entry | exit check matches clauses by shape and misses the name (new with #8051) | open on 072c195e39 | FIXED, PR #8066 merged |
 | 398 | 20 | Rust: `mem::swap(&mut a, &mut b)` on two `iter_mut()` cursors, then a write through `a`: Click proves `*w == old(*w)` though w is written; also through a helper returning `a` | loan analysis (rust/lowering/moves/loans.rs) ties a local to its first loan; a call given `&mut a` can replace it | open on 9dd102bbc4 | fix: lane 14 |
 
 ## Large findings
@@ -3367,3 +3367,4 @@ generated in resource bodies. Speed not measured.
 - 22:37 (real, 12-26): rbtree repair new head 330f2fbff9 (+95/-23), fresh capture OK 13/13; nightly example test running. 8068/8069/8070/8066 in queue.
 - 22:40 (real, 12-26): six-row patch 73217c01e8: 0/~20 false (lane 12) but LOSES if-with-writes-in-both-arms inside with; lane 12 builds combination on lane 17's tree; page later than 01:10.
 - 22:43 (real, 12-26): 383 full head fdd3104758 gate 11,280+5 OK; HOLD: design/concurrency-composition/shared_log.click fails (master or rule? lane 3 checks); erase twin = known. #8072 in queue.
+- 22:44 (real, 12-26): #8066 (397) merged -> 342 of 396.
