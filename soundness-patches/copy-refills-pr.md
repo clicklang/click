@@ -34,10 +34,11 @@ On this branch, with master daa0c4393e:
 - `scripts/check.sh` passes: 11,200 unit, API and proof tests, Charon's included, and the 5 fixture suites. Clippy reports nothing.
 - 9,718 programs written for earlier holes, compared with that master: 2 more correct ones accepted, no other verdict changed.
 - 32 programs written for this change: 8 more correct ones accepted. The 22 false ones are refused, among them copies that are too short, shifted, from unwritten bytes, on one branch only, to another buffer, or followed by a second loss.
+- The fact-stability and raise-lower audits show exactly the failures of that master: 1 and 128 records.
 
 Size: 49 lines added and 18 removed in `src` without scaling tests, one scaling test, 3 new mdtests.
 
-Not run: the nightly suite and the audits.
+Not run: the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
