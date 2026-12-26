@@ -3358,3 +3358,4 @@ generated in resource bodies. Speed not measured.
 - 22:19 (real, 12-26): regression by #8056 (a9e41a0347, from history not built): iter()/iter_mut().next() on Vec<Box<u32>> refused ('match whose arms produce a pointer'); get/get_mut (#8064) same. Told user; no lane on it (library contract/feature: user's). 322 page sentence ready.
 - 22:20 (real, 12-26): 398 family: also store through &mut to cursor, via Option<&mut>; 6 programs with lane 14. Lane 12's 386/389 repair 6a264a3fc0 (claude/soundness-12-held-close, 141 lines on 8022c29653) = FALLBACK to lane 17's six-row series.
 - 22:21 (real, 12-26): USER 'Yes to all' (4 items): opened #8068 (393), #8069 (Clippy), #8070 (speed fix), auto-merge on; read32 waits for lane 21's push.
+- 22:25 (real, 12-26): 398: 7th form via own swap fn with contracts (to lane 14); iterators otherwise 0 of ~45 false. Lane 20 -> lane 17's six-row patch.
