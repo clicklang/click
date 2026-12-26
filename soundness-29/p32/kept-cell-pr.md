@@ -63,6 +63,7 @@ On master 38480096d4:
   It reports nothing in the lines this PR changes in the kernel, and stopped before the verifier.
 - It doesn't repair `rbtree_erase_color_flips_red_all.click`, which reaches the 2,000,000 limit at
   the `close()` on 3363:57 with and without this PR.
+- cJSON: 33 of 33 proofs pass, with 0.63% less work (163,172,897 to 162,142,957 units).
 - Not run: the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
