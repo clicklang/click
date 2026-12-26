@@ -3057,3 +3057,4 @@ generated in resource bodies. Speed not measured.
 - 08:41 (real, 12-26): #7992 B new head b0003b728e (gate 11,231 ok, Clippy ok); pending audits+618 (27), lane 26 recheck of 29, lane 1 cJSON; Checks section of text to rewrite then.
 - 08:43 (real, 12-26): 374 (lane 23) needs USER yes to reverse half of generic_layouts test a_whole_rust_value_of_unknown_size_lends_its_tail (from 328; shown false with rustc -O3); on top of 13.
 - 08:48 (real, 12-26): row 378 new. #8015 PASS lane 26 (0/1,138 false, master 441; refuses 124/1,245 aimed correct). #8019 exit check: 746 same verdicts, 0 false; views left. raise-lower ok on f7db449c20, fact-stability running ~09:30.
+- 08:52 (real, 12-26): 313 series HOLD (lane 19): separate claim lost beside unrelated cell; loop invariants N claims superlinear, refused N=16. Lane 17 repairing. 374: +~100-line memcpy-range commit being built (lane 23).
