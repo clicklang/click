@@ -3161,3 +3161,4 @@ generated in resource bodies. Speed not measured.
 - 15:23 (real, 12-26): memmove v2 lane 26 PASS (0/3,487; +74, 1 lost of 1,265); waits lane 1. Lane 26 -> facts on resources with changing footprint.
 - 15:27 (real, 12-26): value-class cJSON +64 clean; only audits left -> next items 12-14 with memmove, debug-cells.
 - 15:31 (real, 12-26): USER: 'yes to all eleven' (items 1-11 as asked at 15:27: open 1,2,3,5,6,8,9,10 now, 7 after 4, 11 after 9; merge all as CI passes).
+- 15:32 (real, 12-26): OPENED: 350 #8028, 370 #8029, B #8030, utf16 #8031, lint #8032, expand #8033, free cost #8034, arms #8035 (84d0f89f27); #8015 auto-merge on. NEXT: 378 after #8015 (row378.patch, pr378.md); free follow-ups 621bf20c3f+6e108982a9 after #8034 (pr-free-with.md, pr-free-folded.md); 372 still held (cost).
