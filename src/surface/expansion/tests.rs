@@ -4962,6 +4962,38 @@ fn an_implicit_tail_expands_into_nested_and_post_execution_arms() {
     tail_expands_into_arms("requires 0 <= x;", RUN, ended, true);
 }
 
+/// The tail follows a last `have P by close();`, whose own proof has no
+/// braces to go inside. A claim's one-call proof has none either, and there
+/// the tail does belong with it.
+#[test]
+fn an_implicit_tail_is_not_written_into_the_last_haves_own_proof() {
+    let sources = [("f.c", "int32 f(int32 x) { return 1; }")];
+    let expand = |source: &str, tail: usize| {
+        let at = position_at_offset(source, tail);
+        expand_c_tactic_source_at(source, &sources, at.line, at.column).unwrap()
+    };
+    let script = r#"verifying "f.c";
+int32 f(int32 x) {
+    ensures result == 1;
+} by {
+    have x == x by close();
+}
+"#;
+    let expanded = expand(script, script.rfind('}').unwrap());
+    assert!(
+        expanded.contains("    have x == x by close();\n    step();"),
+        "{expanded}"
+    );
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+    let call = r#"verifying "f.c";
+int32 f(int32 x) {
+    ensures result == 1 by step();
+}
+"#;
+    let expanded = expand(call, call.rfind(';').unwrap());
+    assert!(expanded.contains("by { step();\n"), "{expanded}");
+}
+
 const RUN: &str = "step_until(function.exit);";
 
 fn tail_expands_into_arms(requires: &str, before: &str, split: &str, batch: bool) {
