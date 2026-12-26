@@ -1,19 +1,24 @@
 # Working notes: resources that say which bytes are written
 
 Not for merging. The implementation is on `claude/soundness-13-folded-initialization`,
-head f96efae240, which contains master 7cd2653e01. It waits for the user to accept the rule.
+head c70a1eee00, which contains master e3e13af0e9. It waits for the user to accept the rule.
 
 - `decision.md`: the one page to decide from.
-- `summary.md`: longer notes behind it, measurements, and correct programs still refused.
+- `invariant.md`: the rule for claiming written bytes, and every place that makes or keeps the
+  claim, with its tests.
+- `details.md`: more behind the decision, including every checked-in proof that changes.
+- `summary.md`: older notes at f96efae240, measurements, and correct programs still refused.
 - `programs/`: the test programs, with the verdicts of three builds.
   `verdicts-f96efae240.tsv` has the newest: 0 is verified, 1 is refused. `struct-loan/` has
   the programs for bytes lent as a struct with padding, `generic-values/` those for generic C++ objects,
   and `memset-memcpy/` those for the two calls, with their own `verdicts-memset-memcpy.tsv`.
 
-The branch is merged with master 7cd2653e01. It is not merged with lane 5 or #7710; a trial
+At f96efae240 the branch was merged with master 7cd2653e01. It is not merged with lane 5 or #7710; a trial
 merge of c46056026d with both was made and passed.
 
 ## Merging with master
+
+At c70a1eee00 the branch is 78 commits behind master, and one file conflicts: `functions.rs`.
 
 - `rewrite_resource_instance_selecting_children_unspelled` in `functions.rs` merges
   without a conflict and is wrong. `opened_body_padding(state, ...)` must take `&next`,
