@@ -554,20 +554,11 @@ selects a resource even when no value argument mentions the type.
 `payload<Integer>()` and `payload<Option<Integer>>()` grant different
 permissions.
 
-```click
-abstract resource payload<T>();
-
-resource slot<A>() {
-    field model: Option<A>;
-    match model {
-        Option::None => {},
-        Option::Some(value) => { owns payload<A>(); },
-    }
-}
-```
-
-In the [checked example](https://github.com/clicklang/click/blob/master/mdtests/generic_option_resource.click),
-opening a `slot<Option<Integer>>` whose model is `Some(None)` supplies
+The [checked example](https://github.com/clicklang/click/blob/master/mdtests/generic_option_resource.click)
+declares `abstract resource payload<T>();`. It defines `resource slot<A>()`
+with a field `model: Option<A>`. The `Some` arm owns `payload<A>()`.
+The `None` arm owns nothing. Opening a `slot<Option<Integer>>` whose
+model is `Some(None)` supplies
 one `payload<Option<Integer>>()`. The callback consumes it. The proof
 folds a slot with model `None` and needs no payload to do so. The pure
 theorem about the outer tag holds for every element type. The callback
