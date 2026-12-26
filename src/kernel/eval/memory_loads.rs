@@ -5774,7 +5774,12 @@ fn call_kept_read_source_point(
         return None;
     }
     let path = point.path_link();
-    let call = path.recorded_call_havoc(&point.seen_memory())?;
+    let Some(call) = path.recorded_call_havoc(&point.seen_memory()) else {
+        return opening_call_kept_source_point(point, cell, |kept| {
+            kept.range_holding(&PureFactContext::new(), None, cell, bytes)
+                .is_some()
+        });
+    };
     let mut base = kept_call_edge_base(&call, cell, bytes)?;
     let [before] = &*point.path_link().predecessors() else {
         return None;
@@ -5829,6 +5834,71 @@ pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<
         crate::kernel::C_POINTER_BYTE_WIDTH,
     )?;
     Some(Address::loaded_value_at(&before, &read.defining_address))
+}
+
+/// The version of the same read of a type parameter's or library type's
+/// value at `cell` made just before the call that versions a read at `point`, when the caller kept
+/// the whole object across that call. Only a call that may open an abstract
+/// owner needs this link: every other call names the memory it may write. One
+/// indexed member lookup, on the call edge's own record.
+pub(crate) fn call_kept_parameter_read_source(
+    point: &ProgramPoint,
+    cell: &Address,
+    ty: &AlgebraicType,
+) -> Option<ProgramPoint> {
+    if crate::kernel::primitives::placing_kept_range() {
+        return None;
+    }
+    let extent = crate::kernel::AccessExtent::of_algebraic(ty);
+    let before = opening_call_kept_source_point(point, cell, |kept| {
+        let context = PureFactContext::new();
+        match extent {
+            crate::kernel::AccessExtent::Bytes(bytes) => {
+                kept.range_holding(&context, None, cell, bytes).is_some()
+            }
+            crate::kernel::AccessExtent::Object(parameter) => {
+                kept.holds_whole_object(&context, cell, parameter)
+            }
+        }
+    })?;
+    Some(
+        before
+            .unchanged_since_extent(cell, extent)
+            .unwrap_or_else(|| before.for_exact_read()),
+    )
+}
+
+/// The point just before the call that versions a read of `cell` at `point`,
+/// past the claims and result storage recorded after that call, when the
+/// call may open an abstract owner and `keeps` finds the read in what the
+/// caller kept.
+fn opening_call_kept_source_point(
+    point: &ProgramPoint,
+    cell: &Address,
+    keeps: impl FnOnce(&crate::kernel::primitives::CallKeptRanges) -> bool,
+) -> Option<ProgramPoint> {
+    let call = point
+        .path_link()
+        .recorded_call_havoc_past_claims(&point.seen_memory(), cell)?;
+    let MemoryDerivation::CallHavoc {
+        mutable_ranges,
+        kept_by_caller: Some(kept),
+        ..
+    } = call.step.as_ref()
+    else {
+        return None;
+    };
+    let before = &call.before;
+    let same_start = before
+        .memory()
+        .is_some_and(|memory| memory.arena_id() == call.start.arena_id())
+        || before.matches_indexed_view(&call.start);
+    (same_start
+        && mutable_ranges
+            .iter()
+            .any(crate::kernel::MemoryRange::is_unnamed_footprint)
+        && keeps(kept))
+    .then(|| ProgramPoint::of_fact(call.start.memory(), before))
 }
 
 /// The same scalar read of `bytes` at `cell` as `kind` made just before the

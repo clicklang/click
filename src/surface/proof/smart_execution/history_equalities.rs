@@ -42,6 +42,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             {
                 (read.as_ref(), true)
             }
+            // A returned value can raise as the read at the point it was made.
+            (
+                SyntaxTerm::At {
+                    selector: ProgramPointSelector::ProgramPoint(_),
+                    expression: read,
+                },
+                SyntaxTerm::Old(saved),
+            ) if outcome && read == saved => (saved.as_ref(), true),
             _ => return Ok(None),
         };
         // The read is `p[i]`, or a typed load `load<T>(p)`, the cell `p[0]`.
@@ -76,14 +84,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // A slice data pointer can outlive the argument markers of a
         // call. A retained result can name its storage only as a Surface
         // term. Both need the writing region instead of the last marker.
-        let retained_base = match &base {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Cast { expression, .. }) => {
-                matches!(expression.as_ref(), ProgramExpression::SliceData(_))
-            }
+        let (retained_base, slice_base) = match &base {
             SyntaxTerm::ProgramExpression(pointer) => {
-                matches!(pointer, ProgramExpression::SliceData(_))
+                let mut pointer = pointer;
+                while let ProgramExpression::Cast {
+                    expression: inner, ..
+                }
+                | ProgramExpression::Add(inner, _) = pointer
+                {
+                    pointer = inner;
+                }
+                let slice = matches!(pointer, ProgramExpression::SliceData(_));
+                (slice, slice)
             }
-            _ => true,
+            _ => (true, false),
         };
         let kept = ResourceSubject::SavedMemory {
             base,
@@ -103,7 +117,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // after it, such as a Rust call's operand storage markers, left its
         // memory unchanged, and the region may be older than the recent
         // points below.
-        let named = if returned {
+        let mut named = if returned {
             crate::surface::proof::smart_closures::region_naming_returned_read(
                 search_input,
                 records,
@@ -111,10 +125,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         } else if retained_base {
             // A call can be followed by several write-free operand
             // markers. Use the index of the write that produced this
-            // memory version even when it is outside the recent points.
+            // memory version even when it is outside the recent points. A
+            // slice read may follow a match, whose other arms ran nothing.
             crate::surface::proof::smart_closures::region_writing_memory_or_latest(
                 records,
                 &crate::kernel::intern_memory_ref(view.fixed_state.state.memory()),
+                slice_base,
             )
         } else {
             None
@@ -125,7 +141,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 kind: ProgramPointKind::Exit,
             })
         });
-        let mut selectors: Vec<ProgramPointSelector> = named.iter().cloned().collect();
+        let mut selectors: std::collections::VecDeque<ProgramPointSelector> =
+            named.iter().cloned().collect();
         selectors.extend(
             records
                 .recent(point_limit)
@@ -134,7 +151,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .filter(|selector| Some(*selector) != named.as_ref())
                 .cloned(),
         );
-        for selector in &selectors {
+        while let Some(selector) = &selectors.pop_front() {
             check_verification_deadline()?;
             let ProgramPointSelector::ProgramPoint(ProgramPointRef {
                 region,
@@ -194,7 +211,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // members are its whole write range, and proving each separate
                 // would cost a search per member at every recent call.
                 None if (outcome || derive_separation || Some(selector) == named.as_ref())
-                    && (footprint.members.len() == 1 || footprint.writes_only_own_stores) =>
+                    && (footprint.members.len() == 1
+                        || footprint.writes_only_own_stores
+                        || footprint.writes_unnamed_across_one_call()) =>
                 {
                     // Only the indexed attempt is about one written element.
                     if !loop_exit
@@ -208,7 +227,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         )?
                     {
                         Some(separated)
-                    } else if returned || derive_separation || Some(selector) == named.as_ref() {
+                    } else if returned
+                        || derive_separation
+                        || Some(selector) == named.as_ref()
+                        || footprint.writes_unnamed_across_one_call()
+                    {
                         attempt::candidate_outcome(Self::try_memory_footprint_separation(
                             &proof,
                             &footprint,
@@ -238,6 +261,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     return Ok(Some(closed));
                 }
                 proof = preserved;
+                // The read then goes back to the write that produced the
+                // memory this call started from, however many recent points
+                // the calls between record.
+                if footprint.writes_unnamed_across_one_call()
+                    && let Some(writer) =
+                        crate::surface::proof::smart_closures::region_writing_before(
+                            records, &footprint,
+                        )
+                {
+                    let writer = ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                        region: writer,
+                        kind: ProgramPointKind::Exit,
+                    });
+                    selectors.retain(|selector| *selector != writer);
+                    selectors.push_front(writer.clone());
+                    named = Some(writer);
+                }
             }
         }
         Ok(None)
@@ -793,6 +833,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let known = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
             .expect("ordinary footprint separation");
         let mut proof = search_input.clone();
+        // A call given an owner of memory no range names has no writes to
+        // list. What the caller kept across it bounds them instead.
+        if footprint.writes_unnamed_across_one_call() {
+            return Self::try_kept_range_separation(&proof, footprint, footprint_separation);
+        }
         for member in &footprint.members {
             check_verification_deadline()?;
             crate::instrumentation::record_deterministic_work(1);
@@ -839,6 +884,69 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(None);
             }
             proof = separated.join()?;
+        }
+        attempt::candidate_outcome(proof.driver().apply_have_step(footprint_separation, &known))
+    }
+
+    /// State that the region's one call misses the whole range the caller
+    /// kept across it around the memory to separate. That memory's bounds in
+    /// the range then separate it from the call too.
+    fn try_kept_range_separation(
+        search_input: &Proof<'a>,
+        footprint: &crate::kernel::RegionFootprint,
+        footprint_separation: &SyntaxProposition,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_kept_range_separation");
+        let (Some(view), Some(goal), SyntaxProposition::Separate { left, .. }) = (
+            search_input.premise_fixed_state_view(),
+            attempt::candidate_outcome(
+                search_input
+                    .driver()
+                    .open_have(footprint_separation.clone()),
+            )?,
+            footprint_separation,
+        ) else {
+            return Ok(None);
+        };
+        let mut stated = goal.goal();
+        while let Some(Proposition::And(left, _)) = stated {
+            stated = Some(left);
+        }
+        let Some(Proposition::ResourceSeparate { right, .. }) = stated else {
+            return Ok(None);
+        };
+        let Resource::Memory(range) = right.as_ref() else {
+            return Ok(None);
+        };
+        let Some(member) = footprint.kept_range_around(range) else {
+            return Ok(None);
+        };
+        let known = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
+            .expect("ordinary footprint separation");
+        let mut proof = search_input.clone();
+        if member != range {
+            let Some(whole) = super::super::surface_synthesis::synthesize_surface_resource_subject(
+                &Resource::Memory(member.clone()),
+                view.parameter_binding,
+                view.fixed_state.state,
+                &std::collections::BTreeMap::new(),
+            )
+            .and_then(|whole| {
+                saved_footprint_member(view.fixed_state.recorded_states, footprint, whole)
+            }) else {
+                return Ok(None);
+            };
+            let separation = SyntaxProposition::Separate {
+                left: left.clone(),
+                right: whole,
+            };
+            let Some(separated) =
+                attempt::candidate_outcome(proof.driver().apply_have_step(&separation, &known))?
+            else {
+                return Ok(None);
+            };
+            proof = separated;
         }
         attempt::candidate_outcome(proof.driver().apply_have_step(footprint_separation, &known))
     }

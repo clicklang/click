@@ -87,10 +87,21 @@ impl TermClasses {
         {
             let source = self.intern_read(
                 version.congruence_read_key(),
-                ReadResult::Algebraic(ty),
+                ReadResult::Algebraic(ty.clone()),
                 address,
             );
-            self.pending_parameter_reads.push((id, source));
+            self.pending_parameter_reads
+                .push(super::PendingParameterRead::Unchanged((id, source)));
+        }
+        if !self.registered_scalar_reads.contains(&id) {
+            self.registered_scalar_reads = self.registered_scalar_reads.with_value(id);
+            self.pending_parameter_reads
+                .push(super::PendingParameterRead::AcrossCall(
+                    id,
+                    point.clone(),
+                    pointer.clone(),
+                    ty,
+                ));
         }
         id
     }
