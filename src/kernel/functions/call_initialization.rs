@@ -168,15 +168,27 @@ fn representation_copy_initialization(
     }
     // Asked first: a clause opened since may have left padding unwritten that
     // the initialization record still holds.
+    let input = |index: usize| {
+        let input = inputs.get(index)?;
+        (input.section_index == Some(index)).then_some(&input.fact)
+    };
+    let whole_source;
     let raw_source = RawCopySource {
         // A plain view already has an input initialization obligation.
-        raw: effect.raw_source_input.is_some(),
-        view: effect.raw_source_input.and_then(|index| {
-            inputs
-                .get(index)
-                .filter(|input| input.section_index == Some(index) && input.fact.is_view())
-                .and_then(|input| input.fact.memory_range())
-        }),
+        raw: effect.source != RepresentationCopySource::Initialized,
+        view: match effect.source {
+            RepresentationCopySource::Initialized => None,
+            RepresentationCopySource::RawView(index) => input(index)
+                .filter(|fact| fact.is_view())
+                .and_then(ResourceFact::memory_range),
+            // The destination's own clause has the source's length.
+            RepresentationCopySource::RawInParts => {
+                whole_source = input(effect.destination_input)
+                    .and_then(ResourceFact::memory_own_range)
+                    .map(|range| range.with_base(source.clone()));
+                whole_source.as_ref()
+            }
+        },
     };
     if let Some(copied) = copied_padding(state, destination, source, raw_source, bytes, assumptions)
     {

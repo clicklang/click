@@ -92,3 +92,69 @@ fn supplying_a_bounded_range_from_a_chain_follows_its_pieces() {
         "{work:?}"
     );
 }
+
+/// Viewing the tail `(x + i)[s..e]` finds the rest of `x`, which starts at
+/// `x[i + s]`, in one lookup: neither other owners nor more pieces of `x` cost
+/// a visit.
+#[test]
+fn the_tail_of_a_window_finds_the_rest_of_its_buffer_by_its_start() {
+    use crate::kernel::test_terms::root_condition::uint64_less_equal;
+    use crate::kernel::test_terms::{
+        binary_root, scale_int64_root, uint64_literal, uint64_range, uint64_var,
+    };
+    let supply = |pieces: u64, unrelated: u64| {
+        let _session = VerificationSession::enter();
+        let base = Address::symbolic(Variable(965_001));
+        let [index, split, end, whole] =
+            [965_002, 965_003, 965_004, 965_005].map(|id| uint64_var(Variable(id)));
+        let mut facts = PureFactContext::new();
+        for (left, right) in [
+            (split.clone(), end.clone()),
+            (index.clone(), whole.clone()),
+            (
+                split.clone(),
+                binary_root!(UInt64, Subtract, whole.clone(), index.clone()),
+            ),
+            (
+                end.clone(),
+                binary_root!(UInt64, Subtract, whole.clone(), index.clone()),
+            ),
+            (whole.clone(), uint64_literal(1000)),
+        ] {
+            facts = facts.assume_condition_field(uint64_less_equal(left, right), true);
+        }
+        let own = |base: &Address, start, end| {
+            ResourceFact::own_memory(uint64_range(base.clone(), start, end, 1))
+        };
+        let window = base.with_offset(scale_int64_root(index, 1, true));
+        let mut owned = ResourceContext::new_with_equalities(&facts);
+        for index in 0..unrelated {
+            let other = Address::symbolic(Variable(966_000 + index));
+            owned.insert_fact(own(&other, uint64_literal(0), split.clone()));
+        }
+        for index in 0..pieces {
+            let start = uint64_var(Variable(967_000 + 2 * index));
+            let end = uint64_var(Variable(967_001 + 2 * index));
+            owned.insert_fact(own(&base, start, end));
+        }
+        let buffer = uint64_range(base.clone(), uint64_literal(0), whole, 1);
+        let taken = uint64_range(window.clone(), uint64_literal(0), split.clone(), 1);
+        for rest in split_memory_range(&buffer, &taken, &facts).expect("the window lies inside") {
+            owned.insert_fact(ResourceFact::own_memory(rest));
+        }
+        owned.synchronize_memory_equalities(&facts);
+        let tail = ResourceFact::view_memory(uint64_range(window, split, end, 1));
+        let (supplier, work) = crate::instrumentation::measure_deterministic_work(|| {
+            owned
+                .directly_supporting_owned_entry(&tail, &facts)
+                .is_some()
+        });
+        assert!(supplier, "{pieces} pieces, {unrelated} others");
+        work
+    };
+    // Unrelated input deepens the ordered indexes by a level or so per step.
+    let work = [16, 64, 256].map(|size| supply(0, size));
+    assert!(work[2] - work[0] <= 16, "{work:?}");
+    let work = [16, 64, 256].map(|size| supply(size, 1));
+    assert!(work[2] - work[0] <= 16, "{work:?}");
+}
