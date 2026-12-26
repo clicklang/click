@@ -303,3 +303,76 @@ fn automatic_scalar_ownership_work_is_independent_of_unrelated_storage() {
         );
     }
 }
+
+/// The entry check for a view inside an owned input opens the resources the
+/// input names, one level at a time, and none of the caller's other holdings.
+#[test]
+fn checking_an_owned_input_for_views_follows_only_its_own_nesting() {
+    let admit = |depth: usize, unrelated: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let owns = |name: String| {
+            ResourceSpec::composite(ResourceAccessMode::Own, name, vec![], vec![])
+        };
+        let definitions = (0..=depth)
+            .map(|level| {
+                let contained = if level == depth {
+                    ResourceSpec::token(
+                        ResourceAccessMode::View,
+                        "viewed".into(),
+                        vec![],
+                        vec![],
+                    )
+                } else {
+                    owns(format!("nest{:04}", level + 1))
+                };
+                CompositeResourceDefinition::new(
+                    format!("nest{level:04}"),
+                    vec![],
+                    None,
+                    false,
+                    vec![contained],
+                    vec![],
+                )
+            })
+            .collect::<Vec<_>>();
+        let head = ResourceFact::own(Resource::Composite {
+            name: "nest0000".into(),
+            arguments: Vec::<crate::kernel::AlgebraicValue>::new().into(),
+        });
+        let resources = ResourceContext::new()
+            .unchecked_with_fact(head.clone())
+            .unchecked_with_facts((0..unrelated).map(|index| {
+                ResourceFact::own_token("other".into(), vec![int32_value(index)])
+            }));
+        let written = [crate::kernel::functions::CheckedResourceFact {
+            fact: head,
+            role: ResourceTransferRole::Borrow,
+            state_source: ResourceStateSource::Entry,
+            clause_position: None,
+            section_index: None,
+            selected_mutex_source: None,
+            mutex_storage: None,
+        }];
+        let (admitted, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::functions::admit_declared_entry_resources(
+                resources,
+                &written,
+                &ExecutionState::new(),
+                &definitions,
+                &PureFactContext::new(),
+            )
+        });
+        admitted.expect("nothing the contract owns is viewed inside its input");
+        work
+    };
+    let nested = [4, 16, 64].map(|depth| admit(depth, 4));
+    assert!(
+        nested[0] < nested[1] && nested[2] <= 5 * nested[1],
+        "one step per level: {nested:?}"
+    );
+    let beside = [4, 64, 512].map(|unrelated| admit(4, unrelated));
+    assert!(
+        beside.iter().all(|work| *work == beside[0]),
+        "unrelated holdings are not visited: {beside:?}"
+    );
+}
