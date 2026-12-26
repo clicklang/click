@@ -13605,6 +13605,7 @@ impl ExecutionState {
         // The path goes on from `from`'s, so it carries the mints that path
         // made.
         self.mint_log = from.mint_log.clone();
+        self.kept_since = from.kept_since.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -13649,6 +13650,7 @@ impl ExecutionState {
         // The path goes on from the producer's, so it carries the mints that
         // path made (the call's own among them).
         self.mint_log = from.mint_log.clone();
+        self.kept_since = from.kept_since.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -13678,6 +13680,68 @@ impl ExecutionState {
             .invalidate_memory_support(before, &memory)
             .invalidate_iterated_facts(before, &memory, stores_checked, None, None);
         self.install_memory(memory);
+    }
+
+    /// Record that the step from `before` to this state, a `free` or a call,
+    /// changed no cell of `kept`. Nothing asks unless something was
+    /// freed, so a state that holds no allocation records nothing before that.
+    pub(in crate::kernel) fn note_kept_since(&mut self, before: &Self, kept: &ResourceContext) {
+        self.note_kept(before, kept, None);
+    }
+
+    /// Record that the store of `bytes` at `written`, the step from `before`,
+    /// changed no cell held apart from it.
+    pub(in crate::kernel) fn note_kept_by_store(
+        &mut self,
+        before: &Self,
+        written: Address,
+        bytes: u32,
+    ) {
+        self.note_kept(before, before.resources(), Some((written, bytes)));
+    }
+
+    fn note_kept(
+        &mut self,
+        before: &Self,
+        kept: &ResourceContext,
+        written: Option<(Address, u32)>,
+    ) {
+        let may_free = kept.has_owned_allocation_tokens();
+        if (may_free || !self.memory().heap_has_no_stale_pointers())
+            && let Some(id) = self.program_point().id()
+        {
+            let kept = Arc::new((before.program_point(), kept.clone(), written));
+            self.kept_since.insert(id, kept);
+        }
+    }
+
+    /// `pointer`, read from a cell that the step its read is named after
+    /// kept, as the read before that step. One keyed lookup, and one access
+    /// query unless `member`, the entry that kept the cell at a later step, is
+    /// held at this one.
+    pub(in crate::kernel) fn read_before_kept(
+        &self,
+        pointer: &Address,
+        member: &mut Option<(Address, ResourceFact)>,
+        assumptions: &PureFactContext,
+    ) -> Option<Address> {
+        let read = pointer.as_loaded_value()?;
+        let (before, kept, written) = &**self.kept_since.get(&read.point.id()?)?;
+        let cell = &read.defining_address;
+        let extent = crate::kernel::AccessExtent::Bytes(crate::kernel::C_POINTER_BYTE_WIDTH);
+        let written = written.as_ref().map(|(written, bytes)| (written, *bytes));
+        let known = member.take_if(|(of, _)| of == cell).map(|(_, fact)| fact);
+        let holder =
+            kept.member_keeping_access(cell, extent, written, known.as_ref(), assumptions)?;
+        *member = Some((cell.clone(), holder.clone()));
+        let version = before
+            .place_read_version(cell, ProgramType::Void.ptr())
+            .unwrap_or_else(|| before.pointer_read_point(cell));
+        let earlier = crate::kernel::Load::at(version, cell).address();
+        Some(earlier.with_offset(AddressOffset::raw_add(
+            earlier.offset.clone(),
+            read.displacement,
+        )))
     }
 
     /// The point this state stands at on its path.

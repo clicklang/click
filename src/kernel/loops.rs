@@ -1095,6 +1095,7 @@ fn loop_state_components_match_at_back_edge_inner(
         // starts from the head's.
         opened_resource_views: _,
         held_since: _,
+        kept_since: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -3661,6 +3662,7 @@ fn loop_exit_state_difference(
         // Provenance, like the mint log below.
         opened_resource_views: _,
         held_since: _,
+        kept_since: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
