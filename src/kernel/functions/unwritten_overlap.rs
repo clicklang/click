@@ -699,6 +699,35 @@ pub(super) fn ends_before(
         .any(|base| proven_apart(base, range, at, unbounded, assumptions))
 }
 
+/// Whether an access of `width` bytes at `pointer` stays inside `range`, whose
+/// two ends are constants, by the bounds the facts give its index: `z[k]` with
+/// `k <= 7` in the eight bytes at `p`, where `z == p`.
+pub(in crate::kernel) fn constant_range_holds_access(
+    range: &MemoryRange,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let bytes = |index: Option<i64>| index?.checked_mul(i64::from(range.element_width()));
+    let (Some(first), Some(end)) = (
+        bytes(range.signed_constant_start()),
+        bytes(range.signed_constant_end()),
+    ) else {
+        return false;
+    };
+    let base = range.base();
+    same_root(&base_spellings(pointer, assumptions), base).any(|name| {
+        name.offset_from_base(base)
+            .and_then(|at| indexed_byte_bounds(&base.with_offset(at), 0, assumptions))
+            .is_some_and(|(low, high)| {
+                first <= low
+                    && high
+                        .checked_add(i64::from(width))
+                        .is_some_and(|last| last <= end)
+            })
+    })
+}
+
 /// Whether the facts place all of `range` before `object` or after it.
 fn proven_apart(
     base: &Address,

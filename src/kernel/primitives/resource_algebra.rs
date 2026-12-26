@@ -1906,6 +1906,12 @@ impl ReadAuthority<'_> {
                                 assumptions.pointer_access_in_wide_range(pointer, width, &part)
                             } else {
                                 assumptions.kept_range_holds_access(&part, pointer, width)
+                                    || crate::kernel::functions::constant_range_holds_access(
+                                        &part,
+                                        pointer,
+                                        width,
+                                        assumptions,
+                                    )
                             }
                         }),
                     })

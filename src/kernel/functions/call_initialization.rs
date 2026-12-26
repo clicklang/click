@@ -769,6 +769,10 @@ pub(in crate::kernel) fn with_evaluated_body_clause(
     child: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> ExecutionState {
+    // A body opened from its arguments alone stands at no memory to mark.
+    if state.at.is_none() {
+        return state;
+    }
     let segment = clause.term().memory_segment().zip(child.memory_range());
     // The first unwritten clause of a body marks memory that held no mark.
     if !state.holds_unwritten_objects()
