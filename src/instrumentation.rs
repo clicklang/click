@@ -2788,7 +2788,6 @@ mod checking_budget_tests {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum MemoryIndexBuild {
     Initial,
-    Normalization,
     GraphOrigin,
     ResourceHistory,
     AddressClasses,

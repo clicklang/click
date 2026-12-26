@@ -2594,8 +2594,11 @@ fn normalization_preserves_support_through_unrelated_merge() {
         .unchecked_with_fact(authority.clone())
         .unchecked_with_supported_facts(&authority, [view.clone()])
         .unchecked_with_fact(unit.clone())
-        .unchecked_with_fact(unit)
-        .normalized(&PureFactContext::new());
+        .unchecked_with_fact(unit);
+    let views = context.occurrences_for_fact(&view);
+    assert_eq!(views.len(), 1);
+    let context = context.normalized(&PureFactContext::new());
+    assert_eq!(context.occurrences_for_fact(&view), views);
 
     assert_eq!(
         context
@@ -2604,6 +2607,29 @@ fn normalization_preserves_support_through_unrelated_merge() {
         Some(&authority),
         "an unrelated normalization must not detach an observation",
     );
+}
+
+#[test]
+fn normalization_retires_only_projections_of_consumed_occurrences() {
+    let owner = ResourceFact::own_token("unit".to_string(), Vec::new());
+    let view = ResourceFact::view_token("derived".to_string(), vec![int32(7)]);
+    let expanded = ResourceFact::own_token("expanded".to_string(), vec![int32(9)]);
+    let input = ResourceContext::new()
+        .unchecked_with_fact(owner.clone())
+        .unchecked_with_supported_facts(&owner, [view.clone()])
+        .with_cached_supported_expansion(&owner, vec![expanded])
+        .unchecked_with_fact(owner.clone());
+    let normalized = input.clone().normalized(&PureFactContext::new());
+    assert_eq!(normalized.fact_count(), 1);
+    assert!(normalized.occurrences_for_fact(&view).is_empty());
+    assert!(
+        normalized
+            .storage
+            .expansions_by_support_occurrence
+            .is_empty()
+    );
+    assert_eq!(input.occurrences_for_fact(&view).len(), 1);
+    assert_eq!(input.storage.expansions_by_support_occurrence.len(), 1);
 }
 
 #[test]

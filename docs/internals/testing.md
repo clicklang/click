@@ -1404,7 +1404,7 @@ CLICK_MEMORY_INDEX_CENSUS=report cargo test -p clicklang --lib --features fast-g
 Each `memory index` line gives the verifier thread, site, reason, number
 of calls and number of resource entries visited. A query includes ownership
 checks that publish a snapshot. `Initial` counts the first registration of
-a nonempty input. `Normalization` follows replacement of a resource set.
+a nonempty input. Normalization updates the changed entries in place.
 `GraphOrigin`, `ResourceHistory`, `AddressClasses` and `PointerClasses`
 identify the first incompatible checkpoint. `AddressClasses` includes
 divergent term registrations even when neither fork assumed a new equality.
