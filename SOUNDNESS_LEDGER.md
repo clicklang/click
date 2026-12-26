@@ -3146,3 +3146,4 @@ generated in resource bodies. Speed not measured.
 - 14:50 (real, 12-26): memmove.patch v2 gate ok; waits lane 26 rerun + lane 1 total.
 - 14:52 (real, 12-26): arms full cJSON +149 units clean; 6e108982 cJSON 33/33 (work pending).
 - 14:55 (real, 12-26): 383 real version local; proof split defeated it (fixing); hidden witness, produces list(result), n->next still open; counting wider rule S (one side live, other not); 387 counted separately.
+- 14:56 (real, 12-26): 13: producer list by code search (48 callers), 12th hole (iterated clause element taken back under equal pointer) fixed 6bd11e7d9a, gate restarted, ~3h -> about 18:00 UTC.
