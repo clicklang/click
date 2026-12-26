@@ -3320,3 +3320,4 @@ generated in resource bodies. Speed not measured.
 - 21:20 (real, 12-26): range-bound (lane 27, local 5f8dc576f, +94/-34): held body's range arithmetic assumed defined; 52 correct gained, 0 lost, 0 false in 394; not soundness -> USER with next list (recommend yes, after another lane's attack + cJSON). 27's 326/332 push still unanswered.
 - 21:22 (real, 12-26): 392 opened as PR #8060 (b571b79a2d, auto-merge).
 - 21:24 (real, 12-26): #8060 quality failed on rustfmt of a scaling test; pushed 03bb983707.
+- 21:24 (real, 12-26): MASTER REGRESSION (lane 16): linux-rbtree rbtree_erase_color.click 3332:108 out of budget on 38480096d4, was 48/48 on eb3275631c; suspect #8046; lane 19 confirms+bisects. Clippy on master: 10 errors in click-kernel (dead code from #8046?) + collapsible_if.
