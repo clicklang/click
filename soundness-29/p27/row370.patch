@@ -1,4 +1,4 @@
-From edd9f0e3d8cf23fb1016f88df03b053e59db3290 Mon Sep 17 00:00:00 2001
+From 75d92777fcf79c6dfc74538895acd85c88bfc4b7 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 22:28:44 +0000
 Subject: [PATCH] Keep viewed cells across a free
@@ -11,7 +11,7 @@ every remaining view is separate from the block, so it carries those too.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
 ---
- docs/concepts/undefined-behavior.md           | 18 +++++--
+ docs/concepts/undefined-behavior.md           | 21 ++++++--
  ...r_read_after_a_call_frees_it_is_refused.md | 32 ++++++++++++
  ...m_a_viewed_cell_after_a_loop_is_refused.md | 42 ++++++++++++++++
  ...nter_read_from_a_viewed_cell_is_refused.md | 37 ++++++++++++++
@@ -19,17 +19,26 @@ Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
  src/kernel/primitives/memory_state.rs         | 50 +++++++++----------
  src/kernel/primitives/resource_algebra.rs     | 23 +++++++++
  src/scaling_tests/kernel/tests/heap_tests.rs  | 43 ++++++++++++++++
- 8 files changed, 246 insertions(+), 30 deletions(-)
+ 8 files changed, 248 insertions(+), 31 deletions(-)
  create mode 100644 mdtests/a_freed_pointer_read_after_a_call_frees_it_is_refused.md
  create mode 100644 mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md
  create mode 100644 mdtests/a_freed_pointer_read_from_a_viewed_cell_is_refused.md
  create mode 100644 mdtests/a_viewed_cell_keeps_its_pointer_across_a_free.md
 
 diff --git a/docs/concepts/undefined-behavior.md b/docs/concepts/undefined-behavior.md
-index e724d58a0e..11909f81d8 100644
+index fef289612a..61d42c3ebf 100644
 --- a/docs/concepts/undefined-behavior.md
 +++ b/docs/concepts/undefined-behavior.md
-@@ -145,10 +145,20 @@ verifier cannot tell whether the place is inside, it refuses the use.
+@@ -152,17 +152,28 @@ A lower bound on an unsigned 64-bit `n` is not used yet; state its exact value.
+ Up to three displacements are followed between a pointer and the block, with any
+ equalities between them, such as `u == r` and `r == p + 1`
+ (`mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md`).
+-Each equality must give a pointer alone on one side; which side does not matter
++Each equality must have the displaced pointer alone on one side; which side does
++not matter
+ (`mdtests/a_freed_pointer_is_followed_whichever_way_its_equality_is_written.md`).
+ A use reached only through a longer chain, or an equality such as `r - 1 == p`,
+ is not refused.
  
  A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
  meaning. That includes a pointer returned by a call whose contract does not say
@@ -221,7 +230,7 @@ index 0000000000..52e9d7847e
 +pass
 +```
 diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
-index 30c94eca7e..1f5669dbcf 100644
+index fec0c1ed14..07dab07301 100644
 --- a/src/kernel/primitives/memory_state.rs
 +++ b/src/kernel/primitives/memory_state.rs
 @@ -5741,15 +5741,15 @@ impl SymbolicMemory {
@@ -342,7 +351,7 @@ index b2889e8c24..c5fb4aabc0 100644
      /// extent: a whole object of abstract size has no byte span for the
      /// access index, so its member is the one owned at its address.
 diff --git a/src/scaling_tests/kernel/tests/heap_tests.rs b/src/scaling_tests/kernel/tests/heap_tests.rs
-index 9d83dfc79b..2a2fef03e3 100644
+index 64a674f89b..fc00b2581e 100644
 --- a/src/scaling_tests/kernel/tests/heap_tests.rs
 +++ b/src/scaling_tests/kernel/tests/heap_tests.rs
 @@ -697,6 +697,49 @@ fn sequential_free_pointer_frames_stay_near_linear() {

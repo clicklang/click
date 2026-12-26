@@ -32,14 +32,16 @@ Correct proofs that read a viewed cell before and after an unrelated free now ve
 
 ## Still accepted, and gcc gives a wrong result
 
-- A pointer read from a cell at a symbolic index, `a[i]`.
-- A pointer read from a global.
+- A pointer read from a cell at a symbolic index, `a[i]`
+  (`attacks/row-372/symbolic_index.md`).
+- A pointer read from a global (`attacks/row-372/global.md`).
 - A pointer read from an owned cell after a loop whose invariants do not state its value. With
-  `invariant b->p == p` it is refused.
+  `invariant b->p == p` it is refused (`attacks/row-372/owned_after_loop.md`).
 
 ## What is lost
 
-No checked-in example and no correct program tried is newly refused. No existing message changes.
+No checked-in example and no correct program tried is newly refused, so no way round is needed.
+No existing message changes.
 
 ## Cost
 
@@ -48,9 +50,18 @@ same growth as before.
 
 ## Checked
 
-- 656 mdtests and examples that mention `free` or `realloc`: identical output before and after,
+- 661 mdtests and examples that mention `free` or `realloc`: identical output before and after,
   except the four new tests.
 - About 190 attack programs: overlapping views, frees inside calls, cells changed after the
   free, loops, unions and byte views. No false result accepted beyond the gaps above.
-- Gate, Clippy, audits: PENDING
+- Gate with Charon: 11,183 unit tests and 5 of 5 fixture suites pass. Clippy is clean.
+- Fact-stability audit on the mdtests that use `free` or `realloc`: 0 failing of 49,760.
+  Raise-lower audit on the same files: 8 differences, the same 8 as master.
+- The base is `7e436fe65f`, the repaired #7994 on master 0395733bd6.
 - Not run: the nightly suite, the whole-repository audits, and cJSON and json-c.
+
+The three programs named above are on the branch `claude/soundness-29-c-against-compilers`.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
