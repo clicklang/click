@@ -5773,10 +5773,7 @@ pub(in crate::kernel) fn call_kept_read_source_point(
     }
     let path = point.path_link();
     let Some(call) = path.recorded_call_havoc(&point.seen_memory()) else {
-        return opening_call_kept_source_point(point, cell, |kept| {
-            kept.range_holding(&PureFactContext::new(), None, cell, bytes)
-                .is_some()
-        });
+        return opening_call_kept_source_point(point, cell, |kept| kept.holds_cell(cell, bytes));
     };
     let mut base = kept_call_edge_base(&call, cell, bytes)?;
     let [before] = &*point.path_link().predecessors() else {
