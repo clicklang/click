@@ -3160,3 +3160,4 @@ generated in resource bodies. Speed not measured.
 - 15:18 (real, 12-26): 386 7a814b9270 WITHDRAWN (body store grows the open head: vec(n,d) d[0..*n]); lane 12 compares with 17's rule; asked whether folded separate(vec, slot) survives unfold;*n=2;fold on master.
 - 15:23 (real, 12-26): memmove v2 lane 26 PASS (0/3,487; +74, 1 lost of 1,265); waits lane 1. Lane 26 -> facts on resources with changing footprint.
 - 15:27 (real, 12-26): value-class cJSON +64 clean; only audits left -> next items 12-14 with memmove, debug-cells.
+- 15:31 (real, 12-26): USER: 'yes to all eleven' (items 1-11 as asked at 15:27: open 1,2,3,5,6,8,9,10 now, 7 after 4, 11 after 9; merge all as CI passes).
