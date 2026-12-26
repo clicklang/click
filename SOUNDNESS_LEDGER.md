@@ -480,6 +480,7 @@ local libc++ copy, which is not included.
 | 374 | 23 | Rust enums: bytes the current variant does not write (and enum padding) count as written: `*p = None` then `consumes *p; produces (p as (uint8*))[0..8]` verifies for Option<u32>, Result, own enums; no observable program yet | OPEN (lane 23: make observable, design) |
 | 375 | 20 | a named `_Bool` local or parameter whose byte was changed through its address (to 2, by a verified callee or memset) is read as 0 or 1 without the "byte may not be 0 or 1" check; `ensures result <= 1` verified, gcc returns 2; no trusted contract; members, statics and array elements are checked | master a78fc3c50e, also f96efae240 | OPEN, lane 20 checks reach and fix size |
 | 376 | 29 | a callee's `free` is not recorded when the caller holds a second allocation and views a pointer cell, so another name for the freed block stays usable; gcc -O2 returns 1 where 7 is proved | master f7a2f92133 | FIXED, PR #8014 merged (folded form open) |
+| 377 | 26 | SEVERE: a loop forgets that a pointer was freed: a local a loop assigns, which ends up holding a freed pointer, is usable after the loop; 7 is proved, gcc -O1..-O3 prints 1 | loop havoc drops the link to the freed block (maybe the loop form of 372) | master a78fc3c50e | OPEN, lane 29 design after 372 |
 
 ## Large findings
 
@@ -3032,3 +3033,4 @@ generated in resource bodies. Speed not measured.
 - 06:06 (real, 12-26): 350 text saved pr350.md (+63/-13). Struct-hack proper design (lane 27): record how far each held/claimed range reaches; check positions against that reach, not declared length; defined(p->d+1) reaches only that far; keep contract-evaluation argument views out of evidence. 480 programs only in lane 27's container.
 - 06:24 (real, 12-26): #8016 merged, #8018 merged; #8017 queue/merged see log. 350 cJSON work clean. #8015 (375) grew to ~200 lines, losses reduced, not merged.
 - 06:25 (real, 12-26): #8017 merged, master 6c3c7c580b. #8019 (leaks) HELD: lane 19 found exit folding ~cubic, R=20 returned pairs refused where master accepts; lane 14 fixing. 313 series final on d2345f4857, moving to master; lanes 17+12 split gates.
+- 06:31 (real, 12-26): 350 PASS lane 26: 0/1,757 false (master 1,188); loses 220/2,069 correct, all blocks ending inside the claimed member -> NEXT USER LIST. row 377 new (377 found, 330 fixed).
