@@ -13396,7 +13396,6 @@ pub(super) enum ResourceChangeKind {
         entry: ResourceEntryId,
         inserted: bool,
     },
-    Normalization,
     CachedExpansion,
 }
 
