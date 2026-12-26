@@ -154,3 +154,48 @@ fn an_open_head_is_separate_from_its_siblings_without_a_scan() {
         "{samples:?}"
     );
 }
+
+/// A step inside an open body publishes the partition without the open head.
+/// Observing and assuming it again after one change costs the change, not the
+/// owners held beside the body.
+#[test]
+fn a_step_inside_an_open_body_publishes_its_change_only() {
+    let member = |index: usize| {
+        let Key::Family(name, arguments) = key(index) else {
+            unreachable!()
+        };
+        ResourceFact::own(Resource::Composite { name, arguments })
+    };
+    let assumptions = PureFactContext::new();
+    let mut samples = Vec::new();
+    for size in [8usize, 32, 128, 512] {
+        let held = ResourceContext::new().unchecked_with_facts((0..=size).map(member));
+        let mut state = ExecutionState::new().with_resource_context(held.clone());
+        state.population_access = state.population_access.open(key(0), held).unwrap();
+        let publish = |state: &ExecutionState, facts: PureFactContext| {
+            state
+                .observable_facts_assuming_valid(&facts)
+                .into_iter()
+                .fold(facts.clone(), |facts, fact| facts.assume_proposition(fact))
+        };
+        let published = publish(&state, assumptions.clone());
+        assert!(!published.proves_resource_separate(
+            member(0).resource(),
+            member(1).resource()
+        ));
+        assert!(published.proves_resource_separate(member(1).resource(), member(2).resource()));
+        let changed = state.resources().clone().unchecked_with_fact(member(size + 1));
+        let next = state.clone().with_resource_context(changed);
+        let ((_, persistent), work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::persistent::measure_persistent_work(|| publish(&next, published.clone()))
+        });
+        samples.push((work, persistent));
+    }
+    assert!(
+        samples
+            .iter()
+            .all(|(work, persistent)| *work <= 2 * samples[0].0 + 40
+                && *persistent <= 4 * samples[0].1 + 40),
+        "{samples:?}"
+    );
+}

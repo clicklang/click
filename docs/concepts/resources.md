@@ -1935,7 +1935,11 @@ Click implements:
   a resource instance the proof just folded and a cell owned beside it;
   only a memory operand may instead lie inside a larger owned range. A
   viewed field or two references to the same owned field cannot justify
-  that separation,
+  that separation. Inside `with(R(p))` the open resource and what its body
+  exposes describe the same bytes, so neither is separate from the other;
+  `R(p)` stays separate from what was held beside it when the block began.
+  A neighbour folded or unfolded inside the block needs its separation from
+  `R(p)` stated before that change,
 - composite resources project direct `contains(parent, child)` facts for owned
   contained resources and direct `separate(child1, child2)` facts for owned
   sibling resources without exposing the hidden owned resource facts,
