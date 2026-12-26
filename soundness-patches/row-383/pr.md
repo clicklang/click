@@ -17,7 +17,7 @@ An equality of addresses alone does not allow it, since a proof may assume it fo
 
 ## What changes for existing proofs
 
-6 existing mdtests change, in the last commit; no example does. Two proofs that passed are refused: `a_slot_an_allocates_callee_wrote_is_compared_with_its_result.md` now states `ensures *slot == result` on `mk`, and `a_reused_blocks_contents_are_read_through_its_own_pointer.md` tests a program with undefined behavior, so it expects the refusal; `a_new_block_at_an_equal_integer_address_is_read_through_its_own_pointer.md` is a defined version of it that verifies. Four that expected a failure get the new message.
+6 existing mdtests change, in commit b84f5668a4; no example does. Two proofs that passed are refused: `a_slot_an_allocates_callee_wrote_is_compared_with_its_result.md` now states `ensures *slot == result` on `mk`, and `a_reused_blocks_contents_are_read_through_its_own_pointer.md` tests a program with undefined behavior, so it expects the refusal; `a_new_block_at_an_equal_integer_address_is_read_through_its_own_pointer.md` is a defined version of it that verifies. Four that expected a failure get the new message.
 
 Correct code that is refused, with its way round:
 
