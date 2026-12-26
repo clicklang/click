@@ -13,6 +13,7 @@
 //! [`plan_iterated_guard_store`] or drops the fact.
 
 use super::*;
+use crate::kernel::functions::iterated_elements_are_written;
 use crate::kernel::{CompareRelation, MachineIntegerType, StoredMachineTerm};
 
 /// The element-level proof steps and the whole-range conversions.
@@ -432,14 +433,7 @@ fn require_written(
     assumptions: &PureFactContext,
 ) -> Result<(), String> {
     if iterated.is_uninitialized()
-        || memory_range_is_initialized(
-            state.memory(),
-            &state.memory_point(),
-            range,
-            None,
-            iterated.padding.as_ref(),
-            assumptions,
-        )
+        || iterated_elements_are_written(state, range, iterated.padding.as_ref(), assumptions)
     {
         return Ok(());
     }

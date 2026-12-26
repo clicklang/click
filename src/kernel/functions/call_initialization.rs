@@ -646,37 +646,68 @@ pub(in crate::kernel) fn unwritten_body_range<'a>(
         let segment = clauses
             .get(index)
             .and_then(|spec| spec.term().memory_segment());
-        let value_runs = segment.and_then(MemorySegment::value_runs);
-        let point = state.memory_point();
-        let padding_is_written = || {
-            padding_is_initialized(
-                state.memory(),
-                &point,
+        (!segment.is_some_and(MemorySegment::is_uninitialized)
+            && !held_bytes_are_written(
+                state,
+                &lender,
                 range,
-                value_runs,
+                segment.and_then(MemorySegment::value_runs),
                 segment.and_then(MemorySegment::padding),
                 assumptions,
             )
-        };
-        (!segment.is_some_and(MemorySegment::is_uninitialized)
-            // A fold takes these bytes from the holder as a call takes its input.
-            && !(check_range_initialization(
-                state.memory(),
-                &point,
-                range,
-                value_runs,
-                assumptions,
-                Asked::Lent(Some(&lender)),
-            ) && padding_is_written())
             && !segment.is_some_and(|segment| {
                 symbolic_range_is_defined(state, names, segment, range, assumptions)
-            })
-            && !held_range_is_written(state, range, assumptions)
-            && !range_is_stated_defined(state, range, assumptions)
-            && !(range_is_written_as_owned(state, range, value_runs, assumptions)
-                && padding_is_written()))
+            }))
         .then_some(range)
     })
+}
+
+/// Whether the holder of `range`, who is to put it in a resource, has written
+/// it. A fold takes these bytes from the holder as a call takes its input.
+fn held_bytes_are_written(
+    state: &ExecutionState,
+    lender: &Lender<'_>,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    padding: Option<&ObjectPadding>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let point = state.memory_point();
+    let padding_is_written = || {
+        padding_is_initialized(
+            state.memory(),
+            &point,
+            range,
+            value_runs,
+            padding,
+            assumptions,
+        )
+    };
+    (check_range_initialization(
+        state.memory(),
+        &point,
+        range,
+        value_runs,
+        assumptions,
+        Asked::Lent(Some(lender)),
+    ) && padding_is_written())
+        || held_range_is_written(state, range, assumptions)
+        || range_is_stated_defined(state, range, assumptions)
+        || (range_is_written_as_owned(state, range, value_runs, assumptions)
+            && padding_is_written())
+}
+
+/// Whether the elements in `range`, which the state holds by a clause of its
+/// own and an iterated clause is to take, are written.
+pub(in crate::kernel) fn iterated_elements_are_written(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    padding: Option<&ObjectPadding>,
+    assumptions: &PureFactContext,
+) -> bool {
+    // No body is opened for them, so no definition is needed.
+    let lender = Lender::new(state, &[]);
+    held_bytes_are_written(state, &lender, range, None, padding, assumptions)
 }
 
 /// Whether the bytes of `range` are written under the name their one owner
@@ -1463,7 +1494,7 @@ fn written_part_reaches(
 
 /// Whether every byte of `range` that holds a value is initialized in
 /// `memory`; see the module comment.
-pub fn memory_range_is_initialized(
+pub(super) fn memory_range_is_initialized(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
@@ -1969,6 +2000,22 @@ fn check_range_initialization(
     range_is_written(memory, point, range, value_runs, assumptions, asked)
 }
 
+/// The bytes of a range written `[i, i + c)` for a constant `c`. A sum that
+/// wraps ends the range before its start, so it holds none of them.
+fn byte_count_past_start(range: &MemoryRange) -> Option<u32> {
+    let (start, end) = range.retained_bounds();
+    let (_, MachineBinaryOp::Add, [base, added]) = end.operand_view().binary()? else {
+        return None;
+    };
+    let root = |view| KernelTerm::retained_machine_operand(range.kind().machine_format(), view);
+    let same = crate::kernel::shared_machine_syntax_equal(&root(base), &root(start.operand_view()));
+    let (_, bits) = added.written_literal_bits()?;
+    let count = i32::try_from(bits)
+        .ok()
+        .filter(|count| same && *count > 0)?;
+    (count as u32).checked_mul(range.element_width())
+}
+
 /// Whether every byte of the range that holds a value is known to be written.
 fn range_is_written(
     memory: &SymbolicMemory,
@@ -1982,7 +2029,9 @@ fn range_is_written(
         return written;
     }
     let start = range.start_pointer();
-    let bytes = range.constant_byte_count();
+    let bytes = range
+        .constant_byte_count()
+        .or_else(|| byte_count_past_start(range));
     let width = range.element_width();
     match (bytes, value_runs) {
         (Some(0), _) => true,

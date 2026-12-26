@@ -26775,14 +26775,14 @@ pub(super) use call_initialization::bind_raw_outputs;
 use call_initialization::lost_object_a_copy_refills;
 pub(in crate::kernel) use call_initialization::opened_padding;
 pub use call_initialization::{
-    borrowed_range_keeps_initialization, held_range_is_written, memory_range_is_initialized,
-    range_is_stated_defined, returned_range_is_initialized, with_unwritten_range,
+    borrowed_range_keeps_initialization, held_range_is_written, range_is_stated_defined,
+    returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use call_initialization::{
     dropped_memory_is_written_again, family_may_hold_unwritten, handed_over_bytes,
-    holds_unwritten_clause, new_marks_touch_only_folded_memory, owns_hidden_unwritten_bytes,
-    segment_claims_whole_cells, with_folded_body_initialization, without_drops_written_again,
-    without_given_written_records, without_hidden_written_records,
+    holds_unwritten_clause, iterated_elements_are_written, new_marks_touch_only_folded_memory,
+    owns_hidden_unwritten_bytes, segment_claims_whole_cells, with_folded_body_initialization,
+    without_drops_written_again, without_given_written_records, without_hidden_written_records,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
