@@ -2946,3 +2946,4 @@ generated in resource bodies. Speed not measured.
 - 00:35 (real, 12-26): 322 48051cca89 lane 20 PASS: 0 false, 99/106 correct; repair drop(Option) then slice read; then final gate/split/loss list -> USER.
 - 00:37 (real, 12-26): 328 DONE on pair: 135f846cf7 (claude/soundness-07-unknown-size-blocks-n10, +84/-1), gate ok bar 3 explained, Clippy ok, text saved. Waits for pair to land. Lane 7 on #7942 loss.
 - 00:43 (real, 12-26): 335 READY on 8fafa18727 (lane 3 7dfd7fa3c6 soundness-patches 0001..0005, +534/-39, gate + merge gate ok). USER decides: 1 contract change (a_read_beside_a_buffer_filled_in_pieces), new meaning consumes+produces uninitialized, 21 lost (memcpy into lost bytes no way round). Lane 3 moves it to the pair branch.
+- 00:45 (real, 12-26): 373 new head 0d4dbd5c3c refuses not separate (~280 src lines); mixed-resource handle stays documented (true when a==c, so can't be refused by form); lane 20 replays; gate/audits running.
