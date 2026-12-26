@@ -3166,3 +3166,4 @@ generated in resource bodies. Speed not measured.
 - 15:40 (real, 12-26): 386 replacement 849f4aa108 -> lanes 26, 20, then 1; loses 7 true aimed (one have before block restores) -> USER. 389 new (u11).
 - 15:40 (real, 12-26): lane 26: changing footprints outside with: CLEAN (0/1,947 + 0/38). Defect 1 (call viewing one(p) beside raw owner refused; 1,710 of 1,850 lost) -> lane 7. Defect 2 (pending goal has no Surface form: memory range end bound unspelled; owns d[0..(*n & 1)]) -> later list.
 - 15:42 (real, 12-26): loop in with (27): loop-in-with.patch + pr-loop-in-with.md, +25 src, gate 11,238; needs lane 1 cJSON, random attack (26/20) -> USER next list. Lane 27 -> no-Surface-form defect, then 326/332 after #8028.
+- 15:44 (real, 12-26): 379: timings overlap master, 9 generated sets same; audits + lanes 20, 1 left. 389: ~155 lines from 17's series, loses some true, no fields -> USER.
