@@ -7713,6 +7713,7 @@ impl SymbolicMemory {
             &candidates,
             &cells_kept,
             preserve_local_slots && call_only_through_pointers(mutable_ranges, assumptions),
+            kept.is_some_and(|kept| kept.keeps_cells),
         );
         let scope = match selected.as_ref() {
             Some(selected) => ForgetScope::Ordered {
@@ -8173,6 +8174,7 @@ impl SymbolicMemory {
             &candidates,
             &cells_kept,
             call_only_through_pointers(mutable_ranges, assumptions),
+            kept.is_some_and(|kept| kept.keeps_cells),
         );
         let entries = before.cells.candidate_cell_widths(
             &candidates,
@@ -8206,6 +8208,7 @@ impl SymbolicMemory {
                             assumptions,
                         )
                     }) => {}
+                CallHavocCellRule::KeptByCaller if kept.is_some_and(|kept| kept.keeps_cells) => {}
                 CallHavocCellRule::KeptByCaller | CallHavocCellRule::Dropped => {
                     dropped_initialized.push((pointer.clone(), width));
                     dropped_cells.push(pointer);

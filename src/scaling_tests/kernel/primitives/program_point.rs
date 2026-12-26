@@ -1126,6 +1126,84 @@ fn a_returned_temporary_renames_a_pointer_read_only_once_a_callee_receives_it() 
     assert_eq!(version(&allocated), allocated.program_point_id());
 }
 
+/// A call that may write memory no clause names asks only about the cells the
+/// caller does not hold, however many it does, once the first such call has
+/// placed them. One whose range the caller gave up since is asked about again.
+#[test]
+fn a_call_writing_unnamed_memory_does_not_visit_the_cells_the_caller_holds() {
+    use crate::kernel::primitives::{CallKeptOwnership, CallKeptRanges};
+    use crate::kernel::test_terms::{int32_literal_range, int32_literal_value};
+
+    let mut samples = Vec::new();
+    for count in [4u64, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let context = PureFactContext::new();
+        let block = |index: u64| {
+            Address::new(
+                AddressBase::Heap(980_000 + index),
+                AddressOffset::constant(0),
+            )
+        };
+        let value = || int32_literal_value(7);
+        // The last block is never the caller's.
+        let mut memory = SymbolicMemory::new();
+        for index in 0..=count {
+            memory = memory
+                .with_block(block(index).base.clone(), 8)
+                .store(block(index), value());
+        }
+        let owned = |held: std::ops::Range<u64>| {
+            ResourceContext::new().unchecked_with_facts(
+                held.map(|index| ResourceFact::own_memory(int32_literal_range(block(index), 0, 1))),
+            )
+        };
+        let call = |memory: SymbolicMemory, variable, held| {
+            let kept = CallKeptOwnership::new(
+                held,
+                CallKeptRanges::new(ResourceContext::new(), vec![], None),
+                &context,
+            )
+            .keeping_cells();
+            let before = memory.clone();
+            let ranges = [MemoryRange::unnamed_footprint()];
+            let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+                memory.with_call_memory_havoc(Variable(variable), &ranges, &context, Some(&kept))
+            });
+            assert!(after.matches_call_memory_havoc_result(
+                &before,
+                &ranges,
+                &context,
+                Some(&kept)
+            ));
+            (after, work)
+        };
+        let all = owned(0..count);
+        let (first, _) = call(memory, 981_000, all.clone());
+        assert_eq!(first.known_value(&block(count)), None);
+        let again = first.store(block(count), value());
+        let (second, repeated) = call(again, 981_001, all.clone());
+        // Give up one range, keeping the rest of the context.
+        let fewer = all
+            .without_fact(
+                &ResourceFact::own_memory(int32_literal_range(block(0), 0, 1)),
+                &context,
+            )
+            .expect("the held range");
+        let (third, given_up) = call(second.clone(), 981_002, fewer);
+        for index in 1..count {
+            assert_eq!(third.known_value(&block(index)), Some(value()));
+        }
+        assert_eq!(second.known_value(&block(0)), Some(value()));
+        assert_eq!(second.known_value(&block(count)), None);
+        assert_eq!(third.known_value(&block(0)), None);
+        samples.push((repeated, given_up));
+    }
+    assert!(
+        samples.iter().all(|sample| *sample == samples[0]),
+        "{samples:?}"
+    );
+}
+
 /// A read of memory the caller kept finds its version before the call in
 /// constant work, however many blocks that call freed: both when the frees
 /// are recorded with the call's effect and when they are a later point.

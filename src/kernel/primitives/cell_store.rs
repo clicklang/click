@@ -587,6 +587,14 @@ impl CellRun {
         self.element_type
     }
 
+    /// The bytes from the first slot's start to the last one's end, holes
+    /// included.
+    fn whole_extent(&self) -> Option<u32> {
+        let last = self.count().checked_sub(1)?;
+        last.checked_mul(self.element_width())?
+            .checked_add(self.value_width())
+    }
+
     /// How many bytes each slot's value occupies.
     pub(crate) fn value_width(&self) -> u32 {
         self.element_type.byte_width()
@@ -1234,6 +1242,22 @@ pub(crate) struct CellStore {
     ordered_index: std::sync::Mutex<Option<OrderedIndexCache>>,
     pointer_reachable_index: std::sync::Mutex<Option<PointerReachableIndex>>,
     parameter_partition_index: std::sync::Mutex<Option<ParameterPartitionIndex>>,
+    unheld_index: std::sync::Mutex<Option<UnheldIndex>>,
+}
+
+/// The cells and whole runs outside the parameter block that no flat owned
+/// range of `resources` holds by structure alone. A call that may write memory
+/// no clause names keeps every other one, so it asks about these only. Caught
+/// up by diffing the maps and ranges it was taken from.
+#[derive(Clone, Default)]
+struct UnheldIndex {
+    from: (
+        HashedOrdMap<Address, StoredMemoryValue>,
+        HashedOrdMap<RunKey, CellRun>,
+        HashedOrdMap<crate::kernel::MemoryRange, ()>,
+    ),
+    cells: HashedOrdMap<Address, ()>,
+    runs: HashedOrdMap<RunKey, ()>,
 }
 
 #[derive(Clone)]
@@ -1382,6 +1406,7 @@ impl Clone for CellStore {
             parameter_partition_index: std::sync::Mutex::new(
                 self.parameter_partition_index.lock().unwrap().clone(),
             ),
+            unheld_index: std::sync::Mutex::new(self.unheld_index.lock().unwrap().clone()),
         }
     }
 }
@@ -1720,14 +1745,9 @@ impl CellStore {
             };
             // Cover the entire run, including holes, so retaining its live
             // slots never relies on an incomplete byte footprint.
-            let base = run
-                .count()
-                .checked_sub(1)
-                .and_then(|last| last.checked_mul(run.element_width()))
-                .and_then(|offset| offset.checked_add(run.value_width()))
-                .and_then(|bytes| {
-                    assumptions.parameter_partition_cell_base(resources, run.base(), bytes)
-                });
+            let base = run.whole_extent().and_then(|bytes| {
+                assumptions.parameter_partition_cell_base(resources, run.base(), bytes)
+            });
             if let Some(base) = base {
                 let mut runs = index.known_runs.get(&base).cloned().unwrap_or_default();
                 std::sync::Arc::make_mut(&mut runs).push(key.clone());
@@ -1756,6 +1776,75 @@ impl CellStore {
         guard
     }
 
+    /// [`UnheldIndex`] for `resources`: the cost is the cells, runs and owned
+    /// ranges changed since this store's lineage last asked, and the entries
+    /// in the blocks of those ranges.
+    fn unheld_by(&self, resources: &crate::kernel::ResourceContext) -> UnheldIndex {
+        let mut guard = self.unheld_index.lock().unwrap();
+        let mut index = guard.take().unwrap_or_default();
+        let ranges = resources.flat_owned_memory_ranges();
+        let mut cells = index
+            .from
+            .0
+            .diff(&self.concrete)
+            .map(|change| change.key().clone())
+            .collect::<BTreeSet<_>>();
+        let mut runs = index
+            .from
+            .1
+            .diff(&self.runs)
+            .map(|change| change.key().clone())
+            .collect::<BTreeSet<_>>();
+        let blocks = index
+            .from
+            .2
+            .diff(ranges)
+            .map(|change| change.key().base().base.clone())
+            .filter(|block| *block != AddressBase::ExternalArgument)
+            .collect::<BTreeSet<_>>();
+        for block in &blocks {
+            crate::instrumentation::record_deterministic_work(1);
+            let block = AliasCandidates::only_block(block);
+            cells.extend(block.entries(&self.concrete).map(|(key, _)| key.clone()));
+            runs.extend(block.entries(&self.runs).map(|(key, _)| key.clone()));
+        }
+        let facts = PureFactContext::new();
+        let holds = |pointer: &Address, extent: crate::kernel::AccessExtent| {
+            crate::instrumentation::record_deterministic_work(1);
+            facts
+                .owned_member_holding_access(resources, pointer, extent)
+                .is_some()
+        };
+        for key in cells {
+            if key.base == AddressBase::ExternalArgument
+                || self
+                    .concrete
+                    .get(&key)
+                    .is_none_or(|value| holds(&key, value.cell_extent()))
+            {
+                index.cells.remove(&key);
+            } else {
+                index.cells.insert(key, ());
+            }
+        }
+        for key in runs {
+            if *key.block == AddressBase::ExternalArgument
+                || self.runs.get(&key).is_none_or(|run| {
+                    run.whole_extent().is_some_and(|bytes| {
+                        holds(run.base(), crate::kernel::AccessExtent::Bytes(bytes))
+                    })
+                })
+            {
+                index.runs.remove(&key);
+            } else {
+                index.runs.insert(key, ());
+            }
+        }
+        index.from = (self.concrete.clone(), self.runs.clone(), ranges.clone());
+        *guard = Some(index.clone());
+        index
+    }
+
     /// Select concrete cells outside proven byte gaps and, when the call
     /// has a retained frame, outside its flat parameter owners.
     pub(super) fn call_havoc_selection(
@@ -1764,6 +1853,7 @@ impl CellStore {
         candidates: &AliasCandidates,
         cells_kept: &[(Address, Address)],
         through_pointer: bool,
+        held_stay: bool,
     ) -> Option<CallHavocSelection> {
         let Some(resources) = resources else {
             return (!cells_kept.is_empty()).then(|| CallHavocSelection {
@@ -1774,7 +1864,13 @@ impl CellStore {
         let guard = self.prepare_parameter_partition(resources, None);
         let index = guard.as_ref().expect("prepared partition");
         let ordinary = candidates.excluding_external_arguments();
-        let mut cells = if through_pointer && cells_kept.is_empty() {
+        let unheld = held_stay.then(|| self.unheld_by(resources));
+        let mut cells = if let Some(unheld) = &unheld {
+            ordinary
+                .entries(&unheld.cells)
+                .map(|(key, _)| key.clone())
+                .collect()
+        } else if through_pointer && cells_kept.is_empty() {
             ordinary
                 .entries(&self.caught_up_pointer_reachable())
                 .map(|(key, _)| key.clone())
@@ -1790,7 +1886,16 @@ impl CellStore {
         let mut runs = candidates
             .entries(&index.unknown_runs)
             .map(|(key, _)| key.clone())
-            .chain(ordinary.entries(&self.runs).map(|(key, _)| key.clone()))
+            .chain(match &unheld {
+                Some(unheld) => ordinary
+                    .entries(&unheld.runs)
+                    .map(|(key, _)| key.clone())
+                    .collect::<Vec<_>>(),
+                None => ordinary
+                    .entries(&self.runs)
+                    .map(|(key, _)| key.clone())
+                    .collect(),
+            })
             .collect::<Vec<_>>();
         cells.sort_unstable();
         runs.sort_unstable();
