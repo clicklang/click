@@ -3315,3 +3315,4 @@ generated in resource bodies. Speed not measured.
 - 21:05 (real, 12-26): 393 12bdeaaa32: comparison with eb3275631c: 0 verdicts differ of 13,673 programs, 9,046 mdtests only its own 8, rbtree same. PR text saved pr393.md. Gate on 38480096d4 merge running -> then ASK USER.
 - 21:06 (real, 12-26): 392 on 0d0c68bf37: 11,278/11,280, two raise_lower_audit tests at 30 s under load (same two as lane 17); rerunning on 38480096d4, HOLD until lane 7's hash. Lend repair 5cacb8b66f (claude/soundness-07-lent-body-boundary), lanes 20+26 attack.
 - 21:07 (real, 12-26): 397 rebased b42fbbfa7c on 38480096d4, suite running. Clippy red on master: collapsible_if verification.rs:2872 (from #8054?); one-line lint fix to offer user.
+- 21:12 (real, 12-26): 322 merged with 38480096d4 locally (15a6a8e7bf): Rust 2 losses gone; hole also reachable through iter_mut on master (helper by sorry); full checks running. ASKED USER: clippy collapsible_if PR (verification.rs:2872).
