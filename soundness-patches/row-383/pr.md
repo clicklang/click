@@ -11,7 +11,7 @@ Design check
 
 After `free(p)`, a pointer `q` kept from that block is indeterminate, and `malloc` may return the same address. Click left `q == n` undecided and verified both cases. GCC at `-O2` takes the two to differ, so Click proved `f(p, p) == 7` for a program that returns 1.
 
-The comparison is now refused when one side is an allocation this function made or a call returned, and the other is not shown live (a new block given to a call that may free it no longer counts), unless the facts show that the addresses differ, that the two are one pointer, or that one is null.
+The comparison is now refused when one side is an allocation this function made or a call returned, and the other is not shown live (a new block given to a call that may free it no longer counts), unless the facts show that the addresses differ as integers, that the two are one pointer, that both are in the same live block (such as an end returned under `ensures result == a + n`), or that one is null.
 
 An equality of addresses alone does not allow it, since a proof may assume it for one of its cases.
 
@@ -30,7 +30,9 @@ Listed in `docs/concepts/undefined-behavior.md`: a comparison inside a callee th
 
 ## Checks
 
-`scripts/check.sh` passes (11,258 tests and the 5 gate tests), and Clippy passes. Fact-stability audit: 1 difference and 242 refusals, as before the change. The nightly suite was not run.
+On fdd3104758, which includes master 9dd102bbc4: `scripts/check.sh` passes (11,280 tests and the 5 gate tests). Clippy passes with `collapsible_if` and `dead_code` allowed; both fire on master's own code. Fact-stability audit: 1 difference and 242 refusals, as before the change.
+
+Of 9,403 proof files run separately, two more fail than before: `examples/rbtree/rbtree-erase/rbtree_erase_color_flips_red_all.click` and `design/concurrency-composition/shared_log.click`. Both fail the same way on master 9dd102bbc4 without this change. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
