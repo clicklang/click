@@ -669,6 +669,31 @@ fn charon_generic_resources_are_checked_once_and_used_at_each_type() {
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(RESOURCE_SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
+    // The Rust argument is u32. Its logical method is selected at
+    // uint32, while the source function still verifies at its own type.
+    let labeled = RESOURCE_SIDECAR
+        .replace(
+            "resource cell<T: Copy>",
+            "bound Label<T> { function value(x: T) -> T; }
+            function identify(x: uint32) -> uint32 { x }
+            instance Label<uint32> { function value = identify; }
+            resource tag<T: Label>(x: T) { fact Label::value<T>(x) == x; }
+            resource cell<T: Copy>",
+        )
+        .replace(
+            "ensures result == x;",
+            "views tag<u32>(x); ensures result == x;",
+        );
+    ProgramVerificationSession::new_program_prepared(&labeled, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let missing = labeled.replace("instance Label<uint32> { function value = identify; }", "");
+    let error = ProgramVerificationSession::new_program_prepared(&missing, &prepared)
+        .err()
+        .expect("the concrete Rust argument needs a Label instance");
+    assert!(
+        error.message().contains("no instance of `Label`"),
+        "{error}"
+    );
     for (before, after, expected) in [
         (
             "    ensures after.value == value;\n",

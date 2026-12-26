@@ -43,8 +43,26 @@ impl std::fmt::Debug for InstanceSite {
     }
 }
 
+/// Resource uses are parsed before all local and imported instances are
+/// visible. Keep typed arguments until the ordinary bound checks run.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct ResourceBounds {
+    pub scopes: BTreeMap<String, TypeBounds>,
+    pub uses: Vec<ResourceUse>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ResourceUse {
+    pub site: InstanceSite,
+    pub family: String,
+    pub parameter: String,
+    pub argument: ClickType,
+    pub owner: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct Catalog {
+    pub resources: ResourceBounds,
     /// The immutable prelude is shared across linked modules.
     standard: Option<std::sync::Arc<Catalog>>,
     proof_order: BTreeMap<String, usize>,
@@ -68,13 +86,27 @@ fn native_width(owner: &str, slot: &str) -> bool {
 }
 
 impl Catalog {
+    pub fn with_resources(resources: ResourceBounds) -> Self {
+        Self {
+            resources,
+            ..Self::default()
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn attach_standard_for_test(&mut self, standard: std::sync::Arc<Catalog>) {
         self.standard = Some(standard);
     }
 
     pub fn is_empty(&self) -> bool {
-        self.standard.is_none() && self.declarations.is_empty() && self.instances.is_empty()
+        self.standard.is_none()
+            && self.declarations.is_empty()
+            && self.instances.is_empty()
+            && self.resources.scopes.is_empty()
+    }
+
+    pub fn resource_scope(&self, name: &str) -> &TypeBounds {
+        self.resources.scopes.get(name).unwrap_or(&NO_TYPE_BOUNDS)
     }
 
     pub fn declaration(&self, name: &str) -> Option<&Bound> {
@@ -123,6 +155,10 @@ impl Catalog {
         for (name, bound) in &source.declarations {
             self.declare(name.clone(), bound.clone())?;
         }
+        // Imported uses have already been checked in their own module.
+        self.resources
+            .scopes
+            .extend(source.resources.scopes.clone());
         let offset = self.proof_order.len();
         self.proof_order.extend(
             source
@@ -174,6 +210,7 @@ pub(super) fn resolve(
         std::sync::Arc::make_mut(&mut file.bounds).standard = Some(library.clone());
     }
     laws::prepare(file);
+    let mut resources = std::mem::take(&mut std::sync::Arc::make_mut(&mut file.bounds).resources);
     let visible = |name: &str| {
         file.bounds
             .declaration(name)
@@ -203,6 +240,7 @@ pub(super) fn resolve(
                 .iter_mut()
                 .map(|t| &mut t.type_bounds),
         )
+        .chain(resources.scopes.values_mut())
         .flat_map(|bounds| bounds.values_mut())
     {
         let mut parents = TypeBound::new();
@@ -221,6 +259,7 @@ pub(super) fn resolve(
             }
         }
     }
+    std::sync::Arc::make_mut(&mut file.bounds).resources = resources;
     Ok(())
 }
 
@@ -229,6 +268,23 @@ pub(super) fn check_parents(
     local: &ClickFile,
     datatypes: &crate::kernel::DatatypeDeclarations,
 ) -> Result<(), ClickError> {
+    for usage in &local.bounds.resources.uses {
+        let required = &local.bounds.resource_scope(&usage.family)[&usage.parameter];
+        let allowed = usage
+            .owner
+            .as_deref()
+            .map_or(&NO_TYPE_BOUNDS, |name| local.bounds.resource_scope(name));
+        generics::check_requirements(required, &usage.argument, datatypes, &file.bounds, allowed)
+            .map_err(|error| {
+            let site = usage
+                .site
+                .0
+                .as_ref()
+                .map(|pos| format!("{pos}: "))
+                .unwrap_or_default();
+            declaration_error(format!("{site}resource `{}`: {error}", usage.family))
+        })?;
+    }
     if local.bounds.instances.is_empty() {
         return Ok(());
     }
@@ -470,6 +526,27 @@ mod tests {
             ],
         );
         modules::resolve_click_project(&project, &[])
+    }
+
+    #[test]
+    fn resource_checks_use_the_linked_catalog_and_their_own_binder() {
+        let declarations = "bound Label<T> { function id(x: T) -> T; }
+            function signed(x: int32) -> int32 { x }
+            instance Label<int32> { function id = signed; }";
+        let entry = "resource cell<K: Label>(x: K) { fact Label::id<K>(x) == x; }
+            contract void Use(int32 x) { owns cell<int32>(x); }";
+        project(declarations, entry).unwrap();
+        for (source, expected) in [
+            (entry.replace("int32", "uint32"), "no instance of `Label`"),
+            (entry.replace("K: Label", "K"), "K: Label"),
+            (
+                entry.replace("K: Label", "K: Unknown"),
+                "unknown bound `Unknown`",
+            ),
+        ] {
+            let error = project(declarations, &source).unwrap_err();
+            assert!(error.message().contains(expected), "{error}");
+        }
     }
 
     #[test]

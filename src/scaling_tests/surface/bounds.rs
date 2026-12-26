@@ -173,3 +173,44 @@ fn bound_forwarding_checks_only_the_written_applications() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn resource_requirements_check_only_the_written_uses() {
+    use std::fmt::Write;
+    let _session = crate::kernel::VerificationSession::enter();
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let datatypes = functions.datatypes().unwrap();
+    let mut samples = Vec::new();
+    for size in [16, 64, 256] {
+        let mut source = String::from(
+            "bound Label<T> {} bound Child<T> extends Label<T> {}
+             instance Label<int32> {} instance Child<int32> {}
+             abstract resource leaf<X: Label>();
+             resource parent<K: Child>() { owns leaf<K>(); }
+             contract void Use() { owns parent<int32>(); }",
+        );
+        for i in 0..size {
+            write!(
+                source,
+                "bound Tag{i}<X> {{}} abstract resource other{i}<X: Tag{i}>();"
+            )
+            .unwrap();
+        }
+        let mut file = parser::parse(&source).unwrap();
+        assert_eq!(file.bounds.resources.uses.len(), 2);
+        let (_, hits) = instrumentation::measure_deterministic_work(|| {
+            check_parents(&file, &file, datatypes).unwrap();
+        });
+        let catalog = std::sync::Arc::make_mut(&mut file.bounds);
+        catalog.resources.uses.last_mut().unwrap().argument = ClickType::Integer;
+        let (error, miss) = instrumentation::measure_deterministic_work(|| {
+            check_parents(&file, &file, datatypes).unwrap_err()
+        });
+        assert!(error.message().contains("no instance"), "{error}");
+        samples.push((hits, miss));
+    }
+    assert!(
+        samples[0].0 > 0 && samples[0].1 > 0 && samples.windows(2).all(|w| w[0] == w[1]),
+        "{samples:?}"
+    );
+}
