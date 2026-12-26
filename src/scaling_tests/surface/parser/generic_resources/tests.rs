@@ -43,11 +43,13 @@ fn click_resource_instances_grow_with_written_uses() {
     for count in [16, 64, 256] {
         let mut source = String::from("abstract resource item<T>();");
         for index in 0..count {
-            write!(source,
+            write!(
+                source,
                 "resource layer{index}<A>() {{ owns item<A>(); }}
                  abstract resource other{index}<B>();
                  contract void Use{index}() {{ owns layer{index}<Option<Integer>>(); }}"
-            ).unwrap();
+            )
+            .unwrap();
         }
         for bad in [false, true] {
             if bad {
@@ -58,15 +60,24 @@ fn click_resource_instances_grow_with_written_uses() {
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                 parser.expand_click_resources()
             });
-            assert!((length / 2..=8 * length).contains(&work), "n={count}, work={work}");
+            assert!(
+                (length / 2..=8 * length).contains(&work),
+                "n={count}, work={work}"
+            );
             if bad {
                 assert!(result.unwrap_err().message().contains("Missing"));
             } else {
                 result.unwrap();
-                let definitions = parser.tokens.windows(2).filter(|w| matches!(w,
-                    [Token::Ident(keyword), Token::Ident(name)]
-                    if keyword == "resource" && name == "item<Option<Integer>>"
-                )).count();
+                let definitions = parser
+                    .tokens
+                    .windows(2)
+                    .filter(|w| {
+                        matches!(w,
+                            [Token::Ident(keyword), Token::Ident(name)]
+                            if keyword == "resource" && name == "item<Option<Integer>>"
+                        )
+                    })
+                    .count();
                 assert_eq!(definitions, 1);
             }
         }

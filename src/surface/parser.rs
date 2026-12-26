@@ -8,12 +8,12 @@ mod cpp_generic_templates;
 mod cpp_model;
 mod cpp_syntax;
 mod float_bits;
+mod generic_resources;
 mod name_table;
 mod object_model;
 mod packages;
 mod result_binders;
 mod rust_generic_functions;
-mod rust_generic_resources;
 mod rust_generic_states;
 mod rust_generic_traits;
 mod rust_literals;
@@ -2407,11 +2407,11 @@ impl Parser {
             )?;
             // A generic resource is written out at each type argument list
             // its uses name, the written function instances' included.
-            let (tokens, positions, written) = rust_generic_resources::expand_generic_resources(
+            let (tokens, positions, written) = generic_resources::expand_generic_resources(
                 tokens,
                 positions,
                 written,
-                rust_generic_resources::rust_concrete,
+                generic_resources::rust_concrete,
                 &parser.object_models.resource_instances(imported_models),
             )?;
             // A reference parameter's type grants the authority a safe
@@ -2506,11 +2506,11 @@ impl Parser {
             )?;
             // A generic resource is written out at each type argument list
             // its uses name, the written method instances' included.
-            let (tokens, positions, written) = rust_generic_resources::expand_generic_resources(
+            let (tokens, positions, written) = generic_resources::expand_generic_resources(
                 tokens,
                 positions,
                 written,
-                rust_generic_resources::cpp_concrete,
+                generic_resources::cpp_concrete,
                 &parser.object_models.resource_instances(imported_models),
             )?;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;

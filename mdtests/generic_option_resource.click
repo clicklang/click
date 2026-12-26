@@ -41,15 +41,18 @@ contract int32 TakePayload() {
 
 contract int32 TakeSlot() {
     consumes s: slot<Option<Integer>>();
+    produces after: slot<Option<Integer>>();
     requires s.model == Option<Option<Integer>>::Some(Option<Integer>::None);
+    ensures after.model == Option<Option<Integer>>::None;
     ensures result == 1;
 }
 
 theorem take(callback: int32 (*)()) executes callback() {
     requires TakePayload(callback);
-    ensures TakeSlot(callback) as { s: full } by {
+    ensures TakeSlot(callback) as { s: full, after: cleared } by {
         unfold(full);
         step(TakePayload);
+        let cleared = fold(slot<Option<Integer>>(), { model: Option<Option<Integer>>::None });
         close();
     }
 }
