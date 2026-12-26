@@ -481,7 +481,7 @@ local libc++ copy, which is not included.
 | 375 | 20 | a named `_Bool` local or parameter whose byte was changed through its address (to 2, by a verified callee or memset) is read as 0 or 1 without the "byte may not be 0 or 1" check; `ensures result <= 1` verified, gcc returns 2; no trusted contract; members, statics and array elements are checked | master a78fc3c50e, also f96efae240 | OPEN, lane 20 checks reach and fix size |
 | 376 | 29 | a callee's `free` is not recorded when the caller holds a second allocation and views a pointer cell, so another name for the freed block stays usable; gcc -O2 returns 1 where 7 is proved | master f7a2f92133 | FIXED, PR #8014 merged (folded form open) |
 | 377 | 26 | SEVERE: a loop forgets that a pointer was freed: a local a loop assigns, which ends up holding a freed pointer, is usable after the loop; 7 is proved, gcc -O1..-O3 prints 1 | loop havoc drops the link to the freed block (maybe the loop form of 372) | master a78fc3c50e | OPEN, lane 29 design after 372 |
-| 378 | After an explicit `branch` joins, the byte of a `_Bool` local/parameter is taken as 0 or 1 though both arms wrote 2 through a raw pointer; proves `ensures false` (lane 26) | — | — | — | OPEN, lane 20 |
+| 378 | 26 | SEVERE: after an explicit `branch` joins, the byte of a `_Bool` local or parameter is taken as 0 or 1 though both arms wrote 2 through a raw pointer; proves `ensures false` | join drops the written byte (being traced) | master f7a2f92133 | OPEN, lane 20, on top of #8015 |
 
 ## Large findings
 
