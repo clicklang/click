@@ -3075,3 +3075,4 @@ generated in resource bodies. Speed not measured.
 - 10:14 (real, 12-26): utf16 patch caa908f745 READY (33/33), pr-utf16.md -> NEXT LIST.
 - 10:22 (real, 12-26): 378 patch saved (row378.patch, base 4fcf6b0826; apply with git apply --recount), pr378.md; loses 38/180 aimed correct, 12 gained. Awaiting lane 26, then USER.
 - 10:29 (real, 12-26): 372 new head 0f782164ac (struct copies, +7), gate running. 380: first-block rule agreed; second-node alias stays open. Lane 21 merging w/ #8026.
+- 10:41 (real, 12-26): 313 series on 1a66d52592, both lane 19 findings repaired (trees 7d4a730202/bba36e7148); all 20 of lane 20's losses have 4-line repair; gates HELD until 379. #8019 left a Clippy error claims.rs:4001, lane 14 fixing (item 6 in the user's list). 322: 02b40c6624 gate 11,244 ok.
