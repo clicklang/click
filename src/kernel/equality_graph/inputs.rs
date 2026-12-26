@@ -1,8 +1,7 @@
 //! Persistent admitted equality inputs, distinct from query registrations.
 //!
-//! A derived resource index may fork its own graph checkpoint and apply only
-//! later admitted inputs. It never imports a sibling's query-local node IDs or
-//! class unions, and never scans the proof context to recover those inputs.
+//! The resource index compares input identities to distinguish caller contexts.
+//! Read diagnostics use the history to report newly admitted equalities.
 use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::sync::Arc;
@@ -132,39 +131,12 @@ impl InputKey {
     }
 }
 
-pub(in crate::kernel) struct Checkpoints {
-    origin: Arc<()>,
-    cursor: Option<Arc<History>>,
-    finished: bool,
-}
-
 fn key(origin: &Arc<()>, history: &Option<Arc<History>>) -> InputKey {
     InputKey {
         origin: Arc::as_ptr(origin) as usize,
         input: history
             .as_ref()
             .map_or(0, |node| Arc::as_ptr(node) as usize),
-    }
-}
-
-impl Iterator for Checkpoints {
-    type Item = InputKey;
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.finished {
-            return None;
-        }
-        let result = key(&self.origin, &self.cursor);
-        self.cursor = match &self.cursor {
-            Some(node) => {
-                crate::instrumentation::record_deterministic_work(1);
-                node.parent.clone()
-            }
-            None => {
-                self.finished = true;
-                None
-            }
-        };
-        Some(result)
     }
 }
 
@@ -204,15 +176,6 @@ impl EqualityGraph {
     pub(in crate::kernel) fn input_key(&self) -> InputKey {
         let state = self.state.lock().expect("equality graph");
         key(&state.merge_origin, &state.input_history)
-    }
-
-    pub(in crate::kernel) fn input_checkpoints(&self) -> Checkpoints {
-        let state = self.state.lock().expect("equality graph");
-        Checkpoints {
-            origin: state.merge_origin.clone(),
-            cursor: state.input_history.clone(),
-            finished: false,
-        }
     }
 
     /// Advance this private checkpoint by precisely the source's admitted

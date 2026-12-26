@@ -3424,8 +3424,8 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
+        self.advance_memory_after_mutation();
         self.advance_observable_insertion(&previous, entry, prepare_footprint);
-        self.advance_published_resource_entries();
     }
 
     /// Consume one exact independent unit for each named input range. The
@@ -3709,8 +3709,8 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
+        self.advance_memory_after_mutation();
         self.advance_observable_removal(&previous, entry, prepare_footprint);
-        self.advance_published_resource_entries();
         if let ResourceFact::Own(Resource::Instance(instance), _) = &fact {
             self.record_retired_instance(instance);
         }
@@ -3766,10 +3766,7 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
-        // A cached expansion changes this storage's identity and journal
-        // position even when no owner moved. Publish that delta here, so
-        // a later boundary query never has to catch up on old expansions.
-        self.advance_published_resource_entries();
+        self.advance_memory_after_mutation();
     }
 
     /// Rebuild only the canonical cache keys for one support fact. Removing
@@ -5233,6 +5230,17 @@ impl ResourceContext {
                 .then(|| self.occurrence(entry));
         }
         let range = required.memory_view_range()?;
+        // When there is only one live occurrence, its exact base bucket
+        // suffices. An alias still needs the caller's class lookup below.
+        if self.storage.facts.len() == 1
+            && let Some(entries) = self.storage.index.memory_by_base.get(range.base())
+            && let Some(entry) = entries.owned_values().next()
+        {
+            let available = self.fact(entry);
+            if available.is_view() && resource_fact_entails(available, required, assumptions) {
+                return Some(self.occurrence(entry));
+            }
+        }
         let candidates = self.memory_fact_candidates(range, false, assumptions);
         let entry = candidates.entries.single_supplier()?;
         let available = self.fact(entry);

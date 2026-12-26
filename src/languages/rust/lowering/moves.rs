@@ -1301,11 +1301,11 @@ fn loop_iterator(
     };
     // A crate's own iterator: the header calls its `next(&mut iter)` and
     // tests the `Option` that call returns.
-    if let T::If {
-        condition: E::VariantIs { value, .. },
-        ..
-    } = &mir.blocks[loop_.test].terminator
-    {
+    let test = match &loop_.condition {
+        E::Not { value } => value.as_ref(),
+        condition => condition,
+    };
+    if let E::VariantIs { value, .. } = test {
         // The call whose result the test reads: by its destination, or by
         // its step when its result is the test's own.
         let reads = |terminator: &T| match (value.as_ref(), terminator) {
@@ -1481,13 +1481,23 @@ fn region(
                     loop_site,
                     crate::kernel::program_expression::int32_literal(1),
                     header.then(
-                        Sited::branch(loop_site, condition, Sited::unsited(program_skip()), exit)
-                            .then(body),
+                        Sited::branch(
+                            loop_site,
+                            condition,
+                            loans.enter(
+                                loop_.test,
+                                loop_.body,
+                                loop_site,
+                                Sited::unsited(program_skip()),
+                            ),
+                            loans.enter(loop_.test, loop_.after, loop_site, exit),
+                        )
+                        .then(body),
                     ),
                 )
             } else if loop_.header_calls {
-                // The test reads what the header's call returned, so the
-                // header runs at the top of each pass and its test leaves.
+                // The test reads what the header's call returned. Release
+                // unused payloads on the selected edge, including exhaustion.
                 Sited::looping(
                     loop_site,
                     crate::kernel::program_expression::int32_literal(1),
@@ -1495,8 +1505,18 @@ fn region(
                         Sited::branch(
                             loop_site,
                             condition,
-                            Sited::unsited(program_skip()),
-                            Sited::unsited(program_break()),
+                            loans.enter(
+                                loop_.test,
+                                loop_.body,
+                                loop_site,
+                                Sited::unsited(program_skip()),
+                            ),
+                            loans.enter(
+                                loop_.test,
+                                loop_.after,
+                                loop_site,
+                                Sited::unsited(program_break()),
+                            ),
                         )
                         .then(body),
                     ),

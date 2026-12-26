@@ -21564,8 +21564,12 @@ fn evaluate_resource_clauses_in_section(
         )?;
         match outcome {
             Ok(resource) => {
-                evaluation_resources =
-                    with_resource_clause_supply(evaluation_resources, &resource, assumptions);
+                // Only later clauses can read this scratch prefix. Waiters
+                // build their own supply from the complete list below.
+                if index + 1 < resources.len() {
+                    evaluation_resources =
+                        with_resource_clause_supply(evaluation_resources, &resource, assumptions);
+                }
                 supplied.push(resource.clone());
                 evaluated[index] = Some(resource);
             }

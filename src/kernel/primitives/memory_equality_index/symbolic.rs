@@ -279,20 +279,18 @@ impl RangeSupports {
         &self,
         range: &MemoryRange,
         owned: bool,
-        graph: &EqualityGraph,
+        query: &super::PreparedQuery,
     ) -> Option<Box<dyn Iterator<Item = ResourceEntryId>>> {
         let (start, end) = Self::constant_span(range)?;
-        self.relative_byte_entries(range.base(), start, end, owned, graph)
+        self.relative_byte_entries(query.class(range.base())?, start, end, owned)
     }
     pub(super) fn relative_byte_entries(
         &self,
-        base: &Address,
+        class: u64,
         start: AddressCoordinate,
         end: AddressCoordinate,
         owned: bool,
-        graph: &EqualityGraph,
     ) -> Option<Box<dyn Iterator<Item = ResourceEntryId>>> {
-        let class = graph.address_class(base)?;
         let mut streams = Vec::new();
         if let Some(intervals) = self.owned_relative.classes.get(&class) {
             streams.push(intervals.covering(&start, &end));
@@ -410,15 +408,15 @@ impl ResourceContext {
         owned: bool,
     ) -> Option<bool> {
         let paired = self.pair_memory_equalities_in_graph(
-            assumptions.equality_graph.clone(),
+            &assumptions.equality_graph,
             false,
             Some(MemoryQuery::Footprint(required)),
         );
         if !paired.points_initialized {
             return None;
         }
-        let footprint = paired.graph.footprint_class(required)?;
-        let base = paired.graph.address_class(required.base())?;
+        let footprint = paired.query.footprint?;
+        let base = paired.query.class(required.base())?;
         let entry = if let Some(supplier) = supplier {
             *paired.resources.entry_by_occurrence.get(&supplier)?
         } else {

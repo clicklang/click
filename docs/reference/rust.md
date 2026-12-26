@@ -3004,17 +3004,26 @@ mutable references remain usable after `drop(it)`. The
 [proof](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.click)
 opens the two item resources, swaps the slots and closes both resources.
 The vector regains its owner after the last outstanding loan expires.
-The mutable range contract preserves length and leaves the final element
-values unspecified. The verifier can use the remaining count at the
-call's effect. Carrying that count to the next call can fail, even when
-proving that a second call on a one-element vector returns `None`.
+Each cursor records its original sequence and the index of its next
+element. The item at that index initially holds the original value.
+When a mutable item expires, its final value replaces just that entry in
+the current sequence. The saved cursor supplies the index even after
+the iterator has moved. For two or more elements, `exchange` proves the
+exact sequence with entries zero and one exchanged. A shorter vector
+is unchanged.
+
+`shared_one` and `exclusive_one` prove that a one-element vector yields
+`Some` followed by `None`. In a `for` loop over `v.iter()` or `v.iter_mut()`,
+the compiler calls `into_iter` before the first test. The local `iter`
+names the cursor in the loop proof. Use `vec::remaining(iter)` or
+`vec::remaining_mut(iter)` as the decreasing measure. Each item loan
+must end before the next pass. The range loan survives until loop exit.
 
 Loan tracking also follows local moves, construction and extraction of
 an `Option` containing a reference. In `wrapped`, extracting the reference
 and calling `take` updates the original indexed slot. Returning an iterator
 or a loan packaged inside an enum from a user function is unsupported.
-This interface covers explicit `next()` calls. Integer slice loops use
-the separate slice iterator support.
+Integer slice loops use the separate slice iterator support.
 
 ### Returning a borrowed element
 
