@@ -5818,8 +5818,7 @@ fn kept_call_edge_base(
     else {
         return None;
     };
-    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
-    Some(base.clone())
+    kept.holds_cell(cell, bytes).then(|| base.clone())
 }
 
 /// [`call_kept_read_source_point`] for the whole object of a type parameter's
