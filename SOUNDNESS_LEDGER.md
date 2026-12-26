@@ -3155,3 +3155,4 @@ generated in resource bodies. Speed not measured.
 - 15:14 (real, 12-26): value-class 638581d911 lane 26 CLEAN (0/3,510 false, +146, 0 lost); lane 1 pending. 6e108982 cJSON +88 clean -> ITEM 11 (621bf20c3f+6e108982a9 after item 9). LATER LIST: internal error 'could not establish stable authority for a contract input view' for a view of something owned twice in contract (master).
 - 15:14 (real, 12-26): 4272b55c05 DROPPED (lane 20: false program via contains + shared name). #7710 = only repair for #8027's losses.
 - 15:17 (real, 12-26): 379: 78+/59- src, no proof edits, merges clean on e3e1; waits timings of 3 slow tests + audits + lanes 20, 1. 386: series (17) refuses it; lane 12 lands smallest standalone form first.
+- 15:17 (real, 12-26): lane 16 (b) message true (step(First) twice verifies; master refuses); audits queued. (c) prototype +396/-17: 13/16 design programs vs 5; ~4 units/call; ~30 false refused; needs lane 17 series first.
