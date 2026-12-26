@@ -1224,6 +1224,15 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_ended_local_block(address.atom()) {
         return Some(UndefinedBehavior::EndedLocalPointerUse);
     }
+    if super::operators::proto383::on('A')
+        && super::operators::proto383::refuses_use(
+            state,
+            &address.export().expect("address"),
+            assumptions,
+        )
+    {
+        return Some(UndefinedBehavior::FreedPointerUse);
+    }
     if state.memory().heap_has_no_stale_pointers() {
         return None;
     }

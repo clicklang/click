@@ -6885,7 +6885,32 @@ pub(super) fn apply_program_equality(
         {
             facts.push(live_addresses_differ_fact(left, right));
         }
-        let condition = StoredConditionTerm::word64_equal_views(views);
+        let mut condition = StoredConditionTerm::word64_equal_views(views);
+        if proto383::on('I') {
+            let written = views.map(|view| {
+                view.integer_address()
+                    .and_then(|a| a.written().ok().cloned())
+            });
+            if let [Some(left), Some(right)] = &written
+                && let Some(unknown) = proto383::unknown_comparison(state, left, right, assumptions)
+            {
+                condition = unknown;
+            }
+            if let [Some(left), Some(right)] = &written
+                && assumptions
+                    .decide_boolean_operand(condition.producer_view())
+                    .is_none()
+                && proto383::refuses_comparison(state, left, right, assumptions)
+            {
+                return vec![ExpressionPath {
+                    outcome: ExpressionOutcome::UndefinedBehavior(
+                        UndefinedBehavior::FreedPointerUse,
+                    ),
+                    facts,
+                    obligations: Vec::new(),
+                }];
+            }
+        }
         return condition_as_program_int32_paths_valued(
             condition,
             facts,
@@ -6906,7 +6931,8 @@ pub(super) fn apply_program_equality(
                 let may_be_empty = [&left, &right]
                     .iter()
                     .any(|pointer| pointer.base.is_possibly_empty_heap());
-                let distinct = live_objects_differ(state, &left, &right, may_be_empty, assumptions);
+                let distinct = live_objects_differ(state, &left, &right, may_be_empty, assumptions)
+                    || proto383::one_is_null(state, &left, &right, assumptions);
                 if let Some((holders, separation)) =
                     compared_pointer_holders_composition(state, &left, &right, assumptions)
                 {
@@ -6920,7 +6946,9 @@ pub(super) fn apply_program_equality(
                 }
                 let unmerged = literal_and_writable_object(state, &left, &right);
                 let (compared_left, compared_right) = (left.clone(), right.clone());
-                apply_pointer_adjacency_guard(
+                let policy_facts = facts.clone();
+                let unknown = proto383::unknown_comparison(state, &left, &right, assumptions);
+                let compared_paths = apply_pointer_adjacency_guard(
                     state,
                     &compared_left,
                     &compared_right,
@@ -6934,14 +6962,42 @@ pub(super) fn apply_program_equality(
                             facts.push(live_addresses_differ_fact(&left, &right));
                         }
                         condition_as_program_int32_paths_valued(
-                            program_pointer_comparison_condition(left, right),
+                            unknown.unwrap_or_else(|| {
+                                program_pointer_comparison_condition(left, right)
+                            }),
                             facts,
                             obligations,
                             assumptions,
                             negated,
                         )
                     },
-                )
+                );
+                if (compared_paths.len() > 1
+                    || assumptions
+                        .decide_boolean_operand(
+                            StoredConditionTerm::numeric_pointer_address_equal(
+                                &compared_left,
+                                &compared_right,
+                            )
+                            .producer_view(),
+                        )
+                        .is_none())
+                    && proto383::refuses_comparison(
+                        state,
+                        &compared_left,
+                        &compared_right,
+                        assumptions,
+                    )
+                {
+                    return vec![ExpressionPath {
+                        outcome: ExpressionOutcome::UndefinedBehavior(
+                            UndefinedBehavior::FreedPointerUse,
+                        ),
+                        facts: policy_facts,
+                        obligations: Vec::new(),
+                    }];
+                }
+                compared_paths
             }
         }
         (ProgramValue::Pointer(pointer), ProgramValue::Int32(bits))
@@ -7438,7 +7494,7 @@ fn live_addresses_differ_fact(left: &Address, right: &Address) -> ExecutionPureF
 /// only by a pointer value is never live by its name, nor is a temporary, which
 /// ends with its full expression. Each question is one keyed lookup, the last
 /// the one a load asks.
-fn object_is_live(
+pub(in crate::kernel) fn object_is_live(
     state: &ExecutionState,
     pointer: &Address,
     assumptions: &PureFactContext,
@@ -8715,5 +8771,202 @@ mod pointer_index_root_tests {
                 exports
             );
         }
+    }
+}
+
+/// Counting only: candidate rules for a pointer that may be to a freed block.
+pub(in crate::kernel) mod proto383 {
+    use super::*;
+    pub(in crate::kernel) fn on(rule: char) -> bool {
+        static RULES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        RULES
+            .get_or_init(|| {
+                let v = std::env::var("N383").unwrap_or_default();
+                v
+            })
+            .contains(rule)
+    }
+    /// Null's address is no live object's.
+    pub(in crate::kernel) fn one_is_null(
+        state: &ExecutionState,
+        l: &Address,
+        r: &Address,
+        facts: &PureFactContext,
+    ) -> bool {
+        if !on('Y') && !on('R') {
+            return false;
+        }
+        let null = |p: &Address| {
+            facts.decide_boolean_operand(
+                StoredConditionTerm::address_equal(p, &Address::null()).producer_view(),
+            ) == Some(true)
+        };
+        let live = |p: &Address| object_is_live(state, p, facts);
+        (null(l) && live(r)) || (null(r) && live(l))
+    }
+    fn after_free(state: &ExecutionState) -> bool {
+        state.memory().may_have_freed_383()
+    }
+    fn new_block(state: &ExecutionState, p: &Address) -> bool {
+        matches!(p.base, AddressBase::Heap(_)) && object_is_live_block(state, p)
+            || (on('Y') || on('E') || on('N')) && state.memory().is_new_claim_383(p)
+    }
+    fn object_is_live_block(state: &ExecutionState, p: &Address) -> bool {
+        let start = Address::new(p.base.clone(), AddressOffset::constant(0));
+        state.memory().live_heap_block_size(&start).is_some()
+    }
+    pub(in crate::kernel) fn refuses_comparison(
+        state: &ExecutionState,
+        l: &Address,
+        r: &Address,
+        facts: &PureFactContext,
+    ) -> bool {
+        if *l == Address::null()
+            || *r == Address::null()
+            || (l.base == r.base && matches!(l.base, AddressBase::Heap(_)))
+        {
+            return false;
+        }
+        if one_is_null(state, l, r, facts) {
+            return false;
+        }
+        let live = |p: &Address| object_is_live(state, p, facts);
+        let any = on('X') || on('Y') || on('E') || (on('B') && after_free(state));
+        any && ((new_block(state, l) && !live(r)) || (new_block(state, r) && !live(l)))
+            || on('D') && after_free(state) && (!live(l) || !live(r))
+            || on('R')
+                && !(live(l) && live(r))
+                && l.offset_from_base(r).is_none()
+                && r.offset_from_base(l).is_none()
+    }
+    pub(in crate::kernel) fn refuses_use(
+        state: &ExecutionState,
+        p: &Address,
+        facts: &PureFactContext,
+    ) -> bool {
+        if !on('A')
+            || !after_free(state)
+            || state.memory().is_pending_383(p)
+            || object_is_live(state, p, facts)
+        {
+            return false;
+        }
+        let equal = |q: &Address| {
+            facts.decide_boolean_operand(StoredConditionTerm::address_equal(p, q).producer_view())
+        };
+        if equal(&Address::null()) == Some(true) {
+            return false;
+        }
+        !state
+            .memory()
+            .freed_bases_383()
+            .iter()
+            .all(|q| p.blocks_proven_distinct(q) || equal(q) == Some(false))
+    }
+    pub(in crate::kernel) fn unknown_comparison(
+        state: &ExecutionState,
+        l: &Address,
+        r: &Address,
+        facts: &PureFactContext,
+    ) -> Option<StoredConditionTerm> {
+        if !on('F') && !on('G') {
+            return None;
+        }
+        if *l == Address::null() || *r == Address::null() || l == r {
+            return None;
+        }
+        if l.offset_from_base(r).is_some() || r.offset_from_base(l).is_some() {
+            return None;
+        }
+        let live = |p: &Address| object_is_live(state, p, facts);
+        if live(l) && live(r) {
+            return None;
+        }
+        if on('G') && !new_block(state, l) && !new_block(state, r) {
+            return None;
+        }
+        if facts
+            .decide_boolean_operand(
+                StoredConditionTerm::numeric_pointer_address_equal(l, r).producer_view(),
+            )
+            .is_some()
+        {
+            return None;
+        }
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        format!("{:?} {l:?} {r:?}", state.path_link()).hash(&mut hasher);
+        let fresh = Address::symbolic(Variable(hasher.finish() >> 2 | 1 << 61));
+        Some(StoredConditionTerm::numeric_pointer_address_equal(
+            &fresh, r,
+        ))
+    }
+    /// Rule E: a call by contract takes a new block beside a pointer nothing ties to a live object.
+    pub(in crate::kernel) fn refuses_call(
+        state: &ExecutionState,
+        args: &[Address],
+        facts: &PureFactContext,
+    ) -> bool {
+        if !on('E') || !args.iter().any(|p| new_block(state, p)) {
+            return false;
+        }
+        args.iter().any(|p| {
+            if *p == Address::null()
+                || matches!(p.base, AddressBase::Function(_))
+                || object_is_live(state, p, facts)
+            {
+                return false;
+            }
+            if facts.decide_boolean_operand(
+                StoredConditionTerm::address_equal(p, &Address::null()).producer_view(),
+            ) == Some(true)
+            {
+                return false;
+            }
+            let name = format!("{p:?}");
+            !state
+                .resources()
+                .facts()
+                .iter()
+                .any(|fact| format!("{fact:?}").contains(&name))
+        })
+    }
+    thread_local! { pub(in crate::kernel) static ARGS: std::cell::RefCell<Vec<Address>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    pub(in crate::kernel) fn call_may_free_argument(
+        memory: &SymbolicMemory,
+        base: &Address,
+        kept: &ResourceContext,
+        facts: &PureFactContext,
+    ) -> bool {
+        if !on('C') {
+            return false;
+        }
+        let mut own = false;
+        ARGS.with(|args| {
+            args.borrow().iter().any(|p| {
+                if *p == Address::null() || matches!(p.base, AddressBase::Function(_)) {
+                    return false;
+                }
+                if p == base && !own {
+                    own = true;
+                    return false;
+                }
+                if p != base && p.blocks_proven_distinct(base) {
+                    return false;
+                }
+                let known = facts.decide_boolean_operand(
+                    StoredConditionTerm::address_equal(p, base).producer_view(),
+                );
+                if known == Some(true) && !own {
+                    own = true;
+                    return false;
+                }
+                let _ = memory;
+                if kept.permits_memory_read(p, 1, facts) {
+                    return false;
+                }
+                known != Some(false)
+            })
+        })
     }
 }

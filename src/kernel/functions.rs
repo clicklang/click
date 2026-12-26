@@ -7041,6 +7041,18 @@ fn prepare_verified_function_call<'a>(
     );
     let path_assumptions =
         assumptions_with_path_context(assumptions, &facts, &argument_obligations);
+    if crate::kernel::eval::operators::proto383::on('C') {
+        let addresses = argument_values
+            .native_values()
+            .into_iter()
+            .flatten()
+            .filter_map(|value| match value {
+                ProgramValue::Pointer(pointer) => Some(pointer.address().clone()),
+                _ => None,
+            })
+            .collect();
+        crate::kernel::eval::operators::proto383::ARGS.with(|args| *args.borrow_mut() = addresses);
+    }
     let transfer = match crate::instrumentation::measure_operation(
         application.name,
         "verified function rule application",
@@ -7072,6 +7084,20 @@ fn prepare_verified_function_call<'a>(
         }
     };
     if let Some(undefined_behavior) = argument_values.native_values().and_then(|values| {
+        let addresses = values
+            .iter()
+            .filter_map(|value| match value {
+                ProgramValue::Pointer(pointer) => Some(pointer.address().clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if crate::kernel::eval::operators::proto383::refuses_call(
+            caller_state,
+            &addresses,
+            &path_assumptions,
+        ) {
+            return Some(UndefinedBehavior::FreedPointerUse);
+        }
         stale_pointer_contract_argument(
             caller_state,
             contract_interface.parameters(),
@@ -12268,6 +12294,18 @@ fn apply_verified_heap_allocation_delta(
                 },
             ));
         }
+        if crate::kernel::eval::operators::proto383::call_may_free_argument(
+            &memory,
+            &base,
+            &preserved,
+            &allocation_assumptions,
+        ) {
+            return Err(VerifiedAllocationDeltaError::Runtime(
+                RuntimeError::FunctionContract(
+                    "N383-C: another pointer argument may be the freed block".to_string(),
+                ),
+            ));
+        }
         // A zero-byte allocation holds no block: giving up its token is the
         // whole free.
         if bytes.constant_bytes() == Some(0) {
@@ -12344,7 +12382,8 @@ fn apply_verified_heap_allocation_delta(
                     "returned allocation conflicts with an existing or deallocated identity"
                         .to_string(),
                 ))
-            })?;
+            })?
+            .with_new_claim_383(base);
     }
     Ok(VerifiedAllocationDelta {
         memory,

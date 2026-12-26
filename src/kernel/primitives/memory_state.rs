@@ -6420,6 +6420,34 @@ impl SymbolicMemory {
             })
     }
 
+    pub(in crate::kernel) fn may_have_freed_383(&self) -> bool {
+        !self.heap.deallocated_allocations.is_empty()
+            || !self.heap.reallocating_blocks.is_empty()
+            || !self.forgotten.retired_heap_blocks.is_empty()
+    }
+    pub(in crate::kernel) fn with_new_claim_383(mut self, base: &Address) -> Self {
+        std::sync::Arc::make_mut(&mut self.forgotten)
+            .new_claims_383
+            .insert(base.clone());
+        self
+    }
+    pub(in crate::kernel) fn is_new_claim_383(&self, base: &Address) -> bool {
+        self.forgotten.new_claims_383.contains(base)
+            && self.heap.live_allocations.contains_key(base)
+    }
+    pub(in crate::kernel) fn is_pending_383(&self, p: &Address) -> bool {
+        self.heap
+            .pending_allocations
+            .contains_key(&Address::new(p.base.clone(), AddressOffset::constant(0)))
+    }
+    pub(in crate::kernel) fn freed_bases_383(&self) -> Vec<Address> {
+        self.heap
+            .deallocated_allocations
+            .iter()
+            .map(|(base, _)| base.clone())
+            .collect()
+    }
+
     /// Whether no allocation has been freed in this state, or may have been
     /// by a `realloc` whose outcome is undecided.
     pub(in crate::kernel) fn heap_has_no_stale_pointers(&self) -> bool {

@@ -9373,6 +9373,7 @@ pub struct ForgottenKnowledge {
     /// later state may still point into one, so the block counts as handed
     /// out ([`SymbolicMemory::heap_identity_allocated`]).
     pub(super) retired_heap_blocks: HashedOrdSet<AddressBase>,
+    pub(super) new_claims_383: HashedOrdSet<Address>,
     /// Writable static objects a call took bytes of and may have left
     /// unwritten, so a program read must find an owner or a view of them.
     pub(super) taken_static_blocks: HashedOrdSet<AddressBase>,
