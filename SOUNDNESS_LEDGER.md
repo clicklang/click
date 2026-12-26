@@ -3313,3 +3313,4 @@ generated in resource bodies. Speed not measured.
 - 21:02 (real, 12-26): 372 d733b46241 lane 19 GOOD: call shape +11%, worst +62% (64 rounds store+compare owned a[i] after free), linear; projects ok. Waits: cJSON (lane 1), gate on 38480096d4 merge, page.
 - 21:05 (real, 12-26): check-in; no PR open; next 22:01 (trig_015tv1mXgM2vx4ggou6Yr8X4). 15 lanes active.
 - 21:05 (real, 12-26): 393 12bdeaaa32: comparison with eb3275631c: 0 verdicts differ of 13,673 programs, 9,046 mdtests only its own 8, rbtree same. PR text saved pr393.md. Gate on 38480096d4 merge running -> then ASK USER.
+- 21:06 (real, 12-26): 392 on 0d0c68bf37: 11,278/11,280, two raise_lower_audit tests at 30 s under load (same two as lane 17); rerunning on 38480096d4, HOLD until lane 7's hash. Lend repair 5cacb8b66f (claude/soundness-07-lent-body-boundary), lanes 20+26 attack.
