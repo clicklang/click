@@ -3054,3 +3054,4 @@ generated in resource bodies. Speed not measured.
 - 08:31 (real, 12-26): 313: 0/227 false (lane 20 so far); loses 19/82 true claims on swap/grow programs + separate-claim after one-arm open (way round exists). 322 full run gate 11,231 ok, done ~10:30. Lane 27 checks 4 nightly guard_conditionals failures (from #7992?). Expand: utf16 also needs #8026 (merged). Lane 21 merges master.
 - 08:34 (real, 12-26): 313 series WITH optional: full gate 11,236 ok, Clippy ok, 0/3,962 false (master 168), loses 53 (48 one-line repair), wins back 506. #8019 lane 19 clean; left: audits, lane 26.
 - 08:41 (real, 12-26): #7992 B new head b0003b728e (gate 11,231 ok, Clippy ok); pending audits+618 (27), lane 26 recheck of 29, lane 1 cJSON; Checks section of text to rewrite then.
+- 08:43 (real, 12-26): 374 (lane 23) needs USER yes to reverse half of generic_layouts test a_whole_rust_value_of_unknown_size_lends_its_tail (from 328; shown false with rustc -O3); on top of 13.
