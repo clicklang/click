@@ -503,6 +503,7 @@ local libc++ copy, which is not included.
 | 397 | 13 | a memory clause with a proof name (`consumes a: *p; produces b: *p`) skips the exit checks: unwritten bytes come back as written; a borrowed place is read at exit instead of entry | exit check matches clauses by shape and misses the name (new with #8051) | open on 072c195e39 | FIXED, PR #8066 merged |
 | 398 | 20 | Rust: `mem::swap(&mut a, &mut b)` on two `iter_mut()` cursors, then a write through `a`: Click proves `*w == old(*w)` though w is written; also through a helper returning `a` | loan analysis (rust/lowering/moves/loans.rs) ties a local to its first loan; a call given `&mut a` can replace it | open on 9dd102bbc4 | fix: lane 14 |
 | 399 | 3/20 | a pointer into a freed block learned from a comparison (`if (a == p + 1) { free(p); return a == 0; }`, or a stored test `q == p`) is still usable after the free | the branch records only integer equality of the addresses | open on 38480096d4 | fix: lane 29 fc85278213, gate running |
+| 400 | A resource opened by `with` still counts as held after its body was given to a call: `separate(link(r,s), cell(s))` proves `*r` and `*s` separate while r == s; run() proved 0, returns 1 (no extern, no free, terminating). Also counts as a live allocation after drop(s). | lane 20 | OPEN, lane 17 (with 360) |
 
 ## Large findings
 
@@ -3398,3 +3399,4 @@ generated in resource bodies. Speed not measured.
 - 23:36 (real, 12-26): 391 PAGE HEAD a5626c8a36 (claude/soundness-23-freed-distances, on 1c95464bd5, +406/-17), gate ~1.5h, lanes 1+20 have it; lane 23 prepares merge with 372+399. Losses: 4 shapes, compute x==0 before free (3 not run).
 - 23:38 (real, 12-26): 383 fdd31047 cJSON 33/33; work ~00:00; lane 26's begin/end pass outstanding. Lane 1 queue: 360, 399 (verdict), 391 a5626c8a.
 - 23:44 (real, 12-26): 383 fdd3104758 lane 26 PASS: 0/67 new false; 73 false still open same as master (mostly loops); asked USER as 4th item; work figure ~00:00, projects lane 19 pending.
+- 23:49 (real, 12-26): NEW ROW 400 severe (lane 20) -> lane 17 with 360. 360 patch loses 2 true (repeat observe in scope) -> ask USER unless kept. Lane 20: next 399 verdict, then siblings of 400, then 391.
