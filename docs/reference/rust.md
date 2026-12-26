@@ -2848,7 +2848,7 @@ its owner to the caller. By default, a shared reference grants both
 `owns *v;`, `consumes Vec<T>(*v);` and `produces Vec<T>(*v);` for the
 entry and exit values. An explicit resource clause for a parameter
 replaces its defaults. In particular, `owns *v;` alone covers the vector
-header. Indexing, pushing and popping also require access to the buffer.
+header. Indexing, pushing, popping and removing also require access to the buffer.
 
 A struct owns the vectors in its fields, `Vec<T>`, `Option<Vec<T>>` or a
 `Result` of one: `m::Log(log)` is `Vec<u32>(log.entries)`. A by-value struct
@@ -2869,6 +2869,13 @@ built as `Some(v)` holds the option's resource, so a proof folds
   it shortens the vector by one, preserves the prefix and returns
   `Some(x)` with the resource of the removed element. When the element
   type is itself an option, `Some(None)` is a successful pop.
+- `v.remove(i)` requires `i < v.len()` and returns the old `v[i]` with
+  its owner. The new length is one smaller. At each valid new index
+  `k`, the value is `old(v[k])` for `k < i` and `old(v[k + 1])` otherwise.
+  For `Vec<Option<Box<T>>>`, removing an empty slot returns `None`.
+  Popping that same slot at the end would return `Some(None)`.
+  The [removal fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/vector-removal/slots.click)
+  checks both operations without a `Copy` bound.
 - `v.len()` borrows the vector. Indexing requires `i < v.len()`.
   A shared loan `let slot = &v[i];` grants read access to `*slot` and
   the resources of its value. Reading a `Copy` element uses this loan.

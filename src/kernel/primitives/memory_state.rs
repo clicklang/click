@@ -9425,10 +9425,10 @@ impl SymbolicMemory {
         }
     }
 
-    /// The pointers at which the two states' cells or typed union views
-    /// differ, ascending. A pointer differs exactly when some entry keyed by
-    /// it is in one map's diff, so this walks only the paths the states
-    /// do not share.
+    /// The pointers at which the two states' cells hold different values, or
+    /// their typed union views differ, ascending. A pointer that differs is
+    /// keyed by some entry in one map's diff, so this walks only the paths the
+    /// states do not share.
     pub fn differing_cell_pointers(&self, other: &Self) -> Vec<Address> {
         let mut pointers = self
             .cells
@@ -9447,6 +9447,7 @@ impl SymbolicMemory {
                     .cells
                     .diff(&other.cells)
                     .map(|change| change.key().clone())
+                    .filter(|pointer| self.cells.get(pointer) != other.cells.get(pointer))
                     .collect::<BTreeSet<_>>();
                 assert_eq!(
                     pointers, expected,

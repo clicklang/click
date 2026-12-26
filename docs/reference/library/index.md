@@ -11624,6 +11624,18 @@ fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
     ensures 0u64 < click::rust::vec::len(old(*v)) implies result == Option<T>::Some(click::rust::vec::get(old(*v), click::rust::vec::len(*v)));
     ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
+fn Vec::remove<T>(v: &mut Vec<T>, index: usize) -> T {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires index < click::rust::vec::len(*v);
+    produces Vec<T>(*v);
+    moves_out T(result);
+    ensures result == click::rust::vec::get(old(*v), index);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures forall (k: usize) { k < index implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+    ensures forall (k: usize) { index <= k and k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k + 1) };
+}
+
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
     views Vec<T>(*v);
@@ -11674,7 +11686,10 @@ initialized elements. The [logical sequence](#rust-vectors) determines
 length and element values. Sequence equality alone gives no ownership.
 A push moves in the new element's resource. A pop moves the last
 element's resource through `Some` and leaves the shorter vector with the
-caller. Popping an empty vector returns `None`. Drop consumes the remaining
+caller. Popping an empty vector returns `None`. Removing an element at
+`index` requires `index < v.len()`. It returns the selected element and
+its resource, leaves the earlier elements in place and shifts every later
+element left by one. Drop consumes the remaining
 vector, including any elements still in it. Shared borrows grant a view.
 Both index operations require an in-bounds index. A shared loan projects
 read access to the element cell and its value's type resource. It also
@@ -11687,7 +11702,7 @@ and its current payload, then restores the buffer owner with exactly
 that element replaced.
 The caller can reuse the vector after the loan.
 The [intact transfers](../language/index.md#read-and-write-resources) on
-push and pop preserve an element's owned cells and their allocations.
+push, pop and remove preserve an element's owned cells and their allocations.
 The vector can reallocate its own storage independently.
 
 **Kind:** Each contract is a trusted Rust core assumption. Capacity and the
@@ -11699,6 +11714,9 @@ check [scalar reads](https://github.com/clicklang/click/blob/master/design/charo
 in `charon_vec_values_read_as_the_library_vec` and
 [generic owners](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.rs)
 in `charon_vectors_transfer_each_element_once`. The
+[removal proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/vector-removal/slots.click)
+check the shifted suffix and recover a removed box after dropping the
+remaining vector. The
 [element loan fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.rs)
 uses both shared and mutable indexing, including reads, writes and moves
 through `Vec<Option<Box<T>>>`. The tests reject an unchecked index, a

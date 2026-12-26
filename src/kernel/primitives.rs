@@ -18262,6 +18262,10 @@ pub struct ProofObligation {
     /// This is planning metadata only and is excluded from obligation
     /// equality, hashing, and ordering just like lowering introductions.
     pub(super) call_requirement_site: Option<std::sync::Arc<CallRequirementSource>>,
+    /// The state a refused call had reached when this obligation arose, whose
+    /// point names the obligation's reads after the call's effect. Diagnostic
+    /// metadata only, excluded from equality, hashing, and ordering.
+    pub(super) refused_call_state: Option<Arc<ExecutionState>>,
     /// The head chain the lowering that built `proposition` recorded for it,
     /// outermost first, when the kernel built this obligation from a lowered
     /// specification proposition.
