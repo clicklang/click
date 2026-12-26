@@ -3171,3 +3171,4 @@ generated in resource bodies. Speed not measured.
 - 15:44 (real, 12-26): 379: timings overlap master, 9 generated sets same; audits + lanes 20, 1 left. 389: ~155 lines from 17's series, loses some true, no fields -> USER.
 - 15:45 (real, 12-26): lane 14 fixed #7710's regression (uncommitted; ~3h of gate/sets/audits); rows 390, 391 new on master. Queue: 8015, 8031, 8032, 8029.
 - 15:48 (real, 12-26): #8015 MERGED (375). 378 opened as PR #8036.
+- 15:49 (real, 12-26): 383 if form c3c5b4d65a (29; +64/-14): 8/20 forms on master alone; gate running; lane 26 after 386, then lane 1; standing approval if lossless. Eight PRs in queue, #8036 CI.
