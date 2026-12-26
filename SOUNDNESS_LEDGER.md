@@ -497,6 +497,7 @@ local libc++ copy, which is not included.
 | 391 | 14 | a call consumes `allocation(x - 1, 8)`; `x == 0` accepted afterwards | a pointer into the middle of a freed block is not recognised | accepted | lane 14 (same) |
 | 392 | 7 | a folded resource names its cells through a pointer it only VIEWS (`let q where b->p == q; views b->p; owns q[0..1]`); the caller, owning b->p, changes it; h2 proves result == 1, gcc -O2 gives 0 | not found yet | accepted (also #7710 ac1a453129) | LOW: contradictory contract, no Click caller can satisfy both owns; lane 7 prototype refuses it at entry (~80 lines api.rs), 2 tests' expected text change -> USER |
 | 393 | 19 | `while (n) { *p = -1; break; }` with `invariant *p == old(*p)`: the invariant about the cell is kept after the break that overwrote it; g proves 5, C returns -1. Common shape | exits by condition and by a writing `break` joined with the invariant's memory fact; not traced | accepted (1a66d52592, e3e13af0e9; 41c10c8810 being checked) | URGENT: lane 12 cause+fix, lane 19 bisect |
+| 394 | 21 | C++: a `throw` inside a loop skips the enclosing `catch` (treated as leaving the function); needs `throws int32` on the contract | loop exit vs handler, to be traced | open on 2f7de7ae88 | CONFIRMED (g++ returns 1 with *p == 5; `ensures *p == 1` accepted); lane 21 fixing |
 
 ## Large findings
 
@@ -3202,3 +3203,4 @@ generated in resource bodies. Speed not measured.
 - 16:54 (real, 12-26): 392 (lane 7): no passing program lost; 2 expected texts change; gap (two instances of one family) fixed, second gate running; push to follow -> USER. Lend repair next.
 - 16:55 (real, 12-26): lane 27 no-Surface-form fix saved (surface-form.patch, pr-surface-form.md) -> USER item 4. 364/365: 326/332 does NOT close them (UB-only pointer forms remain: 2 of 20 false); rows stay open.
 - 16:56 (real, 12-26): #8039 MERGED (master b0a62dfd03, also #8037/#8038 not ours). #8041 opened = free follow-up 2 (5059b8865f), auto-merge; last of the eleven.
+- 16:59 (real, 12-26): row 394 added. C++ front end refuses break/continue/for/range-for/do, so 393 forms limited there.
