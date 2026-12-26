@@ -3197,3 +3197,4 @@ generated in resource bodies. Speed not measured.
 - 16:43 (real, 12-26): #8039 rust shard hung before any test started (nextest listing; 15m limit), normally ~1 min; re-run ONCE at 16:44. If it hangs again: investigate, no second re-run.
 - 16:50 (real, 12-26): 393 set (lane 20): 88 false accepted on 1c8aa05937 (C, C++, Rust; nested loop's outer maintain too); 318/556 true baseline, 88/422 false. Waits lane 12's fix. #8039 in queue.
 - 16:50 (real, 12-26): 319 decision page (21): 0168ea49c8 on claude/soundness-21-forget-at-take-l13c; 93/132 false -> 0; loses 3/169; +108/-47 kernel; AFTER lane 13. ASKED USER (item 3). Lane 21 -> 393 C++ exits.
+- 16:53 (real, 12-26): 393 CONFIRMED: opened by #8004 (885d3badc1); only loop-exit join has it; more forms (do/while(0), gotos, switch+break, globals, p[k], otherwise w/o finish).
