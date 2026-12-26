@@ -3324,3 +3324,4 @@ generated in resource bodies. Speed not measured.
 - 21:27 (real, 12-26): lane 7 drafts Clippy repair for master (dead code of #8046 + collapsible_if) -> USER with rbtree repair. Lend repair 5cacb8b66f: lane 20 0 new false, +14/63 true, 0 lost; lane 26 pending.
 - 21:29 (real, 12-26): 396 opened as PR #8063 (6fe698a19c, auto-merge). Nightly on master: 7 pinned_bitcoin_read32_* fail (std callee has no body in termination proof) -> lane 21 bisects.
 - 21:29 (real, 12-26): combined 386+389+379 page at 8022c29653 (claude/soundness-17-allocation): loses 211/3,296 + 68/224 incl. ordinary write in with (R(n)) vs unrelated separate; series 313/346/348 gets 210 of 211 back -> hold, lane 17 rebuilds series on top, one page for all six rows.
+- 21:32 (real, 12-26): 322 dcbc359e1f lane 26 PASS (0 false of ~2,400; also closes a mutex hole on master); losses 214/1,477 known kinds + one new (owned cell across call given mutex with abstract owner) -> lane 16.
